@@ -3981,6 +3981,23 @@ fn timer_data_survives_fresh_callbacks_replacement_and_cancellation_offline() {
 }
 
 #[test]
+fn scenario_errors_name_the_unknown_command_event_and_mod() {
+    let (temp, _, _) = fixture(
+        "export default api => { api.command('greeting', () => 'hi'); api.command('farewell', () => 'bye'); }",
+        &["commands"],
+    );
+    let mut runtime = host(&temp);
+    runtime.offline_test(json!({"schema": 1, "steps": [
+        {"type": "invoke", "mod": "fixture", "event": "command", "name": "greetin",
+         "expect_error": "unsupported_or_unregistered_operation: no command \"greetin\" registered; registered: greeting, farewell"},
+        {"type": "invoke", "mod": "fixture", "event": "turn_end", "name": "x",
+         "expect_error": "no event \"turn_end\" registered; registered: none"},
+        {"type": "invoke", "mod": "other", "event": "command", "name": "greeting",
+         "expect_error": "mod_disabled: no mod \"other\" in this scenario; loaded: fixture"}
+    ]})).unwrap();
+}
+
+#[test]
 fn timer_data_cannot_schedule_work_during_rendering() {
     let (temp, _, _) = fixture(
         "export default api => { const later = api.time.after('work', 16, () => {}); \

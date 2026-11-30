@@ -3894,7 +3894,58 @@ fn registered_call(loaded: &Loaded, dynamic: &[String], event: &str, name: &str)
             .events
             .iter()
             .any(|registered| registered == e) => {}
-        _ => return Err(failure("unsupported_or_unregistered_operation")),
+        _ => {
+            let registrations = &loaded.registrations;
+            let registered: Vec<String> = match event {
+                "tool" => registrations
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.clone())
+                    .chain(dynamic.iter().cloned())
+                    .collect(),
+                "command" => registrations
+                    .commands
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .collect(),
+                "component" => registrations.components.clone(),
+                "intercept" => (0..registrations.interceptors.len())
+                    .map(|i| i.to_string())
+                    .collect(),
+                "virtual_read" => registrations
+                    .virtual_reads
+                    .iter()
+                    .map(|r| r.scheme.clone())
+                    .collect(),
+                "service" => registrations
+                    .services
+                    .iter()
+                    .flat_map(|contract| {
+                        contract
+                            .methods
+                            .keys()
+                            .map(|method| format!("{}.{method}", contract.name))
+                    })
+                    .collect(),
+                "completion" => Vec::new(),
+                _ => registrations.events.clone(),
+            };
+            let listed = if registered.is_empty() {
+                "none".to_string()
+            } else {
+                registered.join(", ")
+            };
+            let what = match event {
+                "tool" | "command" | "component" | "intercept" | "virtual_read" | "service"
+                | "completion" => {
+                    format!("{event} \"{name}\"")
+                }
+                _ => format!("event \"{event}\""),
+            };
+            return Err(failure(format!(
+                "unsupported_or_unregistered_operation: no {what} registered; registered: {listed}"
+            )));
+        }
     }
     Ok(())
 }

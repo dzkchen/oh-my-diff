@@ -136098,10 +136098,10 @@ index 0000000000000000000000000000000000000000..75b411423e7dd4defe576d2513a1b028
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..857c55990434a31b862674f7b85172f29f6e6473
+index 0000000000000000000000000000000000000000..88d063481e162a775b8171dee10180d0eb529999
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7700 @@
+@@ -0,0 +1,7751 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -139998,7 +139998,58 @@ index 0000000000000000000000000000000000000000..857c55990434a31b862674f7b85172f2
 +            .events
 +            .iter()
 +            .any(|registered| registered == e) => {}
-+        _ => return Err(failure("unsupported_or_unregistered_operation")),
++        _ => {
++            let registrations = &loaded.registrations;
++            let registered: Vec<String> = match event {
++                "tool" => registrations
++                    .tools
++                    .iter()
++                    .map(|tool| tool.name.clone())
++                    .chain(dynamic.iter().cloned())
++                    .collect(),
++                "command" => registrations
++                    .commands
++                    .iter()
++                    .map(|c| c.name.clone())
++                    .collect(),
++                "component" => registrations.components.clone(),
++                "intercept" => (0..registrations.interceptors.len())
++                    .map(|i| i.to_string())
++                    .collect(),
++                "virtual_read" => registrations
++                    .virtual_reads
++                    .iter()
++                    .map(|r| r.scheme.clone())
++                    .collect(),
++                "service" => registrations
++                    .services
++                    .iter()
++                    .flat_map(|contract| {
++                        contract
++                            .methods
++                            .keys()
++                            .map(|method| format!("{}.{method}", contract.name))
++                    })
++                    .collect(),
++                "completion" => Vec::new(),
++                _ => registrations.events.clone(),
++            };
++            let listed = if registered.is_empty() {
++                "none".to_string()
++            } else {
++                registered.join(", ")
++            };
++            let what = match event {
++                "tool" | "command" | "component" | "intercept" | "virtual_read" | "service"
++                | "completion" => {
++                    format!("{event} \"{name}\"")
++                }
++                _ => format!("event \"{event}\""),
++            };
++            return Err(failure(format!(
++                "unsupported_or_unregistered_operation: no {what} registered; registered: {listed}"
++            )));
++        }
 +    }
 +    Ok(())
 +}
@@ -143804,10 +143855,10 @@ index 0000000000000000000000000000000000000000..857c55990434a31b862674f7b85172f2
 +}
 diff --git a/codex-rs/omd/src/mods/author.rs b/codex-rs/omd/src/mods/author.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..052d25b4c15575e0dad9c8dc04378bed83ec98c4
+index 0000000000000000000000000000000000000000..3c6fd11d962bab3ca99183c2f25fc65af47a3b09
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/author.rs
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1224 @@
 +use super::*;
 +use std::collections::VecDeque;
 +
@@ -144507,6 +144558,17 @@ index 0000000000000000000000000000000000000000..052d25b4c15575e0dad9c8dc04378bed
 +            }
 +            "invoke" => {
 +                let id = required_string(step, "mod")?;
++                if !self.loaded.contains_key(id) {
++                    let loaded = self
++                        .loaded
++                        .keys()
++                        .map(String::as_str)
++                        .collect::<Vec<_>>()
++                        .join(", ");
++                    return Err(failure(format!(
++                        "mod_disabled: no mod \"{id}\" in this scenario; loaded: {loaded}"
++                    )));
++                }
 +                let event = required_string(step, "event")?;
 +                let name = required_string(step, "name")?;
 +                self.invoke(
@@ -174782,10 +174844,10 @@ index 0000000000000000000000000000000000000000..810a873e4b715fdcf8462d5129f9b723
 +}
 diff --git a/codex-rs/omd/tests/mods.rs b/codex-rs/omd/tests/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..abd069ec6b982e67acd421219491de471e4b8b65
+index 0000000000000000000000000000000000000000..3e622db0d3ae4f02dc7a0e93159959da759076a7
 --- /dev/null
 +++ b/codex-rs/omd/tests/mods.rs
-@@ -0,0 +1,7939 @@
+@@ -0,0 +1,7956 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::MOD_API_VERSION;
@@ -178765,6 +178827,23 @@ index 0000000000000000000000000000000000000000..abd069ec6b982e67acd421219491de47
 +        {"type": "state", "mod": "fixture", "expect": [
 +            {"key": "work", "data": {"turn_id": "new"}}, {"key": "work", "data": null}, {"key": "work"}
 +        ]}
++    ]})).unwrap();
++}
++
++#[test]
++fn scenario_errors_name_the_unknown_command_event_and_mod() {
++    let (temp, _, _) = fixture(
++        "export default api => { api.command('greeting', () => 'hi'); api.command('farewell', () => 'bye'); }",
++        &["commands"],
++    );
++    let mut runtime = host(&temp);
++    runtime.offline_test(json!({"schema": 1, "steps": [
++        {"type": "invoke", "mod": "fixture", "event": "command", "name": "greetin",
++         "expect_error": "unsupported_or_unregistered_operation: no command \"greetin\" registered; registered: greeting, farewell"},
++        {"type": "invoke", "mod": "fixture", "event": "turn_end", "name": "x",
++         "expect_error": "no event \"turn_end\" registered; registered: none"},
++        {"type": "invoke", "mod": "other", "event": "command", "name": "greeting",
++         "expect_error": "mod_disabled: no mod \"other\" in this scenario; loaded: fixture"}
 +    ]})).unwrap();
 +}
 +
