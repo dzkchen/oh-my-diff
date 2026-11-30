@@ -131415,15 +131415,16 @@ index 0000000000000000000000000000000000000000..f08500cadea6fc511d7d581bcde99389
 +}
 diff --git a/codex-rs/omd/src/history.rs b/codex-rs/omd/src/history.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8f4632d0e873b0fec7c45e5685adb135b705951
+index 0000000000000000000000000000000000000000..b136c090bfaed7ea79b3fd242a0cafd7a56b68e5
 --- /dev/null
 +++ b/codex-rs/omd/src/history.rs
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,312 @@
 +use serde::Deserialize;
 +use serde_json::Value;
 +use serde_json::json;
 +use std::collections::BTreeMap;
 +use std::collections::BTreeSet;
++use std::collections::HashSet;
 +
 +pub const PREVIEW_BYTES: usize = 2048;
 +pub const VIEW_ITEMS: usize = 2048;
@@ -131501,6 +131502,30 @@ index 0000000000000000000000000000000000000000..e8f4632d0e873b0fec7c45e5685adb13
 +    item["call_id"].as_str()
 +}
 +
++fn call_id_outside<'a>(
++    items: &'a [Value],
++    selected: &BTreeSet<usize>,
++    outside: &mut Option<HashSet<&'a str>>,
++    id: &str,
++) -> bool {
++    if selected.len() == 1 {
++        return items
++            .iter()
++            .enumerate()
++            .any(|(index, item)| call_id(item) == Some(id) && !selected.contains(&index));
++    }
++    outside
++        .get_or_insert_with(|| {
++            items
++                .iter()
++                .enumerate()
++                .filter(|(index, _)| !selected.contains(index))
++                .filter_map(|(_, item)| call_id(item))
++                .collect()
++        })
++        .contains(id)
++}
++
 +fn preview(text: &str) -> &str {
 +    &text[..text.floor_char_boundary(PREVIEW_BYTES)]
 +}
@@ -131569,6 +131594,7 @@ index 0000000000000000000000000000000000000000..e8f4632d0e873b0fec7c45e5685adb13
 +        return invalid("keep");
 +    }
 +    let reasoning = |index: usize| items[index]["type"] == "reasoning";
++    let mut outside = None;
 +    for &index in &kept {
 +        if reasoning(index) && !kept.contains(&(index + 1)) {
 +            return invalid("reasoning_pair");
@@ -131577,10 +131603,7 @@ index 0000000000000000000000000000000000000000..e8f4632d0e873b0fec7c45e5685adb13
 +            return invalid("reasoning_pair");
 +        }
 +        if let Some(id) = call_id(&items[index])
-+            && items
-+                .iter()
-+                .enumerate()
-+                .any(|(other, item)| call_id(item) == Some(id) && !kept.contains(&other))
++            && call_id_outside(items, &kept, &mut outside, id)
 +        {
 +            return invalid("unpaired_call");
 +        }
@@ -131641,6 +131664,7 @@ index 0000000000000000000000000000000000000000..e8f4632d0e873b0fec7c45e5685adb13
 +            .get(index)
 +            .is_some_and(|item| item["type"] == "reasoning")
 +    };
++    let mut outside = None;
 +    for &index in &dropped {
 +        let item = items.get(index).ok_or("history_edit_invalid: drop")?;
 +        let droppable = if reasoning(index) {
@@ -131655,10 +131679,7 @@ index 0000000000000000000000000000000000000000..e8f4632d0e873b0fec7c45e5685adb13
 +            return invalid("reasoning_pair");
 +        }
 +        if let Some(id) = call_id(item)
-+            && items
-+                .iter()
-+                .enumerate()
-+                .any(|(other, item)| call_id(item) == Some(id) && !dropped.contains(&other))
++            && call_id_outside(items, &dropped, &mut outside, id)
 +        {
 +            return invalid("unpaired_call");
 +        }
@@ -136077,10 +136098,10 @@ index 0000000000000000000000000000000000000000..75b411423e7dd4defe576d2513a1b028
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..99c92bfcb43bbbb835ea797e0f1e5fb091ca8819
+index 0000000000000000000000000000000000000000..857c55990434a31b862674f7b85172f29f6e6473
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7673 @@
+@@ -0,0 +1,7700 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -139134,6 +139155,7 @@ index 0000000000000000000000000000000000000000..99c92bfcb43bbbb835ea797e0f1e5fb0
 +    ui_clears: u64,
 +    command_view: Option<AcceptedCommandView>,
 +    registrations: Registered,
++    interceptor_height: usize,
 +    source_use: Arc<ModSourceUse>,
 +    unused_grants: Vec<String>,
 +    unused_environment: Vec<String>,
@@ -139562,6 +139584,7 @@ index 0000000000000000000000000000000000000000..99c92bfcb43bbbb835ea797e0f1e5fb0
 +            ui_clears: 0,
 +            command_view: None,
 +            registrations: self.registrations.clone(),
++            interceptor_height: self.interceptor_height,
 +            source_use: self.source_use.clone(),
 +            unused_grants: self.unused_grants.clone(),
 +            unused_environment: self.unused_environment.clone(),
@@ -141013,6 +141036,7 @@ index 0000000000000000000000000000000000000000..99c92bfcb43bbbb835ea797e0f1e5fb0
 +            keep
 +        });
 +        if self.loaded.len() != retained {
++            Self::rank_interceptors(&mut self.loaded, &self.order);
 +            self.retain_environment();
 +            self.generation += 1;
 +            self.dynamic_tools.clear();
@@ -141144,6 +141168,7 @@ index 0000000000000000000000000000000000000000..99c92bfcb43bbbb835ea797e0f1e5fb0
 +                ui_clears: 0,
 +                command_view: None,
 +                registrations: Registered::default(),
++                interceptor_height: 0,
 +                source_use: Arc::default(),
 +                unused_grants: Vec::new(),
 +                unused_environment: Vec::new(),
@@ -141830,7 +141855,30 @@ index 0000000000000000000000000000000000000000..99c92bfcb43bbbb835ea797e0f1e5fb0
 +                }
 +            }
 +        }
++        Self::rank_interceptors(next, &order);
 +        Ok(order)
++    }
++
++    fn rank_interceptors(loaded: &mut BTreeMap<String, Loaded>, order: &[String]) {
++        for id in order {
++            let Some(mod_entry) = loaded.get(id) else {
++                continue;
++            };
++            let height = mod_entry
++                .package
++                .dependencies
++                .iter()
++                .map(|required| {
++                    loaded
++                        .get(&required.id)
++                        .map_or(1, |dependency| dependency.interceptor_height + 1)
++                })
++                .max()
++                .unwrap_or(0);
++            if let Some(mod_entry) = loaded.get_mut(id) {
++                mod_entry.interceptor_height = height;
++            }
++        }
 +    }
 +
 +    fn validate_registrations(package: &ModPackage, registrations: &Registrations) -> Result<()> {
@@ -145543,10 +145591,10 @@ index 0000000000000000000000000000000000000000..2d48478b4b0cfaff7db8fd68a761c00a
 +}
 diff --git a/codex-rs/omd/src/mods/chain.rs b/codex-rs/omd/src/mods/chain.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3a3306d3f8076cb6ffce1f02a97473b80ec8fc5
+index 0000000000000000000000000000000000000000..5850ab4863ac3143130b48e7c1ac7e201877856f
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/chain.rs
-@@ -0,0 +1,1966 @@
+@@ -0,0 +1,1960 @@
 +use super::*;
 +use std::time::Duration;
 +
@@ -145737,17 +145785,6 @@ index 0000000000000000000000000000000000000000..c3a3306d3f8076cb6ffce1f02a97473b
 +        .filter(|(_, m)| m.error.is_none() && !m.registrations.interceptors.is_empty())
 +        .map(|(id, _)| id.clone())
 +        .collect::<Vec<_>>();
-+    fn height(loaded: &BTreeMap<String, Loaded>, id: &str, depth: usize) -> usize {
-+        let Some(m) = loaded.get(id).filter(|_| depth < 32) else {
-+            return 0;
-+        };
-+        m.package
-+            .dependencies
-+            .iter()
-+            .map(|dependency| height(loaded, &dependency.id, depth + 1) + 1)
-+            .max()
-+            .unwrap_or(0)
-+    }
 +    let mut edges = BTreeSet::new();
 +    for id in &ids {
 +        for interceptor in &loaded[id].registrations.interceptors {
@@ -145773,7 +145810,12 @@ index 0000000000000000000000000000000000000000..c3a3306d3f8076cb6ffce1f02a97473b
 +                    .iter()
 +                    .any(|(from, to, _)| to == *id && remaining.contains(from))
 +            })
-+            .min_by_key(|id| (std::cmp::Reverse(height(loaded, id, 0)), (*id).clone()))
++            .min_by_key(|id| {
++                (
++                    std::cmp::Reverse(loaded[*id].interceptor_height),
++                    (*id).clone(),
++                )
++            })
 +            .cloned();
 +        let Some(next) = next else {
 +            let reaches = |start: &String, goal: &String| {
@@ -152371,10 +152413,10 @@ index 0000000000000000000000000000000000000000..bf840e32893ad98ed5b5657a4875ffa7
 +}
 diff --git a/codex-rs/omd/src/mods/packages.rs b/codex-rs/omd/src/mods/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e072e9bcd754ddd79559907eacaf70b0aed5f881
+index 0000000000000000000000000000000000000000..ded361870c627869f52ddfd12dd72c649e3437a6
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/packages.rs
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,765 @@
 +use super::*;
 +
 +pub const SETTINGS_FILE_EXTENSIONS: [&str; 3] = ["json", "yaml", "yml"];
@@ -152849,6 +152891,7 @@ index 0000000000000000000000000000000000000000..e072e9bcd754ddd79559907eacaf70b0
 +        ui_clears: 0,
 +        command_view: None,
 +        registrations: Registered::default(),
++        interceptor_height: 0,
 +        source_use: Arc::default(),
 +        unused_grants: Vec::new(),
 +        unused_environment: Vec::new(),
@@ -174739,10 +174782,10 @@ index 0000000000000000000000000000000000000000..810a873e4b715fdcf8462d5129f9b723
 +}
 diff --git a/codex-rs/omd/tests/mods.rs b/codex-rs/omd/tests/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cdddf9856188ddaa873e03ddad82b879ff95a439
+index 0000000000000000000000000000000000000000..abd069ec6b982e67acd421219491de471e4b8b65
 --- /dev/null
 +++ b/codex-rs/omd/tests/mods.rs
-@@ -0,0 +1,7886 @@
+@@ -0,0 +1,7939 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::MOD_API_VERSION;
@@ -180043,6 +180086,59 @@ index 0000000000000000000000000000000000000000..cdddf9856188ddaa873e03ddad82b879
 +        json!("ran"),
 +        "withholding ends with the policy"
 +    );
++}
++
++#[test]
++fn interceptor_dependencies_keep_consumer_priority_beyond_32_levels() {
++    let temp = TempDir::new().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let store = ModStore::create(root.join("store")).unwrap();
++    let mut previous: Option<String> = None;
++    for depth in 0..34 {
++        let id = format!("mod_{depth:02}");
++        let (source, capabilities) = if depth == 30 || depth >= 32 {
++            (
++                format!(
++                    "export default api => api.intercept('tool', async (e, next) => {{ const r = await next(e); return {{...r, output: r.output + ' {id}'}}; }})"
++                ),
++                &["interception"][..],
++            )
++        } else {
++            ("export default function activate() {}".to_owned(), &[][..])
++        };
++        let path = package(&root, &id, &source, capabilities);
++        if let Some(required) = previous {
++            let manifest = path.join("mod.json");
++            let mut value: Value =
++                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
++            value["dependencies"] = json!([{"id": required, "version": "1.0.0"}]);
++            std::fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
++        }
++        trust(&store, &path, capabilities);
++        previous = Some(id);
++    }
++    let runtime = std::sync::Mutex::new(host(&temp));
++    let dispatch = || {
++        codex_omd::intercept_shared(
++            &runtime,
++            "tool",
++            true,
++            json!({"tool":"exec", "arguments":{}}),
++            json!({"caller":"model"}),
++            || true,
++            |_, _| Err(std::io::Error::other("unexpected host call")),
++            &mut |_| Ok(json!({"output":"ran", "success":true})),
++        )
++        .unwrap()
++        .result["output"]
++            .clone()
++    };
++    assert_eq!(dispatch(), "ran mod_30 mod_32 mod_33");
++
++    contended(|| store.enable(&root.join("mod_32"), false));
++    let error = runtime.lock().unwrap().reload().unwrap_err();
++    assert!(error.to_string().contains("dependency_unavailable: mod_33"));
++    assert_eq!(dispatch(), "ran mod_33 mod_30");
 +}
 +
 +#[test]

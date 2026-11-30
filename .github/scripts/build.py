@@ -19,6 +19,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.apply_runtime_patch import git_blob_digests
 from scripts import dev_run as dev_session
 from scripts import release_artifacts
 
@@ -381,19 +382,15 @@ def sync(args):
     source = work / "codex"
     base = base_tag()
     patch = git(source, "diff", "--binary", "--full-index", "--no-renames", base, "--", "codex-rs")
-    changed = set(patched(source))
+    changed = patched(source)
     for name in git(source, "ls-files", "--others", "--exclude-standard", "--", "codex-rs").decode().splitlines():
         patch += git(source, "diff", "--no-index", "--binary", "--full-index", "--", "/dev/null", name, allowed=(0, 1))
     # Git accepts an empty patch context line; omit its otherwise trailing marker space.
     patch = b"".join(b"\n" if line == b" \n" else line for line in patch.splitlines(keepends=True))
     manifest_path = ROOT / "runtime/patches/manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["files"] = {}
-    for name in sorted(changed):
-        prior = subprocess.run(["git", "show", f"{base}:{name}"], cwd=source, capture_output=True)
-        current = source / name
-        manifest["files"][name] = {"before": sha(prior.stdout) if prior.returncode == 0 else None,
-                                   "after": sha(current.read_bytes()) if current.is_file() else None}
+    before = git_blob_digests(source, base, changed)
+    manifest["files"] = {name: {"before": before[name], "after": after} for name, after in changed.items()}
     (ROOT / manifest["patch"]["path"]).write_bytes(patch)
     manifest["patch"]["sha256"] = sha(patch)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")

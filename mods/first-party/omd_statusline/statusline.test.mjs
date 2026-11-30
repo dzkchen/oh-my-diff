@@ -73,6 +73,17 @@ test('the changes segment counts each modified or conflicted path once', () => {
   }
 });
 
+test('truncated status retains the branch and labels the incomplete file count', () => {
+  const settings = { preset: 'custom', layout: 'git changes', glyphs: 'ascii' };
+  const stdout = GIT.slice(0, GIT.indexOf('? scratch.txt')) + '? partial';
+  const answer = host({ 'exec.run': () => ({ exit_code: 0, timed_out: false, stdout, stdout_truncated: true, stderr: '' }) });
+  const start = call({ event: 'start', payload: {}, settings }, answer);
+  const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
+  const rendered = lines(view(state, settings)).join(' ');
+  assert.match(rendered, /feat\/line\* \+2\/-1 wt:line/);
+  assert.match(rendered, /\+12 -4 3\+f/);
+});
+
 test('a new repository shows tracked line additions and individual untracked files', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'omd-statusline-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

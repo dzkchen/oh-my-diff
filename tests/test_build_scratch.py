@@ -1,8 +1,13 @@
 import importlib.util
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from scripts import apply_runtime_patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("omd_build", ROOT / ".github/scripts/build.py")
@@ -34,6 +39,50 @@ class ScratchRepoTests(unittest.TestCase):
                 self.assertEqual(git(scratch, "config", "core.ignorecase"), "true")
             finally:
                 build.SCRATCH, build.pin = original
+
+
+class PatchManifestTests(unittest.TestCase):
+    def test_batched_blob_digests_use_exact_git_objects_and_keep_missing_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+            git = lambda *args: subprocess.check_output(["git", *args], cwd=checkout)
+            git("init", "--quiet")
+            name = "raw\nblob.bin"
+            contents = b"\x00\n\xff\x00"
+            (checkout / name).write_bytes(contents)
+            git("add", "--", name)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "source")
+            (checkout / name).write_bytes(b"worktree edit")
+            self.assertEqual(apply_runtime_patch.git_blob_digests(checkout, "HEAD", [name, "missing\nblob"]),
+                             {name: hashlib.sha256(contents).hexdigest(), "missing\nblob": None})
+
+    def test_deleted_file_replays_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            checkout = root / "checkout"
+            checkout.mkdir()
+            git = lambda *args: subprocess.check_output(["git", *args], cwd=checkout)
+            git("init", "--quiet")
+            contents = b"to be deleted\n"
+            source = checkout / "old.rs"
+            source.write_bytes(contents)
+            git("add", "--", source.name)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "source")
+            source.unlink()
+            patch_bytes = git("diff", "--binary")
+            source.write_bytes(contents)
+            patches = root / "runtime/patches"
+            patches.mkdir(parents=True)
+            (patches / "fixture.patch").write_bytes(patch_bytes)
+            (patches / "manifest.json").write_text(json.dumps({
+                "patch": {"path": "runtime/patches/fixture.patch", "sha256": hashlib.sha256(patch_bytes).hexdigest()},
+                "files": {source.name: {"before": hashlib.sha256(contents).hexdigest(), "after": None}},
+            }))
+            (root / "upstream.lock.json").write_text(json.dumps({"commit": git("rev-parse", "HEAD").decode().strip()}))
+            with patch.object(apply_runtime_patch, "ROOT", root):
+                self.assertEqual(apply_runtime_patch.apply(checkout), "Applied and verified the pinned runtime patch")
+                self.assertFalse(source.exists())
+                self.assertEqual(apply_runtime_patch.apply(checkout), "Pinned runtime patch already applied")
 
 
 if __name__ == "__main__":
