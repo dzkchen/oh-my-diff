@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.172.0.patch",
-    "sha256": "c4b7422e195eb2008f65e49a3a3e1c73b6828b5548730248175d8e0239ba2779"
+    "sha256": "330abda75bc0dfdddd25c802c00537797a11e5c25804e721e644b4cd9cddd9a1"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -835,11 +835,11 @@
     },
     "codex-rs/core/src/tools/batch.rs": {
       "before": null,
-      "after": "106ae640148bb96691562c2e2119ef4c00b85808f4cb0dff2c63687b398a81fb"
+      "after": "0089d6a8389d121104a853ccf436125e5d8f514e4895e3566113da73a5323499"
     },
     "codex-rs/core/src/tools/batch_tests.rs": {
       "before": null,
-      "after": "aa5b4f831bb2a35437514a675d72a52f6b20be282b876e7976a3f5c70ba00bf5"
+      "after": "ae8ab79da417c8a7c0db3f55932139ac60a1860cf7d7be5336a5a18efe6223d5"
     },
     "codex-rs/core/src/tools/code_mode/delegate.rs": {
       "before": "515961dca924cc2772611e8c6c30eed9011ab3a3c4f61af2a61907677b5b5f49",
@@ -1879,7 +1879,7 @@
     },
     "codex-rs/omd/src/sessions.rs": {
       "before": null,
-      "after": "ba1055dd76375cf0110814f5dc767fd2510d696463c613329b6b75b2e235cd07"
+      "after": "0d7c915010fb09194385a5f0fcf96237703e470591f02e7b31799687992afdf0"
     },
     "codex-rs/omd/src/tool_schema.rs": {
       "before": null,
@@ -1955,7 +1955,7 @@
     },
     "codex-rs/omd/tests/sessions.rs": {
       "before": null,
-      "after": "9ac83f80464f4fd7aef73d60e933abc3bdc4c220ea26fa23f30ec6300bff02ca"
+      "after": "77a4c935d11aec7f71081aae896918953c4338917a569196500b0fe738aef416"
     },
     "codex-rs/omd/tests/standalone_service.rs": {
       "before": null,

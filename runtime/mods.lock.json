@@ -836,11 +836,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "ff32b5de4a00ff280ea0d95d058a65b73132f7677bc1401cf10dbe6913d978f8",
+        "index.ts": "0c335c3e1945a668fe31733bc7cc5ca25fd8b04941d0702d27df29e909ee5db9",
         "mod.json": "af1cea941dd29ddd8b4379e3be4f3ec4efe17706866ccd10bafdcf843a794f53"
       },
       "id": "omd_tool_absorb",
-      "package_sha256": "b8a3e0f909b6ecdcd4aedc2beb63d76371511d32d30888165c62c015382b4b23",
+      "package_sha256": "91db9e73e2a51a3bfec739d87b9971e1da1f50dfa47b05d966830f7e413dec6f",
       "source": "mods/first-party/omd_tool_absorb",
       "version": "1.0.1"
     },

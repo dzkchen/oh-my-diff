@@ -69446,10 +69446,11 @@ index 0000000000000000000000000000000000000000..ef1e2065a4b5ce9eeaa9f331c642bed5
 +}
 diff --git a/codex-rs/core/src/tools/batch.rs b/codex-rs/core/src/tools/batch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bbb646e006
+index 0000000000000000000000000000000000000000..6489e0c907fc9a5d33297620f920396e48f19b93
 --- /dev/null
 +++ b/codex-rs/core/src/tools/batch.rs
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,300 @@
++use std::collections::BTreeMap;
 +use std::collections::BTreeSet;
 +use std::sync::Arc;
 +
@@ -69466,6 +69467,7 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +use codex_tools::ToolName;
 +use codex_tools::ToolPayload;
 +use futures::FutureExt;
++use serde_json::Value;
 +use tokio_util::sync::CancellationToken;
 +
 +use crate::session::session::Session;
@@ -69526,6 +69528,18 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +    }
 +}
 +
++fn distinct_available_calls(
++    call_ids: &[String],
++    known: &BTreeSet<&str>,
++    used: &BTreeSet<String>,
++) -> bool {
++    let mut seen = BTreeSet::new();
++    call_ids.len() >= 2
++        && call_ids
++            .iter()
++            .all(|id| known.contains(id.as_str()) && !used.contains(id) && seen.insert(id.as_str()))
++}
++
 +pub(crate) fn valid(
 +    merges: Vec<ToolBatchMerge>,
 +    calls: &[ToolCall],
@@ -69539,15 +69553,11 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +    merges
 +        .into_iter()
 +        .filter(|merge| {
-+            let ok = merge.call_ids.len() >= 2
-+                && merge
-+                    .call_ids
-+                    .iter()
-+                    .all(|id| known.contains(id.as_str()) && !used.contains(id))
++            let ok = distinct_available_calls(&merge.call_ids, &known, &used)
 +                && router
 +                    .tool_runtime(&ToolName::plain(merge.tool.as_str()))
 +                    .is_some()
-+                && serde_json::from_str::<serde_json::Value>(&merge.arguments)
++                && serde_json::from_str::<Value>(&merge.arguments)
 +                    .is_ok_and(|value| value.is_object());
 +            if ok {
 +                used.extend(merge.call_ids.iter().cloned());
@@ -69557,31 +69567,30 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +        .collect()
 +}
 +
-+fn result(value: serde_json::Value, success: bool, per_call: bool) -> (String, bool) {
++type MergedOutput = Result<(Option<Value>, bool), String>;
++
++fn decode(text: &str, success: bool) -> (Option<Value>, bool) {
++    (serde_json::from_str(text).ok(), success)
++}
++
++fn result(value: &Value, success: bool, per_call: bool) -> (String, bool) {
 +    if per_call
-+        && let serde_json::Value::Object(fields) = &value
++        && let Value::Object(fields) = value
 +        && fields.len() == 2
-+        && let (Some(serde_json::Value::String(text)), Some(serde_json::Value::Bool(ok))) =
++        && let (Some(Value::String(text)), Some(Value::Bool(ok))) =
 +            (fields.get("output"), fields.get("success"))
 +    {
 +        return (text.clone(), success && *ok);
 +    }
 +    match value {
-+        serde_json::Value::String(text) => (text, success),
++        Value::String(text) => (text.clone(), success),
 +        value => (value.to_string(), success),
 +    }
 +}
 +
-+pub(crate) fn fan_out(
-+    call_id: &str,
-+    merged: &Result<(String, bool), String>,
-+    per_call: bool,
-+) -> ResponseInputItem {
++fn fan_out(call_id: &str, merged: &MergedOutput, per_call: bool) -> ResponseInputItem {
 +    let (text, success) = match merged {
-+        Ok((text, success)) => match serde_json::from_str::<serde_json::Value>(text)
-+            .ok()
-+            .and_then(|value| value.get(call_id).cloned())
-+        {
++        Ok((value, success)) => match value.as_ref().and_then(|value| value.get(call_id)) {
 +            Some(value) => result(value, *success, per_call),
 +            None => (
 +                format!("error: the batched call returned no result for {call_id}"),
@@ -69678,6 +69687,7 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +            .collect::<Vec<_>>(),
 +    );
 +    let mut shared = Vec::new();
++    let mut by_call = BTreeMap::new();
 +    for (ordinal, merge) in merges.iter().enumerate() {
 +        let synthetic = ToolCall {
 +            tool_name: ToolName::plain(merge.tool.as_str()),
@@ -69697,23 +69707,26 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +            .clone()
 +            .handle_tool_call(synthetic, cancellation_token.child_token());
 +        let output = async move {
-+            match future.await {
++            Arc::new(match future.await {
 +                Ok(envelope) => merged_output(&envelope)
++                    .map(|(text, success)| decode(&text, success))
 +                    .ok_or_else(|| "the batched call returned no text output".to_owned()),
 +                Err(error) => Err(error.to_string()),
-+            }
++            })
 +        }
 +        .boxed()
 +        .shared();
-+        shared.push((merge.call_ids.clone(), merge.success_per_call, output));
++        for id in &merge.call_ids {
++            by_call.insert(id.as_str(), ordinal);
++        }
++        shared.push((merge.success_per_call, output));
 +    }
 +    calls
 +        .into_iter()
 +        .map(|call| {
-+            match shared
-+                .iter()
-+                .find(|(ids, _, _)| ids.contains(&call.call_id))
-+                .map(|(_, per_call, output)| (*per_call, output.clone()))
++            match by_call
++                .get(call.call_id.as_str())
++                .map(|&index| shared[index].clone())
 +            {
 +                Some((per_call, output)) => {
 +                    let call_id = call.call_id;
@@ -69739,10 +69752,10 @@ index 0000000000000000000000000000000000000000..06a513b0f8be84a12c8e9e7b784ef2bb
 +mod tests;
 diff --git a/codex-rs/core/src/tools/batch_tests.rs b/codex-rs/core/src/tools/batch_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..33009eaaa1932a5ade9dde5bd63310739f75e1db
+index 0000000000000000000000000000000000000000..41ddaf55043cdb2387a2d4433ad4d8f2df553d70
 --- /dev/null
 +++ b/codex-rs/core/src/tools/batch_tests.rs
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,88 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +
@@ -69755,7 +69768,7 @@ index 0000000000000000000000000000000000000000..33009eaaa1932a5ade9dde5bd6331073
 +
 +#[test]
 +fn merged_results_fan_out_by_call_id_and_missing_results_fail() {
-+    let merged = Ok((r#"{"a":"alpha","b":{"n":2}}"#.to_owned(), true));
++    let merged = Ok(decode(r#"{"a":"alpha","b":{"n":2}}"#, true));
 +    assert_eq!(
 +        text(fan_out("a", &merged, false)),
 +        ("alpha".to_owned(), Some(true))
@@ -69770,15 +69783,17 @@ index 0000000000000000000000000000000000000000..33009eaaa1932a5ade9dde5bd6331073
 +    let (failed, success) = text(fan_out("a", &Err("denied".to_owned()), false));
 +    assert!(failed.contains("denied"));
 +    assert_eq!(success, Some(false));
-+    let (unparsed, _) = text(fan_out("a", &Ok(("plain".to_owned(), true)), false));
-+    assert!(unparsed.contains("no result for a"));
++    for body in ["plain", "null", "42", r#"["alpha"]"#] {
++        let (unparsed, success) = text(fan_out("0", &Ok(decode(body, true)), false));
++        assert!(unparsed.contains("no result for 0"));
++        assert_eq!(success, Some(false));
++    }
 +}
 +
 +#[test]
 +fn merged_results_may_carry_a_success_flag_per_call_when_the_merge_asks() {
-+    let merged = Ok((
-+        r#"{"a":{"output":"read","success":true},"b":{"output":"missing","success":false},"c":{"output":"x","success":true,"extra":1}}"#
-+            .to_owned(),
++    let merged = Ok(decode(
++        r#"{"a":{"output":"read","success":true},"b":{"output":"missing","success":false},"c":{"output":"x","success":true,"extra":1}}"#,
 +        true,
 +    ));
 +    assert_eq!(
@@ -69803,14 +69818,31 @@ index 0000000000000000000000000000000000000000..33009eaaa1932a5ade9dde5bd6331073
 +        ),
 +        "without the flag the value stays text, as before"
 +    );
-+    let failed = Ok((
-+        r#"{"a":{"output":"read","success":true}}"#.to_owned(),
-+        false,
-+    ));
++    let failed = Ok(decode(r#"{"a":{"output":"read","success":true}}"#, false));
 +    assert_eq!(
 +        text(fan_out("a", &failed, true)),
 +        ("read".to_owned(), Some(false))
 +    );
++}
++
++#[test]
++fn a_merge_requires_distinct_offered_call_ids() {
++    let known = BTreeSet::from(["a", "b", "c"]);
++    let used = BTreeSet::from(["c".to_owned()]);
++    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
++    assert!(distinct_available_calls(&ids(&["a", "b"]), &known, &used));
++    assert!(!distinct_available_calls(&ids(&["a", "a"]), &known, &used));
++    assert!(!distinct_available_calls(
++        &ids(&["a", "b", "a"]),
++        &known,
++        &used
++    ));
++    assert!(!distinct_available_calls(&ids(&["a", "c"]), &known, &used));
++    assert!(!distinct_available_calls(
++        &ids(&["a", "missing"]),
++        &known,
++        &used
++    ));
 +}
 diff --git a/codex-rs/core/src/tools/code_mode/kernels.rs b/codex-rs/core/src/tools/code_mode/kernels.rs
 new file mode 100644
@@ -166397,10 +166429,10 @@ index 0000000000000000000000000000000000000000..c0fb9b5855e53c3664add8366c3878da
 +}
 diff --git a/codex-rs/omd/src/sessions.rs b/codex-rs/omd/src/sessions.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d801508cd
+index 0000000000000000000000000000000000000000..dfb190eeb0665d118ef4a9da524ced2c4b6055db
 --- /dev/null
 +++ b/codex-rs/omd/src/sessions.rs
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,834 @@
 +use crate::mods::{FileStamp, file_stamp};
 +use crate::resource_data::{redact, token};
 +use serde::{Deserialize, Serialize};
@@ -166436,6 +166468,7 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +static PARSED: Mutex<ParsedHeads> = Mutex::new(BTreeMap::new());
 +static PROJECTIONS: Mutex<Vec<Arc<Projection>>> = Mutex::new(Vec::new());
 +const PROJECTIONS_KEPT: usize = 4;
++const PROJECTION_RECORDS: usize = 4096;
 +#[cfg(test)]
 +static READS: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 +
@@ -166608,10 +166641,8 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +            .ok_or_else(|| io::Error::other("session_path_encoding"))
 +    }
 +
-+    fn scoped(&self, meta: &Value) -> bool {
-+        meta["cwd"]
-+            .as_str()
-+            .and_then(|path| Path::new(path).canonicalize().ok())
++    fn scoped(&self, cwd: Option<&str>) -> bool {
++        cwd.and_then(|path| Path::new(path).canonicalize().ok())
 +            .as_deref()
 +            == Some(self.repository)
 +    }
@@ -166754,7 +166785,7 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +            return Ok(None);
 +        };
 +        let meta = &parsed.meta;
-+        if !self.scoped(meta)
++        if !self.scoped(meta["cwd"].as_str())
 +            || meta["memory_mode"]
 +                .as_str()
 +                .is_some_and(|mode| mode != "enabled")
@@ -166817,7 +166848,7 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +            projection
 +                .scopes
 +                .iter()
-+                .all(|(cwd, scoped)| self.scoped(&json!({ "cwd": cwd })) == *scoped)
++                .all(|(cwd, scoped)| self.scoped(Some(cwd)) == *scoped)
 +        }) {
 +            return Ok(projection.records.clone());
 +        }
@@ -166863,6 +166894,15 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +        let mut records = Vec::new();
 +        let mut turn = String::new();
 +        let mut in_scope = false;
++        let mut pending_cwd = None;
++        let mut check_scope = |cwd: &str| {
++            if let Some(&scoped) = scopes.get(cwd) {
++                return scoped;
++            }
++            let scoped = self.scoped(Some(cwd));
++            scopes.insert(cwd.to_owned(), scoped);
++            scoped
++        };
 +        let lines = bytes
 +            .split(|byte| *byte == b'\n')
 +            .filter(|line| !line.is_empty())
@@ -166871,7 +166911,11 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +            if !active() {
 +                return Err(cancelled());
 +            }
-+            let value: Value = serde_json::from_slice(line)?;
++            let value: Value = match serde_json::from_slice(line) {
++                Ok(value) => value,
++                Err(_) if records.len() == PROJECTION_RECORDS => return Ok((records, true)),
++                Err(error) => return Err(error.into()),
++            };
 +            let payload = &value["payload"];
 +            if let Some(start) = session.meta["subagent_history_start_ordinal"].as_u64() {
 +                let ordinal = value["ordinal"].as_u64().unwrap_or(index as u64 + 1);
@@ -166880,10 +166924,13 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +                }
 +            }
 +            if value["type"] == "turn_context" {
-+                in_scope = self.scoped(payload);
-+                if let Some(cwd) = payload["cwd"].as_str() {
-+                    scopes.insert(cwd.to_owned(), in_scope);
++                let cwd = payload["cwd"].as_str();
++                if records.len() == PROJECTION_RECORDS {
++                    pending_cwd = cwd.map(str::to_owned);
++                    in_scope = false;
++                    continue;
 +                }
++                in_scope = cwd.is_some_and(&mut check_scope);
 +                turn = payload["turn_id"]
 +                    .as_str()
 +                    .filter(|id| token(id))
@@ -166891,7 +166938,7 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +                    .to_owned();
 +                continue;
 +            }
-+            if !in_scope || value["type"] != "response_item" {
++            if (!in_scope && pending_cwd.is_none()) || value["type"] != "response_item" {
 +                continue;
 +            }
 +            let parts = |content: &Value| {
@@ -166951,6 +166998,15 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +                }
 +                _ => continue,
 +            };
++            if let Some(cwd) = pending_cwd.take() {
++                in_scope = check_scope(&cwd);
++                if !in_scope {
++                    continue;
++                }
++            }
++            if records.len() == PROJECTION_RECORDS {
++                return Ok((records, true));
++            }
 +            if field == "text" || self.tools {
 +                let redacted = redact(&text);
 +                let limited: String = redacted.chars().take(2048).collect();
@@ -166962,9 +167018,6 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +                record["sha256"] = json!(crate::sha256_hex(text.as_bytes()));
 +            }
 +            records.push(record);
-+            if records.len() >= 4096 {
-+                return Ok((records, true));
-+            }
 +        }
 +        Ok((records, false))
 +    }
@@ -167032,7 +167085,9 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +                            continue;
 +                        }
 +                    };
-+                    if !self.scoped(&head) || !in_range(head["timestamp"].as_str(), since, until) {
++                    if !self.scoped(head["cwd"].as_str())
++                        || !in_range(head["timestamp"].as_str(), since, until)
++                    {
 +                        continue;
 +                    }
 +                    scanned = scanned.saturating_add(metadata.map_or(0, |meta| meta.len()));
@@ -167149,6 +167204,67 @@ index 0000000000000000000000000000000000000000..7b54fbd13f14de7f5eebc56a45be1e9d
 +            return Err(io::Error::other("session_policy_changed"));
 +        }
 +        Ok(result)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    #![allow(clippy::unwrap_used)]
++
++    use super::*;
++    use std::cell::Cell;
++    use std::os::unix::fs::symlink;
++
++    #[test]
++    fn projection_revalidates_the_scope_used_to_build_its_records() {
++        let temp = tempfile::tempdir().unwrap();
++        let root = temp.path().canonicalize().unwrap();
++        let repo = root.join("repo");
++        fs::create_dir(&repo).unwrap();
++        let alias = root.join("alias");
++        symlink(&repo, &alias).unwrap();
++        let path = root.join("rollout.jsonl");
++        let meta = json!({"type":"session_meta","payload":{"id":"scope-test","cwd":repo,"timestamp":"2026-09-26T12:00:00Z"}});
++        let turn = json!({"type":"turn_context","payload":{"turn_id":"turn","cwd":alias}});
++        let record = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}});
++        let ignored = json!({"type":"turn_context","payload":{"turn_id":"ignored","cwd":root}});
++        let mut content = format!("{meta}\n{turn}\n");
++        content.push_str(&format!("{record}\n").repeat(PROJECTION_RECORDS));
++        content.push_str(&format!("{ignored}\n{turn}\n{record}\n"));
++        fs::write(&path, content).unwrap();
++        let index = SessionIndex {
++            database: None,
++            root: &root,
++            repository: &repo,
++            enabled: true,
++            tools: false,
++        };
++        let load = || index.load(&path, &|| true).unwrap().unwrap();
++        let line = Cell::new(0);
++        let first = index
++            .projection(&path, load(), &|| {
++                line.set(line.get() + 1);
++                if line.get() == PROJECTION_RECORDS + 2 {
++                    fs::remove_file(&alias).unwrap();
++                    symlink(&root, &alias).unwrap();
++                }
++                true
++            })
++            .unwrap();
++        assert_eq!(first.0.len(), PROJECTION_RECORDS);
++        let cached = PROJECTIONS
++            .lock()
++            .unwrap()
++            .iter()
++            .find(|entry| entry.path == path)
++            .cloned()
++            .unwrap();
++        assert_eq!(
++            cached.scopes,
++            BTreeMap::from([(alias.to_str().unwrap().to_owned(), true)])
++        );
++        let next = index.projection(&path, load(), &|| true).unwrap();
++        assert!(next.0.is_empty());
 +    }
 +}
 diff --git a/codex-rs/omd/src/tool_schema.rs b/codex-rs/omd/src/tool_schema.rs
@@ -185353,10 +185469,10 @@ index 0000000000000000000000000000000000000000..d0eb30d217e8ef4a4733335dc03b5448
 +}
 diff --git a/codex-rs/omd/tests/sessions.rs b/codex-rs/omd/tests/sessions.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..58b1818480f913d66ed823f55c70d53412cd976a
+index 0000000000000000000000000000000000000000..a8719a47435019317081210ea6cab173d1bbd33e
 --- /dev/null
 +++ b/codex-rs/omd/tests/sessions.rs
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,393 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::sessions::SessionIndex;
@@ -185693,6 +185809,62 @@ index 0000000000000000000000000000000000000000..58b1818480f913d66ed823f55c70d534
 +    );
 +    fs::write(sqlite.join("state_6.sqlite"), b"future-state").unwrap();
 +    assert!(index.call("sessions.list", json!({}), || true).is_err());
++}
++
++#[test]
++fn projection_truncation_requires_an_extra_visible_record() {
++    let (_temp, repo, sessions) = fixture();
++    let index = SessionIndex {
++        database: None,
++        root: &sessions,
++        repository: &repo,
++        enabled: true,
++        tools: true,
++    };
++    let visible = json!({
++        "type": "response_item",
++        "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "extra"}]}
++    });
++    let hidden = json!({
++        "type": "response_item",
++        "payload": {"type": "message", "role": "assistant", "channel": "analysis", "content": [{"type": "output_text", "text": "hidden"}]}
++    });
++    let alias = repo.with_file_name("alias");
++    std::os::unix::fs::symlink(&sessions, &alias).unwrap();
++    let outside = json!({"type":"turn_context","payload":{"turn_id":"outside","cwd":alias}});
++    let hidden_context = json!({"type":"turn_context","payload":{"turn_id":"hidden","cwd":repo}});
++    for (id, additional, truncated) in
++        [("session-over", 4095, true), ("session-exact", 4094, false)]
++    {
++        let path = sessions.join(format!("{id}.jsonl"));
++        record(&path, &repo, id, "enabled");
++        let content = fs::read_to_string(&path).unwrap()
++            + &format!("{visible}\n").repeat(additional)
++            + &format!("{outside}\n{visible}\n{hidden_context}\n{hidden}\n");
++        fs::write(&path, content).unwrap();
++        let list = index.call("sessions.list", json!({}), || true).unwrap();
++        let summary = list["sessions"]
++            .as_array()
++            .unwrap()
++            .iter()
++            .find(|row| row["session_id"] == id)
++            .unwrap();
++        let read = || {
++            index
++                .call(
++                    "sessions.read",
++                    json!({"session_id":id,"revision":summary["revision"],"handle":summary["handle"]}),
++                    || true,
++                )
++                .unwrap()
++        };
++        assert_eq!(read()["projection_truncated"], truncated, "{id}");
++        if !truncated {
++            fs::remove_file(&alias).unwrap();
++            std::os::unix::fs::symlink(&repo, &alias).unwrap();
++            assert_eq!(read()["projection_truncated"], true);
++        }
++    }
 +}
 diff --git a/codex-rs/omd/tests/standalone_service.rs b/codex-rs/omd/tests/standalone_service.rs
 new file mode 100644
