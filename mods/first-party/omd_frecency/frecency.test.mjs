@@ -112,6 +112,12 @@ test('an exact file name outranks a longer name it prefixes', () => {
   assert.deepEqual(mention(host, 'parser.ts', ['src/parser.tsx', 'lib/parser.ts']), ['lib/parser.ts', 'src/parser.tsx']);
 });
 
+test('fuzzy matching counts supplementary Unicode characters as single characters', () => {
+  const { host } = repository(null, branch());
+  assert.deepEqual(mention(host, '😀ab', ['lib/a-b.ts', 'src/😀-a-b.ts']), ['src/😀-a-b.ts', 'lib/a-b.ts']);
+  assert.deepEqual(mention(host, '雪😀ab', ['lib/雪-a-b.ts', 'src/雪-😀-a-b.ts']), ['src/雪-😀-a-b.ts', 'lib/雪-a-b.ts']);
+});
+
 test('recently modified dirty files outrank older dirty files', () => {
   const now = 1_000_000_000;
   const { host } = repository(null, branch() + modified('src/old.ts') + modified('src/new.ts'), { mtimes: { 'src/old.ts': now - 2 * 86_400_000, 'src/new.ts': now - 60_000 } });

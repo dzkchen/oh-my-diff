@@ -120,9 +120,23 @@ const bytes = (value: Json) => new TextEncoder().encode(JSON.stringify(value)).l
 const receipt = (operation: string, args: Json, value: Json) => bytes({ call: { operation, arguments: args }, value }) + 1;
 
 function bounded(lines: string[], note: (shown: number) => string): string {
+  const encoder = new TextEncoder();
+  const costs: number[] = [];
   let size = 0;
-  const shown = lines.findIndex(line => (size += line.length + 1) > MAX_OUTPUT);
-  return shown < 0 ? lines.join('\n') : [...lines.slice(0, shown), note(shown)].join('\n');
+  for (const line of lines) {
+    const cost = encoder.encode(line).length + (costs.length ? 1 : 0);
+    if (size + cost > MAX_OUTPUT) {
+      let notice = note(costs.length);
+      while (costs.length && size + 1 + encoder.encode(notice).length > MAX_OUTPUT) {
+        size -= costs.pop()!;
+        notice = note(costs.length);
+      }
+      return [...lines.slice(0, costs.length), notice].join('\n');
+    }
+    size += cost;
+    costs.push(cost);
+  }
+  return lines.join('\n');
 }
 
 export default function activate(api: ModAPI) {
@@ -185,10 +199,11 @@ export default function activate(api: ModAPI) {
       const file = event.data?.path?.text?.replace(/^\.\//, '');
       const text = event.data?.lines?.text?.replace(/\r?\n$/, '');
       const line = event.data?.line_number;
-      if ((event.type !== 'match' && event.type !== 'context') || !file || text === undefined || !line || text.length > 1000) continue;
+      if ((event.type !== 'match' && event.type !== 'context') || !file || text === undefined || !line) continue;
       if (file !== previous) lines.push(`${file}`);
       else if (line !== next) lines.push('--');
-      lines.push(`${line}#${hash(line, text)}|${text}`);
+      const preview = text.length > 1000 ? `${text.slice(0, 1000).replace(/[\uD800-\uDBFF]$/, '')}… [line truncated]` : text;
+      lines.push(`${line}#${hash(line, text)}|${preview}`);
       previous = file;
       next = line + 1;
     }

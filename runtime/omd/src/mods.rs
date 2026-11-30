@@ -131,7 +131,7 @@ pub use store::ModStore;
 pub use store::Trust;
 pub(crate) use store::lock as store_lock;
 
-pub const CODEX_HOST_RELEASE: &str = "0.167.2";
+pub const CODEX_HOST_RELEASE: &str = "0.172.0";
 /// The OMD product release: the `codex-omd` crate version is the release version (`release.py check` enforces it).
 pub const OMD_HOST_RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const MOD_API_VERSION: &str = "1.0.0";
@@ -312,6 +312,7 @@ pub const MOD_HOST_FEATURES: &[&str] = &[
     "continuation_middleware_v1",
     "builtins_v1",
     "transcript_exec_groups_v1",
+    "transcript_tool_groups_v1",
     "terminal_thread_view_v1",
     "contracts_v2",
     "framed_process_v1",
@@ -3050,6 +3051,7 @@ struct Loaded {
     ui_clears: u64,
     command_view: Option<AcceptedCommandView>,
     registrations: Registered,
+    interceptor_height: usize,
     source_use: Arc<ModSourceUse>,
     unused_grants: Vec<String>,
     unused_environment: Vec<String>,
@@ -3478,6 +3480,7 @@ impl Loaded {
             ui_clears: 0,
             command_view: None,
             registrations: self.registrations.clone(),
+            interceptor_height: self.interceptor_height,
             source_use: self.source_use.clone(),
             unused_grants: self.unused_grants.clone(),
             unused_environment: self.unused_environment.clone(),
@@ -4929,6 +4932,7 @@ impl ModHost {
             keep
         });
         if self.loaded.len() != retained {
+            Self::rank_interceptors(&mut self.loaded, &self.order);
             self.retain_environment();
             self.generation += 1;
             self.dynamic_tools.clear();
@@ -5060,6 +5064,7 @@ impl ModHost {
                 ui_clears: 0,
                 command_view: None,
                 registrations: Registered::default(),
+                interceptor_height: 0,
                 source_use: Arc::default(),
                 unused_grants: Vec::new(),
                 unused_environment: Vec::new(),
@@ -5746,7 +5751,30 @@ impl ModHost {
                 }
             }
         }
+        Self::rank_interceptors(next, &order);
         Ok(order)
+    }
+
+    fn rank_interceptors(loaded: &mut BTreeMap<String, Loaded>, order: &[String]) {
+        for id in order {
+            let Some(mod_entry) = loaded.get(id) else {
+                continue;
+            };
+            let height = mod_entry
+                .package
+                .dependencies
+                .iter()
+                .map(|required| {
+                    loaded
+                        .get(&required.id)
+                        .map_or(1, |dependency| dependency.interceptor_height + 1)
+                })
+                .max()
+                .unwrap_or(0);
+            if let Some(mod_entry) = loaded.get_mut(id) {
+                mod_entry.interceptor_height = height;
+            }
+        }
     }
 
     fn validate_registrations(package: &ModPackage, registrations: &Registrations) -> Result<()> {

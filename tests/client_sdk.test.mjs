@@ -118,7 +118,12 @@ test('ws client initializes with the experimental API, tracks views, serializes 
     assert.deepEqual(results.map(result => [result.status, result.outcome]), [['completed', { display: 'ran rows' }], ['completed', { display: 'ran rows' }]]);
     assert.deepEqual(host.seen.filter(message => message.method === 'omd/action').map(message => message.params.actionToken), ['token-0', 'token-1']);
     assert.equal(session.actionToken, 'token-2');
-    await session.action({ component: 'redraws' });
+    const actionsBeforeRedraw = host.seen.filter(message => message.method === 'omd/action').length;
+    const redraw = session.action({ component: 'redraws' });
+    const stale = assert.rejects(session.action({ component: 'rows', row: 0 }), /action_stale/);
+    await redraw;
+    await stale;
+    assert.equal(host.seen.filter(message => message.method === 'omd/action').length, actionsBeforeRedraw + 1);
     assert.equal(session.actionToken, 'token-view', 'a view pushed while the action ran carries the newer token');
     await assert.rejects(session.action({ component: 'gone' }), /action_unavailable/);
     assert.equal(host.seen.at(-1).method, 'omd/view/read', 'a failed action spends the token, so the client re-reads the view');

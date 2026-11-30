@@ -45,7 +45,8 @@ export const string = (value: Json): string | null => typeof value === 'string' 
 export const number = (value: Json): number | null => typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 export const linesOf = (text: string): number[] => {
   const lines = [0];
-  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) lines.push(index + 1);
+  const ending = /\r\n?|\n/g;
+  while (ending.exec(text)) lines.push(ending.lastIndex);
   return lines;
 };
 export const fileUri = (path: string) => `file://${path.split('/').map(encodeURIComponent).join('/')}`;
@@ -61,16 +62,23 @@ export const pathFromUri = (repository: string, value: string): string | null =>
   return path && !path.split('/').some(part => !part || part === '.' || part === '..' || part === '.git') ? path : null;
 };
 
-export function offset(text: string, lines: number[], position: Json): number | null {
-  const point = object(position);
+type Position = { line: number; character: number };
+
+const position = (value: Json): Position | null => {
+  const point = object(value);
   const line = number(point?.line ?? null);
   const character = number(point?.character ?? null);
-  if (line === null || character === null || line < 0 || character < 0 || line >= lines.length) return null;
+  return line === null || character === null || line < 0 || character < 0 ? null : { line, character };
+};
+
+function positionOffset(text: string, lines: number[], { line, character }: Position, clamp: boolean): number | null {
+  if (line >= lines.length) return null;
   const start = lines[line];
-  const end = line + 1 < lines.length ? lines[line + 1] - 1 : text.length;
+  let end = line + 1 < lines.length ? lines[line + 1] - 1 : text.length;
+  if (text[end] === '\n' && text[end - 1] === '\r') end--;
   const width = end - start;
-  if (character > width) return null;
-  const index = start + character;
+  if (!clamp && character > width) return null;
+  const index = start + Math.min(character, width);
   if (index > start && index < text.length) {
     const previous = text.charCodeAt(index - 1);
     const following = text.charCodeAt(index);
@@ -79,23 +87,37 @@ export function offset(text: string, lines: number[], position: Json): number | 
   return index;
 }
 
+export function offset(text: string, lines: number[], value: Json): number | null {
+  const point = position(value);
+  return point ? positionOffset(text, lines, point, false) : null;
+}
+
 export function rewrite(text: string, edits: Json[]): string | null {
+  if (!edits.length) return text;
   const ranges: { start: number; end: number; value: string }[] = [];
   const lines = linesOf(text);
   for (const entry of edits) {
     const edit = object(entry);
     const range = object(edit?.range ?? null);
-    const start = offset(text, lines, range?.start ?? null);
-    const end = offset(text, lines, range?.end ?? null);
+    const first = position(range?.start ?? null);
+    const last = position(range?.end ?? null);
+    if (!first || !last || first.line > last.line || (first.line === last.line && first.character > last.character)) return null;
+    const start = positionOffset(text, lines, first, true);
+    const end = positionOffset(text, lines, last, true);
     const value = string(edit?.newText ?? null);
     if (start === null || end === null || start > end || value === null) return null;
     ranges.push({ start, end, value });
   }
-  ranges.sort((a, b) => b.start - a.start || b.end - a.end);
-  for (let index = 1; index < ranges.length; index++) if (ranges[index].end > ranges[index - 1].start || ranges[index].start === ranges[index - 1].start) return null;
-  let result = text;
-  for (const range of ranges) result = result.slice(0, range.start) + range.value + result.slice(range.end);
-  return result;
+  ranges.sort((a, b) => a.start - b.start);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const range of ranges) {
+    if (range.start < cursor) return null;
+    parts.push(text.slice(cursor, range.start), range.value);
+    cursor = range.end;
+  }
+  parts.push(text.slice(cursor));
+  return parts.join('');
 }
 
 export function checkedRange(text: string, value: Json): { start: { line: number; character: number }; end: { line: number; character: number } } | null {

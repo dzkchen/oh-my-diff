@@ -1,12 +1,51 @@
 #!/usr/bin/env python3
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def git_blob_digests(checkout, revision, names):
+    queries = [(name, os.fsencode(f"{revision}:{name}")) for name in names]
+    if not queries:
+        return {}
+    output = subprocess.run(["git", "cat-file", "--batch", "-z"], cwd=checkout,
+                            input=b"".join(query + b"\0" for _, query in queries),
+                            capture_output=True, check=True).stdout
+    contents = memoryview(output)
+    digests = {}
+    cursor = 0
+    for name, query in queries:
+        missing = query + b" missing\n"
+        if output.startswith(missing, cursor):
+            digests[name] = None
+            cursor += len(missing)
+            continue
+        header_end = output.index(b"\n", cursor)
+        fields = output[cursor:header_end].split()
+        if len(fields) != 3 or fields[1] != b"blob":
+            raise ValueError(f"expected Git blob for {revision}:{name}")
+        start = header_end + 1
+        end = start + int(fields[2])
+        if output[end:end + 1] != b"\n":
+            raise ValueError(f"incomplete Git blob for {revision}:{name}")
+        digests[name] = hashlib.sha256(contents[start:end]).hexdigest()
+        cursor = end + 1
+    if cursor != len(output):
+        raise ValueError("unexpected extra Git blobs")
+    return digests
+
+
+def destination_digest(checkout, name):
+    path = checkout / name
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != checkout):
+        raise ValueError("symlink in patch destination")
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
 def apply(checkout):
@@ -20,10 +59,7 @@ def apply(checkout):
         raise ValueError("runtime patch hash mismatch")
     states = {}
     for name, hashes in manifest["files"].items():
-        path = checkout / name
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != checkout):
-            raise ValueError("symlink in patch destination")
-        current = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+        current = destination_digest(checkout, name)
         states[name] = current
         if current not in (hashes["before"], hashes["after"]):
             raise ValueError("refusing to overwrite modified patch destination: " + name)
@@ -34,7 +70,7 @@ def apply(checkout):
     run("apply", "--check", str(patch))
     run("apply", str(patch))
     for name, hashes in manifest["files"].items():
-        if hashlib.sha256((checkout / name).read_bytes()).hexdigest() != hashes["after"]:
+        if destination_digest(checkout, name) != hashes["after"]:
             raise ValueError("post-apply hash mismatch: " + name)
     return "Applied and verified the pinned runtime patch"
 

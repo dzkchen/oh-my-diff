@@ -650,6 +650,13 @@ fn publish(
         "presentation": codex_omd::client_surface::presented(views.current_presentation()),
         "client": clients::client_facts(terminal_owner),
         "clients": codex_omd::client_surface::clients()});
+    if terminal_owner.is_some()
+        && input["ledger"]["thread_id"].is_string()
+        && input["presentation"]["thread_id"].is_string()
+        && input["ledger"]["thread_id"] != input["presentation"]["thread_id"]
+    {
+        return;
+    }
     let pty_scope = json!({"epoch": codex_omd::client_surface::epoch(), "admission": codex_omd::client_surface::admission(), "configuration": runtime.configuration_sha256()});
     let rendered_ms = codex_omd::peers::now_ms();
     let mut terminal = runtime.terminal_view(input.clone(), active);
@@ -833,8 +840,18 @@ impl Core {
                 access::release_servers(lead, *generation, None).await;
             }
         }
-        let ledger = lead.map(Lead::ledger).unwrap_or(Value::Null);
         let thread = lead.map(|lead| lead.thread.to_string());
+        // The view is the current lead thread's; handlers keep the event's own thread.
+        let shown = self
+            .expansion
+            .current()
+            .or_else(|| lead.filter(|lead| lead.owner == "lead").cloned())
+            .or_else(|| {
+                let named = ThreadId::from_string(payload["thread_id"].as_str()?).ok()?;
+                self.expansion.lead(named)
+            });
+        let ledger = shown.as_ref().map(Lead::ledger).unwrap_or(Value::Null);
+        let shown = shown.map(|lead| lead.thread.to_string());
         let flag = cancelled.clone();
         let job = tokio::task::spawn_blocking(move || {
             let _thread = codex_omd::StateThread::enter(thread);
@@ -869,6 +886,7 @@ impl Core {
             let Ok(mut runtime) = runtime.lock() else {
                 return fragments;
             };
+            let _shown = codex_omd::StateThread::enter(shown);
             publish(
                 &mut runtime,
                 &host,
@@ -1813,12 +1831,7 @@ impl TurnLifecycleContributor for Mods {
                 return UserInputDecision::Keep;
             };
             this.expansion.thread_started(&lead);
-            if this
-                .expansion
-                .current()
-                .as_ref()
-                .is_none_or(|current| current.thread != lead.thread)
-            {
+            if this.expansion.focus(&lead, false, |changed| changed) == Some(true) {
                 expansion::lead_started(&this.core, &lead, None);
             }
             let runtime = this.input_runtime.clone();
@@ -2114,16 +2127,14 @@ impl TurnLifecycleContributor for Mods {
                 return;
             }
             this.expansion.thread_started(&lead);
-            if this
-                .expansion
-                .current()
-                .as_ref()
-                .is_none_or(|current| current.thread != lead.thread)
+            if this.expansion.focus(&lead, false, |changed| {
+                this.views
+                    .presentation(&lead.thread.to_string(), Some("started"));
+                changed
+            }) == Some(true)
             {
                 expansion::lead_started(&this.core, &lead, None);
             }
-            this.views
-                .presentation(&lead.thread.to_string(), Some("started"));
             // Batches settle within their turn; calls an aborted turn left behind are dropped here.
             if let Ok(mut settled) = this.settled.lock() {
                 let thread = lead.thread.to_string();
@@ -2409,7 +2420,9 @@ impl ThreadLifecycleContributor<Config> for Mods {
             }
             if owner == "lead" {
                 if let Some(lead) = input.thread_store.get::<Lead>() {
-                    this.views.start_thread(input.thread_store);
+                    this.expansion.focus(&lead, false, |_| {
+                        this.views.start_thread(input.thread_store);
+                    });
                     let forked = input
                         .thread_store
                         .get::<codex_extension_api::ForkedFromThread>()
@@ -2460,8 +2473,10 @@ impl ThreadLifecycleContributor<Config> for Mods {
                 .get::<Lead>()
                 .filter(|lead| lead.owner == "lead")
             {
-                this.views
-                    .presentation(&lead.thread.to_string(), Some("resumed"));
+                this.expansion.focus(&lead, false, |_| {
+                    this.views
+                        .presentation(&lead.thread.to_string(), Some("resumed"));
+                });
                 this.event(
                     "session",
                     json!({"phase":"resume","thread_id":lead.thread.to_string()}),

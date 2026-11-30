@@ -5301,6 +5301,59 @@ fn admission_policy_refuses_withholds_rejudges_and_fails_closed() {
 }
 
 #[test]
+fn interceptor_dependencies_keep_consumer_priority_beyond_32_levels() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = ModStore::create(root.join("store")).unwrap();
+    let mut previous: Option<String> = None;
+    for depth in 0..34 {
+        let id = format!("mod_{depth:02}");
+        let (source, capabilities) = if depth == 30 || depth >= 32 {
+            (
+                format!(
+                    "export default api => api.intercept('tool', async (e, next) => {{ const r = await next(e); return {{...r, output: r.output + ' {id}'}}; }})"
+                ),
+                &["interception"][..],
+            )
+        } else {
+            ("export default function activate() {}".to_owned(), &[][..])
+        };
+        let path = package(&root, &id, &source, capabilities);
+        if let Some(required) = previous {
+            let manifest = path.join("mod.json");
+            let mut value: Value =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            value["dependencies"] = json!([{"id": required, "version": "1.0.0"}]);
+            std::fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+        }
+        trust(&store, &path, capabilities);
+        previous = Some(id);
+    }
+    let runtime = std::sync::Mutex::new(host(&temp));
+    let dispatch = || {
+        codex_omd::intercept_shared(
+            &runtime,
+            "tool",
+            true,
+            json!({"tool":"exec", "arguments":{}}),
+            json!({"caller":"model"}),
+            || true,
+            |_, _| Err(std::io::Error::other("unexpected host call")),
+            &mut |_| Ok(json!({"output":"ran", "success":true})),
+        )
+        .unwrap()
+        .result["output"]
+            .clone()
+    };
+    assert_eq!(dispatch(), "ran mod_30 mod_32 mod_33");
+
+    contended(|| store.enable(&root.join("mod_32"), false));
+    let error = runtime.lock().unwrap().reload().unwrap_err();
+    assert!(error.to_string().contains("dependency_unavailable: mod_33"));
+    assert_eq!(dispatch(), "ran mod_33 mod_30");
+}
+
+#[test]
 fn continuation_order_cancellation_and_reload_are_explicit() {
     let temp = TempDir::new().unwrap();
     let root = temp.path().canonicalize().unwrap();

@@ -35,6 +35,29 @@ const anchored = (name, payload, host) => invoke(payload, host.host, { name }).v
 const anchors = (host, path) => Object.fromEntries(anchored('read', { paths: [path] }, host).split('\n').slice(1).filter(line => line.includes('|')).map(line => [line.slice(line.indexOf('|') + 1), line.slice(0, line.indexOf('|'))]));
 const writes = host => host.calls.filter(call => call.operation === 'workspace.transaction').length;
 
+test('anchored reads include complete lines and the truncation note inside the UTF-8 budget', () => {
+  const line = '雪'.repeat(100);
+  const host = workspace({ 'wide.txt': `${line}\n`.repeat(300) });
+  const result = anchored('read', { paths: ['wide.txt'] }, host);
+  const rows = result.split('\n');
+  assert.ok(Buffer.byteLength(result) <= 60_000);
+  assert.match(rows.at(-1), /output truncated/);
+  assert.ok(rows.slice(1, -1).every(row => row.endsWith(`|${line}`)));
+  assert.ok(Buffer.byteLength(result) + Buffer.byteLength(`\n${rows.at(-2)}`) > 60_000);
+});
+
+test('search shows long matching lines with a shortened preview and the full-line anchor', () => {
+  const line = `${'x'.repeat(999)}😀 tail`;
+  const host = workspace({ 'long.txt': `${line}\n` }, { 'exec.run': () => ({ exit_code: 0, stdout: JSON.stringify({
+    type: 'match', data: { path: { text: 'long.txt' }, line_number: 1, lines: { text: `${line}\n` } },
+  }) }) });
+  const result = anchored('search', { pattern: 'tail' }, host);
+  const [_, match] = result.split('\n');
+  assert.equal(match?.split('|')[0], anchors(host, 'long.txt')[line]);
+  assert.match(match, /… \[line truncated\]$/);
+  assert.equal(match.isWellFormed(), true);
+});
+
 test('hashline edits apply atomically across files with byte fidelity and fresh anchors', () => {
   const host = workspace({ 'a.txt': 'head\r\n}\r\n  value = "世界"\r\n}\r\ntail', 'b.txt': 'one\ntwo\n' });
   const a = anchors(host, 'a.txt');

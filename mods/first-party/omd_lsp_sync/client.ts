@@ -71,12 +71,21 @@ export function createClient(api: ModAPI) {
   const save = (s: State) => {
     const prior = object(object(api.state.get())?.servers ?? null) ?? {};
     const stored = { ...s, diagnostics: { ...s.diagnostics } };
-    const body = () => ({ servers: { ...prior, [s.adapter]: stored } }) as unknown as Json;
-    for (const path in stored.diagnostics) {
-      if (serializedBytes(body()) <= 60_000) break;
-      delete stored.diagnostics[path];
+    const body = { servers: { ...prior, [s.adapter]: stored } } as unknown as Json;
+    if (Object.keys(stored.diagnostics).length && serializedBytes(body) > 60_000) {
+      const entries = Object.entries(stored.diagnostics);
+      stored.diagnostics = {};
+      let bytes = serializedBytes(body);
+      let first = entries.length;
+      while (first > 0) {
+        const [path, entry] = entries[first - 1];
+        bytes += serializedBytes({ [path]: entry }) - 2 + (first < entries.length ? 1 : 0);
+        if (bytes > 60_000) break;
+        first--;
+      }
+      stored.diagnostics = Object.fromEntries(entries.slice(first));
     }
-    api.state.set(body());
+    api.state.set(body);
     dirty = true;
   };
   const announce = <T>(value: T): T => {

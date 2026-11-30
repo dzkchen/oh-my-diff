@@ -3,6 +3,7 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 pub const PREVIEW_BYTES: usize = 2048;
 pub const VIEW_ITEMS: usize = 2048;
@@ -80,6 +81,30 @@ fn call_id(item: &Value) -> Option<&str> {
     item["call_id"].as_str()
 }
 
+fn call_id_outside<'a>(
+    items: &'a [Value],
+    selected: &BTreeSet<usize>,
+    outside: &mut Option<HashSet<&'a str>>,
+    id: &str,
+) -> bool {
+    if selected.len() == 1 {
+        return items
+            .iter()
+            .enumerate()
+            .any(|(index, item)| call_id(item) == Some(id) && !selected.contains(&index));
+    }
+    outside
+        .get_or_insert_with(|| {
+            items
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !selected.contains(index))
+                .filter_map(|(_, item)| call_id(item))
+                .collect()
+        })
+        .contains(id)
+}
+
 fn preview(text: &str) -> &str {
     &text[..text.floor_char_boundary(PREVIEW_BYTES)]
 }
@@ -148,6 +173,7 @@ pub fn compact(items: &[Value], edit: CompactionEdit) -> Result<Vec<Value>, Stri
         return invalid("keep");
     }
     let reasoning = |index: usize| items[index]["type"] == "reasoning";
+    let mut outside = None;
     for &index in &kept {
         if reasoning(index) && !kept.contains(&(index + 1)) {
             return invalid("reasoning_pair");
@@ -156,10 +182,7 @@ pub fn compact(items: &[Value], edit: CompactionEdit) -> Result<Vec<Value>, Stri
             return invalid("reasoning_pair");
         }
         if let Some(id) = call_id(&items[index])
-            && items
-                .iter()
-                .enumerate()
-                .any(|(other, item)| call_id(item) == Some(id) && !kept.contains(&other))
+            && call_id_outside(items, &kept, &mut outside, id)
         {
             return invalid("unpaired_call");
         }
@@ -220,6 +243,7 @@ pub fn apply(items: &[Value], edit: HistoryEdit) -> Result<Vec<Value>, String> {
             .get(index)
             .is_some_and(|item| item["type"] == "reasoning")
     };
+    let mut outside = None;
     for &index in &dropped {
         let item = items.get(index).ok_or("history_edit_invalid: drop")?;
         let droppable = if reasoning(index) {
@@ -234,10 +258,7 @@ pub fn apply(items: &[Value], edit: HistoryEdit) -> Result<Vec<Value>, String> {
             return invalid("reasoning_pair");
         }
         if let Some(id) = call_id(item)
-            && items
-                .iter()
-                .enumerate()
-                .any(|(other, item)| call_id(item) == Some(id) && !dropped.contains(&other))
+            && call_id_outside(items, &dropped, &mut outside, id)
         {
             return invalid("unpaired_call");
         }

@@ -27,29 +27,48 @@ const fit = <T,>(items: T[], room: number) => {
   return items.filter(item => (bytes += serializedBytes(item) + 1) <= room);
 };
 
-function common(query: string, path: string): number {
-  let row = new Array<number>(path.length + 1).fill(0);
-  for (const character of query) {
-    const next = [0];
-    for (let index = 0; index < path.length; index++) next.push(character === path[index] ? row[index] + 1 : Math.max(row[index + 1], next[index]));
-    row = next;
-  }
-  return row[path.length];
-}
-
 // Smart case; tiers: exact name with or without extension, name prefix, name substring, path substring, subsequence, then up to one typo per four query characters.
-function fuzzy(query: string, path: string): number | null {
-  if (!query) return 0;
+function fuzzyScorer(query: string): (path: string) => number | null {
+  if (!query) return () => 0;
   const exact = query !== query.toLowerCase();
-  const [q, p] = exact ? [query, path] : [query.toLowerCase(), path.toLowerCase()];
-  const name = p.slice(p.lastIndexOf('/') + 1);
-  if (name === q || name.replace(/\.[^.]*$/, '') === q) return 110;
-  if (name.startsWith(q)) return 100;
-  if (name.includes(q)) return 90;
-  if (p.includes(q)) return 80;
-  const typos = q.length - common(q, p);
-  if (typos > Math.floor(q.length / 4)) return null;
-  return (typos ? 50 - typos * 10 : 60) + (common(q, name) === q.length ? 10 : 0);
+  const characters = [...query];
+  const maxTypos = Math.floor(characters.length / 4);
+  let masks: Map<string, bigint> | undefined;
+  return path => {
+    const normalized = exact ? path : path.toLowerCase();
+    const name = normalized.slice(normalized.lastIndexOf('/') + 1);
+    if (name === query || name.replace(/\.[^.]*$/, '') === query) return 110;
+    if (name.startsWith(query)) return 100;
+    if (name.includes(query)) return 90;
+    if (normalized.includes(query)) return 80;
+    if (normalized.length < characters.length - maxTypos) return null;
+
+    if (!masks) {
+      const prepared = new Map<string, bigint>();
+      for (const [index, character] of characters.entries()) {
+        prepared.set(character, (prepared.get(character) ?? 0n) | 1n << BigInt(index));
+      }
+      masks = prepared;
+    }
+    // A set bit marks where extending the query prefix increases the LCS length.
+    let row = 0n;
+    for (const character of normalized) {
+      const matches = masks.get(character);
+      if (matches === undefined) continue;
+      const possible = row | matches;
+      row = possible & ~(possible - ((row << 1n) | 1n));
+    }
+    let typos = characters.length;
+    for (; row; row &= row - 1n) typos--;
+    if (typos > maxTypos) return null;
+    if (typos) return 50 - typos * 10;
+
+    let matched = 0;
+    for (const character of name) {
+      if (character === characters[matched] && ++matched === characters.length) return 70;
+    }
+    return 60;
+  };
 }
 
 const unquote = (quoted: string) => {
@@ -143,8 +162,9 @@ export default function activate(api: ModAPI) {
     const recent = new Map(status.recent ?? []);
     const known = new Set(upstream);
     const order = new Map(upstream.map((path, index) => [path, index]));
+    const fuzzy = fuzzyScorer(query);
     const scored = [...new Set([...upstream, ...boosts.keys(), ...Object.keys(files.files)])]
-      .map(path => ({ path, score: fuzzy(query, path) ?? (order.has(path) ? 0 : null) }))
+      .map(path => ({ path, score: fuzzy(path) ?? (order.has(path) ? 0 : null) }))
       .filter((item): item is { path: string; score: number } => item.score !== null)
       .map(item => ({ path: item.path, score: item.score + Math.min(50, weight(files, item.path) + (boosts.get(item.path) ?? 0) + Math.min(12, 4 * (recent.get(item.path) ?? 0))) }))
       .sort((a, b) => b.score - a.score || (order.get(a.path) ?? Infinity) - (order.get(b.path) ?? Infinity))

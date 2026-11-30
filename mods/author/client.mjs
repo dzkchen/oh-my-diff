@@ -300,15 +300,20 @@ class Session {
   }
 
   action({ component, row, value }) {
+    const { attachment, epoch, generation, link, revision } = this;
+    const sameSession = () => this.attachment === attachment && this.generation === generation && this.link === link;
+    const sameView = () => sameSession() && (revision === null || (this.epoch === epoch && this.revision === revision));
     const run = this.queue.then(async () => {
+      if (!sameView()) throw new Error('action_stale');
       if (!this.actionToken) await this.read();
+      if (!sameView()) throw new Error('action_stale');
       const sent = this.actionToken;
       try {
         const result = await this.call('omd/action', { actionToken: sent, component, row, value });
-        if (this.actionToken === sent) this.actionToken = result.actionToken;
+        if (sameView() && this.actionToken === sent) this.actionToken = result.actionToken;
         return result;
       } catch (error) {
-        if (this.link) await this.read().catch(() => {});
+        if (sameSession() && this.link) await this.read().catch(() => {});
         throw error;
       }
     });
