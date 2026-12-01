@@ -172,7 +172,7 @@
     },
     {
       "id": "omd_edit_guard",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "extension_type": "mod",
       "capability": "Syntax-checks each file an edit changes in the session sandbox and tells the model at once when the edit introduced a syntax error",
       "source": "mods/first-party/omd_edit_guard",
