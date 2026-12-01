@@ -50,11 +50,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         with:
           install_args: node python@3.14.6 actionlint@1.7.12 git-cliff
           cache_save: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           package_json_file: mods/package.json
       - run: pnpm --dir mods install --frozen-lockfile
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         with:
           install_args: node python@3.14.6 aqua:mozilla/sccache
           cache_save: false
