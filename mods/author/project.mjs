@@ -33,8 +33,7 @@ export function jsxSources(directory, folder = '') {
   });
 }
 
-export function compileJsx(directory) {
-  const sources = jsxSources(directory);
+export function compileJsx(directory, sources = jsxSources(directory)) {
   if (!sources.length) return;
   const ts = typescript(directory);
   for (const source of sources) compileJsxFile(ts, directory, source);
@@ -71,8 +70,8 @@ function compileJsxFile(ts, directory, source) {
   if (existing !== generated) writeFileSync(target, generated);
 }
 
-export function checkSyntax(directory) {
-  compileJsx(directory);
+export function checkSyntax(directory, sources = jsxSources(directory)) {
+  compileJsx(directory, sources);
   const manifest = JSON.parse(readFileSync(join(directory, 'mod.json'), 'utf8'));
   for (const path of [manifest.entrypoint ?? 'index.ts', ...(manifest.assets ?? []).filter(asset => asset.endsWith('.ts'))]) {
     stripTypeScriptTypes(readFileSync(join(directory, path), 'utf8'));
@@ -80,14 +79,16 @@ export function checkSyntax(directory) {
 }
 
 export function checkProject(directory) {
-  checkSyntax(directory);
-  engineJson(['inspect', directory]);
+  const sources = jsxSources(directory);
+  checkSyntax(directory, sources);
+  const inspected = engineJson(['inspect', directory]);
   if (!existsSync(join(directory, 'node_modules/.bin/tsc'))) {
     process.stderr.write('Syntax checked; add TypeScript for type checking: pnpm add -D typescript@5.9.3\n');
-    return;
+    return inspected;
   }
-  checkTypes(directory);
+  checkTypes(directory, sources);
   checkTests(directory);
+  return inspected;
 }
 
 function withConfig(directory, kind, config, run) {
@@ -111,8 +112,7 @@ function checkTests(directory) {
     config => command('pnpm', ['exec', 'tsc', '-p', config], { cwd: directory }));
 }
 
-function checkTypes(directory) {
-  const sources = jsxSources(directory);
+function checkTypes(directory, sources) {
   if (!sources.length) return command('pnpm', ['exec', 'tsc', '-p', 'tsconfig.json'], { cwd: directory });
   const ts = typescript(directory);
   const parsed = ts.getParsedCommandLineOfConfigFile(join(directory, 'tsconfig.json'), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: diagnostic => fail(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')) });

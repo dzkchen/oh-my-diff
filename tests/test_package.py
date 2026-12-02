@@ -33,6 +33,24 @@ def extracted(root):
 
 
 class PayloadInstallTests(unittest.TestCase):
+    def test_failed_compression_leaves_the_output_available_for_retry(self):
+        def fail(path, *args, **kwargs):
+            path.write_bytes(b'incomplete archive')
+            raise OSError('compression failed')
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(package.lzma, 'open', side_effect=fail):
+                with self.assertRaisesRegex(OSError, 'compression failed'):
+                    extracted(root)
+            self.assertFalse((root / 'package.tar.xz').exists())
+            self.assertFalse((root / package.RELEASE_MANIFEST).exists())
+            with patch.object(package.release, 'build', return_value=json.loads((root / 'lock.json').read_text())), \
+                    patch.object(package.release, 'OUTPUT', root / 'lock.json'), \
+                    patch.object(package, 'copy_sources'):
+                result = package.archive_payload(root / 'artifacts', root / 'package.tar.xz')
+            self.assertEqual(result['sha256'], package.support.digest(root / 'package.tar.xz'))
+
     def test_an_extracted_payload_installs_only_after_verification_and_without_extracting_again(self):
         with tempfile.TemporaryDirectory() as directory:
             payload = extracted(Path(directory))

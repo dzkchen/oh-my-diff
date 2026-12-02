@@ -188,17 +188,6 @@ pub(super) fn order(
         .filter(|(_, m)| m.error.is_none() && !m.registrations.interceptors.is_empty())
         .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
-    fn height(loaded: &BTreeMap<String, Loaded>, id: &str, depth: usize) -> usize {
-        let Some(m) = loaded.get(id).filter(|_| depth < 32) else {
-            return 0;
-        };
-        m.package
-            .dependencies
-            .iter()
-            .map(|dependency| height(loaded, &dependency.id, depth + 1) + 1)
-            .max()
-            .unwrap_or(0)
-    }
     let mut edges = BTreeSet::new();
     for id in &ids {
         for interceptor in &loaded[id].registrations.interceptors {
@@ -224,7 +213,12 @@ pub(super) fn order(
                     .iter()
                     .any(|(from, to, _)| to == *id && remaining.contains(from))
             })
-            .min_by_key(|id| (std::cmp::Reverse(height(loaded, id, 0)), (*id).clone()))
+            .min_by_key(|id| {
+                (
+                    std::cmp::Reverse(loaded[*id].interceptor_height),
+                    (*id).clone(),
+                )
+            })
             .cloned();
         let Some(next) = next else {
             let reaches = |start: &String, goal: &String| {

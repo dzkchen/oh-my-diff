@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { invoke, state, text } from '../mods/author/testing.mjs';
 
@@ -57,12 +57,41 @@ test('author packaging preserves custom entrypoints, assets and lifecycle script
     const engine = join(root, 'inspect.mjs');
     writeFileSync(engine, `#!${process.execPath}\nimport { readFileSync, appendFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { createHash } from 'node:crypto';\nconst directory = process.argv[3];\nconst manifest = JSON.parse(readFileSync(join(directory, 'mod.json')));\nconst hash = createHash('sha256');\nfor (const path of ['mod.json', manifest.entrypoint, ...manifest.assets, ...Object.values(manifest.lifecycle)]) hash.update(readFileSync(join(directory, path)));\nappendFileSync(${JSON.stringify(join(root, 'inspections'))}, directory + '\\n');\nconsole.log(JSON.stringify({ manifest, sha256: hash.digest('hex') }));\n`);
     chmodSync(engine, 0o700);
-    const result = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'package', root], { encoding: 'utf8', env: { ...process.env, OMD_MOD_BIN: process.env.OMD_MOD_BIN ?? engine } });
+    const pack = () => spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'package', root], { encoding: 'utf8', env: { ...process.env, OMD_MOD_BIN: process.env.OMD_MOD_BIN ?? engine } });
+    const conflict = { ...manifest, assets: [...manifest.assets, 'package-report.json'] };
+    writeFileSync(join(root, 'mod.json'), JSON.stringify(conflict));
+    writeFileSync(join(root, 'package-report.json'), 'author-owned');
+    const refused = pack();
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /package_generated_file_conflict/);
+    assert.equal(existsSync(join(root, 'dist/fixture-1.0.0')), false);
+    writeFileSync(join(root, 'mod.json'), JSON.stringify(manifest));
+    const result = pack();
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     for (const path of [manifest.entrypoint, ...manifest.assets, ...Object.values(manifest.lifecycle)]) assert.equal(readFileSync(join(report.package, path), 'utf8'), readFileSync(join(root, path), 'utf8'));
-    if (!process.env.OMD_MOD_BIN) assert.ok(readFileSync(join(root, 'inspections'), 'utf8').trim().split('\n').includes(report.package));
+    if (!process.env.OMD_MOD_BIN) {
+      const inspected = readFileSync(join(root, 'inspections'), 'utf8').trim().split('\n');
+      assert.equal(inspected.filter(path => path === root).length, 2);
+      assert.equal(inspected.length, 3);
+    }
+    assert.match(pack().stderr, /package_target_exists/);
     assert.equal(JSON.parse(readFileSync(join(report.package, 'package-report.json'))).sha256, report.sha256);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('scaffold points authors to dependency installation when pnpm fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'omd-author-create-'));
+  try {
+    writeFileSync(join(root, 'pnpm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const project = join(root, 'my project');
+    const created = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'create', project, 'fixture'], {
+      encoding: 'utf8', env: { ...process.env, PATH: root + delimiter + process.env.PATH },
+    });
+    assert.equal(created.status, 0, created.stderr);
+    assert.ok(existsSync(join(project, 'package.json')));
+    assert.match(created.stderr, /pnpm install/);
+    assert.doesNotMatch(created.stderr, /pnpm test/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -83,6 +112,12 @@ test('author example and diagnostic commands preserve their public arguments', (
     assert.deepEqual(JSON.parse(author('diagnostics', store, output)).args, ['diagnostics', store, output]);
     assert.deepEqual(JSON.parse(author('explain', 'capability_denied')).args, ['explain', 'capability_denied']);
     const single = join(root, 'single');
+    for (const args of [[], ['absent']]) {
+      const result = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'example', single, ...args], { encoding: 'utf8' });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Available examples: .*terminal/);
+      assert.equal(existsSync(single), false);
+    }
     author('example', single, 'terminal');
     assert.equal(JSON.parse(readFileSync(join(single, 'mod.json'))).id, 'terminal');
     const all = join(root, 'all');

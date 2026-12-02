@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callback } from '../../../tests/mod_runner.mjs';
+import { checkedRange, rewrite } from './protocol.ts';
 
 const manifest = JSON.parse(readFileSync(new URL('./mod.json', import.meta.url), 'utf8'));
 const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
@@ -27,6 +28,27 @@ const reply = (id, result) => ({ jsonrpc: '2.0', id, result });
 const span = (line, start, end) => ({ start: { line, character: start }, end: { line, character: end } });
 const sibling = (uri, name) => uri.slice(0, uri.lastIndexOf('/') + 1) + name;
 const published = (uri, version, diagnostics) => notice('textDocument/publishDiagnostics', { uri, version, diagnostics });
+
+test('LSP applies same-position inserts in server order before a replacement', () => {
+  const edits = [{ range: span(0, 1, 1), newText: 'A' }, { range: span(0, 1, 1), newText: 'B' }];
+  const replacement = { range: span(0, 1, 2), newText: 'C' };
+  assert.equal(rewrite('xy!', edits), 'xABy!');
+  assert.equal(rewrite('xy!', [...edits, replacement]), 'xABC!');
+  assert.equal(rewrite('xy!', [replacement, ...edits]), null);
+  assert.equal(rewrite('xyz', [replacement, { range: span(0, 0, 2), newText: '' }]), null);
+});
+
+test('LSP clamps server columns without splitting line endings or surrogate pairs', () => {
+  assert.equal(rewrite('ab', [{ range: span(0, 8, 3), newText: 'X' }]), null);
+  assert.equal(rewrite('ab', [{ range: span(0, 3, 8), newText: 'X' }]), 'abX');
+  for (const eol of ['\r\n', '\r', '\n']) {
+    const text = `ab${eol}cd`;
+    assert.equal(rewrite(text, [{ range: span(0, 3, 3), newText: 'X' }]), `abX${eol}cd`);
+    assert.equal(rewrite(text, [{ range: { start: { line: 0, character: 2 }, end: { line: 1, character: 0 } }, newText: 'X' }]), 'abXcd');
+    assert.equal(checkedRange(text, span(0, 3, 3)), null);
+  }
+  assert.equal(rewrite('😀', [{ range: span(0, 1, 1), newText: 'X' }]), null);
+});
 
 function actionServer() {
   let actionRequests = 0;

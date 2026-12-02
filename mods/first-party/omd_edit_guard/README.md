@@ -44,7 +44,9 @@ in a `.js` file, a newer Python than the sandbox's `python3`). Nothing is added 
 ## Needs and limits
 
 - Checkers come from the sandbox's `PATH`, which may not include tools installed only through mise, nvm or pyenv; a
-  missing checker is skipped without a message. Files over 1 MB are skipped, and each check has 3 seconds.
+  missing checker is skipped without a message. Files over 1 MB are skipped, and each check has 10 seconds. On macOS,
+  the `/usr/bin` stubs for `python3` and `git` take about 0.7 seconds per call in the sandbox, so a check adds about a
+  second to an edit, two when the file fails.
 - At most 8 checkable files per edit and 800 bytes of error per file are reported.
 - A file that already failed at `HEAD` and wasn't seen parsing is never reported, even for a new error.
 - Shell commands are matched by pattern, so a write made another way (`python fix.py`, `npm run format`) isn't checked.

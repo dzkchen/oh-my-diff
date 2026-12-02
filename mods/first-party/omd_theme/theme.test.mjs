@@ -69,44 +69,45 @@ const ready = (prefs, extra) => {
   return draw(start.state, extra).state;
 };
 const decode = packed => Buffer.from(packed, 'base64');
-const tick = (state, key, ms, overrides) => call({ event: 'timer', payload: { key }, state, virtual_time_ms: ms }, overrides);
+const frameData = (run, drawn = -1, width = 0, height = 0, look = '0', misses = 0) => ({ run, drawn, width, height, look, misses });
+const tick = (state, data, ms, overrides) => call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms }, overrides);
 
 const KEY = `fxe5hx-0-0-0-120-44`;
 const BEHIND_KEY = `fxe5hx-1-0-0-120-44`;
 
 test('resizing leaves the running chain in charge, which repaints the whole new size on its next tick', () => {
   const state = ready({ speed: 'off' });
-  const first = tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
-  const old = first.of('events.schedule')[0].key;
+  const first = tick(state, frameData(NOW), NOW + 16);
+  const old = first.of('events.schedule')[0].data;
   const resized = call({ event: 'terminal', state: first.state, virtual_time_ms: NOW + 32,
     payload: { event: 'idle', presentation: { phase: 'fresh', surface: 'fullscreen' }, client: client({ columns: 140 }), clients: [] } });
   assert.deepEqual([resized.state.view.raster, resized.state.run, resized.calls], [state.view.raster, NOW, []]);
   const frame = tick(resized.state, old, NOW + 1516);
   assert.equal(frame.of('terminal.blit').reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 140 * 44);
-  assert.match(frame.of('events.schedule')[0].key, /\.140\.44\./);
+  assert.deepEqual(frame.of('events.schedule')[0].data, frameData(NOW, 0, 140, 44, 'fxe5hx-0-0-0-140-44'));
 });
 
 test('rapid resizing preserves animation time and the frozen frame during a turn', () => {
   const state = ready();
-  const first = tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 266);
+  const first = tick(state, frameData(NOW), NOW + 266);
   const busy = call({ event: 'turn_start', state: first.state, payload: null, virtual_time_ms: NOW + 266 }).state;
   let resized = busy;
   for (const columns of [140, 80, 160]) resized = draw(resized, { columns }).state;
   assert.equal(resized.run, NOW);
   assert.equal(resized.origin, NOW);
-  const frame = tick(resized, `f.${resized.run}.-1.0.0.0.0`, NOW + 10_000);
-  assert.equal(frame.of('events.schedule')[0].key.split('.')[2], '2');
+  const frame = tick(resized, frameData(resized.run), NOW + 10_000);
+  assert.equal(frame.of('events.schedule')[0].data.drawn, 2);
   const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state: resized });
   assert.equal(chosen.state.run, NOW + 1);
-  assert.deepEqual(tick(chosen.state, `f.${resized.run}.-1.0.0.0.0`, NOW + 10_000).calls, []);
+  assert.deepEqual(tick(chosen.state, frameData(resized.run), NOW + 10_000).calls, []);
   const resumed = call({ event: 'resume', payload: null, state: resized });
   assert.equal(resumed.state.run, NOW + 1);
-  assert.deepEqual(tick(resumed.state, `f.${resized.run}.-1.0.0.0.0`, NOW + 10_000).calls, []);
+  assert.deepEqual(tick(resumed.state, frameData(resized.run), NOW + 10_000).calls, []);
 });
 
 test('the scene goes under the whole screen and hides the welcome mark on a fresh session', () => {
   const start = started();
-  assert.deepEqual(start.of('events.schedule'), [{ key: `f.${NOW}.-1.0.0.0.0`, delay_ms: 16 }]);
+  assert.deepEqual(start.of('events.schedule'), [{ key: 'frame', data: frameData(NOW), delay_ms: 16 }]);
   const view = draw(start.state).value;
   assert.deepEqual(view.underlay, { raster: 'omd_theme_t1' });
   assert.deepEqual([view.welcome, view.sites], [{ show_while_composing: true, hidden: true }, undefined]);
@@ -125,13 +126,13 @@ test('each thread draws its own raster, so a hidden thread never paints over the
   const other = call({ event: 'terminal', state: started().state, payload: { event: 'startup', ledger: null,
     presentation: { thread_id: '0199A-B2', phase: 'fresh', surface: 'fullscreen' }, client: client(), clients: [] } });
   assert.deepEqual(other.value.underlay, { raster: 'omd_theme_0199ab2' });
-  const blits = tick(other.state, `f.${NOW}.-1.0.0.0.0`, NOW + 16).of('terminal.blit');
+  const blits = tick(other.state, frameData(NOW), NOW + 16).of('terminal.blit');
   assert.ok(blits.length > 0 && blits.every(blit => blit.key === 'omd_theme_0199ab2'));
   const uuid = call({ event: 'terminal', state: started().state, payload: { event: 'startup', ledger: null,
     presentation: { thread_id: '019a3f2e-7c41-7d22-9b0e-5f6a8c1d2e3f', phase: 'fresh', surface: 'fullscreen' }, client: client({ columns: 300, rows: 120 }), clients: [] } });
-  const first = tick(uuid.state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
-  const later = tick(first.state, first.of('events.schedule')[0].key.replace(/^(f\.\d+)\.\d+/, '$1.999999'), NOW + 86_400_000);
-  for (const { key } of [...first.of('events.schedule'), ...later.of('events.schedule')]) assert.ok(Buffer.byteLength(key) <= 64, key);
+  const first = tick(uuid.state, frameData(NOW), NOW + 16);
+  const later = tick(first.state, { ...first.of('events.schedule')[0].data, drawn: 999999 }, NOW + 86_400_000);
+  for (const { key } of [...first.of('events.schedule'), ...later.of('events.schedule')]) assert.equal(key, 'frame');
 });
 
 test('opening an uninitialized thread loads its scene and wakes one chain for that thread', () => {
@@ -144,86 +145,115 @@ test('opening an uninitialized thread loads its scene and wakes one chain for th
   assert.deepEqual(shown.value.underlay, { raster: 'omd_theme_child' });
   const wake = call({ event: 'channel', state: shown.state, payload: { channel: 'omd_theme/wake', data: NOW } });
   const [first] = wake.of('events.schedule');
-  const blits = tick(wake.state, first.key, NOW + 16).of('terminal.blit');
+  const blits = tick(wake.state, first.data, NOW + 16).of('terminal.blit');
   assert.ok(blits.length > 0 && blits.every(blit => blit.key === 'omd_theme_child'));
   const state = { ...shown.state, busy: true, switched: { from: 'ember', at: NOW - 100 } };
   const again = call({ event: 'view', state, virtual_time_ms: NOW + 1000, payload: { phase: 'opened', view: 'thread', view_id: 'child' } }, { store: { value: { scene: 'fireflies' } } });
-  assert.deepEqual(again.state, state);
-  assert.deepEqual(again.calls, []);
+  assert.equal(again.state.prefs.scene, 'lagoon');
+  assert.equal(again.state.origin, state.origin);
+  assert.equal(again.state.busy, true);
+  assert.equal(again.of('events.publish').length, 1);
   const lead = started({ scene: 'moonlit' }).state;
-  assert.deepEqual(call({ event: 'view', state: lead, payload: { phase: 'opened', view: 'thread', view_id: 'lead' } }).calls, []);
+  assert.equal(call({ event: 'view', state: lead, payload: { phase: 'opened', view: 'thread', view_id: 'lead' } }).of('events.publish').length, 1);
   for (const payload of [{ phase: 'closed', view: 'thread' }, { phase: 'opened', view: 'overlay' }]) {
     assert.deepEqual(call({ event: 'view', payload: { ...payload, view_id: null } }).calls, []);
   }
 });
 
+test('a fork opens its own raster and starts a timer from copied parent state', () => {
+  const parent = draw(started({ scene: 'jelly' }).state).state;
+  const copied = { ...parent, inactive: true, idle: true };
+  const child = call({ event: 'view', state: copied, payload: { phase: 'opened', view: 'thread', view_id: 'child' } });
+  const input = { event: 'idle', ledger: { thread_id: 'child', cwd: '/repo' }, presentation: { thread_id: 't1', phase: 'started', surface: 'fullscreen' }, client: client({ active: true }), clients: [] };
+  const terminal = call({ event: 'terminal', state: child.state, payload: input });
+  assert.equal(terminal.value.underlay.raster, 'omd_theme_child');
+  const [wake] = child.of('events.publish');
+  assert.ok(wake);
+  const woken = call({ event: 'channel', state: terminal.state, payload: { channel: 'omd_theme/wake', data: wake.data } });
+  const [timer] = woken.of('events.schedule');
+  const blits = tick(woken.state, timer.data, NOW + 200).of('terminal.blit');
+  assert.ok(blits.length > 0 && blits.every(blit => blit.key === 'omd_theme_child'));
+  assert.equal(parent.view.raster, 'omd_theme_t1');
+});
+
+test('a fork rendered before its open event drops a previously attached provisional raster', () => {
+  const parent = ready({ scene: 'jelly' }, { phase: 'started' });
+  delete parent.thread;
+  parent.view.raster = 'omd_theme_fresh1000';
+  const clientView = call({ event: 'terminal', state: parent, payload: { event: 'idle', ledger: { thread_id: 'child' },
+    presentation: { thread_id: 'parent', phase: 'started', surface: 'fullscreen' }, client: client(), clients: [] } });
+  assert.equal(clientView.value.underlay.raster, 'omd_theme_child');
+  const child = call({ event: 'view', state: clientView.state, payload: { phase: 'opened', view: 'thread', view_id: 'child' } });
+  assert.equal(child.of('events.publish').length, 1);
+});
+
 test('the frame chain blits the screen in bands, then only the changed rows, merged into bands', () => {
   const state = ready();
-  const first = tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
+  const first = tick(state, frameData(NOW), NOW + 16);
   const full = first.of('terminal.blit');
   assert.equal(full.reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 120 * 44);
   full.forEach(blit => assert.equal(decode(blit.packed).length, blit.rect.width * blit.rect.height * 12));
   const wideState = draw(state, { columns: 300, rows: 80 }).state;
-  const wide = tick(wideState, `f.${wideState.run}.-1.0.0.0.0`, NOW + 16).of('terminal.blit');
+  const wide = tick(wideState, frameData(wideState.run), NOW + 16).of('terminal.blit');
   assert.ok(wide.length > 1 && wide.every(blit => blit.rect.width * blit.rect.height <= 14_000));
   const dockedState = draw(state, { chat: { x: 0, y: 0, columns: 90, rows: 44 } }).state;
-  const docked = tick(dockedState, `f.${dockedState.run}.-1.0.0.0.0`, NOW + 16);
+  const docked = tick(dockedState, frameData(dockedState.run), NOW + 16);
   const cells = docked.of('terminal.blit').flatMap(blit => {
     const bytes = decode(blit.packed);
     return Array.from({ length: bytes.length / 12 }, (_, at) => ({ glyph: bytes.readUInt32LE(at * 12), x: blit.rect.x + at % blit.rect.width }));
   });
   assert.ok(cells.some(cell => cell.x < 90 && cell.glyph !== 32) && cells.every(cell => cell.x < 90 || cell.glyph === 32));
-  assert.match(docked.of('events.schedule')[0].key, /\.fxe5hx-0-0-0-90-44\.0$/);
+  assert.equal(docked.of('events.schedule')[0].data.look, 'fxe5hx-0-0-0-90-44');
   const [next] = first.of('events.schedule');
-  assert.equal(next.key, `f.${NOW}.1.120.44.${KEY}.0`);
+  assert.deepEqual(next.data, frameData(NOW, 1, 120, 44, KEY));
   assert.ok(next.delay_ms > 0 && next.delay_ms <= 250);
-  const second = tick(state, next.key, NOW + 266);
+  const second = tick(state, next.data, NOW + 266);
   const diffs = second.of('terminal.blit');
   assert.ok(diffs.length > 0 && diffs.length < 44 && diffs.every(blit => blit.rect.x + blit.rect.width <= 120 && blit.rect.width * blit.rect.height <= 14_000));
   diffs.forEach(blit => assert.equal(decode(blit.packed).length, blit.rect.width * blit.rect.height * 12));
   const [after] = second.of('events.schedule');
-  assert.equal(after.key, `f.${NOW}.2.120.44.${KEY}.0`);
+  assert.deepEqual(after.data, frameData(NOW, 2, 120, 44, KEY));
   assert.ok(after.delay_ms > 0 && after.delay_ms <= 125);
-  assert.deepEqual(tick(state, `f.${NOW - 1}.2.120.44.${KEY}.0`, NOW + 300).calls, []);
-  const restarted = tick(state, next.key, NOW + 266, { 'terminal.blit': () => ({ frame: 1, queued: 1, frame_ms: 16 }) });
-  assert.equal(restarted.of('events.schedule')[0].key, `f.${NOW}.2.120.44.${KEY}.0`);
+  assert.deepEqual(tick(state, frameData(NOW - 1, 2, 120, 44, KEY), NOW + 300).calls, []);
+  const restarted = tick(state, next.data, NOW + 266, { 'terminal.blit': () => ({ frame: 1, queued: 1, frame_ms: 16 }) });
+  assert.deepEqual(restarted.of('events.schedule')[0].data, frameData(NOW, 2, 120, 44, KEY));
   assert.deepEqual(restarted.of('terminal.blit').at(-1).rect, { x: 0, y: 0, width: 120, height: 44 });
-  const hidden = tick(state, next.key, NOW + 266, { 'terminal.blit': () => ({ status: 'backpressure', retry_after_ms: 250 }) });
-  assert.deepEqual(hidden.of('events.schedule'), [{ key: `f.${NOW}.-1.120.44.${KEY}.1`, delay_ms: 1000 }]);
+  const hidden = tick(state, next.data, NOW + 266, { 'terminal.blit': () => ({ status: 'backpressure', retry_after_ms: 250 }) });
+  assert.deepEqual(hidden.of('events.schedule'), [{ key: 'frame', data: frameData(NOW, -1, 120, 44, KEY, 1), delay_ms: 1000 }]);
 });
 
 test('a turn darkens and pauses the scene, a still scene draws once, and both only probe for a restart', () => {
   const state = ready();
   const behind = call({ event: 'turn_start', payload: { turn_id: 'a' }, state: draw(state, { phase: 'started' }).state }).state;
-  const shaded = tick(behind, `f.${NOW}.1.120.44.${KEY}.0`, NOW + 5000);
+  const shaded = tick(behind, frameData(NOW, 1, 120, 44, KEY), NOW + 5000);
   assert.equal(shaded.of('terminal.blit').reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 120 * 44);
-  assert.deepEqual(shaded.of('events.schedule'), [{ key: `f.${NOW}.1.120.44.${BEHIND_KEY}.0`, delay_ms: 400 }]);
-  const held = tick(behind, `f.${NOW}.1.120.44.${BEHIND_KEY}.0`, NOW + 6500, { 'terminal.blit': () => ({ frame: 1, queued: 0, frame_ms: 16 }) });
-  assert.deepEqual([held.of('terminal.blit').map(blit => blit.rect), held.of('events.schedule')[0].key], [[{ x: 0, y: 0, width: 1, height: 1 }], `f.${NOW}.1.120.44.${BEHIND_KEY}.0`]);
-  const lost = tick(behind, `f.${NOW}.1.120.44.${BEHIND_KEY}.0`, NOW + 6500, { 'terminal.blit': () => ({ frame: 1, queued: 1, frame_ms: 16 }) });
-  assert.equal(lost.of('events.schedule')[0].key, `f.${NOW}.1.120.44.${BEHIND_KEY}.0`);
+  assert.deepEqual(shaded.of('events.schedule'), [{ key: 'frame', data: frameData(NOW, 1, 120, 44, BEHIND_KEY), delay_ms: 400 }]);
+  const held = tick(behind, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500, { 'terminal.blit': () => ({ frame: 1, queued: 0, frame_ms: 16 }) });
+  assert.deepEqual([held.of('terminal.blit').map(blit => blit.rect), held.of('events.schedule')[0].data], [[{ x: 0, y: 0, width: 1, height: 1 }], frameData(NOW, 1, 120, 44, BEHIND_KEY)]);
+  const lost = tick(behind, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500, { 'terminal.blit': () => ({ frame: 1, queued: 1, frame_ms: 16 }) });
+  assert.deepEqual(lost.of('events.schedule')[0].data, frameData(NOW, 1, 120, 44, BEHIND_KEY));
   assert.deepEqual(lost.of('terminal.blit').at(-1).rect, { x: 0, y: 0, width: 120, height: 44 });
   const restless = { ...behind, prefs: { ...behind.prefs, calm: false } };
-  assert.equal(tick(restless, `f.${NOW}.1.120.44.${BEHIND_KEY}.0`, NOW + 6500).of('events.schedule')[0].key, `f.${NOW}.52.120.44.${BEHIND_KEY}.0`);
+  assert.deepEqual(tick(restless, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500).of('events.schedule')[0].data, frameData(NOW, 52, 120, 44, BEHIND_KEY));
 
   const quiet = draw(state, { reduced_motion: true }).state;
-  const still = tick(quiet, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
+  const still = tick(quiet, frameData(NOW), NOW + 16);
   assert.ok(still.of('terminal.blit').length > 0);
   const poll = still.of('events.schedule')[0];
-  assert.deepEqual(poll, { key: `f.${NOW}.0.120.44.${KEY}.0`, delay_ms: 1500 });
-  const kept = tick(still.state, poll.key, NOW + 1600);
+  assert.deepEqual(poll, { key: 'frame', data: frameData(NOW, 0, 120, 44, KEY), delay_ms: 1500 });
+  const kept = tick(still.state, poll.data, NOW + 1600);
   assert.deepEqual(kept.calls.map(item => item.operation), ['terminal.blit', 'events.schedule']);
   const corner = decode(still.of('terminal.blit')[0].packed).subarray(0, 12);
-  for (const probe of [kept, tick(kept.state, poll.key, NOW + 3200)]) assert.deepEqual(decode(probe.of('terminal.blit')[0].packed), corner);
+  for (const probe of [kept, tick(kept.state, poll.data, NOW + 3200)]) assert.deepEqual(decode(probe.of('terminal.blit')[0].packed), corner);
 });
 
 test('a missing cached scene is repainted in the same tick while still or paused', () => {
   for (const prefs of [{ scene: 'moonlit', speed: 'off' }, { scene: 'moonlit' }]) {
     let state = ready(prefs, { phase: 'started' });
     if (prefs.speed !== 'off') state = call({ event: 'turn_start', state, payload: null }).state;
-    const first = tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
+    const first = tick(state, frameData(NOW), NOW + 16);
     let calls = 0;
-    const recovered = tick(first.state, first.of('events.schedule')[0].key, NOW + 1600, {
+    const recovered = tick(first.state, first.of('events.schedule')[0].data, NOW + 1600, {
       'terminal.blit': () => ({ frame: ++calls === 1 ? 1 : 2, queued: 1, frame_ms: 16 }),
     });
     assert.deepEqual(recovered.of('terminal.blit').map(blit => blit.rect), [
@@ -231,29 +261,40 @@ test('a missing cached scene is repainted in the same tick while still or paused
       { x: 0, y: 0, width: 120, height: 44 },
     ]);
     assert.equal(recovered.of('terminal.blit').at(-1).packed, first.of('terminal.blit')[0].packed);
-    assert.equal(recovered.of('events.schedule')[0].key.split('.')[2], first.of('events.schedule')[0].key.split('.')[2]);
+    assert.equal(recovered.of('events.schedule')[0].data.drawn, first.of('events.schedule')[0].data.drawn);
   }
+});
+
+test('a scene with identical animation frames restores an evicted raster', () => {
+  const file = { ...BUNDLED[0], id: 'still-sky', layers: [] };
+  const state = ready({ scene: 'custom:still-sky', library: [file] });
+  const initial = tick(state, frameData(NOW), NOW + 16);
+  let frame = 0;
+  const recovered = tick(initial.state, initial.of('events.schedule')[0].data, NOW + 266, {
+    'terminal.blit': () => ({ frame: ++frame, queued: 1, frame_ms: 16 }),
+  });
+  assert.deepEqual(recovered.of('terminal.blit').at(-1)?.packed, initial.of('terminal.blit')[0].packed);
 });
 
 test('an animated scene repaints the whole canvas as soon as a partial update finds it missing', () => {
   const state = ready({ scene: 'moonlit' }, { phase: 'started' });
-  const first = tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
+  const first = tick(state, frameData(NOW), NOW + 16);
   let calls = 0;
-  const recovered = tick(first.state, first.of('events.schedule')[0].key, NOW + 266, {
+  const recovered = tick(first.state, first.of('events.schedule')[0].data, NOW + 266, {
     'terminal.blit': () => ({ frame: ++calls === 1 ? 1 : 2, queued: 1, frame_ms: 16 }),
   });
   assert.ok(recovered.of('terminal.blit').length > 1);
   assert.deepEqual(recovered.of('terminal.blit').at(-1).rect, { x: 0, y: 0, width: 120, height: 44 });
-  assert.equal(recovered.of('events.schedule')[0].key.split('.')[2], '2');
+  assert.equal(recovered.of('events.schedule')[0].data.drawn, 2);
 });
 
 test('a wake that beats its state write waits, a narrow fresh session keeps polling, and stale stored choices fall back', () => {
   const state = ready();
-  assert.deepEqual(tick(state, `f.${NOW + 5}.-1.0.0.0.0`, NOW + 20).of('events.schedule'), [{ key: `f.${NOW + 5}.-1.0.0.0.1`, delay_ms: 50 }]);
+  assert.deepEqual(tick(state, frameData(NOW + 5), NOW + 20).of('events.schedule'), [{ key: 'frame', data: frameData(NOW + 5, -1, 0, 0, '0', 1), delay_ms: 50 }]);
   const narrow = draw(state, { columns: 50 }).state;
-  assert.deepEqual(tick(narrow, `f.${NOW}.-1.0.0.0.0`, NOW + 5000).of('events.schedule'), [{ key: `f.${NOW}.-1.0.0.0.0`, delay_ms: 1000 }]);
+  assert.deepEqual(tick(narrow, frameData(NOW), NOW + 5000).of('events.schedule'), [{ key: 'frame', data: frameData(NOW), delay_ms: 1000 }]);
   for (const extra of [{ surface: 'inline' }, { colors: '16' }]) {
-    assert.deepEqual(tick(draw(state, extra).state, `f.${NOW}.-1.0.0.0.0`, NOW + 5000).calls, [{ operation: 'events.schedule', arguments: { key: `f.${NOW}.-1.0.0.0.0`, delay_ms: 2000 } }]);
+    assert.deepEqual(tick(draw(state, extra).state, frameData(NOW), NOW + 5000).calls, [{ operation: 'events.schedule', arguments: { key: 'frame', data: frameData(NOW), delay_ms: 2000 } }]);
   }
   const prefs = started({ scene: 'gone', speed: 'warp', density: 7, image: { label: 'x', width: 2, height: 2, rgb: 'ff' } }).state.prefs;
   assert.deepEqual([prefs.scene, prefs.speed, prefs.density, prefs.image], ['ember', 'normal', 'normal', null]);
@@ -264,15 +305,15 @@ test('no scene starts no frame chain, stops pending ticks, and choosing a scene 
   const start = started(store.value);
   assert.deepEqual(start.of('events.schedule'), []);
   const state = draw(start.state).state;
-  assert.deepEqual(tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16).calls, []);
+  assert.deepEqual(tick(state, frameData(NOW), NOW + 16).calls, []);
   const staleWake = call({ event: 'channel', payload: { channel: 'omd_theme/wake', data: NOW }, state });
   assert.deepEqual(staleWake.of('events.schedule'), []);
   const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state, virtual_time_ms: NOW + 100 }, { store });
   const wake = chosen.of('events.publish')[0];
   const woken = call({ event: 'channel', payload: { channel: `omd_theme/${wake.channel}`, data: wake.data }, state: chosen.state });
   const [first] = woken.of('events.schedule');
-  assert.equal(first.key, `f.${NOW + 100}.-1.0.0.0.0`);
-  assert.ok(tick(woken.state, first.key, NOW + 116).of('terminal.blit').length > 0);
+  assert.deepEqual(first.data, frameData(NOW + 100));
+  assert.ok(tick(woken.state, first.data, NOW + 116).of('terminal.blit').length > 0);
 });
 
 test('every scene animates in single-width glyphs at narrow and wide sizes', async () => {
@@ -324,17 +365,17 @@ test('the panel applies choices at once and keeps Codex\'s picker and the termin
 
  test('typing on a fresh thread does not change the scene brightness', () => {
   const state = ready(null, { welcome: null });
-  const result = tick(state, `f.${NOW}.1.120.44.${KEY}.0`, NOW + 125);
-  assert.match(result.of('events.schedule')[0].key, new RegExp(KEY));
+  const result = tick(state, frameData(NOW, 1, 120, 44, KEY), NOW + 125);
+  assert.equal(result.of('events.schedule')[0].data.look, KEY);
 });
 
  test('the first prompt keeps the populated canvas when the thread receives its id', () => {
   const fresh = call({ event: 'terminal', state: started().state, payload: { event: 'startup', ledger: null,
     presentation: { thread_id: null, phase: 'fresh', surface: 'fullscreen' }, client: client(), clients: [] } });
-  const frame = tick(fresh.state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
+  const frame = tick(fresh.state, frameData(NOW), NOW + 16);
   const sent = draw(frame.state, { phase: 'started' });
   assert.deepEqual(sent.value.underlay, fresh.value.underlay);
-  const next = tick(sent.state, frame.of('events.schedule')[0].key, NOW + 141);
+  const next = tick(sent.state, frame.of('events.schedule')[0].data, NOW + 141);
   assert.ok(next.of('terminal.blit').length > 0);
   assert.ok(next.of('terminal.blit').every(blit => blit.key === fresh.value.underlay.raster));
 });
@@ -363,7 +404,7 @@ test('Aurora flares when a turn ends and stirs while one runs with calm off, in 
   const state = ready({ scene: 'aurora' });
   const ended = call({ event: 'turn_end', payload: { turn_id: 'a', outcome: 'completed' }, state, virtual_time_ms: NOW + 1000 }).state;
   assert.deepEqual([ended.busy, ended.ended], [false, NOW + 1000]);
-  const frame = s => tick(s, `f.${NOW}.-1.0.0.0.0`, NOW + 1125).of('terminal.blit').map(blit => blit.packed).join();
+  const frame = s => tick(s, frameData(NOW), NOW + 1125).of('terminal.blit').map(blit => blit.packed).join();
   assert.notEqual(frame(ended), frame({ ...ended, ended: undefined }));
   const working = { ...state, busy: true, prefs: { ...state.prefs, calm: false } };
   assert.notEqual(frame(working), frame(state));
@@ -376,7 +417,7 @@ test('background and idle scenes stop drawing and resume without resetting activ
     const state = call({ event: 'turn_start', state: ready(), payload: null }).state;
     const hidden = call({ event: 'focus', state, payload });
     assert.equal(hidden.state.busy, true);
-    assert.deepEqual(tick(hidden.state, `f.${NOW}.-1.0.0.0.0`, NOW + 1000).calls.map(item => [item.operation, item.arguments.delay_ms]), [['events.schedule', 2000]]);
+    assert.deepEqual(tick(hidden.state, frameData(NOW), NOW + 1000).calls.map(item => [item.operation, item.arguments.delay_ms]), [['events.schedule', 2000]]);
     const resumed = call({ event: 'focus', state: hidden.state, payload: { focused: true, idle: false }, virtual_time_ms: NOW + 2000 });
     assert.equal(resumed.state.busy, true);
     assert.equal(resumed.state.origin, state.origin);
@@ -394,28 +435,28 @@ test('a newly displayed thread recovers a previous inactive state from its termi
   assert.equal(shown.of('events.publish').length, 1);
   const background = draw(shown.state, { active: false });
   assert.equal(background.state.inactive, true);
-  assert.deepEqual(tick(background.state, `f.${background.state.run}.-1.0.0.0.0`, NOW + 1000).of('terminal.blit'), []);
+  assert.deepEqual(tick(background.state, frameData(background.state.run), NOW + 1000).of('terminal.blit'), []);
 });
 
 test('a frame larger than the host call budget is drawn across ticks instead of failing the callback', () => {
   let state = ready({ scene: 'aurora' }, { columns: 512, rows: 256 });
-  let key = `f.${NOW}.-1.0.0.0.0`;
+  let key = frameData(NOW);
   const rows = new Set();
-  for (let at = NOW + 16; key.split('.')[2].includes('r') || at === NOW + 16; at += 50) {
+  for (let at = NOW + 16; key.rest !== undefined || at === NOW + 16; at += 50) {
     const step = tick(state, key, at);
     const blits = step.of('terminal.blit');
     assert.ok(blits.length > 0 && blits.reduce((bytes, blit) => bytes + blit.packed.length, 0) <= 768 * 1024);
     blits.forEach(blit => { for (let y = blit.rect.y; y < blit.rect.y + blit.rect.height; y++) rows.add(y); });
-    [state, key] = [step.state, step.of('events.schedule')[0].key];
+    [state, key] = [step.state, step.of('events.schedule')[0].data];
   }
   assert.equal(rows.size, 256);
-  assert.equal(key.split('.')[2], '1');
+  assert.equal(key.drawn, 1);
 });
 
 test('losing the canvas during a large repaint restores every row within the host call budget', () => {
   let state = ready({ scene: 'moonlit', speed: 'off' }, { columns: 512, rows: 256, phase: 'started' });
-  const first = tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16);
-  let key = first.of('events.schedule')[0].key;
+  const first = tick(state, frameData(NOW), NOW + 16);
+  let key = first.of('events.schedule')[0].data;
   const rows = new Set();
   let calls = 0;
   for (let at = NOW + 66; at < NOW + 1000; at += 50) {
@@ -425,11 +466,11 @@ test('losing the canvas during a large repaint restores every row within the hos
     const blits = step.of('terminal.blit');
     assert.ok(blits.reduce((bytes, blit) => bytes + blit.packed.length, 0) <= 768 * 1024);
     for (const { rect } of blits) for (let y = rect.y; y < rect.y + rect.height; y++) rows.add(y);
-    [state, key] = [step.state, step.of('events.schedule')[0].key];
-    if (!key.split('.')[2].includes('r')) break;
+    [state, key] = [step.state, step.of('events.schedule')[0].data];
+    if (key.rest === undefined) break;
   }
   assert.equal(rows.size, 256);
-  assert.equal(key.split('.')[2], '0');
+  assert.equal(key.drawn, 0);
 });
 
 test('the chain survives a wake that beats its state write and a failed reschedule', () => {
@@ -438,10 +479,57 @@ test('the chain survives a wake that beats its state write and a failed reschedu
   const back = call({ event: 'focus', state: idle, payload: { focused: true, idle: false }, virtual_time_ms: NOW + 2000 });
   const early = call({ event: 'channel', state: idle, payload: { channel: 'omd_theme/wake', data: back.state.run } });
   const [retry] = early.of('events.schedule');
-  assert.equal(retry.key, `f.${back.state.run}.-1.0.0.0.0`);
-  assert.equal(tick(idle, retry.key, NOW + 2016).of('events.schedule')[0].key, `f.${back.state.run}.-1.0.0.0.1`);
-  assert.ok(tick(back.state, retry.key, NOW + 2016).of('terminal.blit').length > 0);
-  assert.equal(tick(state, `f.${NOW}.-1.0.0.0.0`, NOW + 16, { 'events.schedule': () => { throw new Error('timer_limit'); } }).error, undefined);
+  assert.deepEqual(retry.data, frameData(back.state.run));
+  assert.deepEqual(tick(idle, retry.data, NOW + 2016).of('events.schedule')[0].data, frameData(back.state.run, -1, 0, 0, '0', 1));
+  assert.ok(tick(back.state, retry.data, NOW + 2016).of('terminal.blit').length > 0);
+  assert.deepEqual(tick(state, frameData(NOW), NOW + 16, { 'events.schedule': () => { throw new Error('timer_limit'); } }).error, undefined);
+});
+
+test('refocusing can replace the pending frame when all timer slots are occupied', () => {
+  const state = ready({ scene: 'jelly' });
+  const [pending] = tick(state, frameData(NOW), NOW + 16).of('events.schedule');
+  const hidden = call({ event: 'focus', state, payload: { focused: false } }).state;
+  const focused = call({ event: 'focus', state: hidden, payload: { focused: true }, virtual_time_ms: NOW + 100 });
+  const wake = focused.of('events.publish')[0];
+  let replacement;
+  call({ event: 'channel', state: focused.state, payload: { channel: 'omd_theme/wake', data: wake.data } }, {
+    'events.schedule': args => {
+      if (args.key !== pending.key) throw new Error('timer_limit');
+      replacement = args;
+      return { key: args.key, delay_ms: args.delay_ms };
+    },
+  });
+  assert.ok(replacement, 'the existing slot must accept the replacement');
+  assert.ok(tick(focused.state, replacement.data, NOW + 116).of('terminal.blit').length);
+});
+
+test('a terminal update without focus information preserves a background thread', () => {
+  const hidden = call({ event: 'focus', state: ready(), payload: { focused: false } }).state;
+  const update = draw(hidden, { columns: 107 });
+  assert.equal(update.state.inactive, true);
+  assert.deepEqual(update.of('events.publish'), []);
+});
+
+test('a turn recovers a newly enabled scene after its first timer was refused', () => {
+  const store = { value: { scene: 'off' } };
+  const state = ready(store.value);
+  const chosen = call({ event: 'command', name: 'theme', payload: 'jelly', state }, {
+    store,
+    'events.publish': () => ({ delivered: 0, dropped: 1 }),
+    'events.schedule': () => { throw new Error('timer_limit'); },
+  });
+  const active = call({ event: 'turn_start', state: chosen.state, payload: null });
+  const [timer] = active.of('events.schedule');
+  assert.ok(timer);
+  assert.ok(tick(active.state, timer.data, NOW + 100).of('terminal.blit').length > 0);
+});
+
+test('an undelivered wake schedules the replacement frame directly', () => {
+  const idle = call({ event: 'focus', state: ready(), payload: { focused: false } }).state;
+  const back = call({ event: 'focus', state: idle, payload: { focused: true }, virtual_time_ms: NOW + 100 },
+    { 'events.publish': () => ({ delivered: 0, dropped: 1 }) });
+  const [next] = back.of('events.schedule');
+  assert.ok(tick(back.state, next.data, NOW + 116).of('terminal.blit').length > 0);
 });
 
 test('the chain keeps drawing when terminal-thread callbacks can make no host calls', () => {
@@ -449,20 +537,20 @@ test('the chain keeps drawing when terminal-thread callbacks can make no host ca
   const off = { 'events.publish': refuse, 'events.schedule': refuse, 'store.get': refuse };
   const tui = (state, extra, ms) => call({ event: 'terminal', state, virtual_time_ms: ms, payload: { event: 'resize', ledger: null,
     presentation: { thread_id: 't1', phase: 'started', surface: 'fullscreen' }, client: client(extra), clients: [] } }, off).state;
-  const first = tick(ready(), `f.${NOW}.-1.0.0.0.0`, NOW + 16);
-  let [state, key] = [first.state, first.of('events.schedule')[0].key];
+  const first = tick(ready(), frameData(NOW), NOW + 16);
+  let [state, key] = [first.state, first.of('events.schedule')[0].data];
   for (const [columns, rows, surface] of [[200, 60], [120, 36, 'inline'], [180, 50]]) {
     state = tui(state, { columns, rows, ...surface ? { surface } : {} }, NOW + 4000 * columns);
     state = call({ event: 'focus', state, payload: { focused: false }, virtual_time_ms: NOW + 4000 * columns + 1 }, off).state;
     const waiting = tick(state, key, NOW + 4000 * columns + 2);
     assert.deepEqual(waiting.of('terminal.blit'), []);
     state = call({ event: 'focus', state: waiting.state, payload: { focused: true, idle: false }, virtual_time_ms: NOW + 4000 * columns + 3 }, off).state;
-    key = waiting.of('events.schedule')[0].key;
+    key = waiting.of('events.schedule')[0].data;
   }
   assert.equal(state.run, NOW);
   const frame = tick(state, key, NOW + 800_000);
   assert.equal(frame.of('terminal.blit').reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 180 * 50);
-  assert.match(frame.of('events.schedule')[0].key, new RegExp(`^f\\.${NOW}\\.\\d+\\.180\\.50\\.`));
+  assert.deepEqual(frame.of('events.schedule')[0].data, frameData(NOW, 6400, 180, 50, 'fxe5hx-1-0-0-180-50'));
 });
 
 test('a turn ending after display idle resumes the scene, but not in a background terminal', () => {
@@ -470,7 +558,7 @@ test('a turn ending after display idle resumes the scene, but not in a backgroun
   const idle = call({ event: 'focus', state, payload: { focused: true, idle: true } }).state;
   const ended = call({ event: 'turn_end', state: idle, payload: { turn_id: 'a', outcome: 'completed' }, virtual_time_ms: NOW + 600_000 });
   assert.equal(ended.state.inactive, false);
-  assert.deepEqual(ended.of('events.schedule'), [{ key: `f.${NOW + 600_000}.-1.0.0.0.0`, delay_ms: 16 }]);
+  assert.deepEqual(ended.of('events.schedule'), [{ key: 'frame', data: frameData(NOW + 600_000), delay_ms: 16 }]);
   const hidden = call({ event: 'focus', state, payload: { focused: false } }).state;
   assert.deepEqual(call({ event: 'turn_end', state: hidden, payload: { turn_id: 'a', outcome: 'completed' } }).of('events.schedule'), []);
 });
@@ -490,8 +578,8 @@ test('shared scenes import, survive restart, appear in the picker and render ani
   const panel = call({ event: 'command', name: 'theme', payload: '', state: restored }, { store }).of('terminal.panel')[0];
   assert(panel.items.some(item => item.id === 'scene:custom:lanterns'));
   const state = draw(restored).state;
-  const first = tick(state, `f.${state.run}.-1.0.0.0.0`, NOW + 200);
-  const later = tick(first.state, first.of('events.schedule')[0].key, NOW + 1600);
+  const first = tick(state, frameData(state.run), NOW + 200);
+  const later = tick(first.state, first.of('events.schedule')[0].data, NOW + 1600);
   assert(first.of('terminal.blit').length > 0);
   assert(later.of('terminal.blit').length > 0);
   const removed = call({ event: 'command', name: 'theme', payload: 'remove lanterns', state: later.state }, { store });

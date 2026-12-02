@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, watch } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, watch } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -109,7 +109,8 @@ async function writeProjectFiles(directory, name, scenarios) {
 // A file: SDK installs without the network; any other spec needs it once to record the archive's integrity.
 function lock(directory) {
   const result = spawnSync('pnpm', ['install', ...sdkSpec.startsWith('file:') ? ['--offline'] : [], '--silent'], { cwd: directory, encoding: 'utf8' });
-  if (result.status !== 0) process.stderr.write('pnpm install did not complete; run pnpm install in the project to link the SDK\n');
+  if (result.status !== 0) process.stderr.write(`Run pnpm install in ${directory} to finish linking the SDK.\n`);
+  return result.status === 0;
 }
 
 function agentInstructions(name) {
@@ -130,12 +131,13 @@ async function createProject(directory, name) {
   await writeFile(join(directory, 'index.ts'), minimalSource());
   await writeFile(join(directory, 'AGENTS.md'), agentInstructions(name));
   await writeProjectFiles(directory, name, minimalScenarios(name));
-  lock(directory);
+  const installed = lock(directory);
+  if (installed) process.stderr.write(`Created ${directory}. Run pnpm test in that directory.\n`);
 }
 
 async function copyExample(directory, name) {
+  if (!publicExamples.includes(name)) fail(`${name ? 'unknown_example: ' + name : 'example name required'}. Available examples: ${publicExamples.join(', ')}`);
   const source = join(sdkRoot, 'examples', name);
-  if (!publicExamples.includes(name) || !existsSync(source)) fail(`unknown_example: ${name}`);
   if (existsSync(directory)) fail(`target_exists: ${directory}`);
   cpSync(source, directory, { recursive: true });
   const { id } = JSON.parse(readFileSync(join(directory, 'mod.json'), 'utf8'));
@@ -172,14 +174,27 @@ function runTests(directory) {
 }
 
 async function packageProject(directory) {
-  checkProject(directory);
-  const inspected = engineJson(['inspect', directory]);
+  const inspected = checkProject(directory);
   const placeholders = Object.entries(inspected.manifest.provenance ?? {}).filter(([, value]) => value === 'CHANGE ME').map(([key]) => `provenance.${key}`);
   if (placeholders.length) fail(`provenance_placeholder: set ${placeholders.join(' and ')} in mod.json before packaging`);
   const name = `${inspected.manifest.id}-${inspected.manifest.version}`;
-  const target = join(directory, 'dist', name);
+  const dist = join(directory, 'dist');
+  const target = join(dist, name);
   if (existsSync(target)) fail(`package_target_exists: ${target}`);
-  mkdirSync(target, { recursive: true });
+  mkdirSync(dist, { recursive: true });
+  const staging = mkdtempSync(join(dist, '.omd-package-'));
+  try {
+    const output = join(staging, name);
+    mkdirSync(output);
+    const report = await writePackage(directory, output, inspected);
+    renameSync(output, target);
+    print({ package: target, sha256: report.sha256, source_maps: report.source_maps.map(path => join(target, path)) });
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+async function writePackage(directory, target, inspected) {
   const entrypoint = inspected.manifest.entrypoint ?? 'index.ts';
   for (const path of new Set(['mod.json', entrypoint, ...(inspected.manifest.assets ?? []), ...Object.values(inspected.manifest.lifecycle ?? {})])) {
     mkdirSync(dirname(join(target, path)), { recursive: true });
@@ -188,7 +203,7 @@ async function packageProject(directory) {
   if (existsSync(join(target, 'package-report.json'))) fail('package_generated_file_conflict');
   const sourceMaps = [];
   for (const path of [entrypoint, ...(inspected.manifest.assets ?? [])].filter(path => path.endsWith('.ts'))) {
-    const transformed = stripTypeScriptTypes(readFileSync(join(directory, path), 'utf8'), { mode: 'transform', sourceMap: true, sourceUrl: basename(path) });
+    const transformed = stripTypeScriptTypes(readFileSync(join(target, path), 'utf8'), { mode: 'transform', sourceMap: true, sourceUrl: basename(path) });
     const [javascript, encoded] = transformed.split('\n//# sourceMappingURL=data:application/json;base64,');
     const output = path.slice(0, -3) + '.js';
     if (existsSync(join(target, output)) || existsSync(join(target, output + '.map'))) fail('package_generated_file_conflict');
@@ -198,8 +213,9 @@ async function packageProject(directory) {
   }
   const packaged = engineJson(['inspect', target]);
   if (packaged.sha256 !== inspected.sha256) fail('package_integrity_changed');
-  await writeJson(join(target, 'package-report.json'), { api: apiVersion, sha256: packaged.sha256, source_maps: sourceMaps, manifest: packaged.manifest });
-  print({ package: target, sha256: packaged.sha256, source_maps: sourceMaps.map(path => join(target, path)) });
+  const report = { api: apiVersion, sha256: packaged.sha256, source_maps: sourceMaps, manifest: packaged.manifest };
+  await writeJson(join(target, 'package-report.json'), report);
+  return report;
 }
 
 function costProject(directory, args) {
@@ -224,8 +240,9 @@ export function watchProject(directory, store, once) {
   let files = new Set(['mod.json']);
   const reload = () => {
     const manifest = JSON.parse(readFileSync(join(directory, 'mod.json'), 'utf8'));
-    files = new Set(['mod.json', manifest.entrypoint ?? 'index.ts', ...(manifest.assets ?? []), ...Object.values(manifest.lifecycle ?? {}), ...jsxSources(directory)]);
-    checkSyntax(directory);
+    const sources = jsxSources(directory);
+    files = new Set(['mod.json', manifest.entrypoint ?? 'index.ts', ...(manifest.assets ?? []), ...Object.values(manifest.lifecycle ?? {}), ...sources]);
+    checkSyntax(directory, sources);
     const inspected = engineJson(['inspect', directory]);
     const locked = engineJson(['package-lock', store]).packages;
     const installed = locked[inspected.manifest.id];
@@ -276,8 +293,7 @@ async function main() {
   if (['--help', '-h', 'help'].includes(action)) return void process.stdout.write(USAGE);
   const directory = resolve(rawDirectory);
   switch (action) {
-    case 'create': return createProject(directory, nameOrStore || basename(directory).replaceAll('-', '_'))
-      .then(() => void process.stderr.write(`created ${directory}; next: cd ${directory} && pnpm test\n`));
+    case 'create': return createProject(directory, nameOrStore || basename(directory).replaceAll('-', '_'));
     case 'example': return copyExample(directory, nameOrStore).then(() => lock(directory));
     case 'examples': return copyExamples(directory);
     case 'check':

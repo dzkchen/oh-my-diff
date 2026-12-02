@@ -472,6 +472,7 @@ pub(super) fn detached(
         ui_clears: 0,
         command_view: None,
         registrations: Registered::default(),
+        interceptor_height: 0,
         source_use: Arc::default(),
         unused_grants: Vec::new(),
         unused_environment: Vec::new(),

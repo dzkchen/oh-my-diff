@@ -7,6 +7,7 @@ const SEEN = 512;
 const FILES = 8;
 const FILE_BYTES = 800;
 const FEEDBACK_BYTES = 4000;
+const TIMEOUT = 10_000;
 const NEW = 'new file: ';
 const PATCH = /^\*\*\* (Add|Update) File: (.+)$|^\*\*\* Move to: (.+)$/gm;
 const PY = 'import ast,sys\ntry: ast.parse(open(sys.argv[1],"rb").read(),sys.argv[1])\nexcept SyntaxError as e: print(f"{sys.argv[1]}:{e.lineno}:{e.offset}: SyntaxError: {e.msg}"); sys.exit(1)';
@@ -35,7 +36,7 @@ l=$({ git -c core.quotepath=off ls-files -m | sed 's/^/M /'; git -c core.quotepa
 [ -n "$l" ] || exit 0
 printf '%s\\n--\\n' "$l"
 printf '%s\\n' "$l" | cut -c3- | git hash-object --stdin-paths`;
-const NOISE = /^\s+at .*$|^Node\.js v.*$|^\(Use `node .*$|^\(node:\d+\) Warning:.*$|^Errors parsing .*$|^No syntax errors.*$/gm;
+const NOISE = /^\s+at .*$|^Node\.js v.*$|^\(Use `node .*$|^\(node:\d+\) Warning:.*$|^Errors parsing .*$|^No syntax errors.*$|^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ \S+\[\d+:\d+\] .*$|^\S+: (?:warning: confstr\(\)|error: couldn't create cache file) .*$/gm;
 
 const EDIT_TOOL = /^apply_patch$|(^|_)(edit|write|create|replace)(_file|_editor)?$/;
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
@@ -92,7 +93,7 @@ function relative(path: string, root: string, cwd: string): string | null {
 
 export default function activate(api: ModAPI) {
   const listing = (): Listing | null => {
-    const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', CHANGED], timeout_ms: 3000, max_output_bytes: 65_536 });
+    const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', CHANGED], timeout_ms: TIMEOUT, max_output_bytes: 65_536 });
     if (!run.ok || run.value.timed_out || run.value.exit_code !== 0) return null;
     const [list = '', hashes = ''] = run.value.stdout.split('\n--\n');
     const ids = hashes.split('\n');
@@ -108,7 +109,7 @@ export default function activate(api: ModAPI) {
     }).slice(0, FILES);
     const reports: string[] = [];
     for (const { path, checker } of targets) {
-      const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', SCRIPT, 'sh', path, path.slice(path.lastIndexOf('.')), ...checker], timeout_ms: 3000, max_output_bytes: 16_384 });
+      const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', SCRIPT, 'sh', path, path.slice(path.lastIndexOf('.')), ...checker], timeout_ms: TIMEOUT, max_output_bytes: 16_384 });
       if (!run.ok || run.value.timed_out) continue;
       const code = run.value.exit_code;
       const known = state.known.includes(path);

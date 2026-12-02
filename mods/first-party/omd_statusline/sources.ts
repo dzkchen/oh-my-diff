@@ -6,10 +6,11 @@ export const GIT_SEGMENTS = ['git', 'changes', 'pr', 'ci'];
 
 export const gitScript = (shown: string[]) => [
   'export LC_ALL=C GIT_OPTIONAL_LOCKS=0',
+  shown.includes('changes') ? 'base=$(git rev-parse --verify -q HEAD || git hash-object -t tree /dev/null) || exit 3' : '',
   shown.includes('git') ? 'git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel || exit 3' : '',
   'printf "@@\\n"', shown.includes('pr') || shown.includes('ci') ? 'git remote get-url origin 2>/dev/null' : '',
-  'printf "@@\\n"', shown.includes('changes') ? 'git diff --shortstat HEAD 2>/dev/null' : '',
-  'printf "@@\\n"', shown.includes('git') || shown.includes('changes') ? 'git status --porcelain=v2 --branch -z || exit 3'
+  'printf "@@\\n"', shown.includes('changes') ? 'git diff --shortstat "$base" -- || exit 3' : '',
+  'printf "@@\\n"', shown.includes('git') || shown.includes('changes') ? `git status --porcelain=v2 --branch -z${shown.includes('changes') ? ' --untracked-files=all' : ''} || exit 3`
     : 'head=$(git symbolic-ref --short -q HEAD); [ $? -le 1 ] || exit 3; printf "# branch.head %s\\0" "${head:-(detached)}"',
 ].filter(Boolean).join('\n');
 
@@ -18,21 +19,27 @@ export function remote(url: string): Git['remote'] {
   return match ? { owner: match[1], repo: match[2] } : null;
 }
 
-export function parseGit(key: string, stdout: string): Git {
+export function parseGit(key: string, stdout: string, partial = false): Git {
   const [paths = '', origin = '', shortstat = '', ...rest] = stdout.split(/\n?@@\n/);
   const status = rest.join('\n@@\n');
-  const git: Git = { key, branch: null, oid: null, ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicts: 0, added: 0, removed: 0, worktree: null, remote: remote(origin), error: null };
+  const git: Git = { key, branch: null, oid: null, ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicts: 0, partiallyStaged: 0, added: 0, removed: 0, worktree: null, remote: remote(origin), partial, error: null };
   const records = status.split('\0');
+  if (partial) records.pop();
+  let hasHead = false;
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index];
     if (record.startsWith('# branch.oid ')) git.oid = /^[0-9a-f]{7,64}$/.test(record.slice(13)) ? record.slice(13) : null;
-    else if (record.startsWith('# branch.head ')) git.branch = record.slice(14) === '(detached)' ? null : visible(record.slice(14), 120);
+    else if (record.startsWith('# branch.head ')) {
+      hasHead = true;
+      git.branch = record.slice(14) === '(detached)' ? null : visible(record.slice(14), 120);
+    }
     else if (record.startsWith('# branch.ab ')) {
       const [ahead, behind] = record.slice(12).split(' ').map(part => Math.abs(Number(part)) || 0);
       Object.assign(git, { ahead, behind });
     } else if (record.startsWith('1 ') || record.startsWith('2 ')) {
       if (record[2] !== '.') git.staged += 1;
       if (record[3] !== '.') git.unstaged += 1;
+      if (record[2] !== '.' && record[3] !== '.') git.partiallyStaged += 1;
       if (record.startsWith('2 ')) index += 1;
     } else if (record.startsWith('u ')) git.conflicts += 1;
     else if (record.startsWith('? ')) git.untracked += 1;
@@ -41,6 +48,7 @@ export function parseGit(key: string, stdout: string): Git {
   git.removed = Number(shortstat.match(/(\d+) deletion/)?.[1] ?? 0);
   const [dir, common, top] = paths.trim().split('\n');
   if (dir && common && top && dir !== common) git.worktree = visible(top.split('/').filter(Boolean).at(-1) ?? '', 40) || null;
+  if (partial && !hasHead) git.error = 'status truncated';
   return git;
 }
 
@@ -140,7 +148,7 @@ export function payload(data: Data, config: Settings, id: string, now: number, v
     tokens: { input: tokens.input, output: tokens.output, reasoning: tokens.reasoning, cache_read: tokens.cached, cache_write: tokens.write, requests: tokens.requests },
     cost: { billed_usd: cost.billed, estimated_usd: cost.estimate, included_requests: cost.included, pending_requests: cost.pending, unknown_requests: cost.unknown },
     limits: data.limits.map(item => ({ window_minutes: item.minutes, used_percent: item.used, resets_at_ms: item.resets })),
-    git: git && !git.error ? { branch: git.branch, oid: git.oid, ahead: git.ahead, behind: git.behind, staged: git.staged, unstaged: git.unstaged, untracked: git.untracked,
+    git: git && !git.error && !git.partial ? { branch: git.branch, oid: git.oid, ahead: git.ahead, behind: git.behind, staged: git.staged, unstaged: git.unstaged, untracked: git.untracked,
       conflicts: git.conflicts, added: git.added, removed: git.removed, worktree: git.worktree, remote: git.remote } : null,
     github: { status: github.status, pr: github.pr, ci: github.ci },
     plan: data.plan, tools_running: Object.keys(data.tools).length, agents: Object.keys(data.agents).length,

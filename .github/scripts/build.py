@@ -19,6 +19,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.apply_runtime_patch import git_blob_digests
 from scripts import dev_run as dev_session
 from scripts import release_artifacts
 
@@ -74,7 +75,8 @@ def scratch_repo():
     lock = pin()
     if not SCRATCH.exists():
         run("git", "clone", "--quiet", "--depth", "1", "--branch", lock["tag"], "--no-checkout", lock["repository"], SCRATCH)
-    if not (SCRATCH / ".git/config").exists():
+    rebuild_config = not (SCRATCH / ".git/config").exists()
+    if rebuild_config:
         git(SCRATCH, "init", "--quiet")
         git(SCRATCH, "remote", "add", "origin", lock["repository"])
         git(SCRATCH, "config", "core.ignorecase", "true")
@@ -82,7 +84,8 @@ def scratch_repo():
     if not (SCRATCH / ".git/HEAD").exists():
         (SCRATCH / ".git/HEAD").write_text(lock["commit"] + "\n")
     if not git(SCRATCH, "tag", "-l", lock["tag"]).strip():
-        git(SCRATCH, "fetch", "--quiet", "origin", "tag", lock["tag"])
+        depth = ["--depth", "1"] if rebuild_config or (SCRATCH / ".git/shallow").exists() else []
+        git(SCRATCH, "fetch", "--quiet", *depth, "origin", "tag", lock["tag"])
     return lock["commit"]
 
 
@@ -114,6 +117,9 @@ def setup(args):
 def cargo_env(work, cargo_args=()):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_SQLITE_HOME", "FORCE_COLOR", "COLORTERM", "NO_COLOR")}
+    if cargo_args and cargo_args[0] in ("test", "nextest"):
+        for key in ("OMD_MODE", "OMD_MOD_STORE", "OMD_INSTALL_PROFILE"):
+            env.pop(key, None)
     env.update({
         "CARGO_TARGET_DIR": str(work / "target"),
         "CARGO_PROFILE_DEV_DEBUG": os.environ.get("CARGO_PROFILE_DEV_DEBUG", "0"),
@@ -381,19 +387,15 @@ def sync(args):
     source = work / "codex"
     base = base_tag()
     patch = git(source, "diff", "--binary", "--full-index", "--no-renames", base, "--", "codex-rs")
-    changed = set(patched(source))
+    changed = patched(source)
     for name in git(source, "ls-files", "--others", "--exclude-standard", "--", "codex-rs").decode().splitlines():
         patch += git(source, "diff", "--no-index", "--binary", "--full-index", "--", "/dev/null", name, allowed=(0, 1))
     # Git accepts an empty patch context line; omit its otherwise trailing marker space.
     patch = b"".join(b"\n" if line == b" \n" else line for line in patch.splitlines(keepends=True))
     manifest_path = ROOT / "runtime/patches/manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["files"] = {}
-    for name in sorted(changed):
-        prior = subprocess.run(["git", "show", f"{base}:{name}"], cwd=source, capture_output=True)
-        current = source / name
-        manifest["files"][name] = {"before": sha(prior.stdout) if prior.returncode == 0 else None,
-                                   "after": sha(current.read_bytes()) if current.is_file() else None}
+    before = git_blob_digests(source, base, changed)
+    manifest["files"] = {name: {"before": before[name], "after": after} for name, after in changed.items()}
     (ROOT / manifest["patch"]["path"]).write_bytes(patch)
     manifest["patch"]["sha256"] = sha(patch)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")

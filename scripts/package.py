@@ -43,7 +43,9 @@ def archive_payload(artifact_dir, destination):
     destination = destination.resolve()
     if destination.exists():
         raise ValueError("package archive already exists")
-    with tempfile.TemporaryDirectory(prefix="omd-package-stage-", dir="/private/tmp") as temporary:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".omd-package-", dir=destination.parent) as publication, \
+            tempfile.TemporaryDirectory(prefix="omd-package-stage-", dir="/private/tmp") as temporary:
         payload = Path(temporary) / "payload"
         payload.mkdir()
         copy_sources(payload)
@@ -56,8 +58,8 @@ def archive_payload(artifact_dir, destination):
                  for path in payload.rglob("*") if path.is_file()}
         support.atomic_text(payload / "package-manifest.json",
                             json.dumps({"schema": 1, "files": files}, indent=2, sort_keys=True) + "\n")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with lzma.open(destination, "wb", filters=XZ_FILTERS) as packed, tarfile.open(fileobj=packed, mode="w") as archive:
+        staged = Path(publication) / destination.name
+        with lzma.open(staged, "wb", filters=XZ_FILTERS) as packed, tarfile.open(fileobj=packed, mode="w") as archive:
             for path in sorted(path for path in payload.rglob("*") if path.is_file()):
                 info = archive.gettarinfo(str(path), f"payload/{path.relative_to(payload).as_posix()}")
                 info.uid = info.gid = 0
@@ -65,8 +67,9 @@ def archive_payload(artifact_dir, destination):
                 info.mtime = 0
                 with path.open("rb") as source:
                     archive.addfile(info, source)
-    packed = {"archive": str(destination), "sha256": support.digest(destination),
-              "bytes": destination.stat().st_size, "files": len(files)}
+        packed = {"archive": str(destination), "sha256": support.digest(staged),
+                  "bytes": staged.stat().st_size, "files": len(files)}
+        os.link(staged, destination)
     support.atomic_text(destination.with_name(RELEASE_MANIFEST), json.dumps(
         {"schema": 1, "version": record["version"], "target": record["target"], "upstream_tag": record["upstream_tag"],
          "mod_api": record["mod_api"], "node": record["node"], "archive": destination.name,

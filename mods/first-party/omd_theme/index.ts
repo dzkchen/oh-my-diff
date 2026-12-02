@@ -12,7 +12,7 @@ type Prefs = { library?: SceneFile[]; removed?: string[]; scene: string; speed: 
 type StoredPrefs = Omit<Prefs, 'library'> & { library?: string[] };
 type Area = { x: number; y: number; columns: number; rows: number };
 type View = { columns: number; rows: number; reduced: boolean; color: boolean; colors: string; phase: string | null; surface: string | null; chat: Area | null; raster: string };
-type State = { inactive?: boolean; idle?: boolean; prefs: Prefs | null; view: View | null; run: number; origin?: number; frame?: number; switched: { from: string; at: number } | null; busy: boolean; ended?: number; keep?: { id: string; cell: string } };
+type State = { thread?: string; needsFrame?: boolean; inactive?: boolean; idle?: boolean; prefs: Prefs | null; view: View | null; run: number; origin?: number; frame?: number; switched: { from: string; at: number } | null; busy: boolean; ended?: number; keep?: { id: string; cell: string } };
 type Remembered = { selected?: string; query?: string };
 type Tick = { run: number; drawn: number; rest?: number; width: number; height: number; look: string; misses: number };
 
@@ -62,12 +62,6 @@ const energy = (s: State, at: number) => Math.max(s.busy && !s.prefs?.calm ? 1 :
 const fontName = (value: string) => clip(value.replace(/["\\\n\r]/g, '').trim(), 128);
 const rasterFor = (thread: string | null | undefined) => thread ? `omd_theme_${thread.toLowerCase().replace(/[^a-z0-9]/g, '')}`.slice(0, 48) : RASTER;
 const digest = (text: string) => [...text].reduce((hash, char) => Math.imul(hash ^ char.charCodeAt(0), 0x01000193), 0x811c9dc5) >>> 0;
-const tickKey = (tick: Tick) => ['f', tick.run, tick.rest === undefined ? tick.drawn : `${tick.drawn}r${tick.rest}`, tick.width, tick.height, tick.look, tick.misses].join('.');
-const parseTick = (key: string): Tick | null => {
-  const [tag, run, drawn, width, height, look, misses] = key.split('.');
-  const [frame, rest] = (drawn ?? '').split('r');
-  return tag === 'f' ? { run: Number(run), drawn: Number(frame), ...rest ? { rest: Number(rest) } : {}, width: Number(width), height: Number(height), look, misses: Number(misses) } : null;
-};
 const restarted = (reply: { ok: true; value: { frame: number; queued: number } | { status: string } } | { ok: false }) =>
   reply.ok && !('status' in reply.value) && reply.value.frame === 1 && reply.value.queued > 0;
 const bands = (rect: Rect): Rect[] => {
@@ -88,6 +82,17 @@ export default function activate(api: ModAPI) {
 
   const read = (): State => ({ prefs: null, view: null, run: 0, switched: null, busy: false, ...api.state.get() as Partial<State> | null });
   const write = (patch: Partial<State>) => api.state.set({ ...read(), ...patch } as unknown as Json);
+  const bindThread = (s: State, thread: string | null | undefined) => {
+    if (!thread || thread === s.thread) return s;
+    const raster = s.view?.raster;
+    const provisional = s.view?.phase === 'fresh' && raster?.startsWith('omd_theme_fresh');
+    const inherited = s.thread !== undefined || (raster && !provisional && raster !== rasterFor(thread));
+    const patch = inherited
+      ? { thread, view: null, needsFrame: true, inactive: false, idle: false, busy: false }
+      : { thread };
+    write(patch);
+    return { ...s, ...patch };
+  };
   const stored = () => {
     const record = api.host.tryCall('store.get', { key: 'prefs', scope: 'user' });
     return record.ok ? record.value : null;
@@ -129,40 +134,52 @@ export default function activate(api: ModAPI) {
     applyPrefs(prefs, { switched: reveal(prefs), ...patch });
   };
   const schedule = (tick: Tick, delay: number) => {
-    if (read().prefs?.scene !== 'off') api.host.tryCall('events.schedule', { key: tickKey(tick), delay_ms: Math.max(16, Math.round(delay)) });
+    const s = read();
+    if (s.prefs?.scene === 'off') return false;
+    const reply = api.host.tryCall('events.schedule', { key: 'frame', data: tick, delay_ms: Math.max(16, Math.round(delay)) });
+    const needsFrame = !reply.ok;
+    if ((s.needsFrame ?? false) !== needsFrame) write({ needsFrame });
+    return reply.ok;
   };
   const first = (run: number): Tick => ({ run, drawn: -1, width: 0, height: 0, look: '0', misses: 0 });
-  const bump = (resize: boolean) => {
+  const nextRun = () => Math.max(Date.now(), read().run + 1);
+  const bump = (resize: boolean, run = nextRun()) => {
     const s = read();
-    const run = Math.max(Date.now(), s.run + 1);
     write({ run, origin: resize ? s.origin ?? s.run : run, frame: resize ? s.frame : -1 });
     return run;
   };
   const restart = (resize = false) => {
-    const run = Math.max(Date.now(), read().run + 1);
-    if (api.host.tryCall('events.publish', { channel: 'wake', data: run }).ok) bump(resize);
+    const run = nextRun();
+    const wake = api.host.tryCall('events.publish', { channel: 'wake', data: run });
+    if ((wake.ok && wake.value.delivered > 0) || schedule(first(run), 16)) bump(resize, run);
   };
   const active = () => {
     const s = read();
+    if (!s.inactive && s.needsFrame) schedule(first(s.run), 16);
     if (!s.inactive || !s.idle) return;
     write({ inactive: false, idle: false });
     schedule(first(bump(true)), 16);
   };
   const begin = () => {
-    const run = Math.max(Date.now(), read().run + 1);
+    const run = nextRun();
     write({ prefs: load(), run, origin: run, frame: -1, busy: false });
     schedule(first(run), 16);
   };
 
   api.on('start', begin);
   api.on('resume', begin);
-  api.on('view', ({ phase, view }) => {
-    if (phase !== 'opened' || view !== 'thread' || read().prefs) return;
+  api.on('view', ({ phase, view, view_id }) => {
+    if (phase !== 'opened' || view !== 'thread') return;
+    const s = bindThread(read(), view_id);
+    if (s.prefs) {
+      if (s.prefs.scene !== 'off') restart(true);
+      return;
+    }
     write({ prefs: load() });
     restart();
   });
   api.on('channel', ({ channel, data }) => {
-    if (channel === 'omd_theme/wake' && typeof data === 'number') schedule(first(data), 16);
+    if (channel === 'omd_theme/wake' && typeof data === 'number' && data >= read().run) schedule(first(data), 16);
   });
   api.on('focus', ({ focused, idle }) => {
     const inactive = !focused || idle === true;
@@ -182,10 +199,11 @@ export default function activate(api: ModAPI) {
     active();
   });
 
-  api.on('timer', ({ key }) => {
-    const tick = parseTick(key);
+  api.on('timer', ({ key, data }) => {
+    if (key !== 'frame' || !data || typeof data !== 'object' || Array.isArray(data)) return;
+    const tick = data as Tick;
     const s = read();
-    if (!tick || tick.run < s.run || !s.prefs) return;
+    if (tick.run < s.run || !s.prefs) return;
     const now = Date.now();
     const again = (delay: number, next: Partial<Tick> = {}) => schedule({ ...first(tick.run), ...next }, delay);
     if (tick.run > s.run) {
@@ -226,7 +244,7 @@ export default function activate(api: ModAPI) {
     const frame = (n: number) => {
       const art = compose(prefs.scene, quiet ? null : s.switched?.from ?? null, s.switched ? revealProgress(origin + n * period - s.switched.at) : 1,
         chat.columns, chat.rows, DENSITY[prefs.density], prefs.image, quiet ? STILL_SECONDS : n * FRAME_SECONDS, quiet ? 0 : energy(s, origin + n * period), prefs.library, installed(prefs));
-      const canvas = place(art, width, height, chat.x, chat.y);
+      const canvas = chat.columns === width && chat.rows === height ? art : place(art, width, height, chat.x, chat.y);
       return behind(s) ? shade(canvas, BEHIND, BEHIND_CAP) : shade(canvas, 0, WELCOME_CAP);
     };
     let reset = false;
@@ -248,6 +266,7 @@ export default function activate(api: ModAPI) {
     let partial = !reset && (rest !== undefined || !quiet && same && tick.drawn > 0);
     let rects = rest !== undefined ? bands({ x: 0, y: rest, width, height: height - rest })
       : partial ? changed(frame(tick.drawn), next, BAND_CELLS) : bands({ x: 0, y: 0, width, height });
+    if (!rects.length) rects.push({ x: 0, y: 0, width: 1, height: 1 });
     while (rects.length) {
       const band = rects.shift()!;
       const packed = pack(next, band);
@@ -273,15 +292,16 @@ export default function activate(api: ModAPI) {
   };
 
   api.on('terminal', (input): TerminalPatch | null => {
-    const s = read();
+    const current = read();
+    const s = bindThread(current, input.ledger?.thread_id ?? current.thread ?? input.presentation?.thread_id);
     const client = input.client;
-    if (client && s.inactive !== (client.active === false)) {
+    if (typeof client?.active === 'boolean' && s.inactive !== !client.active) {
       write({ inactive: client.active === false, idle: false });
       if (s.inactive && client.active !== false) restart(true);
     }
     const view: View | null = client ? { columns: client.columns, rows: client.rows, reduced: client.reduced_motion, color: client.graphics !== 'text', colors: client.colors ?? 'truecolor',
       phase: input.presentation?.phase ?? null, surface: input.presentation?.surface ?? null, chat: client.chat ?? null,
-      raster: s.view?.raster ?? rasterFor(input.ledger?.thread_id ?? input.presentation?.thread_id ?? `fresh${s.run}`) } : s.view;
+      raster: s.view?.raster ?? rasterFor(s.thread ?? `fresh${s.run}`) } : s.view;
     if (JSON.stringify(view) !== JSON.stringify(s.view)) write({ view });
     const prefs = s.prefs;
     if (!prefs || !view) return null;
