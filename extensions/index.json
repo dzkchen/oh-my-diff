@@ -172,13 +172,13 @@
     },
     {
       "id": "omd_edit_guard",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "extension_type": "mod",
-      "capability": "Syntax-checks each file an edit changes in the session sandbox and tells the model at once when the edit introduced a syntax error",
+      "capability": "Syntax-checks each file an edit changes in the session sandbox and tells the model at once when the edit introduced a syntax error; publishes each result for other mods",
       "source": "mods/first-party/omd_edit_guard",
       "license": "MIT",
       "maintainer": "Oh My Diff",
-      "compatibility": "Codex 0.172.0; OMD 1.5.5; mod API 1.0.0; exec_v1, state_scopes_v1, store_thread_v1, store_v1, continuation_middleware_v1",
+      "compatibility": "Codex 0.172.0; OMD 1.5.5; mod API 1.0.0; events_v1, exec_v1, state_scopes_v1, store_thread_v1, store_v1, continuation_middleware_v1",
       "tested_versions": [
         "Codex 0.172.0",
         "OMD 1.5.5 (offline checks)",
