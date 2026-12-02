@@ -86,6 +86,12 @@ export default function activate(api: ModAPI) {
   api.on('resume', sync);
   api.on('mods_changed', sync);
   api.on('idle', sync);
+  api.on('channel', ({ channel, publisher, data }) => {
+    if (channel !== 'omd_workspace/panels' || publisher !== 'omd_workspace') return;
+    const listed = (data as { panels?: unknown } | null)?.panels;
+    const now = Array.isArray(listed) && listed.includes(PANEL);
+    if (load().docked !== now) api.state.set({ ...load(), docked: now });
+  });
 
   api.on('terminal', ({ client }): TerminalPatch | null => {
     const { running, panel, docked: placed } = load();

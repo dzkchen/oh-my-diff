@@ -51,6 +51,13 @@ const ops = (result, operation) => result.calls.filter(call => call.operation ==
 const running = { running: true, panel: false, docked: false, dir: null };
 const idle = { running: false, panel: false, docked: false, dir: null };
 
+test('the workspace panels channel updates the docked flag at once, from the workspace only', () => {
+  const channel = (panels, state, publisher = 'omd_workspace') => run('channel', { publisher, channel: 'omd_workspace/panels', data: { panels }, correlation: null, sequence: 1, dropped: 0 }, { state }).state;
+  assert.deepEqual(channel(['yazi'], idle), { ...idle, docked: true });
+  assert.deepEqual(channel([], { ...running, docked: true }), running);
+  assert.deepEqual(channel(['yazi'], idle, 'omd_other'), idle);
+});
+
 test('a missing yazi shows the install hint and starts nothing', () => {
   const result = command('', { world: { missing: true } });
   assert.match(result.value.display, /^Cannot run yazi\. Install it: https:\/\/yazi-rs\.github\.io\/docs\/installation/);

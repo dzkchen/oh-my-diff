@@ -302,7 +302,9 @@ export function render(data: Data, config: Settings, input: { now: number; colum
       const full = pieces;
       const plain = build(false);
       const keep = new Set<string>();
+      const model = plain.some(item => item.id === 'model');
       for (const piece of [...plain].sort((a, b) => rank(b.id) - rank(a.id))) {
+        if (model && (piece.id === 'effort' || piece.id === 'tier') && !keep.has('model')) continue;
         keep.add(piece.id);
         pieces = plain.filter(item => keep.has(item.id));
         if (pieces.length > 1 && wide()) keep.delete(piece.id);

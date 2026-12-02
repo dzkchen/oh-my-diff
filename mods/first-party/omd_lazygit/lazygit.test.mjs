@@ -206,6 +206,13 @@ test('start, resume, idle and mods_changed record whether the workspace lists th
   }
 });
 
+test('the workspace panels channel updates the docked flag at once, from the workspace only', () => {
+  const channel = (panels, state, publisher = 'omd_workspace') => run('channel', { publisher, channel: 'omd_workspace/panels', data: { panels }, correlation: null, sequence: 1, dropped: 0 }, { state }).state;
+  assert.deepEqual(channel(['changes', 'lazygit'], idle), { ...idle, docked: true });
+  assert.deepEqual(channel([], { ...running, docked: true }), running);
+  assert.deepEqual(channel(['lazygit'], idle, 'omd_other'), idle);
+});
+
 test('a stale exit from an earlier session leaves the running one alone', () => {
   const stale = emit({ running: true, panel: true }, { kind: 'exit', session: 'lazygit', exit_code: 1, files: {} });
   assert.deepEqual(ops(stale, 'terminal.pty'), [{ action: 'read', session: 'lazygit' }]);

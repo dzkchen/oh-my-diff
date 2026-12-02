@@ -410,6 +410,12 @@ test('starting or resuming a thread settles the turn a crash left running, so un
     const quiet = session(root);
     quiet.run('start', null);
     assert.deepEqual(quiet.box.world.calls, ['session.info']);
+    const old = session(root);
+    old.start('t-old');
+    const late = session(root);
+    late.box.state = { ...old.box.state, pending: Object.fromEntries(Object.entries(old.box.state.pending).map(([key, pending]) => [key, { ...pending, at: pending.at - 3 * 60 * 60 * 1000 }])) };
+    late.run('start', null);
+    assert.deepEqual([late.box.state.pending, late.box.state.entries.length], [{}, old.box.state.entries.length]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

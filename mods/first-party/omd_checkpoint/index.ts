@@ -304,7 +304,13 @@ export default function activate(api: ModAPI) {
   };
 
   const recover = () => {
-    if (load().pending[here().thread ?? 'session']) finish(null, 'interrupted');
+    const state = load();
+    const thread = here().thread ?? 'session';
+    const pending = state.pending[thread];
+    if (pending && Date.now() - pending.at < STALE_MS) return finish(null, 'interrupted');
+    if (!pending) return;
+    delete state.pending[thread];
+    save(state);
   };
 
   api.on('turn_end', ({ turn_id, outcome }) => finish(turn_id, outcome));

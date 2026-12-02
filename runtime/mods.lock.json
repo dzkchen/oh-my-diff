@@ -109,11 +109,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "b9e580fe4bd221be025ed3ce1da87ae8a70819d193b5586f69e52b5612243ba8",
+        "index.ts": "bca7dc955c7b4ff9618be035b2feeb01f84aecfff27ca95d898246f71230157a",
         "mod.json": "8ea25691ab437d159a476f185e485a37070a7557e3356db3e6a0e6d69c07b99d"
       },
       "id": "omd_checkpoint",
-      "package_sha256": "285437a69acc90206ee3afbb1c9776c0088227b3c789574b3f45076a418b3c15",
+      "package_sha256": "cd13c9a1292ec36c225dcc102db6b56210697876a61949856663673fadd2d1eb",
       "source": "mods/first-party/omd_checkpoint",
       "version": "1.0.2"
     },
@@ -356,15 +356,16 @@
         "composer",
         "inventory",
         "services",
-        "lifecycle"
+        "lifecycle",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "45f0dba085e94cbdba3fc548f4bcc13657f9f06a0b5f7ad5f54c0ca105f058b9",
-        "mod.json": "dd30b0d0180052050c122f09b806c2dff70a9c5deb59c6d179af9742a5826949"
+        "index.ts": "9807c5e17066ee5a9732e5b70060550a2688fe7a23e8fcdbc833412fa0874700",
+        "mod.json": "b1129eceda28e30bbc356087ff6164826f044404aac8849fa92ae7686965fb3d"
       },
       "id": "omd_lazygit",
-      "package_sha256": "8bd66c53fd9723ba473773edf036268e0d470e3002439320ac90bbb885d6e3d6",
+      "package_sha256": "3127ec58541e2771a376cbeb2de71a6199bba0692e72db8b2d45d375f0d1bb37",
       "source": "mods/first-party/omd_lazygit",
       "version": "1.0.0"
     },
@@ -753,11 +754,11 @@
       "files": {
         "index.ts": "1227a75ca0239f72aef94735b1ad86f361de3f07e87bec8e831c78ed02c0b199",
         "mod.json": "b451137eab0c994dc696f9c0b98a5a9431874ec97c5b8a235595ca53cbe21848",
-        "segments.ts": "9fcfe364d6535bb36a855cbcb233b6aa0dd970a706b13a27e97c540c7979ed09",
+        "segments.ts": "000394cf9df9e4a93cd240ad1b90ca4161b46431845f7fbd5d7e2da4e86e8904",
         "sources.ts": "c751a1a1867ffc88c0bd502e06b6f10e2c633d234d84ae96478a8e6da59f9413"
       },
       "id": "omd_statusline",
-      "package_sha256": "cbbd2ce4b96ca900d300fdbb9656a08b06f7bcbe3e23685e7b7c8b827c27e228",
+      "package_sha256": "309529a62079de2ccbf0a035362440e9fa32fcdf53810e8ef974eb2bdb96cd85",
       "source": "mods/first-party/omd_statusline",
       "version": "1.0.2"
     },
@@ -986,16 +987,17 @@
         "services",
         "lifecycle",
         "inventory",
-        "packages"
+        "packages",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "fc3005e37464a16108ee280dfaa88b5a9b64c156bdc29482adb4c6ca2c0987d3",
-        "mod.json": "1043a8d87011364b0b2173a21d8ed282cb5a47fe5001a3cf335a1dc451a340b9",
+        "index.ts": "ddb28a69bb02015289e3c3ad88f175a5c1c442dac2de382950ff77de3bc6a95b",
+        "mod.json": "35e3b1ca797fa11da23f6eb43b7e456deb9db59be06c58136b09632742c36ece",
         "tree.ts": "bf7fbea96846738c7fad9738cac75182c8dd46a796837f4b175a2f8eb9ce28f6"
       },
       "id": "omd_workspace",
-      "package_sha256": "018316047ebd3f5e1d90d2327ae62a71ad1318ffd2795a935d4d50da572bcc67",
+      "package_sha256": "0e68cdbb77041af447912257f03f4af73b83c39423a53af2e81ae8c4cfb161d2",
       "source": "mods/first-party/omd_workspace",
       "version": "1.3.0"
     },
@@ -1011,15 +1013,16 @@
         "composer",
         "inventory",
         "services",
-        "lifecycle"
+        "lifecycle",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "d62c7ed7904a2c1c44bde57f65a6ccb4f36bca44210eaceabd32e94634d8f981",
-        "mod.json": "6c0d6c3309fe4e38364c0f12f7f29fc0edf78adeb0933830114561a5f0575ff5"
+        "index.ts": "9b066e6ab260dc2f5f741a1b2536444075396631904a77f6115def5a17e9db16",
+        "mod.json": "9955608f35320a5963d990206b7e9a9bdfa865d97762837e99a304e9d51c0b34"
       },
       "id": "omd_yazi",
-      "package_sha256": "e6d7bd225f92e5069a114e6f4cbb49183ba00e6c27e1b370fad2b9a331e61a15",
+      "package_sha256": "eacdea5fd7fb6aae42e922a53cdf9c82fee7028ba817d82239b5ba1a5a0a0b11",
       "source": "mods/first-party/omd_yazi",
       "version": "1.0.0"
     }
