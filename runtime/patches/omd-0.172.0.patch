@@ -130458,10 +130458,10 @@ index 0000000000000000000000000000000000000000..64d28ee59f68767cd2d3b8ac869a0401
 +}
 diff --git a/codex-rs/omd/src/data_store.rs b/codex-rs/omd/src/data_store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5cccb61a26e63bf73f48d2b963085e6fdc53401b
+index 0000000000000000000000000000000000000000..db3b760f975488079d4f118d40c83eb60ed67586
 --- /dev/null
 +++ b/codex-rs/omd/src/data_store.rs
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,522 @@
 +use serde::Deserialize;
 +use serde::Serialize;
 +use serde_json::Value;
@@ -130777,6 +130777,13 @@ index 0000000000000000000000000000000000000000..5cccb61a26e63bf73f48d2b963085e6f
 +pub fn remove_thread_data(root: &Path, thread: &str) -> io::Result<bool> {
 +    crate::turn_activity::TurnActivityLog::open(&root.join("turn-activity"), thread)?.remove()?;
 +    let directory = thread_directory(root, thread)?;
++    for name in [format!("{thread}.json"), format!("{thread}.lock")] {
++        match fs::remove_file(root.join("consents").join(name)) {
++            Ok(()) => {}
++            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
++            Err(error) => return Err(error),
++        }
++    }
 +    match fs::symlink_metadata(&directory) {
 +        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&directory).map(|()| true),
 +        Ok(_) => Err(failure("store_directory_invalid")),
@@ -186283,10 +186290,10 @@ index 0000000000000000000000000000000000000000..388d4e5417d33c9a66f23ac6a3e087dd
 +}
 diff --git a/codex-rs/omd/tests/thread_store.rs b/codex-rs/omd/tests/thread_store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ccfef908197fe3fbc0b538e054185fc9d6934240
+index 0000000000000000000000000000000000000000..31ce254255d5fc5bf1d24902deb8d7008bd4f69b
 --- /dev/null
 +++ b/codex-rs/omd/tests/thread_store.rs
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,195 @@
 +use codex_omd::data_store::Origin;
 +use codex_omd::data_store::fork_thread_data;
 +use codex_omd::data_store::remove_thread_data;
@@ -186415,6 +186422,20 @@ index 0000000000000000000000000000000000000000..ccfef908197fe3fbc0b538e054185fc9
 +        .unwrap()["value"]["text"],
 +        "ship"
 +    );
++}
++
++#[test]
++fn removing_a_thread_also_removes_its_consent_files() {
++    let temp = tempfile::tempdir().unwrap();
++    let data = temp.path().canonicalize().unwrap();
++    codex_omd::consents::grant(&data, "thread-1", "owner", "digest", "id").unwrap();
++    let (json, lock) = (
++        data.join("consents/thread-1.json"),
++        data.join("consents/thread-1.lock"),
++    );
++    assert!(json.exists() && lock.exists());
++    assert!(!remove_thread_data(&data, "thread-1").unwrap());
++    assert!(!json.exists() && !lock.exists(), "consent_files_left");
 +}
 +
 +#[test]
