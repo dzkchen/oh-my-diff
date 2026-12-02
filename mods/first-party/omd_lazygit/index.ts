@@ -1,6 +1,6 @@
 import type { CommandResult, ModAPI, TerminalPatch } from '../../api.d.ts';
 
-type State = { running: boolean; panel: boolean };
+type State = { running: boolean; panel: boolean; docked: boolean };
 
 const SESSION = 'lazygit';
 const SITE = 'omd_lazygit/main';
@@ -17,13 +17,13 @@ const lastLine = (text: string) => text.split('\n').map(line => line.trim()).fil
 
 export default function activate(api: ModAPI) {
   const { settings } = api;
-  const load = (): State => ({ running: false, panel: false, ...(api.state.get() as Partial<State> | null) });
+  const load = (): State => ({ running: false, panel: false, docked: false, ...(api.state.get() as Partial<State> | null) });
   const close = () => {
     api.host.tryCall('terminal.pty', { action: 'stop', session: SESSION });
     if (load().panel) {
       try { api.services.call('omd.workspace', 'unregister', { id: PANEL }); } catch {}
     }
-    api.state.set({ running: false, panel: false });
+    api.state.set({ running: false, panel: false, docked: false });
   };
 
   const edit = (text: string) => {
@@ -81,20 +81,29 @@ export default function activate(api: ModAPI) {
         && (!full || !api.services.call<{ error?: string }>('omd.workspace', 'mode', { level: 'full', target: PANEL }).error);
       if (full && !panel) api.services.call('omd.workspace', 'unregister', { id: PANEL });
     } catch {}
-    api.state.set({ running: true, panel });
+    const placed = docked();
+    api.state.set({ running: true, panel, docked: placed });
     api.host.tryCall('terminal.pane', { action: 'focus', id: ID });
-    return { display: panel && !full && docked() ? 'lazygit started in its workspace tab (Ctrl+] leaves it)' : 'lazygit started (Ctrl+] leaves it)' };
+    return { display: panel && !full && placed ? 'lazygit started in its workspace tab (Ctrl+] leaves it)' : 'lazygit started (Ctrl+] leaves it)' };
   }, { description: 'Run lazygit in this session; --stop closes it', args_hint: '[path|--stop]' });
 
   const docked = () => {
     try { return api.services.call<{ panels: { id: string }[] }>('omd.workspace', 'panels', null).panels.some(item => item.id === PANEL); } catch { return false; }
   };
+  const sync = () => {
+    const now = docked();
+    if (load().docked !== now) api.state.set({ ...load(), docked: now });
+  };
+  api.on('start', sync);
+  api.on('resume', sync);
+  api.on('mods_changed', sync);
+  api.on('idle', sync);
 
   api.on('terminal', ({ client }): TerminalPatch | null => {
-    const { running, panel } = load();
-    if (!running) return settings.placement === 'panel' && docked() ? { sites: { [SITE]: { components: [{ type: 'text', id: `${ID}_idle`, label: 'lazygit', text: IDLE }] } } } : null;
+    const { running, panel, docked: placed } = load();
+    if (!running) return settings.placement === 'panel' && placed ? { sites: { [SITE]: { components: [{ type: 'text', id: `${ID}_idle`, label: 'lazygit', text: IDLE }] } } } : null;
     const sites = { [SITE]: { components: [{ type: 'terminal' as const, id: ID, label: 'lazygit', session: SESSION, autofocus: true }] } };
-    if (panel && docked()) return { sites };
+    if (panel && placed) return { sites };
     const chat = Math.min(99, Math.max(1, Math.round(500 / (client?.rows ?? 40))));
     return {
       sites,

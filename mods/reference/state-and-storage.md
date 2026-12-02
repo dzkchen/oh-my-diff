@@ -105,6 +105,11 @@ Each operation rechecks the effective managed, project or user selection and its
 | `image/svg+xml` | At most 1 MiB, checked as under [SVG assets](#svg-assets-svg_assets_v1) |
 | `application/octet-stream`, text | At most 16 MiB |
 
+Each repository and mod keeps at most 1,024 records (64 MiB) and 4,096 blobs (256 MiB). A write that finds the
+store full evicts the oldest records not imported from the package, then blobs no record holds, until thread records
+use at most 3/4 of the room package records leave. Writing or reusing a record makes it the newest. When package
+records alone fill the store, the write fails with `resource_store_quota` or `blob_store_quota`.
+
 `evidence.read` reads evidence back in pages: `max_bytes` is 1 to 65,536 and defaults to 65,536, and `cursor` is
 null after the last page. PNG and JPEG references can be attached through `composer.write` and image-capable app
 methods.

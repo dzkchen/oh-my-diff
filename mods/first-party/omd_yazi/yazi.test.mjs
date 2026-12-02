@@ -15,6 +15,7 @@ function run(event, payload, { state = null, settings = {}, name, world = {} } =
   const calls = [];
   const host = ({ operation, arguments: args }) => {
     calls.push({ operation, arguments: args });
+    if (event === 'terminal') throw new Error('host_operation_unavailable: requires a native task');
     switch (operation) {
       case 'session.info': return { thread_id: 't1', root: '/repo', cwd: '/repo/app' };
       case 'terminal.pty':
@@ -45,10 +46,10 @@ function run(event, payload, { state = null, settings = {}, name, world = {} } =
 
 const command = (args, options) => run('command', args, { ...options, name: 'yazi' });
 const exit = (state, files, exit_code = 0, world = { ended: true }) => run('component_event', { thread_id: 't1', origin: 'user', component: ID, kind: 'exit', session: 'yazi', exit_code, files }, { state, world });
-const draw = (state, rows = 40, settings = {}, world = {}) => run('terminal', { event: 'redraw', ledger: { thread_id: 't1', cwd: '/repo', cost: null }, client: { columns: 120, rows } }, { state, settings, world }).value;
+const draw = (state, rows = 40, settings = {}) => run('terminal', { event: 'redraw', ledger: { thread_id: 't1', cwd: '/repo', cost: null }, client: { columns: 120, rows } }, { state, settings }).value;
 const ops = (result, operation) => result.calls.filter(call => call.operation === operation).map(call => call.arguments);
-const running = { running: true, panel: false, dir: null };
-const idle = { running: false, panel: false, dir: null };
+const running = { running: true, panel: false, docked: false, dir: null };
+const idle = { running: false, panel: false, docked: false, dir: null };
 
 test('a missing yazi shows the install hint and starts nothing', () => {
   const result = command('', { world: { missing: true } });
@@ -64,7 +65,7 @@ test('start runs yazi unsandboxed with the chooser and cwd files in the session 
     argv: ['/repo/app', '--chooser-file={dir}/chosen', '--cwd-file={dir}/cwd'], files: { chosen: '', cwd: '' },
   }]);
   assert.deepEqual(ops(result, 'terminal.pane'), [{ action: 'focus', id: ID }]);
-  assert.deepEqual(result.state, { running: true, panel: true, dir: null });
+  assert.deepEqual(result.state, { running: true, panel: true, docked: false, dir: null });
   assert.equal(command('', { world: { declined: true } }).state, null);
 });
 
@@ -83,14 +84,15 @@ test('panel is the default placement; it registers a workspace panel shown in th
   assert.equal(panel.value.display, 'yazi started (Ctrl+] leaves it)');
   assert.equal(command('', { settings: { placement: 'panel' }, world: { docked: true } }).value.display, 'yazi started in its workspace tab (Ctrl+] leaves it)');
   assert.deepEqual(ops(panel, 'mods.service'), [{ name: 'omd.workspace', method: 'register', input: { id: 'yazi', title: 'Yazi', site: SITE, show: true } }, { name: 'omd.workspace', method: 'panels', input: null }]);
-  assert.deepEqual(panel.state, { running: true, panel: true, dir: null });
-  assert.equal(draw(panel.state, 40, {}, { docked: true }).layout, undefined);
+  assert.deepEqual(panel.state, { running: true, panel: true, docked: false, dir: null });
+  const placed = command('', { settings: { placement: 'panel' }, world: { docked: true } }).state;
+  assert.deepEqual(placed, { running: true, panel: true, docked: true, dir: null });
+  assert.equal(draw(placed).layout, undefined);
   assert.ok(draw(panel.state).layout);
   assert.deepEqual(command('', { settings: { placement: 'panel' }, world: { noWorkspace: true } }).state.panel, false);
   assert.equal(draw(null), null);
-  assert.deepEqual(draw(null, 40, { placement: 'panel' }, { docked: true }).sites[SITE].components.map(item => item.type), ['text']);
+  assert.deepEqual(draw({ ...idle, docked: true }, 40, { placement: 'panel' }).sites[SITE].components.map(item => item.type), ['text']);
   assert.equal(draw(null, 40, { placement: 'panel' }), null);
-  assert.equal(draw(null, 40, { placement: 'panel' }, { noWorkspace: true }), null);
   const view = draw(running);
   assert.deepEqual(view.sites[SITE].components, [{ type: 'terminal', id: ID, label: 'yazi', session: 'yazi', autofocus: true }]);
   assert.equal(view.layout.children[0].content, `site:${SITE}`);
@@ -102,7 +104,7 @@ test('running again only refocuses, and a session that ended starts anew', () =>
   assert.deepEqual(ops(again, 'terminal.pty').map(call => call.action), ['read']);
   assert.deepEqual(ops(command('', { state: running, world: { ended: true } }), 'terminal.pty').map(call => call.action), ['read', 'stop', 'start']);
   const stopped = command('--stop', { state: { ...running, dir: '/repo/src' } });
-  assert.deepEqual([stopped.value.display, stopped.state], ['yazi stopped', { running: false, panel: false, dir: '/repo/src' }]);
+  assert.deepEqual([stopped.value.display, stopped.state], ['yazi stopped', { running: false, panel: false, docked: false, dir: '/repo/src' }]);
   assert.equal(command('--stop').value.display, 'yazi is not running');
   assert.equal(command('stop', { state: running }).value.display, 'yazi stopped');
   assert.equal(command('', { world: { badDir: true } }).value.display, 'No such directory: /repo/app');
@@ -112,14 +114,14 @@ test('exit inserts the chosen files as mentions, remembers the directory, and cl
   const result = exit(running, { chosen: '/repo/src/a.ts\n/repo/my file.md\n/other/b.ts\n/repo/../etc/passwd\n/repo/q"x.ts\n', cwd: '/repo/src\n' });
   assert.deepEqual(ops(result, 'composer.write'), [{ revision: 7, edit: { kind: 'insert', text: '@src/a.ts @"my file.md" @"q\\"x.ts" ' } }]);
   assert.deepEqual(ops(result, 'terminal.pty'), [{ action: 'read', session: 'yazi' }, { action: 'stop', session: 'yazi' }]);
-  assert.deepEqual(result.state, { running: false, panel: false, dir: '/repo/src' });
+  assert.deepEqual(result.state, { running: false, panel: false, docked: false, dir: '/repo/src' });
   assert.equal(draw(result.state), null);
   assert.deepEqual(ops(result, 'terminal.notice'), [{ text: 'Skipped 2 picked paths (2 outside this session)', kind: 'warning' }]);
 });
 
 test('exit keeps the old directory when the new one is outside the root, caps mentions and skips empty choices', () => {
   const kept = exit({ ...running, dir: '/repo/old' }, { chosen: '', cwd: '/tmp/x' });
-  assert.deepEqual(kept.state, { running: false, panel: false, dir: '/repo/old' });
+  assert.deepEqual(kept.state, { running: false, panel: false, docked: false, dir: '/repo/old' });
   assert.deepEqual(ops(kept, 'composer.write'), []);
   assert.deepEqual(ops(kept, 'composer.read'), []);
   const many = exit(running, { chosen: Array.from({ length: 20 }, (_, index) => `/repo/f${index}.ts`).join('\n') });
@@ -135,9 +137,9 @@ test('a failed exit says why, and a stale exit from an earlier session leaves th
 });
 
 test('exit unregisters a workspace panel', () => {
-  const panel = exit({ running: true, panel: true, dir: null }, {});
+  const panel = exit({ running: true, panel: true, docked: false, dir: null }, {});
   assert.deepEqual(ops(panel, 'mods.service'), [{ name: 'omd.workspace', method: 'unregister', input: { id: 'yazi' } }]);
-  assert.deepEqual(panel.state, { running: false, panel: false, dir: null });
+  assert.deepEqual(panel.state, { running: false, panel: false, docked: false, dir: null });
 });
 
 test('full placement asks the workspace for its full screen mode, and falls back to its own layout when the workspace is off', () => {
@@ -145,11 +147,19 @@ test('full placement asks the workspace for its full screen mode, and falls back
   assert.deepEqual(ops(docked, 'mods.service'), [
     { name: 'omd.workspace', method: 'register', input: { id: 'yazi', title: 'Yazi', site: SITE, show: true } },
     { name: 'omd.workspace', method: 'mode', input: { level: 'full', target: 'yazi' } },
+    { name: 'omd.workspace', method: 'panels', input: null },
   ]);
-  assert.deepEqual(docked.state, { running: true, panel: true, dir: null });
+  assert.deepEqual(docked.state, { running: true, panel: true, docked: false, dir: null });
   assert.equal(docked.value.display, 'yazi started (Ctrl+] leaves it)');
-  assert.equal(draw(docked.state, 40, {}, { docked: true }).layout, undefined);
+  assert.equal(draw({ ...docked.state, docked: true }).layout, undefined);
   const off = command('', { world: { off: true } });
-  assert.deepEqual(ops(off, 'mods.service').map(call => call.method), ['register', 'mode', 'unregister']);
-  assert.deepEqual(off.state, { running: true, panel: false, dir: null });
+  assert.deepEqual(ops(off, 'mods.service').map(call => call.method), ['register', 'mode', 'unregister', 'panels']);
+  assert.deepEqual(off.state, { running: true, panel: false, docked: false, dir: null });
+});
+
+test('start, resume, idle and mods_changed record whether the workspace lists the panel, since drawing cannot ask', () => {
+  for (const event of ['start', 'resume', 'mods_changed', 'idle']) {
+    assert.deepEqual(run(event, null, { world: { docked: true } }).state, { ...idle, docked: true });
+    assert.deepEqual(run(event, null, { state: { ...idle, docked: true } }).state, idle);
+  }
 });
