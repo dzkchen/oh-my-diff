@@ -83,6 +83,7 @@ inputs. Select related tests and any native or terminal checks from the table to
 | A mod or the SDK | `mise run mods:check`, then a related test file with `mise exec -- node --test PATH` |
 | A first-party mod or plugin | The checks for a mod, then `python3 .github/scripts/build.py locks` to regenerate the source locks; commit the result |
 | The patched Codex code (`runtime/`) | The steps in [Change the patched Codex code](docs/contributing/runtime.md) |
+| Fullscreen theme rendering | `uv run --script scripts/theme_acceptance.py --binaries /path/to/debug` checks a conversation, a file sidebar, a side chat and a resize to 200 × 70 with a local mock provider. Add `--remote` to exercise a separate app-server through a private socket. |
 | A Python script or the installer | The related module, such as `python3 -m unittest tests.test_install_updates`; see [Tests](tests/README.md) |
 | Docs or the changelog | `mise run release:check` |
 

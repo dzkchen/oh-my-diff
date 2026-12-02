@@ -33,9 +33,11 @@ omd-mod-author create ./my_mod my_mod
 cd my_mod
 ```
 
-The second argument is the mod's id: lowercase letters, digits and `_`, up to 24 characters. `create` prints nothing
-when it succeeds. It also runs `pnpm install`, so the folder has `node_modules` and `pnpm-lock.yaml` next to these
-files:
+You can omit the id when the folder name already gives the id you want. The tool converts hyphens to underscores.
+An id accepts up to 24 lowercase letters, digits and underscores.
+
+The scaffold runs `pnpm install`. If installation fails, the project files are ready and you can retry with
+`pnpm install` inside the new folder. The scaffold creates these files:
 
 - `index.ts`: the code.
 - `mod.json`: the mod's id, version, API version and the permissions it asks for, which OMD calls

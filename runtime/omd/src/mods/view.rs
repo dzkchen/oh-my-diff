@@ -2487,6 +2487,21 @@ impl ModView {
 }
 
 impl ModViewSnapshot {
+    pub fn raster_size(&self, id: &str) -> Option<(u16, u16)> {
+        if self
+            .view
+            .underlay
+            .as_ref()
+            .is_some_and(|layer| layer.raster == id)
+        {
+            let client = &self.input["client"];
+            let width = client["columns"].as_u64()?.min(512) as u16;
+            let height = client["rows"].as_u64()?.min(256) as u16;
+            return (width > 0 && height > 0).then_some((width, height));
+        }
+        self.view.raster_size(id)
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
         let value: Value = serde_json::from_slice(&store::read(path, 524_288)?)?;
         let snapshot: Self = serde_json::from_value(value)?;

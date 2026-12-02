@@ -451,6 +451,7 @@ pub enum Observed {
     Roster,
     Client,
     Mirrored {
+        thread: Option<String>,
         terminal_owner: Option<String>,
         caller: String,
         operation: String,
@@ -1166,6 +1167,7 @@ pub fn call_classified(
     let answer = wait_classified(pending, active.as_ref(), deadline)?;
     if let Some(arguments) = mirrored.filter(|_| answer["status"] != "backpressure") {
         notify(Observed::Mirrored {
+            thread: thread.map(str::to_owned),
             terminal_owner: TERMINAL_OWNER.with(|owner| owner.borrow().clone()),
             caller: caller.to_owned(),
             operation: operation.to_owned(),
@@ -1664,8 +1666,34 @@ pub fn blit_request(
     if arguments.to_string().len() > BLIT_CALL_BYTES {
         return Err("terminal_blit_too_large".into());
     }
+    parse_blit(caller, owner, size, arguments)
+}
+
+pub fn mirrored_cells_request(
+    caller: &str,
+    owner: Option<&str>,
+    size: Option<(u16, u16)>,
+    arguments: &Value,
+) -> Result<Blit, BlitError> {
+    let (width, height) = size.ok_or_else(|| BlitError::retryable("terminal_blit_unknown"))?;
+    let cells = arguments["cells"]
+        .as_array()
+        .ok_or("terminal_blit_invalid")?;
+    // Packed and image frames can expand past the producer byte limit in transit.
+    if cells.len() > usize::from(width) * usize::from(height) {
+        return Err("terminal_blit_too_large".into());
+    }
+    parse_blit(caller, owner, size, arguments)
+}
+
+fn parse_blit(
+    caller: &str,
+    owner: Option<&str>,
+    size: Option<(u16, u16)>,
+    arguments: &Value,
+) -> Result<Blit, BlitError> {
     let blit: WireBlit =
-        serde_json::from_value(arguments.clone()).map_err(|_| "terminal_blit_invalid")?;
+        serde::Deserialize::deserialize(arguments).map_err(|_| "terminal_blit_invalid")?;
     let (rect, image, pixels) = match (blit.rect, blit.cells, blit.packed, blit.image, blit.pixels)
     {
         (Some(rect), Some(cells), None, None, None) => {

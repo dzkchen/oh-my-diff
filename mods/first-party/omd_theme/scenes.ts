@@ -79,11 +79,20 @@ export function compose(id: string, previous: string | null, progress: number, w
 export const revealProgress = (elapsedMs: number) => elapsedMs / REVEAL_MS;
 
 export function shade(canvas: Canvas, amount: number, cap: number): Canvas {
+  let lastBg = -1, lastFg = -1, shadedBg = 0, shadedFg = 0;
   for (let at = 0; at < canvas.bg.length; at++) {
-    const bg = mix(canvas.bg[at], 0x000000, amount);
-    const peak = Math.max(R(bg), G(bg), B(bg));
-    canvas.bg[at] = peak > cap ? mix(bg, 0x000000, 1 - cap / peak) : bg;
-    canvas.fg[at] = mix(canvas.fg[at], 0x000000, amount * GLYPH_SHADE);
+    if (canvas.bg[at] !== lastBg) {
+      lastBg = canvas.bg[at];
+      const bg = mix(lastBg, 0x000000, amount);
+      const peak = Math.max(R(bg), G(bg), B(bg));
+      shadedBg = peak > cap ? mix(bg, 0x000000, 1 - cap / peak) : bg;
+    }
+    if (canvas.fg[at] !== lastFg) {
+      lastFg = canvas.fg[at];
+      shadedFg = mix(lastFg, 0x000000, amount * GLYPH_SHADE);
+    }
+    canvas.bg[at] = shadedBg;
+    canvas.fg[at] = shadedFg;
   }
   return canvas;
 }

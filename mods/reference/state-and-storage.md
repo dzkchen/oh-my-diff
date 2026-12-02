@@ -170,6 +170,9 @@ The location of `api.state` follows the manifest's `state_scope` (`state_scopes_
   user copy's state. The state forks with the thread and is removed when the thread is deleted.
   - Routing and compaction decisions made while a thread is set up see that thread's state. For a fork, the host
     makes the fork's copy first.
+  - A fork copies saved values. Timers and terminal rasters belong to the thread that created them. If a mod
+    saves a raster key or timer status, record the owning thread ID alongside it. On a thread view's
+    `opened` event, use `view_id` to detect a fork and start the work its view needs.
   - Registration reads the state of the thread whose callback reloaded the mods. At process start there is no such
     thread.
   - Terminal handlers wait until a thread exists; they do not receive the pre-thread `startup` callbacks.

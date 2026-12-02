@@ -134,8 +134,8 @@ same way: the underlay is dropped and the conflict names that mod.
   with edge background colors extended into newly exposed cells until fresh blits replace them. Glyphs stay clipped
   to the previous frame. A reply with `frame: 1` and `queued: 1` means the raster restarted, so send it whole.
   The underlay fills the terminal grid; padding and pixels outside that grid belong to the terminal application.
-- Suspended frames are cached by repository, thread, raster key and mod owner. Returning to another context never
-  draws a cached frame from the previous one; an evicted frame needs a fresh blit.
+- On return to a conversation, the TUI can restore its last frame while the mod prepares the next one. The cache
+  matches the repository, thread, mod owner, raster key, host epoch and mod configuration. An evicted frame needs a fresh blit.
 - Its glyphs are painted after the transcript and before the bottom pane, so popups clear them. Its background
   tint is painted after the bottom pane and before selection, layout regions, the sidebar, overlays, the `welcome`
   site and dialogs, so all of those draw over it.
@@ -147,8 +147,10 @@ same way: the underlay is dropped and the conflict names that mod.
   character plus a 2-cell gutter. Raised surfaces, transcript images and the footer never show them,
   and OMD's own copies never include them. The terminal's own selection (for example Shift-drag) copies what the
   screen shows.
-- Image and pixel frames draw nothing. Nothing draws under `NO_COLOR`, with fewer than 256 colors (`colors: '16'`),
-  below 60 columns, inline (`--no-alt-screen`) or in an external client.
+- A fullscreen Codex TUI attached to an app-server also paints cell underlays. The server sizes the underlay
+  from that terminal's reported grid and sends accepted cell updates to the owning terminal.
+  Underlays require at least 60 columns and 256 colors. Inline mode, `NO_COLOR`, and image or pixel underlays
+  leave the background to the terminal. Other client applications control their own rendering.
 
 ## Raster processes (`process_raster_v1`)
 
