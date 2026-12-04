@@ -8,7 +8,7 @@ type Choice = { model: string; label: string; efforts: string[]; effort: string;
 type Choosing = { from: string; name: string; models: Choice[]; lead: string | null };
 type Saved = { generation: number; packages: Listed[]; reloadError: string | null; review: Review | null; notice: string | null;
   catalog: PackageCatalogEntry[]; catalogError: string | null; scope: Scope; choosing: Choosing | null; only: Record<string, boolean> };
-type Remembered = { onboarded?: boolean; selected?: string; query?: string };
+type Remembered = { onboarded?: boolean; welcomed?: boolean; selected?: string; query?: string };
 type Property = { type?: string; enum?: Json[]; default?: Json; title?: string; description?: string; choices?: 'routes' };
 const EMPTY: Saved = { generation: 0, packages: [], reloadError: null, review: null, notice: null, catalog: [], catalogError: null, scope: 'user', choosing: null, only: {} };
 const LIST = 'mods';
@@ -78,7 +78,6 @@ export default function activate(api: ModAPI) {
   let fresh: Map<string, Pick<PackageState, 'maintainer' | 'contributes'>> | null = null;
   const saved = (): Saved => ({ ...EMPTY, ...(api.uiState.get() as Partial<Saved> | null ?? {}) });
   const remembered = (): Remembered => (api.state.get() as Remembered | null) ?? {};
-  const onboarded = () => remembered().onboarded ?? false;
   const visible = (value: string, limit = 400) => [...value.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ')].slice(0, limit).join('');
   const clip = (value: string, bytes: number) => {
     if (value.length <= bytes && !/[^\x20-\x7e]/.test(value)) return value;
@@ -512,22 +511,28 @@ export default function activate(api: ModAPI) {
     try { return handle(input); } finally { fresh = null; warmed = {}; }
   }, { description: 'Browse and install mods, turn them on or off and change their settings' });
 
-  const wrap = (text: string) => text.split(' ').reduce<string[]>((rows, word) => {
+  const wrap = (text: string, width: number) => text.split(' ').reduce<string[]>((rows, word) => {
     const last = rows.length ? `${rows[rows.length - 1]} ${word}` : word;
-    if (rows.length && last.length <= 56) rows[rows.length - 1] = last; else rows.push(word);
+    if (rows.length && last.length <= width) rows[rows.length - 1] = last; else rows.push(word);
     return rows;
-  }, []).slice(0, 2).join('\n');
-  const welcome = (identity: TerminalIdentity | undefined): TerminalComponent[] => {
+  }, []);
+  const welcome = (identity: TerminalIdentity | undefined, width: number, room: number): TerminalComponent[] => {
     const lines = identity?.install_profile === 'platform_only'
       ? ['Oh My Diff Core: the mod host without built-in task features', '/mods turns mods on, /omd fixes a broken one.', 'Write your own with omd-mod-author create DIR ID.']
       : ['Oh My Diff', '/mods turns more on, /omd fixes a broken one.', 'Auto-continue (off) answers unattended prompts: omd mods enable omd_auto_continue'];
-    return lines.map((text, index) => ({ type: 'text', id: `omd_mods_welcome_${index}`, label: 'Getting started', text: wrap(text), tone: index ? 'muted' : 'normal' }));
+    let used = 0;
+    return lines.map(text => wrap(text, width)).filter(rows => (used += rows.length) <= room)
+      .map((rows, index): TerminalComponent => ({ type: 'text', id: `omd_mods_welcome_${index}`, label: 'Getting started', text: rows.join('\n'), tone: index ? 'muted' : 'normal' }));
   };
   api.on('terminal', (input): TerminalPatch | null => {
     const phase = input.presentation?.phase;
-    const done = onboarded();
-    if (!done && phase && phase !== 'fresh') api.state.set({ ...remembered(), onboarded: true } as Json);
+    const { onboarded: done, welcomed } = remembered();
+    const area = input.client?.welcome;
+    const card = welcome(input.identity, Math.min(56, area?.columns ?? input.client?.columns ?? 56), area === undefined ? Infinity : area?.rows ?? 0);
+    const fits = card.length >= 2;
+    if (!done && phase === 'fresh' && fits !== Boolean(welcomed)) api.state.set({ ...remembered(), welcomed: fits } as Json);
+    if (!done && welcomed && phase && phase !== 'fresh') api.state.set({ ...remembered(), welcomed: false, onboarded: true } as Json);
     if (done || phase !== 'fresh') return null;
-    return { sites: { welcome: { mode: 'wrap', components: [{ type: 'slot' }, ...welcome(input.identity)] } } };
+    return { sites: { welcome: { mode: 'wrap', components: [{ type: 'slot' }, ...card] } } };
   });
 }

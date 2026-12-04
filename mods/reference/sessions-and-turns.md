@@ -196,7 +196,8 @@ permissions, route and spending.
 - `mode: 'steer'` steers the running turn.
 
 It returns `{status: 'started' | 'steered', client_id}` or, without spending the consent, `{status:
-'not_submitted', reason}`. A spent, changed or missing consent fails.
+'not_submitted', reason}`. A spent, changed or missing consent fails, and so does a `client_id` another consent in the
+thread already holds (`consent_client_id_in_use`).
 
 The `reason` values are:
 

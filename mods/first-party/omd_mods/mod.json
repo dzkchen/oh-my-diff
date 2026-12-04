@@ -18,6 +18,7 @@
     "terminal"
   ],
   "compatibility": {
+    "optional_features": ["terminal_welcome_area_v1"],
     "required_features": [
       "package_contributes_v1",
       "package_controls_v1",

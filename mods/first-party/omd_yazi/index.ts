@@ -1,6 +1,6 @@
 import type { CommandResult, ModAPI, TerminalPatch } from '../../api.d.ts';
 
-type State = { running: boolean; panel: boolean; dir: string | null };
+type State = { running: boolean; panel: boolean; docked: boolean; dir: string | null };
 
 const SESSION = 'yazi';
 const SITE = 'omd_yazi/main';
@@ -14,14 +14,14 @@ const mention = (path: string) => (/[\s\x22]|\W$/.test(path) ? `@${JSON.stringif
 const lastLine = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean).pop()?.slice(0, 200) ?? '';
 
 export default function activate(api: ModAPI) {
-  const load = (): State => ({ running: false, panel: false, dir: null, ...(api.state.get() as Partial<State> | null) });
+  const load = (): State => ({ running: false, panel: false, docked: false, dir: null, ...(api.state.get() as Partial<State> | null) });
   const inside = (path: string) => path === api.session().root || path.startsWith(`${api.session().root}/`) && plain(path.slice(api.session().root.length + 1));
   const close = (dir: string | null) => {
     api.host.tryCall('terminal.pty', { action: 'stop', session: SESSION });
     if (load().panel) {
       try { api.services.call('omd.workspace', 'unregister', { id: PANEL }); } catch {}
     }
-    api.state.set({ running: false, panel: false, dir });
+    api.state.set({ running: false, panel: false, docked: false, dir });
   };
 
   const finish = (files: Record<string, string> = {}) => {
@@ -69,20 +69,35 @@ export default function activate(api: ModAPI) {
         && (!full || !api.services.call<{ error?: string }>('omd.workspace', 'mode', { level: 'full', target: PANEL }).error);
       if (full && !panel) api.services.call('omd.workspace', 'unregister', { id: PANEL });
     } catch {}
-    api.state.set({ running: true, panel, dir: remembered });
+    const placed = docked();
+    api.state.set({ running: true, panel, docked: placed, dir: remembered });
     api.host.tryCall('terminal.pane', { action: 'focus', id: ID });
-    return { display: panel && !full && docked() ? 'yazi started in its workspace tab (Ctrl+] leaves it)' : 'yazi started (Ctrl+] leaves it)' };
+    return { display: panel && !full && placed ? 'yazi started in its workspace tab (Ctrl+] leaves it)' : 'yazi started (Ctrl+] leaves it)' };
   }, { description: 'Run yazi in this session and mention the files you pick; --stop closes it', args_hint: '[path|--stop]' });
 
   const docked = () => {
     try { return api.services.call<{ panels: { id: string }[] }>('omd.workspace', 'panels', null).panels.some(item => item.id === PANEL); } catch { return false; }
   };
+  const sync = () => {
+    const now = docked();
+    if (load().docked !== now) api.state.set({ ...load(), docked: now });
+  };
+  api.on('start', sync);
+  api.on('resume', sync);
+  api.on('mods_changed', sync);
+  api.on('idle', sync);
+  api.on('channel', ({ channel, publisher, data }) => {
+    if (channel !== 'omd_workspace/panels' || publisher !== 'omd_workspace') return;
+    const listed = (data as { panels?: unknown } | null)?.panels;
+    const now = Array.isArray(listed) && listed.includes(PANEL);
+    if (load().docked !== now) api.state.set({ ...load(), docked: now });
+  });
 
   api.on('terminal', ({ client }): TerminalPatch | null => {
-    const { running, panel } = load();
-    if (!running) return api.settings.placement === 'panel' && docked() ? { sites: { [SITE]: { components: [{ type: 'text', id: `${ID}_idle`, label: 'yazi', text: IDLE }] } } } : null;
+    const { running, panel, docked: placed } = load();
+    if (!running) return api.settings.placement === 'panel' && placed ? { sites: { [SITE]: { components: [{ type: 'text', id: `${ID}_idle`, label: 'yazi', text: IDLE }] } } } : null;
     const sites = { [SITE]: { components: [{ type: 'terminal' as const, id: ID, label: 'yazi', session: SESSION, autofocus: true }] } };
-    if (panel && docked()) return { sites };
+    if (panel && placed) return { sites };
     const chat = Math.min(99, Math.max(1, Math.round(500 / (client?.rows ?? 40))));
     return {
       sites,

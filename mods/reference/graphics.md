@@ -110,8 +110,9 @@ cells by the same rule and renderers as `image` (Kitty placeholders, iTerm2 inli
 `alt` under `NO_COLOR`).
 
 - The newest frame replaces the previous one, a cells blit replaces the frame and a frame replaces the cells.
-- It is never stored as a resource. Prefer it to a new `image` resource per frame, which uses up the record quota,
-  and to cells, which give two effective pixels a cell.
+- It is never stored as a resource. Prefer it to a new `image` resource per frame, which evicts older
+  [evidence](state-and-storage.md#evidencewrite-and-evidenceread), and to cells, which give two effective pixels a
+  cell.
 - External clients whose renderer `formats` include the media type receive the frame as sent, other clients with
   `cells` receive half-block cells.
 

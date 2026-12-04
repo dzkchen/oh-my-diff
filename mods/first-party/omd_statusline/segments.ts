@@ -57,17 +57,23 @@ export const EMPTY: Data = {
 };
 
 export const visible = (value: string, limit = 160) => value.replace(/[\u0000-\u001f\u007f-\u009f\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').slice(0, limit);
-const cells = (char: string) => /\p{M}|\u200D|\uFE0F/u.test(char) ? 0
-  : /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꥠ-꥿가-힣豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}/u.test(char) ? 2 : 1;
-const width = (text: string) => [...text].reduce((sum, char) => sum + cells(char), 0);
+const ASCII = /^[\x20-\x7e]*$/;
+const WIDE = /[ᄀ-ᅟ\u17A4⺀-꓏ꥠ-꥿가-퟿豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3ffff}]|\p{Extended_Pictographic}|\p{Emoji_Presentation}/u;
+const ZERO = /[\u1160-\u11ff\uD7B0-\uD7FF\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]/u;
+const EMOJI = /^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}]|[#*0-9]\uFE0F?\u20E3)[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]*$/u;
+let segments: Intl.Segmenter | undefined;
+const graphemes = (text: string) => [...(segments ??= new Intl.Segmenter()).segment(text)].map(item => item.segment);
+const cells = (grapheme: string) => EMOJI.test(grapheme) ? 2
+  : [...grapheme.replace(/([‘’“”])\uFE01/gu, '$1$1')].reduce((sum, char) => sum + (char !== '\u115F' && ZERO.test(char) ? 0 : char === '\u17D8' ? 3 : WIDE.test(char) ? 2 : 1), 0);
+const width = (text: string) => ASCII.test(text) ? text.length : graphemes(text).reduce((sum, grapheme) => sum + cells(grapheme), 0);
 const clip = (text: string, max: number) => {
   if (width(text) <= max) return text;
   let kept = '';
   let used = 0;
-  for (const char of text) {
-    if (used + cells(char) > max - 1) break;
-    kept += char;
-    used += cells(char);
+  for (const grapheme of graphemes(text)) {
+    if (used + cells(grapheme) > max - 1) break;
+    kept += grapheme;
+    used += cells(grapheme);
   }
   return `${kept}…`;
 };
@@ -269,6 +275,8 @@ const script = (env: Env, id: string, spec: string | undefined): Part => {
   return result.status === 'empty' ? null : [{ text: `${id}: ${result.status === 'timeout' ? 'timed out' : 'failed'}`, tone: 'muted' }];
 };
 
+const DROP = ['omd', 'cache', 'tier', 'effort', 'provider', 'tokens', 'session', 'profile', 'workspace', 'cwd', 'tools', 'agents', 'plan', 'changes', 'ci', 'pr', 'cost', 'git', 'model', 'limits', 'context'];
+
 export function render(data: Data, config: Settings, input: { now: number; columns: number; cwd: string | null; settled: number | null }): TerminalSpan[][] {
   const configured = scripts(config.scripts).scripts;
   const specs = Object.fromEntries(configured.map(item => [item.id, JSON.stringify(item)]));
@@ -279,16 +287,31 @@ export function render(data: Data, config: Settings, input: { now: number; colum
   const separator: TerminalSpan = { text: env.ascii ? ' | ' : ' · ', tone: 'muted' };
   const columns = Math.max(10, input.columns);
   return rows.map(ids => {
-    const pieces = ids.flatMap(id => {
-      const spans = id.startsWith('script:') ? script(env, id.slice(7), specs[id.slice(7)]) : parts[id](env);
+    const alert = (id: string) => id === 'omd' && !!env.mods?.failed;
+    const build = (bars: boolean) => ids.flatMap(id => {
+      const at = { ...env, config: { ...config, bars } };
+      const spans = id.startsWith('script:') ? script(at, id.slice(7), specs[id.slice(7)]) : parts[id](at);
       const tone = custom[id];
       return spans?.length ? [{ id, spans: spans.map(item => ({ ...item, text: visible(item.text, 256), ...tone && !item.tone ? { tone } : {} })) }] : [];
-    });
+    }).sort((a, b) => Number(alert(a.id)) - Number(alert(b.id)));
     const join = () => pieces.flatMap((piece, index) => index ? [separator, ...piece.spans] : piece.spans);
-    const alert = (id: string) => id === 'omd' && !!env.mods?.failed;
-    pieces.sort((a, b) => Number(alert(a.id)) - Number(alert(b.id)));
     const wide = () => width(join().map(item => item.text).join('')) > columns;
-    while (pieces.length > 1 && wide()) pieces.splice(pieces.map(piece => alert(piece.id)).lastIndexOf(false), 1);
+    let pieces = build(config.bars);
+    if (wide()) {
+      const rank = (id: string) => alert(id) ? DROP.length : DROP.indexOf(id.startsWith('script:') ? 'tools' : id);
+      const full = pieces;
+      const plain = build(false);
+      const keep = new Set<string>();
+      const model = plain.some(item => item.id === 'model');
+      for (const piece of [...plain].sort((a, b) => rank(b.id) - rank(a.id))) {
+        if (model && (piece.id === 'effort' || piece.id === 'tier') && !keep.has('model')) continue;
+        keep.add(piece.id);
+        pieces = plain.filter(item => keep.has(item.id));
+        if (pieces.length > 1 && wide()) keep.delete(piece.id);
+      }
+      pieces = full.filter(item => keep.has(item.id));
+      if (wide()) pieces = plain.filter(item => keep.has(item.id));
+    }
     if (wide() && alert(pieces[0].id)) pieces[0].spans = pieces[0].spans.slice(0, 1);
     let room = columns;
     const drawn = join().map(item => {

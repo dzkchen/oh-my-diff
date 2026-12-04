@@ -33,6 +33,7 @@ function run(event, payload, { state = null, settings = {}, name, world = {} } =
       return args.action === 'read' ? { text: '', running: !world.exited, exit_code: null } : { session: args.session, running: true };
     }
     if (operation === 'terminal.notice') return {};
+    if (operation === 'events.publish') return { sequence: 1 };
     if (operation === 'terminal.prompt') {
       if (!('picked' in world)) throw new Error(world.promptError ?? 'client_surface_operation_unavailable: no attached client serves terminal.prompt');
       return world.picked ? { status: 'accepted', values: [world.picked] } : { status: 'declined' };
@@ -201,6 +202,18 @@ test('a registered panel with tabs nests in the dock and every key and layout li
   assert.equal(stacked.layout.children[1].children.length, 4);
   assert.ok(cells(stacked.layout) <= 12 && depth(stacked.layout) <= 6);
   assert.ok(stacked.key_contexts.length <= 8 && keysOf(stacked.key_contexts) <= 32);
+});
+
+test('a change to the shown panels is published once for mods that draw differently when docked', () => {
+  const published = result => result.calls.filter(call => call.operation === 'events.publish').map(call => call.arguments);
+  const registered = service('register', { id: 'lazygit', title: 'Lazygit', site: 'omd_lazygit/main', show: true }, null);
+  assert.deepEqual(published(registered), [{ channel: 'panels', data: { panels: ['changes', 'terminal', 'lazygit'] } }]);
+  const off = command('off', registered.state);
+  assert.deepEqual(published(off), [{ channel: 'panels', data: { panels: [] } }]);
+  assert.deepEqual(published(command('on', off.state)), [{ channel: 'panels', data: { panels: ['changes', 'terminal', 'lazygit'] } }]);
+  assert.deepEqual(published(command('layout stack', registered.state)), []);
+  const narrowed = run('turn_end', { turn_id: 't', outcome: 'completed' }, { state: registered.state, settings: { panels: 'changes' } });
+  assert.deepEqual([published(narrowed), narrowed.state.published], [[{ channel: 'panels', data: { panels: ['changes'] } }], ['changes']]);
 });
 
 test('other mods set the screen mode on a shown panel, and unregistering that panel clears it', () => {

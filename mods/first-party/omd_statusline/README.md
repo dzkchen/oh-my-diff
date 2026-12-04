@@ -42,8 +42,9 @@ Presets:
 - `detailed`: `model effort tier provider context tokens cache cost limits`, then
   `git changes pr ci session tools agents plan omd` on a second line
 
-A narrow terminal drops trailing segments, but never the `N failed · /omd` alert: it moves to the end of its line
-and other segments go first. Colors follow your theme and `NO_COLOR`.
+A narrow terminal keeps the most useful segments that fit (context, then limits, model, git, cost, …, omd) and shows
+the context bar only if it still fits. It never drops the `N failed · /omd` alert, which moves to the end of its line.
+The line fits the chat column beside a sidebar. Colors follow your theme and `NO_COLOR`.
 
 ### Segments
 
