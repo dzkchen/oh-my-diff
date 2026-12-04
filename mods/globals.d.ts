@@ -1,5 +1,3 @@
-type ByteArray = Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | BigInt64Array | BigUint64Array;
-
 declare var console: {
   log(...data: unknown[]): void;
   info(...data: unknown[]): void;
@@ -14,8 +12,11 @@ declare class TextEncoder {
   encodeInto(source: string, destination: Uint8Array): { read: number; written: number };
 }
 
+// Present only when mod.json declares "environment": ["crypto"].
 declare var crypto: {
-  getRandomValues<T extends ByteArray>(array: T): T;
+  getRandomValues<
+    T extends Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | BigInt64Array | BigUint64Array,
+  >(array: T): T;
   randomUUID(): `${string}-${string}-${string}-${string}-${string}`;
   subtle: {
     digest(algorithm: string | { name: string }, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;

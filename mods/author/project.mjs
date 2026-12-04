@@ -104,7 +104,9 @@ function withConfig(directory, kind, config, run) {
 function checkTests(directory) {
   const tests = readdirSync(directory).filter(name => name.endsWith('.test.ts'));
   if (!tests.length) return;
-  if (!existsSync(join(directory, 'node_modules/@types/node'))) {
+  try {
+    createRequire(join(directory, 'package.json')).resolve('@types/node/package.json');
+  } catch {
     process.stderr.write('Test files not type-checked; add Node types: pnpm add -D @types/node\n');
     return;
   }

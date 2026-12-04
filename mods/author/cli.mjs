@@ -65,7 +65,7 @@ function tsconfig() {
       jsx: 'react-jsx',
       jsxImportSource: '@oh-my-diff/mod-api',
       allowImportingTsExtensions: true,
-      lib: ['ES2022'],
+      lib: ['ES2024'],
       types: [],
     },
     include: ['*.ts', '*.tsx', '.omd/*.d.ts', 'node_modules/@oh-my-diff/mod-api/globals.d.ts'],
