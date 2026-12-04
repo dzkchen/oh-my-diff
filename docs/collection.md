@@ -41,7 +41,7 @@ Each mod's README in [`mods/first-party`](../mods/first-party) lists its setting
 ## Experimental
 
 These haven't been tested fully yet, so no install profile installs them. Install one from Available in `/mods`, then
-turn it on there (from a shell: `omd install ID`, then `omd mods enable ID`). [Support](support.md#versions) lists the Node versions.
+turn it on there (from a shell, `omd install ID` does both). [Support](support.md#versions) lists the Node versions.
 
 | Mod | What it does | What it needs |
 | --- | --- | --- |
@@ -83,8 +83,8 @@ to 31%) with no measurable change in pass rate. The pilot used one model on 43 t
 
 ## Ports
 
-No install profile installs these. Install one from Available in `/mods`, then turn it on there (from a shell:
-`omd install ID`, then `omd mods enable ID`). Their READMEs are in [`mods/ports`](../mods/ports).
+No install profile installs these. Install one from Available in `/mods`, then turn it on there (from a shell,
+`omd install ID` does both). Their READMEs are in [`mods/ports`](../mods/ports).
 
 | Mod | What it does |
 | --- | --- |

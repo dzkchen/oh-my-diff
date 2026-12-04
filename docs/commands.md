@@ -26,7 +26,7 @@ Run `omd` with no arguments for a short summary, `omd help --all` for every comm
 
 | Command | What it does |
 | --- | --- |
-| `omd install REFERENCE` | Install a mod. `REFERENCE` is `ID[@VERSION]` from the curated directory, `npm:NAME[@VERSION]`, `git+URL[#REF[:DIRECTORY]]` or a folder (`./PATH` or `/PATH`) |
+| `omd install REFERENCE` | Install a mod and turn it on, after one confirmation; `--off` installs it without turning it on. `REFERENCE` is `ID[@VERSION]` from the curated directory, `npm:NAME[@VERSION]`, `git+URL[#REF[:DIRECTORY]]` or a folder (`./PATH` or `/PATH`) |
 | `omd mods list` | Installed mods and whether each is on |
 | `omd mods catalog [QUERY]` | Search the curated directory |
 | `omd mods inspect REFERENCE` | Preview a mod without installing it |
@@ -79,7 +79,7 @@ set.
 | `omd update pin VERSION\|none` | Stay on one version, or stop pinning |
 | `omd uninstall [--purge]` | Remove OMD; `--purge` also removes OMD mod data and saved sign-ins; Codex data stays |
 | `omd doctor [--json]` | Run `codex doctor`, then check OMD: which `codex` runs first on `PATH`, the launcher and profile, the mod store, the folder, the mod runner and updates. Each problem names its fix |
-| `omd mini` | Start Codex in the [scrollback-first interface](../mods/first-party/omd_mini/README.md) (experimental: `omd install omd_mini`, then turn it on) |
+| `omd mini` | Start Codex in the [scrollback-first interface](../mods/first-party/omd_mini/README.md) (experimental: `omd install omd_mini`) |
 
 ### Shell commands from mods
 
@@ -105,7 +105,8 @@ you pass `--json`; `plugin-mod` uses the same output format as `omd`.
 | `omd-package plugin-mod enable\|disable PLUGIN[@MARKETPLACE]` | Review and turn on, or turn off, the mod component of a plugin you added; enabling shows its digest and capabilities and asks first ([plugins](../plugins/README.md#turn-on-a-component)) |
 | `omd-package uninstall [--purge]` | Remove this installation; `--purge` also removes its mod store (use `omd uninstall --purge` for managed installs) |
 
-The installer uses `omd-package install` and `omd-package reconcile`; you don't run them yourself. After
+The installer uses `omd-package install`, `omd-package store-sync` and `omd-package reconcile`; you don't run them
+yourself. `store-sync` applies the first-party mod changes of a release that was installed while other sessions were open. After
 `/omd` resets `mods.json`, the next `codex` start runs `reconcile`, which restores your mod choices from
 `mods.json.corrupt` or, if that can't be read, turns on the profile's default mods.
 
@@ -159,17 +160,23 @@ The install command in [Install Oh My Diff](install.md#install) runs `install.sh
 | `--channel stable\|prerelease\|nightly` | `stable` | Which release to install |
 | `--root DIR` | `~/.local/share/oh-my-diff` | Where OMD keeps releases and mod stores |
 | `--bin-dir DIR` | `~/.local/bin` | Where the `codex`, `omd` and other commands go |
-| `--upstream PATH` | `codex` on your `PATH` | The upstream Codex executable OMD builds on: Codex 0.172.x, from `npm install -g @openai/codex@0.172` or Homebrew |
+| `--upstream PATH` | `codex` on your `PATH`, else the one in the bin folder | The upstream Codex executable OMD builds on: Codex 0.172.x, from `npm install -g @openai/codex@0.172` or Homebrew |
+| `--yes` | asks in a terminal | Answer yes to the installer's prompts: update despite incompatible mods, replace a damaged installation (install) or remove one (uninstall) |
+| `--json` | text | Print the result as JSON instead of a sentence |
 | `uninstall --purge` | mod data stays without `--purge` | Remove OMD's mod stores and saved sign-ins too; Codex data stays |
 
-An existing command in the bin folder is renamed to `NAME.before-omd` and comes back on uninstall.
+An existing command in the bin folder is renamed to `NAME.before-omd` and comes back on uninstall. That includes a
+Codex there when none is on your `PATH`: the installer uses it as the upstream Codex and keeps a link to it in
+`upstream/` under the root folder.
 
 ### Where OMD keeps files
 
 Under the root folder:
 
-- `releases/` contains the current and the previous release.
+- `releases/` contains the current and the previous release, plus any older one an open session still runs.
 - `stores/` contains your mod choices and mod data, one store per install profile (`stores/full`, `stores/platform`).
 - `objects/` contains one copy of each package source and management file, hard-linked into `catalog/` and every
   release.
-- `sessions/` contains one marker per open `codex`, cleared at the next launch after that session exits.
+- `upstream/` holds the link to a stock Codex that was in the bin folder.
+- `sessions/` contains one marker per open `codex`, naming the release it runs, cleared at the next launch after that
+  session exits.

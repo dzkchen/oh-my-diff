@@ -345,6 +345,7 @@ impl WorkspaceAuthority {
                     crate::managed_process::ProcessOwner {
                         thread: Some(thread),
                         id,
+                        source: &grants.source_sha256,
                         generation,
                         repository: &self.repository,
                         policy: &self.policy,

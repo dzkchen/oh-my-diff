@@ -84085,10 +84085,10 @@ index 0000000000000000000000000000000000000000..3dcb641372370f696dfee5007d9fef0d
 +}
 diff --git a/codex-rs/ext/omd/src/managed_process.rs b/codex-rs/ext/omd/src/managed_process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f5e9e2c88
+index 0000000000000000000000000000000000000000..d55993dc3735eb090a3acc6a87ccec8b2b7e0dbf
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/managed_process.rs
-@@ -0,0 +1,2601 @@
+@@ -0,0 +1,2684 @@
 +#[cfg(target_os = "macos")]
 +use codex_network_proxy::ManagedNetworkSandboxContext;
 +#[cfg(target_os = "macos")]
@@ -84111,6 +84111,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +use serde_json::Value;
 +use serde_json::json;
 +use std::collections::BTreeMap;
++use std::collections::BTreeSet;
 +use std::collections::VecDeque;
 +use std::fs;
 +use std::io;
@@ -84133,10 +84134,11 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +use std::time::Duration;
 +use std::time::Instant;
 +
-+type Key = (String, u64, String);
++type Key = (String, String, String);
 +type Session = Arc<Mutex<ManagedProcess>>;
 +type WriteRequest = (Vec<Value>, mpsc::SyncSender<Result<(), String>>);
 +
++const FRAME_BYTES: usize = 4 * 1024 * 1024;
 +const INPUT_MESSAGES: usize = 128;
 +const INPUT_BYTES: usize = 256 * 1024;
 +const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -84318,6 +84320,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +pub(super) struct ProcessOwner<'a> {
 +    pub thread: Option<&'a str>,
 +    pub id: &'a str,
++    pub source: &'a str,
 +    pub generation: u64,
 +    pub repository: &'a Path,
 +    pub policy: &'a FileSystemSandboxPolicy,
@@ -84362,6 +84365,18 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        }
 +        Ok(unsafe { info.si_pid() } != 0)
 +    }
++
++    fn settle(&mut self) -> Result<(bool, Option<Instant>), String> {
++        let exited = self.exited().map_err(|error| error.to_string())?;
++        if exited && self.exited_at.is_none() {
++            self.exited_at = Some(Instant::now());
++        }
++        Ok((
++            exited,
++            self.exited_at
++                .map(|exited_at| exited_at + Duration::from_secs(1)),
++        ))
++    }
 +}
 +
 +/// Blocks until the leader has exited, without reaping it; fails once something else has.
@@ -84379,6 +84394,12 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +    }
 +}
 +
++fn terminate(child: &mut Child) {
++    let _ = kill_process_group(child.id());
++    let _ = child.kill();
++    let _ = child.wait();
++}
++
 +fn kill_group_if_alive(group: u32, reaped: &Mutex<bool>) {
 +    let reaped = reaped.lock().unwrap_or_else(PoisonError::into_inner);
 +    if !*reaped {
@@ -84389,9 +84410,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +impl Drop for ManagedProcess {
 +    fn drop(&mut self) {
 +        let mut reaped = self.reaped.lock().unwrap_or_else(PoisonError::into_inner);
-+        let _ = kill_process_group(self.child.id());
-+        let _ = self.child.kill();
-+        let _ = self.child.wait();
++        terminate(&mut self.child);
 +        *reaped = true;
 +        drop(reaped);
 +        let _ = fs::remove_dir_all(&self.scratch);
@@ -84497,7 +84516,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +    loop {
 +        let read = reader
 +            .by_ref()
-+            .take(4 * 1024 * 1024 + 1)
++            .take(FRAME_BYTES as u64 + 1)
 +            .read_until(b'\n', &mut line)?;
 +        if read == 0 {
 +            return Err(io::Error::new(
@@ -84505,7 +84524,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +                "process_stopped",
 +            ));
 +        }
-+        if line.len() > 4 * 1024 * 1024 {
++        if line.len() > FRAME_BYTES {
 +            return Err(io::Error::other("process message length invalid"));
 +        }
 +        if line.iter().all(u8::is_ascii_whitespace) {
@@ -84610,7 +84629,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +    if framing == Framing::Raw {
 +        let text = message
 +            .as_str()
-+            .filter(|text| text.len() <= 4 * 1024 * 1024)
++            .filter(|text| text.len() <= FRAME_BYTES)
 +            .ok_or("process_message_invalid_or_too_large")?;
 +        stdin
 +            .write_all(text.as_bytes())
@@ -84618,7 +84637,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        return stdin.flush().map_err(|error| error.to_string());
 +    }
 +    let mut bytes = serde_json::to_vec(message).map_err(|error| error.to_string())?;
-+    if bytes.len() > 4 * 1024 * 1024 || !message.is_object() {
++    if bytes.len() > FRAME_BYTES || !message.is_object() {
 +        return Err("process_message_invalid_or_too_large".into());
 +    }
 +    bytes.push(b'\n');
@@ -84658,7 +84677,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        }
 +    }
 +    let length = length
-+        .filter(|value| *value <= 4 * 1024 * 1024)
++        .filter(|value| *value <= FRAME_BYTES)
 +        .ok_or_else(|| io::Error::other("process message length invalid"))?;
 +    let mut bytes = vec![0_u8; length];
 +    reader.read_exact(&mut bytes)?;
@@ -84667,7 +84686,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +
 +fn send_message(stdin: &mut impl Write, message: &Value) -> Result<(), String> {
 +    let bytes = serde_json::to_vec(message).map_err(|error| error.to_string())?;
-+    if bytes.len() > 4 * 1024 * 1024 || !message.is_object() {
++    if bytes.len() > FRAME_BYTES || !message.is_object() {
 +        return Err("process_message_invalid_or_too_large".into());
 +    }
 +    write!(stdin, "Content-Length: {}\r\n\r\n", bytes.len()).map_err(|error| error.to_string())?;
@@ -84786,15 +84805,21 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        Some(!process.exited().ok()?)
 +    }
 +
-+    pub fn cleanup_stale(&self, generation: u64) {
++    pub fn cleanup_stale(&self, sources: &BTreeMap<String, String>, authorized: &BTreeSet<String>) {
 +        if let Ok(mut records) = self.records.lock() {
-+            records.retain(|(_, current, _), _| *current == generation);
++            records.retain(|(owner, source, _), process| {
++                sources.get(owner) == Some(source)
++                    && (authorized.contains(owner)
++                        || process
++                            .try_lock()
++                            .map_or(true, |process| !process.unrestricted))
++            });
 +        }
 +    }
 +
-+    pub fn cleanup_owned(&self, id: &str, generation: u64) {
++    pub fn cleanup_owned(&self, id: &str) {
 +        if let Ok(mut records) = self.records.lock() {
-+            records.retain(|(owner, current, _), _| owner != id || *current != generation);
++            records.retain(|(owner, _, _), _| owner != id);
 +        }
 +    }
 +
@@ -84830,17 +84855,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        arguments: Value,
 +        active: impl Fn() -> bool,
 +    ) -> Result<Value, String> {
-+        let ProcessOwner {
-+            thread,
-+            id,
-+            generation,
-+            repository,
-+            policy,
-+            protected,
-+            os_access,
-+            blit,
-+            environment,
-+        } = owner;
++        let repository = owner.repository;
 +        if !active()
 +            || !repository.is_absolute()
 +            || repository
@@ -84851,498 +84866,8 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +            return Err("managed_process_inactive_or_repository_invalid".into());
 +        }
 +        match operation {
-+            "process.which" => {
-+                #[derive(Deserialize)]
-+                #[serde(deny_unknown_fields)]
-+                struct Input {
-+                    names: Vec<String>,
-+                    sandbox: Option<String>,
-+                }
-+                let input: Input =
-+                    serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-+                if input.names.is_empty() || input.names.len() > 8 {
-+                    return Err("process_candidate_limit".into());
-+                }
-+                let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
-+                let found = input
-+                    .names
-+                    .iter()
-+                    .filter_map(|name| {
-+                        let path = match unrestricted {
-+                            Some(access) => {
-+                                codex_omd::host::unrestricted_program(access, name, repository)
-+                                    .ok()?
-+                            }
-+                            None => program(name, repository)?,
-+                        };
-+                        let metadata = fs::metadata(&path).ok()?;
-+                        if metadata.len() > 128 * 1024 * 1024 {
-+                            return None;
-+                        }
-+                        let sha256 = codex_omd::host::program_hash(&path).ok()?;
-+                        Some(json!({"name":name,"path":path,"sha256":sha256}))
-+                    })
-+                    .collect::<Vec<_>>();
-+                Ok(json!({"found":found}))
-+            }
-+            "process.start" => {
-+                #[derive(Deserialize)]
-+                #[serde(deny_unknown_fields)]
-+                struct Input {
-+                    session: String,
-+                    name: String,
-+                    path: PathBuf,
-+                    sha256: String,
-+                    #[serde(default)]
-+                    arguments: Vec<String>,
-+                    #[serde(default)]
-+                    environment: BTreeMap<String, Option<String>>,
-+                    #[serde(default)]
-+                    framing: Option<String>,
-+                    #[serde(default)]
-+                    network: Option<String>,
-+                    #[serde(default)]
-+                    notify: Vec<String>,
-+                    #[serde(default)]
-+                    sandbox: Option<String>,
-+                    #[serde(default)]
-+                    raster: Option<String>,
-+                    #[serde(default)]
-+                    keys: Option<String>,
-+                    #[serde(default)]
-+                    pixels: bool,
-+                    #[serde(default)]
-+                    stdin: Option<String>,
-+                }
-+                let mut input: Input =
-+                    serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-+                let component = |id: &String| {
-+                    !id.is_empty()
-+                        && id.len() <= 128
-+                        && id.bytes().all(|byte| {
-+                            byte.is_ascii_alphanumeric()
-+                                || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
-+                        })
-+                };
-+                let raster = match (&input.raster, &input.keys) {
-+                    (None, None) if !input.pixels => None,
-+                    (Some(raster), keys)
-+                        if input.framing.as_deref() == Some("ndjson")
-+                            && input.stdin.is_none()
-+                            && component(raster)
-+                            && keys
-+                                .as_ref()
-+                                .is_none_or(|keys| component(keys) && keys != raster) =>
-+                    {
-+                        Some((
-+                            raster.clone(),
-+                            keys.clone(),
-+                            blit.cloned().ok_or("capability_denied: terminal")?,
-+                        ))
-+                    }
-+                    _ => return Err("process_raster_invalid".into()),
-+                };
-+                if input.sandbox.as_deref() == Some("none") && input.network.is_some() {
-+                    return Err("process_unrestricted_network_comes_from_os_access".into());
-+                }
-+                let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
-+                if input.notify.len() > 2
-+                    || input
-+                        .notify
-+                        .iter()
-+                        .any(|kind| !matches!(kind.as_str(), "output" | "exit"))
-+                {
-+                    return Err("process_notify_invalid".into());
-+                }
-+                let notify_output = input.notify.iter().any(|kind| kind == "output");
-+                let notify_exit = input.notify.iter().any(|kind| kind == "exit");
-+                if input.session.is_empty()
-+                    || input.session.len() > 64
-+                    || !input
-+                        .session
-+                        .bytes()
-+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-+                    || input.arguments.len() > 16
-+                    || input.arguments.iter().map(String::len).sum::<usize>() > 4096
-+                    || input.environment.len() > 8
-+                    || input.environment.iter().any(|(key, value)| {
-+                        key.is_empty()
-+                            || key.len() > 64
-+                            || !key.bytes().all(|byte| {
-+                                byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
-+                            })
-+                            || codex_omd::host::RESERVED_EXEC_ENVIRONMENT.contains(&key.as_str())
-+                            || codex_omd::host::RESERVED_EXEC_PREFIXES
-+                                .iter()
-+                                .any(|prefix| key.starts_with(prefix))
-+                            || key == "XDG_CACHE_HOME"
-+                            || value.as_ref().is_some_and(|value| {
-+                                value.len() > 1024
-+                                    || value
-+                                        .bytes()
-+                                        .any(|byte| byte == 0 || byte == b'\n' || byte == b'\r')
-+                            })
-+                    })
-+                    || !matches!(
-+                        input.framing.as_deref(),
-+                        None | Some("content-length") | Some("ndjson") | Some("raw")
-+                    )
-+                    || !matches!(
-+                        input.network.as_deref(),
-+                        None | Some("none") | Some("loopback")
-+                    )
-+                    || !matches!(input.stdin.as_deref(), None | Some("null"))
-+                    || match unrestricted {
-+                        Some(access) => {
-+                            codex_omd::host::unrestricted_program(access, &input.name, repository)?
-+                                != input.path
-+                        }
-+                        None => {
-+                            program(&input.name, repository).as_ref() != Some(&input.path)
-+                                || input
-+                                    .path
-+                                    .canonicalize()
-+                                    .map_err(|error| error.to_string())?
-+                                    != input.path
-+                        }
-+                    }
-+                {
-+                    return Err("process_program_or_arguments_invalid".into());
-+                }
-+                if let Some(environment) = environment {
-+                    codex_omd::host::validate_environment(environment)?;
-+                    for (name, value) in environment {
-+                        input
-+                            .environment
-+                            .entry(name.clone())
-+                            .or_insert_with(|| Some(value.clone()));
-+                    }
-+                }
-+                let metadata = fs::metadata(&input.path).map_err(|error| error.to_string())?;
-+                if !metadata.is_file()
-+                    || metadata.len() > 128 * 1024 * 1024
-+                    || codex_omd::host::program_hash(&input.path)? != input.sha256
-+                {
-+                    return Err("process_executable_changed".into());
-+                }
-+                let key = (id.to_owned(), generation, input.session.clone());
-+                let admitted = |records: &BTreeMap<Key, Session>| {
-+                    !records.contains_key(&key)
-+                        && records.len() < 8
-+                        && records.keys().filter(|(owner, _, _)| owner == id).count() < 5
-+                };
-+                if !admitted(
-+                    &*self
-+                        .records
-+                        .lock()
-+                        .map_err(|_| "process_records_poisoned")?,
-+                ) {
-+                    return Err("process_session_limit_or_duplicate".into());
-+                }
-+                static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-+                let scratch = std::env::temp_dir().join(format!(
-+                    "omd-process-{}-{}-{}",
-+                    std::process::id(),
-+                    std::time::SystemTime::now()
-+                        .duration_since(std::time::UNIX_EPOCH)
-+                        .map_err(|error| error.to_string())?
-+                        .as_nanos(),
-+                    STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-+                ));
-+                fs::create_dir(&scratch).map_err(|error| error.to_string())?;
-+                fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).map_err(
-+                    |error| {
-+                        let _ = fs::remove_dir(&scratch);
-+                        error.to_string()
-+                    },
-+                )?;
-+                let launched = (|| {
-+                    let framing = match input.framing.as_deref() {
-+                        Some("ndjson") => Framing::Ndjson,
-+                        Some("raw") => Framing::Raw,
-+                        _ => Framing::ContentLength,
-+                    };
-+                    let arguments = input.arguments.into_iter().map(|argument| {
-+                        argument.replace("{process.home}", &scratch.to_string_lossy())
-+                    });
-+                    let mut command = match unrestricted {
-+                        Some(access) => {
-+                            let mut command =
-+                                codex_omd::host::unrestricted_command(access, &input.path, &[])?;
-+                            command.args(arguments);
-+                            command
-+                        }
-+                        #[cfg(not(target_os = "macos"))]
-+                        None => {
-+                            let _ = (policy, protected);
-+                            return Err("managed_process_requires_native_sandbox".into());
-+                        }
-+                        #[cfg(target_os = "macos")]
-+                        None => {
-+                            let scope = read_policy(policy, &scratch)?;
-+                            let loopback_network = input.network.as_deref() == Some("loopback");
-+                            let mut command = vec![input.path.to_string_lossy().into_owned()];
-+                            command.extend(arguments);
-+                            let loopback = loopback_network.then(|| ManagedNetworkSandboxContext {
-+                                allow_local_binding: true,
-+                                ..Default::default()
-+                            });
-+                            let permissions =
-+                                codex_protocol::models::PermissionProfile::from_runtime_permissions(
-+                                    &scope,
-+                                    NetworkSandboxPolicy::Restricted,
-+                                );
-+                            let mut argv = seatbelt_command(
-+                                codex_sandboxing::SandboxManager::new(),
-+                                &permissions,
-+                                command,
-+                                repository,
-+                                loopback,
-+                            )?;
-+                            if argv.first().map(String::as_str)
-+                                != Some(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-+                                || argv.get(1).map(String::as_str) != Some("-p")
-+                                || argv.len() < 3
-+                            {
-+                                return Err("managed_process_requires_native_sandbox".into());
-+                            }
-+                            codex_omd::host::deny_protected(&mut argv[2], protected)?;
-+                            let mut command = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE);
-+                            command
-+                                .args(&argv[1..])
-+                                .env_clear()
-+                                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-+                                .env("HOME", &scratch);
-+                            command
-+                        }
-+                    };
-+                    command
-+                        .env("TMPDIR", &scratch)
-+                        .env("XDG_CACHE_HOME", &scratch)
-+                        .env("PYTHONDONTWRITEBYTECODE", "1");
-+                    for (name, value) in &input.environment {
-+                        match value {
-+                            Some(value) => {
-+                                command.env(name, value);
-+                            }
-+                            None => {
-+                                command.env_remove(name);
-+                            }
-+                        }
-+                    }
-+                    let mut child = command
-+                        .current_dir(repository)
-+                        .stdin(if input.stdin.is_some() {
-+                            Stdio::null()
-+                        } else {
-+                            Stdio::piped()
-+                        })
-+                        .stdout(Stdio::piped())
-+                        .stderr(if framing == Framing::Raw {
-+                            Stdio::piped()
-+                        } else {
-+                            Stdio::null()
-+                        })
-+                        .process_group(0)
-+                        .spawn()
-+                        .map_err(|error| error.to_string())?;
-+                    let stderr = child.stderr.take();
-+                    let stdin = child.stdin.take();
-+                    let Some(stdout) = child.stdout.take() else {
-+                        let _ = kill_process_group(child.id());
-+                        let _ = child.kill();
-+                        let _ = child.wait();
-+                        return Err("process_stdio_missing".into());
-+                    };
-+                    let (writer_sender, writer_receiver) = mpsc::sync_channel::<WriteRequest>(1);
-+                    if let Some(mut stdin) = stdin {
-+                        std::thread::spawn(move || {
-+                            while let Ok((messages, reply)) = writer_receiver.recv() {
-+                                let result = messages.iter().try_for_each(|message| {
-+                                    send_framed(&mut stdin, message, framing)
-+                                });
-+                                let failed = result.is_err();
-+                                let _ = reply.send(result);
-+                                if failed {
-+                                    break;
-+                                }
-+                            }
-+                        });
-+                    }
-+                    let (sender, receiver) = mpsc::sync_channel(128);
-+                    let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-+                    let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
-+                    let group = child.id();
-+                    let reaped = Arc::new(Mutex::new(false));
-+                    let frames = raster.as_ref().map(|(key, _, sink)| {
-+                        let reaped = reaped.clone();
-+                        blit_worker(key.clone(), sink.clone(), alive.clone(), move || {
-+                            kill_group_if_alive(group, &reaped)
-+                        })
-+                    });
-+                    let mut binding = raster.as_ref().map(|(key, keys, _)| {
-+                        let sink = input_sink(writer_sender.clone(), group, reaped.clone());
-+                        let mut components =
-+                            vec![(key.clone(), codex_omd::process_raster::Role::Raster)];
-+                        components.extend(
-+                            keys.iter()
-+                                .map(|keys| (keys.clone(), codex_omd::process_raster::Role::Keys)),
-+                        );
-+                        let binding = codex_omd::process_raster::Binding::prepare(
-+                            thread,
-+                            id,
-+                            components,
-+                            sink.clone(),
-+                        );
-+                        (binding, sink)
-+                    });
-+                    if let Some((binding, sink)) = &mut binding {
-+                        if input.pixels {
-+                            let initialized = binding
-+                                .pixels(&scratch.join("pixels.raw"), Some(generation))
-+                                .and_then(|message| {
-+                                    sink(message)
-+                                        .then_some(())
-+                                        .ok_or("process_pixels_init_failed".to_owned())
-+                                });
-+                            if let Err(error) = initialized {
-+                                let _ = kill_process_group(child.id());
-+                                let _ = child.kill();
-+                                let _ = child.wait();
-+                                return Err(error);
-+                            }
-+                        }
-+                        binding.publish();
-+                    }
-+                    let notifier = self.notifier.get().cloned();
-+                    let (owner, session) = (id.to_owned(), input.session.clone());
-+                    let mut readers: Vec<Reader> = if framing == Framing::Raw {
-+                        let mut stdout = RawReader::new(stdout, "stdout");
-+                        let mut readers: Vec<Reader> = vec![Box::new(move || stdout.read_chunk())];
-+                        if let Some(stderr) = stderr {
-+                            let mut stderr = RawReader::new(stderr, "stderr");
-+                            readers.push(Box::new(move || stderr.read_chunk()));
-+                        }
-+                        readers
-+                    } else {
-+                        let mut reader = BufReader::new(stdout);
-+                        vec![Box::new(move || read_framed(&mut reader, framing))]
-+                    };
-+                    let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
-+                    let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
-+                    if let Some(notifier) = notifier.clone() {
-+                        let (announced, owner, session, reaped) = (
-+                            announced,
-+                            owner.clone(),
-+                            session.clone(),
-+                            Arc::clone(&reaped),
-+                        );
-+                        std::thread::spawn(move || {
-+                            if wait_for_exit(group).is_ok()
-+                                && !*reaped.lock().unwrap_or_else(PoisonError::into_inner)
-+                                && !announced.swap(true, std::sync::atomic::Ordering::AcqRel)
-+                            {
-+                                notifier(ProcessNotice {
-+                                    owner,
-+                                    session,
-+                                    output_bytes: None,
-+                                    exited: true,
-+                                    deliver: notify_exit,
-+                                });
-+                            }
-+                        });
-+                    }
-+                    let mut frames = frames;
-+                    for mut next in readers.drain(..) {
-+                        let (sender, frames, alive, open) =
-+                            (sender.clone(), frames.take(), alive.clone(), open.clone());
-+                        let (notifier, owner, session) =
-+                            (notifier.clone(), owner.clone(), session.clone());
-+                        let reader_reaped = Arc::clone(&reaped);
-+                        let queued = Arc::clone(&queued);
-+                        std::thread::spawn(move || {
-+                            loop {
-+                                let result = next();
-+                                if let (Some(frames), Ok(message)) = (&frames, &result)
-+                                    && let Some(image) = message.get("blit")
-+                                {
-+                                    frames.offer(image.clone());
-+                                    continue;
-+                                }
-+                                let terminal = result.is_err();
-+                                if let Err(error) = &result
-+                                    && error.kind() != io::ErrorKind::UnexpectedEof
-+                                {
-+                                    kill_group_if_alive(group, &reader_reaped);
-+                                }
-+                                if terminal
-+                                    && open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) > 1
-+                                {
-+                                    break;
-+                                }
-+                                let size = result.as_ref().map_or(0, |message| {
-+                                    serde_json::to_vec(message).map_or(0, |bytes| bytes.len())
-+                                });
-+                                while queued.load(std::sync::atomic::Ordering::Acquire) != 0
-+                                    && queued.load(std::sync::atomic::Ordering::Acquire) + size
-+                                        > QUEUED_BYTES
-+                                    && !*reader_reaped
-+                                        .lock()
-+                                        .unwrap_or_else(PoisonError::into_inner)
-+                                {
-+                                    std::thread::sleep(Duration::from_millis(5));
-+                                }
-+                                queued.fetch_add(size, std::sync::atomic::Ordering::AcqRel);
-+                                let bytes = (result.is_ok() && notify_output).then_some(size);
-+                                if sender.send(result).is_err() || terminal {
-+                                    alive.store(false, std::sync::atomic::Ordering::Release);
-+                                    break;
-+                                }
-+                                if let (Some(notifier), Some(bytes)) = (&notifier, bytes) {
-+                                    notifier(ProcessNotice {
-+                                        owner: owner.clone(),
-+                                        session: session.clone(),
-+                                        output_bytes: Some(bytes),
-+                                        exited: false,
-+                                        deliver: true,
-+                                    });
-+                                }
-+                            }
-+                        });
-+                    }
-+                    Ok::<_, String>(ManagedProcess {
-+                        child,
-+                        unrestricted: unrestricted.is_some(),
-+                        sender: writer_sender,
-+                        receiver,
-+                        queued,
-+                        pending: None,
-+                        exited_at: None,
-+                        stdin: input.stdin.is_none(),
-+                        scratch: scratch.clone(),
-+                        last_used: Instant::now(),
-+                        reaped,
-+                        _raster: binding.map(|(binding, _)| binding),
-+                    })
-+                })();
-+                match launched {
-+                    Ok(process) => {
-+                        let mut records = self
-+                            .records
-+                            .lock()
-+                            .map_err(|_| "process_records_poisoned")?;
-+                        if !admitted(&records) {
-+                            return Err("process_session_limit_or_duplicate".into());
-+                        }
-+                        records.insert(key.clone(), Arc::new(Mutex::new(process)));
-+                        Ok(json!({"session":input.session,"running":true}))
-+                    }
-+                    Err(error) => {
-+                        let _ = fs::remove_dir_all(scratch);
-+                        Err(error)
-+                    }
-+                }
-+            }
++            "process.which" => which(owner, arguments),
++            "process.start" => self.start(owner, arguments),
 +            "process.exchange" | "process.status" | "process.stop" => {
 +                #[derive(Deserialize)]
 +                #[serde(deny_unknown_fields)]
@@ -85355,142 +84880,665 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +                }
 +                let input: Input =
 +                    serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-+                let key = (id.to_owned(), generation, input.session.clone());
-+                if operation == "process.stop" {
-+                    let stopped = self
-+                        .records
-+                        .lock()
-+                        .map_err(|_| "process_records_poisoned")?
-+                        .remove(&key);
-+                    return Ok(json!({"stopped":stopped.is_some()}));
++                let key = (owner.id.to_owned(), owner.source.to_owned(), input.session);
++                match operation {
++                    "process.stop" => self.stop(&key),
++                    "process.status" => self.status(&key, owner.os_access),
++                    _ => self.exchange(&key, owner.os_access, input.send, input.wait_ms, active),
 +                }
-+                let session = self.session(&key)?;
-+                let mut process = session.lock().map_err(|_| "process_session_poisoned")?;
-+                if process.unrestricted && os_access.is_none() {
-+                    drop(process);
-+                    self.remove(&key, &session);
-+                    return Err("grant_expired: os".into());
-+                }
-+                let exited = process.exited().map_err(|error| error.to_string())?;
-+                if exited && process.exited_at.is_none() {
-+                    process.exited_at = Some(Instant::now());
-+                }
-+                let grace = process
-+                    .exited_at
-+                    .map(|exited_at| exited_at + Duration::from_secs(1));
-+                if operation == "process.status" {
-+                    let queued = !exited
-+                        || match process
-+                            .pending
-+                            .take()
-+                            .map_or_else(|| process.receiver.try_recv(), Ok)
-+                        {
-+                            Ok(next) => {
-+                                let output = next.is_ok();
-+                                process.pending = Some(next);
-+                                output
-+                            }
-+                            Err(mpsc::TryRecvError::Empty) => {
-+                                grace.is_some_and(|grace| Instant::now() < grace)
-+                            }
-+                            Err(mpsc::TryRecvError::Disconnected) => false,
-+                        };
-+                    if !queued {
-+                        self.remove(&key, &session);
-+                        return Err("process_stopped".into());
-+                    }
-+                    return Ok(
-+                        json!({"session":input.session,"running":true,"idle_ms":process.last_used.elapsed().as_millis()}),
-+                    );
-+                }
-+                if input.send.len() > 32 || input.wait_ms > 10_000 {
-+                    return Err("process_exchange_limit".into());
-+                }
-+                if !input.send.is_empty() && !process.stdin {
-+                    return Err("process_stdin_null".into());
-+                }
-+                if !input.send.is_empty()
-+                    && !exited
-+                    && let Err(error) = write_until(
-+                        &process.sender,
-+                        input.send,
-+                        Instant::now() + EXCHANGE_WRITE_TIMEOUT,
-+                        &active,
-+                    )
-+                {
-+                    kill_group_if_alive(process.child.id(), &process.reaped);
-+                    self.remove(&key, &session);
-+                    return Err(error);
-+                }
-+                process.last_used = Instant::now();
-+                let deadline = Instant::now() + Duration::from_millis(input.wait_ms);
-+                let deadline = grace.map_or(deadline, |grace| deadline.max(grace));
-+                let mut messages = Vec::new();
-+                let mut bytes = 1_usize;
-+                while messages.len() < 64 {
-+                    if !active() {
-+                        self.remove(&key, &session);
-+                        return Err("process_cancelled".into());
-+                    }
-+                    let next = if let Some(next) = process.pending.take() {
-+                        Ok(next)
-+                    } else if messages.is_empty() && Instant::now() < deadline {
-+                        process.receiver.recv_timeout(
-+                            deadline
-+                                .saturating_duration_since(Instant::now())
-+                                .min(Duration::from_millis(50)),
-+                        )
-+                    } else {
-+                        process.receiver.try_recv().map_err(|error| match error {
-+                            mpsc::TryRecvError::Empty => mpsc::RecvTimeoutError::Timeout,
-+                            mpsc::TryRecvError::Disconnected => {
-+                                mpsc::RecvTimeoutError::Disconnected
-+                            }
-+                        })
-+                    };
-+                    match next {
-+                        Ok(Ok(message)) => {
-+                            let size = serde_json::to_vec(&message)
-+                                .map_err(|error| error.to_string())?
-+                                .len();
-+                            if !messages.is_empty() && bytes + size + 1 > EXCHANGE_BYTES {
-+                                process.pending = Some(Ok(message));
-+                                break;
-+                            }
-+                            bytes += size + 1;
-+                            process
-+                                .queued
-+                                .fetch_sub(size, std::sync::atomic::Ordering::AcqRel);
-+                            messages.push(message);
-+                        }
-+                        Ok(Err(error)) if !messages.is_empty() => {
-+                            process.pending = Some(Err(error));
-+                            break;
-+                        }
-+                        Ok(Err(error)) => {
-+                            self.remove(&key, &session);
-+                            return Err(error.to_string());
-+                        }
-+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-+                            self.remove(&key, &session);
-+                            return Err("process_stopped".into());
-+                        }
-+                        Err(mpsc::RecvTimeoutError::Timeout) if !messages.is_empty() => break,
-+                        Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-+                            if exited {
-+                                self.remove(&key, &session);
-+                                return Err("process_stopped".into());
-+                            }
-+                            break;
-+                        }
-+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-+                    }
-+                }
-+                Ok(json!({"session":input.session,"messages":messages,"running":true}))
 +            }
 +            _ => Err("unsupported_process_operation".into()),
 +        }
 +    }
++
++    fn start(&self, owner: ProcessOwner, arguments: Value) -> Result<Value, String> {
++        let ProcessOwner {
++            thread,
++            id,
++            source,
++            generation,
++            repository,
++            policy,
++            protected,
++            os_access,
++            blit,
++            environment,
++        } = owner;
++        #[derive(Deserialize)]
++        #[serde(deny_unknown_fields)]
++        struct Input {
++            session: String,
++            name: String,
++            path: PathBuf,
++            sha256: String,
++            #[serde(default)]
++            arguments: Vec<String>,
++            #[serde(default)]
++            environment: BTreeMap<String, Option<String>>,
++            #[serde(default)]
++            framing: Option<String>,
++            #[serde(default)]
++            network: Option<String>,
++            #[serde(default)]
++            notify: Vec<String>,
++            #[serde(default)]
++            sandbox: Option<String>,
++            #[serde(default)]
++            raster: Option<String>,
++            #[serde(default)]
++            keys: Option<String>,
++            #[serde(default)]
++            pixels: bool,
++            #[serde(default)]
++            stdin: Option<String>,
++        }
++        let mut input: Input =
++            serde_json::from_value(arguments).map_err(|error| error.to_string())?;
++        let component = |id: &String| {
++            !id.is_empty()
++                && id.len() <= 128
++                && id.bytes().all(|byte| {
++                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
++                })
++        };
++        let raster = match (&input.raster, &input.keys) {
++            (None, None) if !input.pixels => None,
++            (Some(raster), keys)
++                if input.framing.as_deref() == Some("ndjson")
++                    && input.stdin.is_none()
++                    && component(raster)
++                    && keys
++                        .as_ref()
++                        .is_none_or(|keys| component(keys) && keys != raster) =>
++            {
++                Some((
++                    raster.clone(),
++                    keys.clone(),
++                    blit.cloned().ok_or("capability_denied: terminal")?,
++                ))
++            }
++            _ => return Err("process_raster_invalid".into()),
++        };
++        if input.sandbox.as_deref() == Some("none") && input.network.is_some() {
++            return Err("process_unrestricted_network_comes_from_os_access".into());
++        }
++        let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
++        if input.notify.len() > 2
++            || input
++                .notify
++                .iter()
++                .any(|kind| !matches!(kind.as_str(), "output" | "exit"))
++        {
++            return Err("process_notify_invalid".into());
++        }
++        let notify_output = input.notify.iter().any(|kind| kind == "output");
++        let notify_exit = input.notify.iter().any(|kind| kind == "exit");
++        if input.session.is_empty()
++            || input.session.len() > 64
++            || !input
++                .session
++                .bytes()
++                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
++            || input.arguments.len() > 16
++            || input.arguments.iter().map(String::len).sum::<usize>() > 4096
++            || input.environment.len() > 8
++            || input.environment.iter().any(|(key, value)| {
++                key.is_empty()
++                    || key.len() > 64
++                    || !key.bytes().all(|byte| {
++                        byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
++                    })
++                    || codex_omd::host::RESERVED_EXEC_ENVIRONMENT.contains(&key.as_str())
++                    || codex_omd::host::RESERVED_EXEC_PREFIXES
++                        .iter()
++                        .any(|prefix| key.starts_with(prefix))
++                    || key == "XDG_CACHE_HOME"
++                    || value.as_ref().is_some_and(|value| {
++                        value.len() > 1024
++                            || value
++                                .bytes()
++                                .any(|byte| byte == 0 || byte == b'\n' || byte == b'\r')
++                    })
++            })
++            || !matches!(
++                input.framing.as_deref(),
++                None | Some("content-length") | Some("ndjson") | Some("raw")
++            )
++            || !matches!(
++                input.network.as_deref(),
++                None | Some("none") | Some("loopback")
++            )
++            || !matches!(input.stdin.as_deref(), None | Some("null"))
++            || match unrestricted {
++                Some(access) => {
++                    codex_omd::host::unrestricted_program(access, &input.name, repository)?
++                        != input.path
++                }
++                None => {
++                    program(&input.name, repository).as_ref() != Some(&input.path)
++                        || input
++                            .path
++                            .canonicalize()
++                            .map_err(|error| error.to_string())?
++                            != input.path
++                }
++            }
++        {
++            return Err("process_program_or_arguments_invalid".into());
++        }
++        if let Some(environment) = environment {
++            codex_omd::host::validate_environment(environment)?;
++            for (name, value) in environment {
++                input
++                    .environment
++                    .entry(name.clone())
++                    .or_insert_with(|| Some(value.clone()));
++            }
++        }
++        let metadata = fs::metadata(&input.path).map_err(|error| error.to_string())?;
++        if !metadata.is_file()
++            || metadata.len() > 128 * 1024 * 1024
++            || codex_omd::host::program_hash(&input.path)? != input.sha256
++        {
++            return Err("process_executable_changed".into());
++        }
++        let key = (id.to_owned(), source.to_owned(), input.session.clone());
++        let admitted = |records: &BTreeMap<Key, Session>| {
++            !records.contains_key(&key)
++                && records.len() < 8
++                && records.keys().filter(|(owner, _, _)| owner == id).count() < 5
++        };
++        if !admitted(
++            &*self
++                .records
++                .lock()
++                .map_err(|_| "process_records_poisoned")?,
++        ) {
++            return Err("process_session_limit_or_duplicate".into());
++        }
++        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        let scratch = std::env::temp_dir().join(format!(
++            "omd-process-{}-{}-{}",
++            std::process::id(),
++            std::time::SystemTime::now()
++                .duration_since(std::time::UNIX_EPOCH)
++                .map_err(|error| error.to_string())?
++                .as_nanos(),
++            STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
++        ));
++        fs::create_dir(&scratch).map_err(|error| error.to_string())?;
++        fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).map_err(|error| {
++            let _ = fs::remove_dir(&scratch);
++            error.to_string()
++        })?;
++        let launched = (|| {
++            let framing = match input.framing.as_deref() {
++                Some("ndjson") => Framing::Ndjson,
++                Some("raw") => Framing::Raw,
++                _ => Framing::ContentLength,
++            };
++            let arguments = input
++                .arguments
++                .into_iter()
++                .map(|argument| argument.replace("{process.home}", &scratch.to_string_lossy()));
++            let mut command = match unrestricted {
++                Some(access) => {
++                    let mut command =
++                        codex_omd::host::unrestricted_command(access, &input.path, &[])?;
++                    command.args(arguments);
++                    command
++                }
++                #[cfg(not(target_os = "macos"))]
++                None => {
++                    let _ = (policy, protected);
++                    return Err("managed_process_requires_native_sandbox".into());
++                }
++                #[cfg(target_os = "macos")]
++                None => {
++                    let scope = read_policy(policy, &scratch)?;
++                    let loopback_network = input.network.as_deref() == Some("loopback");
++                    let mut command = vec![input.path.to_string_lossy().into_owned()];
++                    command.extend(arguments);
++                    let loopback = loopback_network.then(|| ManagedNetworkSandboxContext {
++                        allow_local_binding: true,
++                        ..Default::default()
++                    });
++                    let permissions =
++                        codex_protocol::models::PermissionProfile::from_runtime_permissions(
++                            &scope,
++                            NetworkSandboxPolicy::Restricted,
++                        );
++                    let mut argv = seatbelt_command(
++                        codex_sandboxing::SandboxManager::new(),
++                        &permissions,
++                        command,
++                        repository,
++                        loopback,
++                    )?;
++                    if argv.first().map(String::as_str) != Some(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
++                        || argv.get(1).map(String::as_str) != Some("-p")
++                        || argv.len() < 3
++                    {
++                        return Err("managed_process_requires_native_sandbox".into());
++                    }
++                    codex_omd::host::deny_protected(&mut argv[2], protected)?;
++                    let mut command = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE);
++                    command
++                        .args(&argv[1..])
++                        .env_clear()
++                        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
++                        .env("HOME", &scratch);
++                    command
++                }
++            };
++            command
++                .env("TMPDIR", &scratch)
++                .env("XDG_CACHE_HOME", &scratch)
++                .env("PYTHONDONTWRITEBYTECODE", "1");
++            for (name, value) in &input.environment {
++                match value {
++                    Some(value) => {
++                        command.env(name, value);
++                    }
++                    None => {
++                        command.env_remove(name);
++                    }
++                }
++            }
++            let mut child = command
++                .current_dir(repository)
++                .stdin(if input.stdin.is_some() {
++                    Stdio::null()
++                } else {
++                    Stdio::piped()
++                })
++                .stdout(Stdio::piped())
++                .stderr(if framing == Framing::Raw {
++                    Stdio::piped()
++                } else {
++                    Stdio::null()
++                })
++                .process_group(0)
++                .spawn()
++                .map_err(|error| error.to_string())?;
++            let stderr = child.stderr.take();
++            let stdin = child.stdin.take();
++            let Some(stdout) = child.stdout.take() else {
++                terminate(&mut child);
++                return Err("process_stdio_missing".into());
++            };
++            let (writer_sender, writer_receiver) = mpsc::sync_channel::<WriteRequest>(1);
++            if let Some(mut stdin) = stdin {
++                std::thread::spawn(move || {
++                    while let Ok((messages, reply)) = writer_receiver.recv() {
++                        let result = messages
++                            .iter()
++                            .try_for_each(|message| send_framed(&mut stdin, message, framing));
++                        let failed = result.is_err();
++                        let _ = reply.send(result);
++                        if failed {
++                            break;
++                        }
++                    }
++                });
++            }
++            let (sender, receiver) = mpsc::sync_channel(128);
++            let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++            let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
++            let group = child.id();
++            let reaped = Arc::new(Mutex::new(false));
++            let frames = raster.as_ref().map(|(key, _, sink)| {
++                let reaped = reaped.clone();
++                blit_worker(key.clone(), sink.clone(), alive.clone(), move || {
++                    kill_group_if_alive(group, &reaped)
++                })
++            });
++            let mut binding = raster.as_ref().map(|(key, keys, _)| {
++                let sink = input_sink(writer_sender.clone(), group, reaped.clone());
++                let mut components = vec![(key.clone(), codex_omd::process_raster::Role::Raster)];
++                components.extend(
++                    keys.iter()
++                        .map(|keys| (keys.clone(), codex_omd::process_raster::Role::Keys)),
++                );
++                let binding = codex_omd::process_raster::Binding::prepare(
++                    thread,
++                    id,
++                    components,
++                    sink.clone(),
++                );
++                (binding, sink)
++            });
++            if let Some((binding, sink)) = &mut binding {
++                if input.pixels {
++                    let initialized = binding
++                        .pixels(&scratch.join("pixels.raw"), Some(generation))
++                        .and_then(|message| {
++                            sink(message)
++                                .then_some(())
++                                .ok_or("process_pixels_init_failed".to_owned())
++                        });
++                    if let Err(error) = initialized {
++                        terminate(&mut child);
++                        return Err(error);
++                    }
++                }
++                binding.publish();
++            }
++            let notifier = self.notifier.get().cloned();
++            let (owner, session) = (id.to_owned(), input.session.clone());
++            let mut readers: Vec<Reader> = if framing == Framing::Raw {
++                let mut stdout = RawReader::new(stdout, "stdout");
++                let mut readers: Vec<Reader> = vec![Box::new(move || stdout.read_chunk())];
++                if let Some(stderr) = stderr {
++                    let mut stderr = RawReader::new(stderr, "stderr");
++                    readers.push(Box::new(move || stderr.read_chunk()));
++                }
++                readers
++            } else {
++                let mut reader = BufReader::new(stdout);
++                vec![Box::new(move || read_framed(&mut reader, framing))]
++            };
++            let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
++            let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
++            if let Some(notifier) = notifier.clone() {
++                let (announced, owner, session, reaped) = (
++                    announced,
++                    owner.clone(),
++                    session.clone(),
++                    Arc::clone(&reaped),
++                );
++                std::thread::spawn(move || {
++                    if wait_for_exit(group).is_ok()
++                        && !*reaped.lock().unwrap_or_else(PoisonError::into_inner)
++                        && !announced.swap(true, std::sync::atomic::Ordering::AcqRel)
++                    {
++                        notifier(ProcessNotice {
++                            owner,
++                            session,
++                            output_bytes: None,
++                            exited: true,
++                            deliver: notify_exit,
++                        });
++                    }
++                });
++            }
++            let mut frames = frames;
++            for mut next in readers.drain(..) {
++                let (sender, frames, alive, open) =
++                    (sender.clone(), frames.take(), alive.clone(), open.clone());
++                let (notifier, owner, session) = (notifier.clone(), owner.clone(), session.clone());
++                let reader_reaped = Arc::clone(&reaped);
++                let queued = Arc::clone(&queued);
++                std::thread::spawn(move || {
++                    loop {
++                        let result = next();
++                        if let (Some(frames), Ok(message)) = (&frames, &result)
++                            && let Some(image) = message.get("blit")
++                        {
++                            frames.offer(image.clone());
++                            continue;
++                        }
++                        let terminal = result.is_err();
++                        if let Err(error) = &result
++                            && error.kind() != io::ErrorKind::UnexpectedEof
++                        {
++                            kill_group_if_alive(group, &reader_reaped);
++                        }
++                        if terminal && open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) > 1 {
++                            break;
++                        }
++                        let size = result.as_ref().map_or(0, |message| {
++                            serde_json::to_vec(message).map_or(0, |bytes| bytes.len())
++                        });
++                        while queued.load(std::sync::atomic::Ordering::Acquire) != 0
++                            && queued.load(std::sync::atomic::Ordering::Acquire) + size
++                                > QUEUED_BYTES
++                            && !*reader_reaped.lock().unwrap_or_else(PoisonError::into_inner)
++                        {
++                            std::thread::sleep(Duration::from_millis(5));
++                        }
++                        queued.fetch_add(size, std::sync::atomic::Ordering::AcqRel);
++                        let bytes = (result.is_ok() && notify_output).then_some(size);
++                        if sender.send(result).is_err() || terminal {
++                            alive.store(false, std::sync::atomic::Ordering::Release);
++                            break;
++                        }
++                        if let (Some(notifier), Some(bytes)) = (&notifier, bytes) {
++                            notifier(ProcessNotice {
++                                owner: owner.clone(),
++                                session: session.clone(),
++                                output_bytes: Some(bytes),
++                                exited: false,
++                                deliver: true,
++                            });
++                        }
++                    }
++                });
++            }
++            Ok::<_, String>(ManagedProcess {
++                child,
++                unrestricted: unrestricted.is_some(),
++                sender: writer_sender,
++                receiver,
++                queued,
++                pending: None,
++                exited_at: None,
++                stdin: input.stdin.is_none(),
++                scratch: scratch.clone(),
++                last_used: Instant::now(),
++                reaped,
++                _raster: binding.map(|(binding, _)| binding),
++            })
++        })();
++        match launched {
++            Ok(process) => {
++                let mut records = self
++                    .records
++                    .lock()
++                    .map_err(|_| "process_records_poisoned")?;
++                if !admitted(&records) {
++                    return Err("process_session_limit_or_duplicate".into());
++                }
++                records.insert(key.clone(), Arc::new(Mutex::new(process)));
++                Ok(json!({"session":input.session,"running":true}))
++            }
++            Err(error) => {
++                let _ = fs::remove_dir_all(scratch);
++                Err(error)
++            }
++        }
++    }
++
++    fn stop(&self, key: &Key) -> Result<Value, String> {
++        let stopped = self
++            .records
++            .lock()
++            .map_err(|_| "process_records_poisoned")?
++            .remove(key);
++        Ok(json!({"stopped":stopped.is_some()}))
++    }
++
++    fn granted(
++        &self,
++        key: &Key,
++        os_access: Option<&codex_omd::ModOsAccess>,
++    ) -> Result<Session, String> {
++        let session = self.session(key)?;
++        let expired = session
++            .lock()
++            .map_err(|_| "process_session_poisoned")?
++            .unrestricted
++            && os_access.is_none();
++        if expired {
++            self.remove(key, &session);
++            return Err("grant_expired: os".into());
++        }
++        Ok(session)
++    }
++
++    fn status(
++        &self,
++        key: &Key,
++        os_access: Option<&codex_omd::ModOsAccess>,
++    ) -> Result<Value, String> {
++        let session = self.granted(key, os_access)?;
++        let mut process = session.lock().map_err(|_| "process_session_poisoned")?;
++        let (exited, grace) = process.settle()?;
++        let queued = !exited
++            || match process
++                .pending
++                .take()
++                .map_or_else(|| process.receiver.try_recv(), Ok)
++            {
++                Ok(next) => {
++                    let output = next.is_ok();
++                    process.pending = Some(next);
++                    output
++                }
++                Err(mpsc::TryRecvError::Empty) => grace.is_some_and(|grace| Instant::now() < grace),
++                Err(mpsc::TryRecvError::Disconnected) => false,
++            };
++        if !queued {
++            self.remove(key, &session);
++            return Err("process_stopped".into());
++        }
++        Ok(
++            json!({"session":key.2,"running":true,"idle_ms":process.last_used.elapsed().as_millis()}),
++        )
++    }
++
++    fn exchange(
++        &self,
++        key: &Key,
++        os_access: Option<&codex_omd::ModOsAccess>,
++        send: Vec<Value>,
++        wait_ms: u64,
++        active: impl Fn() -> bool,
++    ) -> Result<Value, String> {
++        let session = self.granted(key, os_access)?;
++        let mut process = session.lock().map_err(|_| "process_session_poisoned")?;
++        let (exited, grace) = process.settle()?;
++        if send.len() > 32 || wait_ms > 10_000 {
++            return Err("process_exchange_limit".into());
++        }
++        if !send.is_empty() && !process.stdin {
++            return Err("process_stdin_null".into());
++        }
++        if !send.is_empty()
++            && !exited
++            && let Err(error) = write_until(
++                &process.sender,
++                send,
++                Instant::now() + EXCHANGE_WRITE_TIMEOUT,
++                &active,
++            )
++        {
++            kill_group_if_alive(process.child.id(), &process.reaped);
++            self.remove(key, &session);
++            return Err(error);
++        }
++        process.last_used = Instant::now();
++        let deadline = Instant::now() + Duration::from_millis(wait_ms);
++        let deadline = grace.map_or(deadline, |grace| deadline.max(grace));
++        let mut messages = Vec::new();
++        let mut bytes = 1_usize;
++        while messages.len() < 64 {
++            if !active() {
++                self.remove(key, &session);
++                return Err("process_cancelled".into());
++            }
++            let next = if let Some(next) = process.pending.take() {
++                Ok(next)
++            } else if messages.is_empty() && Instant::now() < deadline {
++                process.receiver.recv_timeout(
++                    deadline
++                        .saturating_duration_since(Instant::now())
++                        .min(Duration::from_millis(50)),
++                )
++            } else {
++                process.receiver.try_recv().map_err(|error| match error {
++                    mpsc::TryRecvError::Empty => mpsc::RecvTimeoutError::Timeout,
++                    mpsc::TryRecvError::Disconnected => mpsc::RecvTimeoutError::Disconnected,
++                })
++            };
++            match next {
++                Ok(Ok(message)) => {
++                    let size = serde_json::to_vec(&message)
++                        .map_err(|error| error.to_string())?
++                        .len();
++                    if !messages.is_empty() && bytes + size + 1 > EXCHANGE_BYTES {
++                        process.pending = Some(Ok(message));
++                        break;
++                    }
++                    bytes += size + 1;
++                    process
++                        .queued
++                        .fetch_sub(size, std::sync::atomic::Ordering::AcqRel);
++                    messages.push(message);
++                }
++                Ok(Err(error)) if !messages.is_empty() => {
++                    process.pending = Some(Err(error));
++                    break;
++                }
++                Ok(Err(error)) => {
++                    self.remove(key, &session);
++                    return Err(error.to_string());
++                }
++                Err(mpsc::RecvTimeoutError::Disconnected) => {
++                    self.remove(key, &session);
++                    return Err("process_stopped".into());
++                }
++                Err(mpsc::RecvTimeoutError::Timeout) if !messages.is_empty() => break,
++                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
++                    if exited {
++                        self.remove(key, &session);
++                        return Err("process_stopped".into());
++                    }
++                    break;
++                }
++                Err(mpsc::RecvTimeoutError::Timeout) => continue,
++            }
++        }
++        Ok(json!({"session":key.2,"messages":messages,"running":true}))
++    }
++}
++
++fn which(owner: ProcessOwner, arguments: Value) -> Result<Value, String> {
++    let ProcessOwner {
++        repository,
++        os_access,
++        ..
++    } = owner;
++    #[derive(Deserialize)]
++    #[serde(deny_unknown_fields)]
++    struct Input {
++        names: Vec<String>,
++        sandbox: Option<String>,
++    }
++    let input: Input = serde_json::from_value(arguments).map_err(|error| error.to_string())?;
++    if input.names.is_empty() || input.names.len() > 8 {
++        return Err("process_candidate_limit".into());
++    }
++    let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
++    let found = input
++        .names
++        .iter()
++        .filter_map(|name| {
++            let path = match unrestricted {
++                Some(access) => {
++                    codex_omd::host::unrestricted_program(access, name, repository).ok()?
++                }
++                None => program(name, repository)?,
++            };
++            let metadata = fs::metadata(&path).ok()?;
++            if metadata.len() > 128 * 1024 * 1024 {
++                return None;
++            }
++            let sha256 = codex_omd::host::program_hash(&path).ok()?;
++            Some(json!({"name":name,"path":path,"sha256":sha256}))
++        })
++        .collect::<Vec<_>>();
++    Ok(json!({"found":found}))
 +}
 +
 +fn unrestricted_access<'a>(
@@ -85620,6 +85668,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -85642,7 +85691,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +            .unwrap();
 +        assert_eq!(started["running"], true);
 +        let scratch = processes
-+            .session(&("fixture".into(), 1, "framed".into()))
++            .session(&("fixture".into(), "source".into(), "framed".into()))
 +            .unwrap()
 +            .lock()
 +            .unwrap()
@@ -85688,6 +85737,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "raw-sandbox",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -85773,6 +85823,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +            ProcessOwner {
 +                thread: None,
 +                id: "fixture",
++                source: "source",
 +                generation: 1,
 +                repository: &self.repository,
 +                policy: &self.policy,
@@ -85813,10 +85864,30 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +    }
 +
 +    #[test]
++    fn a_reload_stops_only_the_sessions_whose_owner_changed() {
++        let fixture = Fixture::new();
++        fixture.start("kept", "read line", json!({})).unwrap();
++        let sources = |source: &str| BTreeMap::from([("fixture".to_owned(), source.to_owned())]);
++        let authorized = BTreeSet::from(["fixture".to_owned()]);
++        fixture
++            .processes
++            .cleanup_stale(&sources("source"), &BTreeSet::new());
++        assert_eq!(fixture.processes.running("fixture", "kept"), Some(true));
++        fixture
++            .processes
++            .cleanup_stale(&sources("edited"), &authorized);
++        assert_eq!(fixture.processes.running("fixture", "kept"), None);
++    }
++
++    #[test]
 +    fn liveness_releases_registry_before_waiting_for_process() {
 +        let fixture = Arc::new(Fixture::new());
 +        fixture.start("locked", "read line", json!({})).unwrap();
-+        let key = ("fixture".to_owned(), 1, "locked".to_owned());
++        let key = (
++            "fixture".to_owned(),
++            "source".to_owned(),
++            "locked".to_owned(),
++        );
 +        let session = fixture.processes.session(&key).unwrap();
 +        let held = session.lock().unwrap();
 +        let count = Arc::strong_count(&session);
@@ -86124,6 +86195,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -86245,6 +86317,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -86317,6 +86390,12 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +            std::thread::sleep(Duration::from_millis(20));
 +        }
 +        assert!(!alive(), "revoking the grant kills the whole process group");
++        start(owner, "lapsed").unwrap();
++        let sources = BTreeMap::from([("fixture".to_owned(), "source".to_owned())]);
++        processes.cleanup_stale(&sources, &BTreeSet::from(["fixture".to_owned()]));
++        assert_eq!(processes.running("fixture", "lapsed"), Some(true));
++        processes.cleanup_stale(&sources, &BTreeSet::new());
++        assert_eq!(processes.running("fixture", "lapsed"), None);
 +    }
 +
 +    #[test]
@@ -86482,6 +86561,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -86534,6 +86614,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -86562,6 +86643,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -86656,6 +86738,7 @@ index 0000000000000000000000000000000000000000..36c54ccb7c7e9ba45c32e4ccd865598f
 +        let owner = ProcessOwner {
 +            thread: None,
 +            id: "fixture",
++            source: "source",
 +            generation: 1,
 +            repository: &repository,
 +            policy: &policy,
@@ -86844,10 +86927,10 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff4f7f516cd3ceffc8edcfbd7075ae54270f6479
+index 0000000000000000000000000000000000000000..21f58753dfbb7794ee0042c3903eb061befd0c8b
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
-@@ -0,0 +1,3115 @@
+@@ -0,0 +1,3120 @@
 +pub(crate) mod access;
 +mod agents;
 +mod autonomy;
@@ -87653,10 +87736,10 @@ index 0000000000000000000000000000000000000000..ff4f7f516cd3ceffc8edcfbd7075ae54
 +        .unwrap_or_default();
 +        for (id, generation) in failed {
 +            self.agents.cleanup_owned(&id, generation).await;
-+            self.services.cleanup_owned(&id, generation).await;
++            self.services.cleanup_owned(&id).await;
 +            expansion::release_owner(self, &id);
 +            if let Some(lead) = lead {
-+                lead.session.processes.cleanup_owned(&id, generation);
++                lead.session.processes.cleanup_owned(&id);
 +                lead.session.power.release_owner(&id);
 +                access::release_servers(lead, generation, Some(&id)).await;
 +            }
@@ -87693,15 +87776,20 @@ index 0000000000000000000000000000000000000000..ff4f7f516cd3ceffc8edcfbd7075ae54
 +                .into_iter()
 +                .map(|(id, owner)| (id, owner.sha256))
 +                .collect::<BTreeMap<_, _>>();
-+            (runtime.generation(), sources)
++            let authorized = sources
++                .keys()
++                .filter(|id| runtime.authority_current(id))
++                .cloned()
++                .collect::<std::collections::BTreeSet<_>>();
++            (runtime.generation(), sources, authorized)
 +        });
-+        let generation = current.as_ref().map(|(generation, _)| *generation);
-+        if let Some((generation, sources)) = &current {
++        let generation = current.as_ref().map(|(generation, ..)| *generation);
++        if let Some((generation, sources, authorized)) = &current {
 +            expansion::retain_sources(self, sources);
 +            if let Some(lead) = lead {
-+                lead.session.processes.cleanup_stale(*generation);
++                lead.session.processes.cleanup_stale(sources, authorized);
 +                lead.session.power.retain(sources);
-+                self.services.cleanup_stale(*generation, sources).await;
++                self.services.cleanup_stale(sources, authorized).await;
 +                access::release_servers(lead, *generation, None).await;
 +            }
 +        }
@@ -90777,7 +90865,7 @@ index 0000000000000000000000000000000000000000..8b7d3ce87660f207a57ddc85c696aebb
 +}
 diff --git a/codex-rs/ext/omd/src/mods/agents.rs b/codex-rs/ext/omd/src/mods/agents.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b65921b69e63df9549b55063c95a582cd146b3e
+index 0000000000000000000000000000000000000000..c9fa5e6a267184ed51ca9b485c12e766bfc87528
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/agents.rs
 @@ -0,0 +1,3228 @@
@@ -93104,7 +93192,7 @@ index 0000000000000000000000000000000000000000..1b65921b69e63df9549b55063c95a582
 +        else {
 +            let route = core
 +                .services
-+                .route(caller.id, caller.generation, &request.route)
++                .route(caller.id, caller.source, &request.route)
 +                .await?;
 +            unchanged_model(request, &route)?;
 +            return Ok((route, false));
@@ -95091,10 +95179,10 @@ index 0000000000000000000000000000000000000000..508769308ff445e5868bbc76aed7e69a
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion.rs b/codex-rs/ext/omd/src/mods/expansion.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ac100a6d43f9759313480c0d65058e740c6fdec9
+index 0000000000000000000000000000000000000000..060077072bcfb09a6a57a14df1029d17aec49f00
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion.rs
-@@ -0,0 +1,1059 @@
+@@ -0,0 +1,1060 @@
 +mod activity;
 +mod approvals;
 +mod delivery;
@@ -95995,18 +96083,19 @@ index 0000000000000000000000000000000000000000..ac100a6d43f9759313480c0d65058e74
 +            .refresh(&|| true)
 +            .map_err(|_| codex_omd::client_surface::BlitError::retryable("callback_cancelled"))
 +            .and_then(|_| {
-+                (runtime.generation() == generation
-+                    && runtime.grants(&owner).is_some_and(|grants| {
++                runtime
++                    .grants(&owner)
++                    .is_some_and(|grants| {
 +                        grants.source_sha256 == admitted_source
 +                            && grants.capabilities == capabilities
-+                    }))
-+                .then_some(())
-+                .ok_or_else(|| {
-+                    codex_omd::client_surface::BlitError::new(
-+                        codex_omd::client_surface::BlitErrorKind::Revoked,
-+                        "process_raster_revoked",
-+                    )
-+                })
++                    })
++                    .then_some(())
++                    .ok_or_else(|| {
++                        codex_omd::client_surface::BlitError::new(
++                            codex_omd::client_surface::BlitErrorKind::Revoked,
++                            "process_raster_revoked",
++                        )
++                    })
 +            });
 +        *last
 +            .lock()
@@ -107554,10 +107643,10 @@ index 0000000000000000000000000000000000000000..2975d51bbacf27beab177d256961ce52
 +}
 diff --git a/codex-rs/ext/omd/src/mods/operations.rs b/codex-rs/ext/omd/src/mods/operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3d25832db2472ab74b106469430122fe45c0b54
+index 0000000000000000000000000000000000000000..2444a32bad81fcefc05f07597a657cea54143141
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/operations.rs
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,935 @@
 +use super::*;
 +use crate::workspace_operations::WorkspaceAuthority;
 +use codex_omd::ModInvokeOptions;
@@ -108062,7 +108151,11 @@ index 0000000000000000000000000000000000000000..e3d25832db2472ab74b106469430122f
 +        crate::generic_host::process_request_allowed(caller.grants.as_ref(), &request)?;
 +        let authority = authority(lead, call).await?;
 +        let processes = lead.session.processes.clone();
-+        let (id, generation) = (caller.id.to_owned(), caller.generation);
++        let (id, source, generation) = (
++            caller.id.to_owned(),
++            caller.source.to_owned(),
++            caller.generation,
++        );
 +        let started = (operation == "process.start").then(|| request.arguments.clone());
 +        let protected = host.protected_paths();
 +        let os_access = caller
@@ -108098,6 +108191,7 @@ index 0000000000000000000000000000000000000000..e3d25832db2472ab74b106469430122f
 +                crate::managed_process::ProcessOwner {
 +                    thread: Some(&thread),
 +                    id: &id,
++                    source: &source,
 +                    generation,
 +                    repository: &authority.repository,
 +                    policy: &authority.policy,
@@ -108180,7 +108274,14 @@ index 0000000000000000000000000000000000000000..e3d25832db2472ab74b106469430122f
 +    if operation.starts_with("providers.") || operation.starts_with("sidecars.") {
 +        return core
 +            .services
-+            .call(&core.runtime, lead, caller.id, caller.generation, request)
++            .call(
++                &core.runtime,
++                lead,
++                caller.id,
++                caller.source,
++                caller.generation,
++                request,
++            )
 +            .await;
 +    }
 +    match operation.as_str() {
@@ -109565,10 +109666,10 @@ index 0000000000000000000000000000000000000000..55293893121ed871bb6d1b0a3d85c4b9
 +}
 diff --git a/codex-rs/ext/omd/src/mods/services.rs b/codex-rs/ext/omd/src/mods/services.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b26510628147c
+index 0000000000000000000000000000000000000000..3c05cdddd33bdb573944e095f8d74578dbe134fb
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/services.rs
-@@ -0,0 +1,1173 @@
+@@ -0,0 +1,1177 @@
 +use super::*;
 +use codex_protocol::models::PermissionProfile;
 +use codex_protocol::models::PermissionProfileSnapshot;
@@ -109682,7 +109783,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +struct Service {
 +    terminal_owner: Option<String>,
 +    mod_id: String,
-+    generation: u64,
++    source: String,
 +    started_at_ms: u64,
 +    route: Option<Route>,
 +    job: Option<tokio::task::JoinHandle<Result<Value, String>>>,
@@ -109750,11 +109851,16 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        clippy::await_holding_invalid_type,
 +        reason = "Stop stale services before admitting replacements"
 +    )]
-+    pub(super) async fn cleanup_stale(&self, generation: u64, owners: &BTreeMap<String, String>) {
++    pub(super) async fn cleanup_stale(
++        &self,
++        owners: &BTreeMap<String, String>,
++        authorized: &BTreeSet<String>,
++    ) {
 +        let mut records = self.records.lock().await;
 +        let stale = records
 +            .extract_if(.., |_, service| {
-+                service.generation != generation || !owners.contains_key(&service.mod_id)
++                owners.get(&service.mod_id) != Some(&service.source)
++                    || !authorized.contains(&service.mod_id)
 +            })
 +            .map(|(_, service)| service)
 +            .collect::<Vec<_>>();
@@ -109762,14 +109868,12 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        drop(records);
 +    }
 +
-+    pub(super) async fn cleanup_owned(&self, mod_id: &str, generation: u64) {
++    pub(super) async fn cleanup_owned(&self, mod_id: &str) {
 +        let owned = {
 +            let mut records = self.records.lock().await;
 +            records
-+                .extract_if(.., |_, agent| {
-+                    agent.mod_id == mod_id && agent.generation == generation
-+                })
-+                .map(|(_, agent)| agent)
++                .extract_if(.., |_, service| service.mod_id == mod_id)
++                .map(|(_, service)| service)
 +                .collect::<Vec<_>>()
 +        };
 +        stop_services(owned).await;
@@ -109793,7 +109897,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +    async fn publish_models(
 +        &self,
 +        mod_id: &str,
-+        generation: u64,
++        source: &str,
 +        arguments: Value,
 +    ) -> Result<Value, String> {
 +        use codex_protocol::openai_models::ReasoningEffort;
@@ -109885,7 +109989,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        let records = self.records.lock().await;
 +        if !records.values().any(|service| {
 +            service.mod_id == mod_id
-+                && service.generation == generation
++                && service.source == source
 +                && !service.finished()
 +                && service
 +                    .route
@@ -109912,14 +110016,14 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +    pub(super) async fn route(
 +        &self,
 +        mod_id: &str,
-+        generation: u64,
++        source: &str,
 +        id: &str,
 +    ) -> Result<Route, String> {
 +        self.records
 +            .lock()
 +            .await
 +            .get(id)
-+            .filter(|s| s.mod_id == mod_id && s.generation == generation && !s.finished())
++            .filter(|s| s.mod_id == mod_id && s.source == source && !s.finished())
 +            .and_then(|s| s.route.clone())
 +            .ok_or_else(|| "provider_not_registered_or_stopped".into())
 +    }
@@ -109933,12 +110037,13 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        runtime: &Mutex<ModHost>,
 +        lead: &Lead,
 +        mod_id: &str,
++        source_sha256: &str,
 +        generation: u64,
 +        request: codex_omd::ModHostCall,
 +    ) -> Result<Value, String> {
 +        if request.operation == "providers.models" {
 +            return self
-+                .publish_models(mod_id, generation, request.arguments)
++                .publish_models(mod_id, source_sha256, request.arguments)
 +                .await;
 +        }
 +        #[derive(Deserialize)]
@@ -109976,7 +110081,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        ) {
 +            if records
 +                .get(&selection.id)
-+                .is_none_or(|r| r.mod_id != mod_id || r.generation != generation)
++                .is_none_or(|r| r.mod_id != mod_id || r.source != source_sha256)
 +            {
 +                return Err("unknown_or_foreign_sidecar".into());
 +            }
@@ -109990,7 +110095,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        if request.operation == "sidecars.status" {
 +            let record = records
 +                .get(&selection.id)
-+                .filter(|r| r.mod_id == mod_id && r.generation == generation)
++                .filter(|r| r.mod_id == mod_id && r.source == source_sha256)
 +                .ok_or("unknown_or_foreign_sidecar")?;
 +            return Ok(
 +                json!({"id":selection.id,"running":!record.finished(),"started_at_ms":record.started_at_ms}),
@@ -110444,7 +110549,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +            Service {
 +                terminal_owner: self.terminal_owner.clone(),
 +                mod_id: mod_id.into(),
-+                generation,
++                source: source_sha256.into(),
 +                started_at_ms: codex_omd::peers::now_ms(),
 +                // A provider becomes routable only after its readiness handshake succeeds.
 +                route: None,
@@ -110625,7 +110730,7 @@ index 0000000000000000000000000000000000000000..13a8032d5239dec4bc5fed1b853b2651
 +        let service = |job| Service {
 +            terminal_owner: None,
 +            mod_id: "m".into(),
-+            generation: 1,
++            source: "source".into(),
 +            started_at_ms: 0,
 +            route: None,
 +            job: Some(job),
@@ -111428,10 +111533,10 @@ index 0000000000000000000000000000000000000000..5367cedeccabe779aa420e095b3d4682
 +}
 diff --git a/codex-rs/ext/omd/src/mods/tools.rs b/codex-rs/ext/omd/src/mods/tools.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f205cf9aadba906f85212cb973475d814a55b6a1
+index 0000000000000000000000000000000000000000..bcbb643c8ca1c5e4248a4dd136289ce6a74ff1bf
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/tools.rs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,245 @@
 +use super::*;
 +
 +struct Tool {
@@ -111668,11 +111773,8 @@ index 0000000000000000000000000000000000000000..f205cf9aadba906f85212cb973475d81
 +                    core.views
 +                        .finish(&core.host, &self.id, &tool_name, &label, "failed");
 +                    core.agents.cleanup_owned(&self.id, generation).await;
-+                    core.services.cleanup_owned(&self.id, generation).await;
-+                    self.lead
-+                        .session
-+                        .processes
-+                        .cleanup_owned(&self.id, generation);
++                    core.services.cleanup_owned(&self.id).await;
++                    self.lead.session.processes.cleanup_owned(&self.id);
 +                    super::access::release_servers(&self.lead, generation, Some(&self.id)).await;
 +                    Err(FunctionCallError::RespondToModel(error))
 +                }
@@ -111975,10 +112077,10 @@ index 0000000000000000000000000000000000000000..7e559741d54adf81cd31237b38810328
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_operations.rs b/codex-rs/ext/omd/src/workspace_operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..917ccb752fba050864d8481aa12f0e4675708eef
+index 0000000000000000000000000000000000000000..2b8ef1b2debe8eb732e7c6be886f887b785aa881
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_operations.rs
-@@ -0,0 +1,882 @@
+@@ -0,0 +1,883 @@
 +use codex_file_system::FileSystemSandboxContext;
 +use codex_omd::ModHostCallback;
 +use codex_omd::ModInvokeOptions;
@@ -112326,6 +112428,7 @@ index 0000000000000000000000000000000000000000..917ccb752fba050864d8481aa12f0e46
 +                    crate::managed_process::ProcessOwner {
 +                        thread: Some(thread),
 +                        id,
++                        source: &grants.source_sha256,
 +                        generation,
 +                        repository: &self.repository,
 +                        policy: &self.policy,
@@ -123497,10 +123600,10 @@ index 0000000000000000000000000000000000000000..878c788cf065e6d8e935f76a4c0fb733
 +}
 diff --git a/codex-rs/omd/src/bin/omd.rs b/codex-rs/omd/src/bin/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..88c5a0f735ab16d85684b9dfdf1a2a641c3ed433
+index 0000000000000000000000000000000000000000..7bb237d477f358be5f3aa768f5962a2672e11f29
 --- /dev/null
 +++ b/codex-rs/omd/src/bin/omd.rs
-@@ -0,0 +1,952 @@
+@@ -0,0 +1,966 @@
 +use codex_omd::ModHostCallback;
 +use codex_omd::ModInvokeOptions;
 +use codex_omd::ModOpenOptions;
@@ -123660,7 +123763,7 @@ index 0000000000000000000000000000000000000000..88c5a0f735ab16d85684b9dfdf1a2a64
 +    )
 +}
 +
-+const MODS_USAGE: &str = "usage: omd install REFERENCE [--version V] [--scope user|project] [--yes] [--details] [--store PATH] | omd mods list | catalog [QUERY] | inspect REFERENCE | enable|disable|update|remove|rollback|revoke|unblock ID | quarantine ID REASON | events | reset-lock (same flags); REFERENCE is ID[@VERSION] from the curated index, npm:NAME[@VERSION], git+URL[#REF[:DIRECTORY]] or a folder (./PATH or /PATH)";
++const MODS_USAGE: &str = "usage: omd install REFERENCE [--version V] [--scope user|project] [--off] [--yes] [--details] [--store PATH] | omd mods list | catalog [QUERY] | inspect REFERENCE | enable|disable|update|remove|rollback|revoke|unblock ID | quarantine ID REASON | events | reset-lock (same flags); REFERENCE is ID[@VERSION] from the curated index, npm:NAME[@VERSION], git+URL[#REF[:DIRECTORY]] or a folder (./PATH or /PATH)";
 +
 +const APPROVAL_REQUIRED: &str = "package_approval_required";
 +
@@ -123670,13 +123773,14 @@ index 0000000000000000000000000000000000000000..88c5a0f735ab16d85684b9dfdf1a2a64
 +    let mut positional = Vec::new();
 +    let mut scope = "user".to_owned();
 +    let mut version = None;
-+    let (mut yes, mut details) = (false, false);
++    let (mut yes, mut details, mut off) = (false, false, false);
 +    let mut root = None;
 +    let mut remaining = args.iter();
 +    while let Some(argument) = remaining.next() {
 +        match argument.as_str() {
 +            "--yes" => yes = true,
 +            "--details" => details = true,
++            "--off" => off = true,
 +            "--scope" => scope = remaining.next().ok_or_else(usage)?.clone(),
 +            "--version" => version = Some(remaining.next().ok_or_else(usage)?.clone()),
 +            "--store" => {
@@ -123912,6 +124016,16 @@ index 0000000000000000000000000000000000000000..88c5a0f735ab16d85684b9dfdf1a2a64
 +            let id = &preview.control.id;
 +            let scope = preview.control.scope().unwrap_or(&scope);
 +            let flags = flags(scope);
++            let refused = (action == "install" && !off)
++                .then(|| {
++                    package_controls::preview(
++                        &store,
++                        json!({"action": "enable", "scope": scope, "target": "shared", "id": id}),
++                    )
++                    .and_then(|enable| package_controls::apply(&store, &enable.control))
++                    .err()
++                })
++                .flatten();
 +            done(match action {
 +                "install" | "update" => {
 +                    let done = if action == "install" {
@@ -123929,8 +124043,11 @@ index 0000000000000000000000000000000000000000..88c5a0f735ab16d85684b9dfdf1a2a64
 +                                },
 +                            ) =>
 +                        {
++                            let reason = refused
++                                .map(|error| format!(" ({error})"))
++                                .unwrap_or_default();
 +                            format!(
-+                                "{done} It is off: run `omd mods enable {id}{flags}` to turn it on."
++                                "{done} It is off{reason}: run `omd mods enable {id}{flags}` to turn it on."
 +                            )
 +                        }
 +                        _ => done,
@@ -124136,7 +124253,7 @@ index 0000000000000000000000000000000000000000..88c5a0f735ab16d85684b9dfdf1a2a64
 +}
 +
 +const HELP: &str = "Usage:
-+  omd install REFERENCE [--version V] [--scope user|project] [--yes] [--details] [--store PATH]
++  omd install REFERENCE [--version V] [--scope user|project] [--off] [--yes] [--details] [--store PATH]
 +  omd mods list | catalog [QUERY] | inspect REFERENCE | events | reset-lock
 +  omd mods enable|disable|update|remove|rollback|revoke|unblock ID [FLAGS]
 +  omd mods quarantine ID REASON [FLAGS]
@@ -136334,10 +136451,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3da1dfd4c0218be8439d1e8b0a227655782ea1b
+index 0000000000000000000000000000000000000000..a2a50b2a102566658facf6b1f471efc550fa8ec6
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7658 @@
+@@ -0,0 +1,7360 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -139585,311 +139702,7 @@ index 0000000000000000000000000000000000000000..f3da1dfd4c0218be8439d1e8b0a22765
 +);
 +
 +#[cfg(test)]
-+mod reload_tests {
-+    use super::*;
-+
-+    #[test]
-+    fn glob_matches_any_run_of_characters() {
-+        for (pattern, text, expected) in [
-+            ("*", "", true),
-+            ("*", "anything", true),
-+            ("service:x/*", "service:x/read", true),
-+            ("service:x/*", "service:y/read", false),
-+            ("a*b*c", "abc", true),
-+            ("a*b*c", "a-b-b-c", true),
-+            ("a*b*c", "acb", false),
-+            ("a*a", "a", false),
-+            ("exact", "exact", true),
-+            ("exact", "exactly", false),
-+        ] {
-+            assert_eq!(glob(pattern, text), expected, "{pattern} vs {text}");
-+        }
-+    }
-+
-+    #[test]
-+    fn only_an_exact_rethrow_of_next_is_excused() {
-+        let frames = "\n    at handler (mod.js:1:1)\n    at async next (runner.js:2:2)";
-+        let downstream = "tool_result_unavailable: succeeded";
-+        assert!(rethrown(
-+            &format!("Error: {downstream}{frames}"),
-+            downstream
-+        ));
-+        assert!(!rethrown(
-+            &format!("Error: {downstream}: TypeError: x is undefined{frames}"),
-+            downstream
-+        ));
-+        assert!(!rethrown(&format!("Error: other{frames}"), downstream));
-+        assert!(!rethrown("Error: anything", ""));
-+    }
-+
-+    #[test]
-+    fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
-+        let temp = tempfile::tempdir().unwrap();
-+        let root = temp.path().canonicalize().unwrap().join("store");
-+        ModStore::create(root.clone()).unwrap();
-+        let mut host = ModHost::open(root.clone(), ModOpenOptions::default()).unwrap();
-+        let reads = store::READS.get();
-+        for _ in 0..100 {
-+            assert!(!host.refresh(&|| true).unwrap());
-+        }
-+        assert_eq!(store::READS.get(), reads);
-+        let path = root.join("mods.json");
-+        let original = std::fs::read(&path).unwrap();
-+        std::fs::write(&path, b"invalid").unwrap();
-+        assert!(host.refresh(&|| true).is_err());
-+        assert!(host.refresh(&|| true).is_err());
-+        std::fs::write(&path, original).unwrap();
-+        assert!(!host.refresh(&|| true).unwrap());
-+        let moved = root.join("moved.json");
-+        std::fs::rename(&path, &moved).unwrap();
-+        std::os::unix::fs::symlink(&moved, &path).unwrap();
-+        assert!(host.refresh(&|| true).is_err());
-+    }
-+
-+    #[test]
-+    fn callback_authority_rechecks_competing_user_packages() {
-+        let temp = tempfile::tempdir().unwrap();
-+        let root = temp.path().canonicalize().unwrap();
-+        let store = ModStore::create(root.join("store")).unwrap();
-+        for id in ["owner", "other"] {
-+            let path = root.join(id);
-+            std::fs::create_dir(&path).unwrap();
-+            std::fs::write(path.join("mod.json"), json!({"schema":1,"id":id,"version":"1.0.0","api":MOD_API_VERSION,"state_version":1,"capabilities":["commands"]}).to_string()).unwrap();
-+            std::fs::write(
-+                path.join("index.ts"),
-+                "export default api => api.command('hello', () => 'hi')",
-+            )
-+            .unwrap();
-+            let inspected = ModStore::inspect_package(&path).unwrap();
-+            store
-+                .trust(
-+                    path.clone(),
-+                    inspected["sha256"].as_str().unwrap(),
-+                    vec!["commands".into()],
-+                    "user",
-+                )
-+                .unwrap();
-+            store.enable(&path, true).unwrap();
-+        }
-+        let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
-+        let loaded = host.loaded["owner"].clone();
-+        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+            .unwrap();
-+        let path = root.join("other/mod.json");
-+        let original = std::fs::read(&path).unwrap();
-+        let mut manifest: Value = serde_json::from_slice(&original).unwrap();
-+        manifest["id"] = json!("owner");
-+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-+        assert!(
-+            host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+                .is_err()
-+        );
-+        std::fs::write(&path, b"invalid").unwrap();
-+        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+            .unwrap();
-+        std::fs::write(&path, original).unwrap();
-+        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+            .unwrap();
-+    }
-+
-+    #[test]
-+    fn callback_authority_checks_reuse_the_cached_authority() {
-+        let temp = tempfile::tempdir().unwrap();
-+        let base = temp.path().canonicalize().unwrap();
-+        let package = base.join("hello");
-+        std::fs::create_dir(&package).unwrap();
-+        std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
-+            "version": "1.0.0", "api": MOD_API_VERSION, "state_version": 1, "capabilities": ["commands"],
-+            "license": "Apache-2.0", "provenance": {"maintainer": "Fixture", "source": "fixture"}})).unwrap()).unwrap();
-+        std::fs::write(
-+            package.join("index.ts"),
-+            "export default api => api.command('hello', () => 'hi')",
-+        )
-+        .unwrap();
-+        let store = ModStore::create(base.join("store")).unwrap();
-+        let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
-+            .as_str()
-+            .unwrap()
-+            .to_owned();
-+        store
-+            .trust(package.clone(), &sha256, vec!["commands".into()], "project")
-+            .unwrap();
-+        store.enable(&package, true).unwrap();
-+        let mut host = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
-+        let loaded = host.loaded["hello"].clone();
-+        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+            .unwrap();
-+        let reads = store::READS.get();
-+        for _ in 0..100 {
-+            host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+                .unwrap();
-+        }
-+        assert_eq!(store::READS.get(), reads);
-+        std::fs::write(package.join("index.ts"), "export default () => {}").unwrap();
-+        for verdict in host.callback_verdicts.values_mut() {
-+            verdict.0 -= VERDICT_REFRESH;
-+        }
-+        assert!(
-+            host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+                .unwrap_err()
-+                .to_string()
-+                .contains("source_changed")
-+        );
-+    }
-+
-+    #[test]
-+    fn user_source_edits_keep_authority_and_reload_the_current_digest() {
-+        let temp = tempfile::tempdir().unwrap();
-+        let base = temp.path().canonicalize().unwrap();
-+        let package = base.join("hello");
-+        std::fs::create_dir(&package).unwrap();
-+        std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
-+            "version": "1.0.0", "api": MOD_API_VERSION, "state_version": 1, "capabilities": ["commands"],
-+            "license": "Apache-2.0", "provenance": {"maintainer": "Fixture", "source": "fixture"}})).unwrap()).unwrap();
-+        std::fs::write(
-+            package.join("index.ts"),
-+            "export default api => api.command('hello', () => 'hi')",
-+        )
-+        .unwrap();
-+        let store = ModStore::create(base.join("store")).unwrap();
-+        let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
-+            .as_str()
-+            .unwrap()
-+            .to_owned();
-+        store
-+            .trust(package.clone(), &sha256, vec!["commands".into()], "user")
-+            .unwrap();
-+        store.enable(&package, true).unwrap();
-+        let mut host = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
-+        let loaded = host.loaded["hello"].clone();
-+        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+            .unwrap();
-+        std::fs::write(package.join("index.ts"), "export default () => {}").unwrap();
-+        for verdict in host.callback_verdicts.values_mut() {
-+            verdict.0 -= VERDICT_REFRESH;
-+        }
-+        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-+            .unwrap();
-+        let edited = ModStore::inspect_package(&package).unwrap()["sha256"]
-+            .as_str()
-+            .unwrap()
-+            .to_owned();
-+        assert_ne!(edited, sha256);
-+        let reopened = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
-+        assert_eq!(reopened.loaded["hello"].selection.sha256, edited);
-+        assert!(reopened.loaded["hello"].error.is_none());
-+        let elsewhere = tempfile::tempdir().unwrap();
-+        let unrelated = ModHost::open(
-+            base.join("store"),
-+            ModOpenOptions {
-+                repository: Some(elsewhere.path()),
-+                ..ModOpenOptions::default()
-+            },
-+        )
-+        .unwrap();
-+        assert!(unrelated.loaded["hello"].error.is_none());
-+        let pinned = ModHost::open(
-+            base.join("store"),
-+            ModOpenOptions {
-+                repository: Some(&base),
-+                ..ModOpenOptions::default()
-+            },
-+        )
-+        .unwrap();
-+        assert!(!pinned.loaded.contains_key("hello"));
-+        assert!(
-+            pinned
-+                .rejected
-+                .iter()
-+                .any(|rejection| rejection.reason.contains("source_changed"))
-+        );
-+    }
-+
-+    #[test]
-+    fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic() {
-+        let temp = tempfile::tempdir().unwrap();
-+        let root = temp.path().canonicalize().unwrap().join("store");
-+        ModStore::create(root.clone()).unwrap();
-+        let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
-+        let view = json!({"sites": {"sidebar": {"components": [{"type": "text", "id": "tree", "label": "Tree", "text": "src"}]}}});
-+        let first = host.compose_terminal(vec![("a".into(), Ok(view))], "terminal", None);
-+        assert_eq!(first.diagnostics, Vec::<String>::new());
-+        let composed = host.compose_terminal(
-+            vec![
-+                ("a".into(), Err(failure("callback_authority_changed"))),
-+                ("b".into(), Err(failure("broken"))),
-+            ],
-+            "terminal",
-+            None,
-+        );
-+        assert_eq!(composed.contributors, ["a"]);
-+        assert_eq!(composed.diagnostics, ["b: broken"]);
-+    }
-+
-+    #[test]
-+    fn a_mod_ui_allowlist_keeps_only_dialogs_from_unlisted_mods() {
-+        let temp = tempfile::tempdir().unwrap();
-+        let root = temp.path().canonicalize().unwrap().join("store");
-+        ModStore::create(root.clone()).unwrap();
-+        let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
-+        host.ui_mods = Some(vec!["b".into()]);
-+        let text =
-+            |id: &str| json!({"components": [{"type": "text", "id": id, "label": id, "text": id}]});
-+        let view = |id: &str| json!({"status": [id], "placeholder": id, "sites": {"above_composer": text(&format!("{id}_above")), "below_composer": text(&format!("{id}_below")), "dialog": text(&format!("{id}_dialog")), "header": text(&format!("{id}_header"))}});
-+        let composed = host.compose_terminal(
-+            vec![("a".into(), Ok(view("a"))), ("b".into(), Ok(view("b")))],
-+            "terminal",
-+            None,
-+        );
-+        assert_eq!(composed.view.status, ["b"]);
-+        assert_eq!(composed.view.placeholder.as_deref(), Some("a"));
-+        assert_eq!(
-+            view::site_component_ids(&composed.view.sites),
-+            ["a_dialog", "b_above", "b_below", "b_header"]
-+                .map(String::from)
-+                .into_iter()
-+                .collect()
-+        );
-+    }
-+
-+    #[test]
-+    fn every_capability_has_a_consent_phrase() {
-+        for capability in MOD_CAPABILITIES {
-+            assert_ne!(capability_phrase(capability), *capability);
-+        }
-+    }
-+
-+    #[test]
-+    fn store_root_and_session_records_are_private_to_the_user() {
-+        use std::os::unix::fs::PermissionsExt;
-+        let temp = tempfile::tempdir().unwrap();
-+        let root = temp.path().canonicalize().unwrap().join("store");
-+        ModStore::create(root.clone()).unwrap();
-+        let peers = crate::peers::Peers::open(&root, "alpha", Path::new("/repo")).unwrap();
-+        peers.publish(&[]).unwrap();
-+        crate::consents::grant(&root, "thread", "owner", "digest", "id").unwrap();
-+        crate::turn_activity::TurnActivityLog::open(&root.join("turn-activity"), "thread")
-+            .unwrap()
-+            .append(&crate::turn_activity::ActivityRecord::Paused { at: "now".into() })
-+            .unwrap();
-+        for path in [
-+            "",
-+            "peers",
-+            "peers/sessions",
-+            "peers/sessions/alpha.lock",
-+            "peers/sessions/alpha.json",
-+            "consents",
-+            "turn-activity",
-+            "turn-activity/thread.jsonl",
-+        ] {
-+            let mode = std::fs::metadata(root.join(path))
-+                .unwrap()
-+                .permissions()
-+                .mode();
-+            assert_eq!(mode & 0o077, 0, "{path}: {mode:o}");
-+        }
-+    }
-+}
++mod reload_tests;
 +
 +impl Loaded {
 +    fn inspected(&self) -> Self {
@@ -143623,6 +143436,12 @@ index 0000000000000000000000000000000000000000..f3da1dfd4c0218be8439d1e8b0a22765
 +        if self.access.len() > 32 {
 +            self.access.remove(0);
 +        }
++    }
++
++    pub fn authority_current(&self, id: &str) -> bool {
++        self.loaded
++            .get(id)
++            .is_some_and(|m| m.error.is_none() && m.selection.authority_current())
 +    }
 +
 +    pub fn grants(&self, id: &str) -> Option<ModGrants> {
@@ -155086,6 +154905,315 @@ index 0000000000000000000000000000000000000000..e811943ee697c974ce38aba0ebd90bd2
 +        probe(std::process::Command::new("/bin/bash")),
 +        "started\nread=allowed\nwrite=allowed\nnetwork=allowed\nchild=allowed\n"
 +    );
++}
+diff --git a/codex-rs/omd/src/mods/reload_tests.rs b/codex-rs/omd/src/mods/reload_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c28d5c37a802572326dff8426a79d8c61e13e9fb
+--- /dev/null
++++ b/codex-rs/omd/src/mods/reload_tests.rs
+@@ -0,0 +1,303 @@
++use super::*;
++
++#[test]
++fn glob_matches_any_run_of_characters() {
++    for (pattern, text, expected) in [
++        ("*", "", true),
++        ("*", "anything", true),
++        ("service:x/*", "service:x/read", true),
++        ("service:x/*", "service:y/read", false),
++        ("a*b*c", "abc", true),
++        ("a*b*c", "a-b-b-c", true),
++        ("a*b*c", "acb", false),
++        ("a*a", "a", false),
++        ("exact", "exact", true),
++        ("exact", "exactly", false),
++    ] {
++        assert_eq!(glob(pattern, text), expected, "{pattern} vs {text}");
++    }
++}
++
++#[test]
++fn only_an_exact_rethrow_of_next_is_excused() {
++    let frames = "\n    at handler (mod.js:1:1)\n    at async next (runner.js:2:2)";
++    let downstream = "tool_result_unavailable: succeeded";
++    assert!(rethrown(
++        &format!("Error: {downstream}{frames}"),
++        downstream
++    ));
++    assert!(!rethrown(
++        &format!("Error: {downstream}: TypeError: x is undefined{frames}"),
++        downstream
++    ));
++    assert!(!rethrown(&format!("Error: other{frames}"), downstream));
++    assert!(!rethrown("Error: anything", ""));
++}
++
++#[test]
++fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap().join("store");
++    ModStore::create(root.clone()).unwrap();
++    let mut host = ModHost::open(root.clone(), ModOpenOptions::default()).unwrap();
++    let reads = store::READS.get();
++    for _ in 0..100 {
++        assert!(!host.refresh(&|| true).unwrap());
++    }
++    assert_eq!(store::READS.get(), reads);
++    let path = root.join("mods.json");
++    let original = std::fs::read(&path).unwrap();
++    std::fs::write(&path, b"invalid").unwrap();
++    assert!(host.refresh(&|| true).is_err());
++    assert!(host.refresh(&|| true).is_err());
++    std::fs::write(&path, original).unwrap();
++    assert!(!host.refresh(&|| true).unwrap());
++    let moved = root.join("moved.json");
++    std::fs::rename(&path, &moved).unwrap();
++    std::os::unix::fs::symlink(&moved, &path).unwrap();
++    assert!(host.refresh(&|| true).is_err());
++}
++
++#[test]
++fn callback_authority_rechecks_competing_user_packages() {
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let store = ModStore::create(root.join("store")).unwrap();
++    for id in ["owner", "other"] {
++        let path = root.join(id);
++        std::fs::create_dir(&path).unwrap();
++        std::fs::write(path.join("mod.json"), json!({"schema":1,"id":id,"version":"1.0.0","api":MOD_API_VERSION,"state_version":1,"capabilities":["commands"]}).to_string()).unwrap();
++        std::fs::write(
++            path.join("index.ts"),
++            "export default api => api.command('hello', () => 'hi')",
++        )
++        .unwrap();
++        let inspected = ModStore::inspect_package(&path).unwrap();
++        store
++            .trust(
++                path.clone(),
++                inspected["sha256"].as_str().unwrap(),
++                vec!["commands".into()],
++                "user",
++            )
++            .unwrap();
++        store.enable(&path, true).unwrap();
++    }
++    let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
++    let loaded = host.loaded["owner"].clone();
++    host.check_callback_authority(&loaded.package.id, &loaded.selection)
++        .unwrap();
++    let path = root.join("other/mod.json");
++    let original = std::fs::read(&path).unwrap();
++    let mut manifest: Value = serde_json::from_slice(&original).unwrap();
++    manifest["id"] = json!("owner");
++    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
++    assert!(
++        host.check_callback_authority(&loaded.package.id, &loaded.selection)
++            .is_err()
++    );
++    std::fs::write(&path, b"invalid").unwrap();
++    host.check_callback_authority(&loaded.package.id, &loaded.selection)
++        .unwrap();
++    std::fs::write(&path, original).unwrap();
++    host.check_callback_authority(&loaded.package.id, &loaded.selection)
++        .unwrap();
++}
++
++#[test]
++fn callback_authority_checks_reuse_the_cached_authority() {
++    let temp = tempfile::tempdir().unwrap();
++    let base = temp.path().canonicalize().unwrap();
++    let package = base.join("hello");
++    std::fs::create_dir(&package).unwrap();
++    std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
++        "version": "1.0.0", "api": MOD_API_VERSION, "state_version": 1, "capabilities": ["commands"],
++        "license": "Apache-2.0", "provenance": {"maintainer": "Fixture", "source": "fixture"}})).unwrap()).unwrap();
++    std::fs::write(
++        package.join("index.ts"),
++        "export default api => api.command('hello', () => 'hi')",
++    )
++    .unwrap();
++    let store = ModStore::create(base.join("store")).unwrap();
++    let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
++        .as_str()
++        .unwrap()
++        .to_owned();
++    store
++        .trust(package.clone(), &sha256, vec!["commands".into()], "project")
++        .unwrap();
++    store.enable(&package, true).unwrap();
++    let mut host = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
++    let loaded = host.loaded["hello"].clone();
++    host.check_callback_authority(&loaded.package.id, &loaded.selection)
++        .unwrap();
++    let reads = store::READS.get();
++    for _ in 0..100 {
++        host.check_callback_authority(&loaded.package.id, &loaded.selection)
++            .unwrap();
++    }
++    assert_eq!(store::READS.get(), reads);
++    std::fs::write(package.join("index.ts"), "export default () => {}").unwrap();
++    for verdict in host.callback_verdicts.values_mut() {
++        verdict.0 -= VERDICT_REFRESH;
++    }
++    assert!(
++        host.check_callback_authority(&loaded.package.id, &loaded.selection)
++            .unwrap_err()
++            .to_string()
++            .contains("source_changed")
++    );
++}
++
++#[test]
++fn user_source_edits_keep_authority_and_reload_the_current_digest() {
++    let temp = tempfile::tempdir().unwrap();
++    let base = temp.path().canonicalize().unwrap();
++    let package = base.join("hello");
++    std::fs::create_dir(&package).unwrap();
++    std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
++        "version": "1.0.0", "api": MOD_API_VERSION, "state_version": 1, "capabilities": ["commands"],
++        "license": "Apache-2.0", "provenance": {"maintainer": "Fixture", "source": "fixture"}})).unwrap()).unwrap();
++    std::fs::write(
++        package.join("index.ts"),
++        "export default api => api.command('hello', () => 'hi')",
++    )
++    .unwrap();
++    let store = ModStore::create(base.join("store")).unwrap();
++    let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
++        .as_str()
++        .unwrap()
++        .to_owned();
++    store
++        .trust(package.clone(), &sha256, vec!["commands".into()], "user")
++        .unwrap();
++    store.enable(&package, true).unwrap();
++    let mut host = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
++    let loaded = host.loaded["hello"].clone();
++    host.check_callback_authority(&loaded.package.id, &loaded.selection)
++        .unwrap();
++    std::fs::write(package.join("index.ts"), "export default () => {}").unwrap();
++    for verdict in host.callback_verdicts.values_mut() {
++        verdict.0 -= VERDICT_REFRESH;
++    }
++    host.check_callback_authority(&loaded.package.id, &loaded.selection)
++        .unwrap();
++    let edited = ModStore::inspect_package(&package).unwrap()["sha256"]
++        .as_str()
++        .unwrap()
++        .to_owned();
++    assert_ne!(edited, sha256);
++    let reopened = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
++    assert_eq!(reopened.loaded["hello"].selection.sha256, edited);
++    assert!(reopened.loaded["hello"].error.is_none());
++    let elsewhere = tempfile::tempdir().unwrap();
++    let unrelated = ModHost::open(
++        base.join("store"),
++        ModOpenOptions {
++            repository: Some(elsewhere.path()),
++            ..ModOpenOptions::default()
++        },
++    )
++    .unwrap();
++    assert!(unrelated.loaded["hello"].error.is_none());
++    let pinned = ModHost::open(
++        base.join("store"),
++        ModOpenOptions {
++            repository: Some(&base),
++            ..ModOpenOptions::default()
++        },
++    )
++    .unwrap();
++    assert!(!pinned.loaded.contains_key("hello"));
++    assert!(
++        pinned
++            .rejected
++            .iter()
++            .any(|rejection| rejection.reason.contains("source_changed"))
++    );
++}
++
++#[test]
++fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic() {
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap().join("store");
++    ModStore::create(root.clone()).unwrap();
++    let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
++    let view = json!({"sites": {"sidebar": {"components": [{"type": "text", "id": "tree", "label": "Tree", "text": "src"}]}}});
++    let first = host.compose_terminal(vec![("a".into(), Ok(view))], "terminal", None);
++    assert_eq!(first.diagnostics, Vec::<String>::new());
++    let composed = host.compose_terminal(
++        vec![
++            ("a".into(), Err(failure("callback_authority_changed"))),
++            ("b".into(), Err(failure("broken"))),
++        ],
++        "terminal",
++        None,
++    );
++    assert_eq!(composed.contributors, ["a"]);
++    assert_eq!(composed.diagnostics, ["b: broken"]);
++}
++
++#[test]
++fn a_mod_ui_allowlist_keeps_only_dialogs_from_unlisted_mods() {
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap().join("store");
++    ModStore::create(root.clone()).unwrap();
++    let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
++    host.ui_mods = Some(vec!["b".into()]);
++    let text =
++        |id: &str| json!({"components": [{"type": "text", "id": id, "label": id, "text": id}]});
++    let view = |id: &str| json!({"status": [id], "placeholder": id, "sites": {"above_composer": text(&format!("{id}_above")), "below_composer": text(&format!("{id}_below")), "dialog": text(&format!("{id}_dialog")), "header": text(&format!("{id}_header"))}});
++    let composed = host.compose_terminal(
++        vec![("a".into(), Ok(view("a"))), ("b".into(), Ok(view("b")))],
++        "terminal",
++        None,
++    );
++    assert_eq!(composed.view.status, ["b"]);
++    assert_eq!(composed.view.placeholder.as_deref(), Some("a"));
++    assert_eq!(
++        view::site_component_ids(&composed.view.sites),
++        ["a_dialog", "b_above", "b_below", "b_header"]
++            .map(String::from)
++            .into_iter()
++            .collect()
++    );
++}
++
++#[test]
++fn every_capability_has_a_consent_phrase() {
++    for capability in MOD_CAPABILITIES {
++        assert_ne!(capability_phrase(capability), *capability);
++    }
++}
++
++#[test]
++fn store_root_and_session_records_are_private_to_the_user() {
++    use std::os::unix::fs::PermissionsExt;
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap().join("store");
++    ModStore::create(root.clone()).unwrap();
++    let peers = crate::peers::Peers::open(&root, "alpha", Path::new("/repo")).unwrap();
++    peers.publish(&[]).unwrap();
++    crate::consents::grant(&root, "thread", "owner", "digest", "id").unwrap();
++    crate::turn_activity::TurnActivityLog::open(&root.join("turn-activity"), "thread")
++        .unwrap()
++        .append(&crate::turn_activity::ActivityRecord::Paused { at: "now".into() })
++        .unwrap();
++    for path in [
++        "",
++        "peers",
++        "peers/sessions",
++        "peers/sessions/alpha.lock",
++        "peers/sessions/alpha.json",
++        "consents",
++        "turn-activity",
++        "turn-activity/thread.jsonl",
++    ] {
++        let mode = std::fs::metadata(root.join(path))
++            .unwrap()
++            .permissions()
++            .mode();
++        assert_eq!(mode & 0o077, 0, "{path}: {mode:o}");
++    }
 +}
 diff --git a/codex-rs/omd/src/mods/render.rs b/codex-rs/omd/src/mods/render.rs
 new file mode 100644
@@ -180693,10 +180821,10 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 diff --git a/codex-rs/omd/tests/packages.rs b/codex-rs/omd/tests/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a7e7ce05bfca03d67a84f40b9f58b8b2ce9af39
+index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a28e477062
 --- /dev/null
 +++ b/codex-rs/omd/tests/packages.rs
-@@ -0,0 +1,2016 @@
+@@ -0,0 +1,2017 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +const CURRENT_API: &str = codex_omd::MOD_API_VERSION;
@@ -182596,17 +182724,17 @@ index 0000000000000000000000000000000000000000..7a7e7ce05bfca03d67a84f40b9f58b8b
 +}
 +
 +#[test]
-+fn reinstalling_an_enabled_folder_mod_does_not_say_it_is_off() {
++fn installing_a_folder_mod_turns_it_on_unless_off_is_passed() {
 +    let temp = TempDir::new().unwrap();
 +    let root = temp.path().canonicalize().unwrap();
 +    let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
 +    let store = root.join("store");
 +    ModStore::create(store.clone()).unwrap();
 +    let folder = package.to_str().unwrap();
-+    let installed = omd_cli_install(&store, folder);
++    let installed = omd_cli_install(&store, &[folder, "--off"]);
 +    assert!(installed.contains("It is off"), "{installed}");
-+    omd_cli(&store, &["enable", "fixture", "--yes"]);
-+    let reinstalled = omd_cli_install(&store, folder);
++    assert!(!omd_cli(&store, &["list"]).contains("fixture 1.0.0 user on"));
++    let reinstalled = omd_cli_install(&store, &[folder]);
 +    assert!(
 +        reinstalled.contains("Installed fixture (user).") && !reinstalled.contains("It is off"),
 +        "{reinstalled}"
@@ -182614,9 +182742,10 @@ index 0000000000000000000000000000000000000000..7a7e7ce05bfca03d67a84f40b9f58b8b
 +    assert!(omd_cli(&store, &["list"]).contains("fixture 1.0.0 user on"));
 +}
 +
-+fn omd_cli_install(store: &Path, folder: &str) -> String {
++fn omd_cli_install(store: &Path, arguments: &[&str]) -> String {
 +    let output = Command::new(env!("CARGO_BIN_EXE_omd"))
-+        .args(["install", folder, "--yes"])
++        .args(["install", "--yes"])
++        .args(arguments)
 +        .env(codex_omd::MOD_STORE_ENV, store)
 +        .output()
 +        .unwrap();
@@ -199463,10 +199592,10 @@ index 0000000000000000000000000000000000000000..a451dd673b42f559096e07f0bc8fa69f
 +}
 diff --git a/codex-rs/tui/src/mod_pty.rs b/codex-rs/tui/src/mod_pty.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..57b86bf468e9e7a43294b89fb8f4c7ef15c953fd
+index 0000000000000000000000000000000000000000..02e079bad54991863c08f4b503c30405900c2856
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty.rs
-@@ -0,0 +1,1898 @@
+@@ -0,0 +1,1905 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
 +use crate::terminal_palette::StdoutColorLevel;
@@ -199664,6 +199793,7 @@ index 0000000000000000000000000000000000000000..57b86bf468e9e7a43294b89fb8f4c7ef
 +    hidden: bool,
 +    size: (u16, u16),
 +    unrestricted: bool,
++    source: String,
 +    dir: Option<SessionDir>,
 +    component: Option<String>,
 +    reported: bool,
@@ -199859,7 +199989,7 @@ index 0000000000000000000000000000000000000000..57b86bf468e9e7a43294b89fb8f4c7ef
 +) {
 +    let mut sessions = sessions();
 +    if sessions.scope.generation != generation || sessions.scope.configuration != configuration {
-+        clear(&mut sessions);
++        sessions.missing.clear();
 +        sessions.scope.generation = generation;
 +        sessions.scope.admission = codex_omd::client_surface::advance_admission();
 +        sessions.scope.configuration = configuration.to_owned();
@@ -199868,7 +199998,8 @@ index 0000000000000000000000000000000000000000..57b86bf468e9e7a43294b89fb8f4c7ef
 +    let (kept, stopped): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut sessions.panes)
 +        .into_iter()
 +        .partition(|((owner, _), pane)| {
-+            active.contains_key(owner) && (!pane.unrestricted || unrestricted.contains(owner))
++            active.get(owner) == Some(&pane.source)
++                && (!pane.unrestricted || unrestricted.contains(owner))
 +        });
 +    sessions.panes = kept;
 +    for pane in stopped.into_values() {
@@ -200249,9 +200380,11 @@ index 0000000000000000000000000000000000000000..57b86bf468e9e7a43294b89fb8f4c7ef
 +    sessions
 +        .missing
 +        .retain(|(id, name, _)| (id, name) != (&key.0, &key.1));
++    let source = sessions.owners[&key.0].clone();
 +    sessions.panes.insert(
 +        key,
 +        Pane {
++            source,
 +            writer: spawned.session.writer_sender(),
 +            handle: spawned.session,
 +            screen,
@@ -201232,6 +201365,9 @@ index 0000000000000000000000000000000000000000..57b86bf468e9e7a43294b89fb8f4c7ef
 +        retain(3, "admitted", &owners, &Default::default());
 +        assert!(binding("m", Some("a"), &fresh).is_err());
 +        assert!(view_binding("m", Some("a"), 3, fresh.admission, "admitted").is_err());
++        assert_eq!(sessions().panes.len(), 1);
++        let edited = BTreeMap::from([("m".to_owned(), "edited".to_owned())]);
++        retain(4, "admitted", &edited, &Default::default());
 +        assert!(sessions().panes.is_empty());
 +    }
 +

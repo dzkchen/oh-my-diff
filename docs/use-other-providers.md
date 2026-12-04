@@ -1,7 +1,7 @@
 # Use other providers
 
 Provider mods add Claude, Cursor, API keys and other compatible providers to `codex`. They also let you switch
-accounts. These mods are experimental: install each with `omd install ID`, then turn it on in `/mods`
+accounts. These mods are experimental: install each with `omd install ID`, which also turns it on
 ([Manage mods](manage-mods.md)).
 
 | You want | Turn on | Needs |
@@ -17,7 +17,7 @@ When you turn one of these mods on, it asks to run `node` outside the sandbox, a
 
 ## Use Claude
 
-1. In your shell, run `omd install omd_claude_cli`. In `codex`, turn it on in `/mods` and approve its trust dialog.
+1. In your shell, run `omd install omd_claude_cli` and approve its permissions.
 2. Sign in. For your Claude plan (Pro, Max, Team or Enterprise):
 
    ```text
@@ -44,7 +44,7 @@ covers billing, several accounts and limits.
 
 ## Use an API key or another provider
 
-1. Run `omd install omd_profiles` in your shell, then turn on the experimental mod in `/mods`.
+1. Run `omd install omd_profiles` in your shell and approve its permissions.
 2. Add an account:
 
    ```text
@@ -68,7 +68,7 @@ limit.
 
 `omd_cursor` isn't yet verified on a live Cursor account.
 
-1. Run `omd install omd_cursor` in your shell, then turn on `omd_cursor` in `/mods` and approve its trust dialog.
+1. Run `omd install omd_cursor` in your shell and approve its permissions.
 2. Run setup:
 
    ```text

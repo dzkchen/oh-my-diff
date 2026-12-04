@@ -142,11 +142,11 @@ Install the mod in your real store. From the `my_mod` folder, go up one level an
 ```sh
 cd ..
 omd install ./my_mod
-omd mods enable my_mod
 ```
 
-Each command lists in plain words what the mod can do, riskiest first, and asks `Proceed? [y/N]`. Answer `d` to
-see its source and integrity first. The mod runs from your next message in `codex`.
+The command lists in plain words what the mod can do, riskiest first, and asks `Proceed? [y/N]`. Answer `d` to
+see its source and integrity first. It then installs the mod and turns it on, and the mod runs from your next
+message in `codex`.
 
 A folder install runs the folder itself. By default it is trusted for your user: source edits and changes within
 approved capability scopes keep their grants. Adding a capability or secret environment name needs renewed approval:

@@ -31,7 +31,8 @@ omd install 'git+https://github.com/author/repo#v1.2.3:mod' # Git tag and folder
 omd install ./my-mod                                        # local folder
 ```
 
-Each install shows the source, license and permissions and asks first. Installing doesn't turn the mod on.
+Each install shows the source, license and permissions, asks once, then installs the mod and turns it on. Add
+`--off` to install it without turning it on.
 
 OMD refuses a mod built for another API version (`incompatible_api`), and checks a curated download against its
 pinned hash (see [how trust is bound](trust-and-permissions.md#installing-doesnt-turn-a-mod-on)).

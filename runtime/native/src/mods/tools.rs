@@ -234,11 +234,8 @@ impl<'call> ToolExecutor<ToolCall<'call>> for Tool {
                     core.views
                         .finish(&core.host, &self.id, &tool_name, &label, "failed");
                     core.agents.cleanup_owned(&self.id, generation).await;
-                    core.services.cleanup_owned(&self.id, generation).await;
-                    self.lead
-                        .session
-                        .processes
-                        .cleanup_owned(&self.id, generation);
+                    core.services.cleanup_owned(&self.id).await;
+                    self.lead.session.processes.cleanup_owned(&self.id);
                     super::access::release_servers(&self.lead, generation, Some(&self.id)).await;
                     Err(FunctionCallError::RespondToModel(error))
                 }

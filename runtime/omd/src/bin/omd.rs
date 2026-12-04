@@ -157,7 +157,7 @@ fn store(args: &[String]) -> io::Result<Value> {
     )
 }
 
-const MODS_USAGE: &str = "usage: omd install REFERENCE [--version V] [--scope user|project] [--yes] [--details] [--store PATH] | omd mods list | catalog [QUERY] | inspect REFERENCE | enable|disable|update|remove|rollback|revoke|unblock ID | quarantine ID REASON | events | reset-lock (same flags); REFERENCE is ID[@VERSION] from the curated index, npm:NAME[@VERSION], git+URL[#REF[:DIRECTORY]] or a folder (./PATH or /PATH)";
+const MODS_USAGE: &str = "usage: omd install REFERENCE [--version V] [--scope user|project] [--off] [--yes] [--details] [--store PATH] | omd mods list | catalog [QUERY] | inspect REFERENCE | enable|disable|update|remove|rollback|revoke|unblock ID | quarantine ID REASON | events | reset-lock (same flags); REFERENCE is ID[@VERSION] from the curated index, npm:NAME[@VERSION], git+URL[#REF[:DIRECTORY]] or a folder (./PATH or /PATH)";
 
 const APPROVAL_REQUIRED: &str = "package_approval_required";
 
@@ -167,13 +167,14 @@ fn mods(action: &str, args: &[String]) -> io::Result<Value> {
     let mut positional = Vec::new();
     let mut scope = "user".to_owned();
     let mut version = None;
-    let (mut yes, mut details) = (false, false);
+    let (mut yes, mut details, mut off) = (false, false, false);
     let mut root = None;
     let mut remaining = args.iter();
     while let Some(argument) = remaining.next() {
         match argument.as_str() {
             "--yes" => yes = true,
             "--details" => details = true,
+            "--off" => off = true,
             "--scope" => scope = remaining.next().ok_or_else(usage)?.clone(),
             "--version" => version = Some(remaining.next().ok_or_else(usage)?.clone()),
             "--store" => {
@@ -409,6 +410,16 @@ fn mods(action: &str, args: &[String]) -> io::Result<Value> {
             let id = &preview.control.id;
             let scope = preview.control.scope().unwrap_or(&scope);
             let flags = flags(scope);
+            let refused = (action == "install" && !off)
+                .then(|| {
+                    package_controls::preview(
+                        &store,
+                        json!({"action": "enable", "scope": scope, "target": "shared", "id": id}),
+                    )
+                    .and_then(|enable| package_controls::apply(&store, &enable.control))
+                    .err()
+                })
+                .flatten();
             done(match action {
                 "install" | "update" => {
                     let done = if action == "install" {
@@ -426,8 +437,11 @@ fn mods(action: &str, args: &[String]) -> io::Result<Value> {
                                 },
                             ) =>
                         {
+                            let reason = refused
+                                .map(|error| format!(" ({error})"))
+                                .unwrap_or_default();
                             format!(
-                                "{done} It is off: run `omd mods enable {id}{flags}` to turn it on."
+                                "{done} It is off{reason}: run `omd mods enable {id}{flags}` to turn it on."
                             )
                         }
                         _ => done,
@@ -633,7 +647,7 @@ fn confirm(summary: &str, details: &str) -> io::Result<bool> {
 }
 
 const HELP: &str = "Usage:
-  omd install REFERENCE [--version V] [--scope user|project] [--yes] [--details] [--store PATH]
+  omd install REFERENCE [--version V] [--scope user|project] [--off] [--yes] [--details] [--store PATH]
   omd mods list | catalog [QUERY] | inspect REFERENCE | events | reset-lock
   omd mods enable|disable|update|remove|rollback|revoke|unblock ID [FLAGS]
   omd mods quarantine ID REASON [FLAGS]

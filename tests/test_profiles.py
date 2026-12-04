@@ -334,24 +334,30 @@ class ProfileModeTests(unittest.TestCase):
                 self.assertEqual((report["omd"]["ok"], report["codex"]), (False, {"checks": []}))
 
     def test_uninstall_uses_recorded_sources_and_preserves_unmanaged_files(self):
-        for unmanaged in (False, True):
-            with self.subTest(unmanaged=unmanaged), tempfile.TemporaryDirectory() as temporary:
+        for flags in (["--json"], [], None):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as temporary:
                 prefix, bin_dir, record = installed_fixture(Path(temporary).resolve())
-                if unmanaged:
+                (prefix / ".DS_Store").touch()
+                (prefix / "sources/example/__pycache__").mkdir()
+                (prefix / "sources/example/__pycache__/index.pyc").touch()
+                if flags is None:
                     (prefix / "personal.txt").write_text("preserve")
                 with contextlib.ExitStack() as stack:
                     for item in uninstalling(record):
                         stack.enter_context(item)
-                    if unmanaged:
-                        with self.assertRaisesRegex(ValueError, "unmanaged files"):
+                    if flags is None:
+                        with self.assertRaisesRegex(ValueError, f"unmanaged files; move them before uninstall: {prefix / 'personal.txt'}$"):
                             profiles.uninstall(prefix, bin_dir)
                         self.assertEqual((prefix / "personal.txt").read_text(), "preserve")
                         self.assertTrue((bin_dir / "codex").exists())
                     else:
-                        argv = ["omd-package", "--prefix", str(prefix), "--bin-dir", str(bin_dir), "uninstall", "--keep-broker"]
+                        argv = ["omd-package", "--prefix", str(prefix), "--bin-dir", str(bin_dir), "uninstall", "--keep-broker", *flags]
                         with patch("sys.argv", argv), patch("builtins.print") as printed:
                             profiles.main()
-                        self.assertTrue(json.loads(printed.call_args.args[0])["uninstalled"])
+                        if flags:
+                            self.assertTrue(json.loads(printed.call_args.args[0])["uninstalled"])
+                        else:
+                            self.assertRegex(printed.call_args.args[0], r"^Oh My Diff is uninstalled\. Codex data stays\.\nMod data stays in ")
                         self.assertFalse(prefix.exists())
                         self.assertEqual(list(bin_dir.iterdir()), [])
 
@@ -450,7 +456,7 @@ class ProfileModeTests(unittest.TestCase):
                 profiles.check(record, bin_dir)
                 for path, details in managed:
                     path.write_text("changed!")
-                    with self.assertRaisesRegex(ValueError, "managed .* changed"):
+                    with self.assertRaisesRegex(profiles.Damaged, "managed .* changed"):
                         profiles.check(record, bin_dir)
                     path.write_text("original")
                     os.utime(path, ns=(details["mtime_ns"],) * 2)
@@ -547,6 +553,7 @@ class ProfileModeTests(unittest.TestCase):
             codex.chmod(0o755)
             record = {"bin_dir": "/omd/bin", "binary": {"installed_path": str(codex)}, "store": str(base / "store"), "profile": "platform",
                       "activation": {"selection": "platform"},
+                      "prefix": str(base / "root/releases/g/prefix"),
                       "update": {"root": str(base / "root"), "installer": str(base / "install.sh"), "python": "python3"}}
             launcher = base / "launcher"
             launcher.write_text(profiles.selected_text(record))
@@ -569,6 +576,7 @@ class ProfileModeTests(unittest.TestCase):
             (base / "root/current/bin/codex").chmod(0o755)
             record = {"bin_dir": "/omd/bin", "binary": {"installed_path": str(base / "root/current/bin/codex")}, "store": str(base / "store"),
                       "profile": "platform", "activation": {"selection": "platform"},
+                      "prefix": str(base / "root/releases/g/prefix"),
                       "update": {"root": str(base / "root"), "installer": str(base / "install.sh"), "python": "python3"}}
             launcher = base / "launcher"
             launcher.write_text(profiles.selected_text(record))
@@ -612,6 +620,7 @@ class ProfileModeTests(unittest.TestCase):
             (base / "install.sh").write_text(f'echo "$@" >> {base}/calls\n')
             record = {"bin_dir": "/omd/bin", "binary": {"installed_path": str(base / "root/current/bin/codex")}, "store": str(base / "store"),
                       "profile": "platform", "activation": {"selection": "platform"},
+                      "prefix": str(base / "root/releases/g/prefix"),
                       "update": {"root": str(base / "root"), "installer": str(base / "install.sh"), "python": "python3"}}
             launcher = base / "launcher"
             launcher.write_text(profiles.selected_text(record))
@@ -628,6 +637,16 @@ class ProfileModeTests(unittest.TestCase):
             (base / "root/update/notice.json").write_text("{}")
             subprocess.run(["sh", launcher], check=True)
             self.assertEqual(calls(), 2)
+            (base / "root/update/store-sync").touch()
+            other = subprocess.Popen(["sleep", "30"])
+            self.addCleanup(other.kill)
+            (base / "root/sessions" / str(other.pid)).touch()
+            subprocess.run(["sh", launcher], check=True)
+            self.assertEqual(calls(), 2, "a deferred store update waits while another session is open")
+            other.kill()
+            other.wait()
+            subprocess.run(["sh", launcher, "exec", "hi"], check=True)
+            self.assertEqual(calls(), 3)
 
     def test_launcher_rearms_a_stale_announcement_while_a_recycled_pid_holds_a_marker(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -639,6 +658,7 @@ class ProfileModeTests(unittest.TestCase):
             (base / "root/current/bin/codex").chmod(0o755)
             record = {"bin_dir": "/omd/bin", "binary": {"installed_path": str(base / "root/current/bin/codex")}, "store": str(base / "store"),
                       "profile": "platform", "activation": {"selection": "platform"},
+                      "prefix": str(base / "root/releases/g/prefix"),
                       "update": {"root": str(base / "root"), "installer": str(base / "install.sh"), "python": "python3"}}
             launcher = base / "launcher"
             launcher.write_text(profiles.selected_text(record))
@@ -1108,6 +1128,72 @@ enabled = true
             profiles.keep_bundled_copies("manager", store)
         self.assertEqual(commands, [("selection-status",), ("package-disable", "omd_advisor")])
 
+    def test_a_deferred_install_leaves_the_store_unchanged_until_a_sync_or_recovery_applies_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            artifacts, store, previous = base / "artifacts", base / "store", base / "previous"
+            artifacts.mkdir()
+            for name in ("codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract"):
+                (artifacts / name).write_text("#!/bin/sh\nexit 0\n")
+                (artifacts / name).chmod(0o755)
+            author = base / "mod-api.tgz"
+            (base / "package/author").mkdir(parents=True)
+            (base / "package/author/cli.mjs").write_text("")
+            with profiles.tarfile.open(author, "w:gz") as archive:
+                archive.add(base / "package", "package")
+            (store / "sources/omd_logo").mkdir(parents=True)
+            (store / "sources/omd_logo/index.ts").write_text("old logo")
+            (store / "mods.json").write_text('{"mods": []}')
+            (store / "package-index.json").write_text('{"schema": 1, "packages": {}}')
+            previous.mkdir()
+            (previous / "install.json").write_text(json.dumps({
+                "schema": profiles.SCHEMA, "product": profiles.PRODUCT, "prefix": str(previous), "profile": "platform",
+                "retired": ["omd_newer"], "store_pending": {"retired": ["omd_older"]}, "default_active": [], "packages": {},
+                "activation": {"selection": "platform"}}))
+            locked = profiles.support.mods_lock()
+            manifest = json.loads((ROOT / "runtime/patches/manifest.json").read_text())["patch"]
+            digest = profiles.support.digest
+            release = {"version": "9.9.9", "artifacts": {name: {"sha256": digest(artifacts / name)} for name in (
+                "codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract")} | {
+                "mod-api.tgz": {"sha256": digest(author)}}}
+            commands = []
+
+            def invoke(_manager, command, target, *arguments):
+                commands.append(command)
+                if command == "inspect":
+                    return {"sha256": locked["packages"][Path(target).name]["package_sha256"]}
+                return {"status": {"api": locked["mod_api"], "mods": []}, "selection-status": {"selections": []}}.get(command, {})
+
+            def snapshot():
+                return {path: path.read_bytes() for path in store.rglob("*") if path.is_file()}
+
+            args = argparse.Namespace(prefix=base / "prefix", bin_dir=base / "bin", store=store, profile="platform",
+                                      binary=artifacts / "codex", manager=artifacts / "omd-mod", omd=artifacts / "omd",
+                                      omd_contract=artifacts / "omd-contract", author_archive=author, node=None,
+                                      attach_store=True, previous=previous, defer_store=True)
+            before = snapshot()
+            with patch.dict(os.environ, {"CODEX_HOME": str(base / "codex-home")}), \
+                    patch.object(profiles.platform, "system", return_value="Darwin"), \
+                    patch.object(profiles.platform, "machine", return_value="arm64"), \
+                    patch.object(profiles.support, "digest", side_effect=lambda path: manifest["sha256"] if Path(path) == ROOT / manifest["path"] else digest(path)), \
+                    patch.object(profiles.mods_lock, "build", return_value=locked), \
+                    patch.object(profiles, "release_lock", return_value=release), \
+                    patch.object(profiles, "identity", side_effect=lambda path: {"path": str(path), "sha256": digest(Path(path)), "version": "codex-cli 0"}), \
+                    patch.object(profiles.shutil, "which", return_value=str(artifacts / "codex")), \
+                    patch.object(profiles, "invoke", side_effect=invoke):
+                profiles.install(args)
+                self.assertEqual(snapshot(), before)
+                self.assertLessEqual(set(commands), {"status", "selection-status"})
+                prefix = base / "prefix"
+                self.assertEqual(profiles.load(prefix)["store_pending"], {"retired": ["omd_older"]})
+                self.assertTrue(profiles.status(prefix, base / "bin")["store_sync_pending"])
+                profiles.reconcile(prefix, base / "bin")
+            self.assertNotIn("store_pending", profiles.load(prefix))
+            self.assertIn("trust-all", commands)
+            self.assertEqual({path.name for path in (store / "sources").iterdir() if path.is_dir()}, set(profiles.PLATFORM_PACKAGES))
+            self.assertNotEqual((store / "sources/omd_logo/index.ts").read_text(), "old logo")
+            self.assertIn("omd_logo", json.loads((store / "package-index.json").read_text())["packages"])
+
     def test_an_upgrade_turns_off_only_profile_copies_of_newly_experimental_mods(self):
         store = Path("/store")
         selections = [
@@ -1251,7 +1337,7 @@ enabled = true
                 with self.assertRaisesRegex(ValueError, "needs its mod enabled: omd mods enable omd_mini$"):
                     profiles.mini(Path("/prefix"), base, [])
                 selections["selections"] = []
-                with self.assertRaisesRegex(ValueError, "omd install omd_mini, then omd mods enable omd_mini$"):
+                with self.assertRaisesRegex(ValueError, "needs its mod enabled: omd install omd_mini$"):
                     profiles.mini(Path("/prefix"), base, [])
             runs = [line.split("|") for line in log.read_text().splitlines()]
             self.assertEqual(code, 3)

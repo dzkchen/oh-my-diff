@@ -2321,7 +2321,7 @@ impl Agents {
         else {
             let route = core
                 .services
-                .route(caller.id, caller.generation, &request.route)
+                .route(caller.id, caller.source, &request.route)
                 .await?;
             unchanged_model(request, &route)?;
             return Ok((route, false));

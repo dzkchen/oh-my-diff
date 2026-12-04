@@ -890,11 +890,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "ed046955cf746b4fd633a670687267c939e97e16d11ddbc493a244f0ed965f64",
+        "index.ts": "10eadd5f6ab3be2bee8f6905d16590909c13f6dfa2bb857e9fcc5e5db8166388",
         "mod.json": "0267e2e22d38bda9735875825bda2cb3603ff8caed0e19b1eb22418a6ca2fd75"
       },
       "id": "omd_update",
-      "package_sha256": "2041381e51c5c3f9404fe144a9baee13372afdb3c7bfd5c1301b18862b32520f",
+      "package_sha256": "1d7396ee2d33d26a19b54f6264f34bea1c8697f5177a721e437f322f14814a67",
       "source": "mods/first-party/omd_update",
       "version": "1.0.3"
     },

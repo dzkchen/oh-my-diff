@@ -502,7 +502,11 @@ async fn run(
         crate::generic_host::process_request_allowed(caller.grants.as_ref(), &request)?;
         let authority = authority(lead, call).await?;
         let processes = lead.session.processes.clone();
-        let (id, generation) = (caller.id.to_owned(), caller.generation);
+        let (id, source, generation) = (
+            caller.id.to_owned(),
+            caller.source.to_owned(),
+            caller.generation,
+        );
         let started = (operation == "process.start").then(|| request.arguments.clone());
         let protected = host.protected_paths();
         let os_access = caller
@@ -538,6 +542,7 @@ async fn run(
                 crate::managed_process::ProcessOwner {
                     thread: Some(&thread),
                     id: &id,
+                    source: &source,
                     generation,
                     repository: &authority.repository,
                     policy: &authority.policy,
@@ -620,7 +625,14 @@ async fn run(
     if operation.starts_with("providers.") || operation.starts_with("sidecars.") {
         return core
             .services
-            .call(&core.runtime, lead, caller.id, caller.generation, request)
+            .call(
+                &core.runtime,
+                lead,
+                caller.id,
+                caller.source,
+                caller.generation,
+                request,
+            )
             .await;
     }
     match operation.as_str() {

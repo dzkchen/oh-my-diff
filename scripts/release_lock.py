@@ -34,6 +34,17 @@ def sign(path):
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True)
 
 
+def strip(path):
+    subprocess.run(["/usr/bin/strip", "-x", str(path)], check=True, capture_output=True)
+
+
+def seal(directory):
+    for artifact in release_artifacts.ARTIFACTS:
+        strip(directory / artifact.name)
+        if artifact.signed:
+            sign(directory / artifact.name)
+
+
 def sdk_sources():
     names = set()
     for name in json.loads((ROOT / "mods/package.json").read_text())["files"]:

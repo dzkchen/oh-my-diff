@@ -1897,17 +1897,17 @@ fn approving_a_revoked_npm_package_again_keeps_its_pinned_version_offline() {
 }
 
 #[test]
-fn reinstalling_an_enabled_folder_mod_does_not_say_it_is_off() {
+fn installing_a_folder_mod_turns_it_on_unless_off_is_passed() {
     let temp = TempDir::new().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = root.join("store");
     ModStore::create(store.clone()).unwrap();
     let folder = package.to_str().unwrap();
-    let installed = omd_cli_install(&store, folder);
+    let installed = omd_cli_install(&store, &[folder, "--off"]);
     assert!(installed.contains("It is off"), "{installed}");
-    omd_cli(&store, &["enable", "fixture", "--yes"]);
-    let reinstalled = omd_cli_install(&store, folder);
+    assert!(!omd_cli(&store, &["list"]).contains("fixture 1.0.0 user on"));
+    let reinstalled = omd_cli_install(&store, &[folder]);
     assert!(
         reinstalled.contains("Installed fixture (user).") && !reinstalled.contains("It is off"),
         "{reinstalled}"
@@ -1915,9 +1915,10 @@ fn reinstalling_an_enabled_folder_mod_does_not_say_it_is_off() {
     assert!(omd_cli(&store, &["list"]).contains("fixture 1.0.0 user on"));
 }
 
-fn omd_cli_install(store: &Path, folder: &str) -> String {
+fn omd_cli_install(store: &Path, arguments: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_omd"))
-        .args(["install", folder, "--yes"])
+        .args(["install", "--yes"])
+        .args(arguments)
         .env(codex_omd::MOD_STORE_ENV, store)
         .output()
         .unwrap();
