@@ -7,7 +7,7 @@ usable() {
   if [ "$located" = /usr/bin/python3 ] && command -v xcode-select >/dev/null 2>&1 && ! xcode-select -p >/dev/null 2>&1; then
     return 1
   fi
-  "$1" -c 'import platform, sys; raise SystemExit(sys.version_info < (3, 12) or platform.machine() != "arm64")' 2>/dev/null
+  "$1" -c 'import platform, sys; raise SystemExit(sys.version_info < (3, 12) or sys.platform == "darwin" and platform.machine() != "arm64")' 2>/dev/null
 }
 preferred=$OMD_PYTHON
 OMD_PYTHON=
