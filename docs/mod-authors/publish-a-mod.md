@@ -26,9 +26,11 @@ Each command lists the mod's permissions in plain words, riskiest first, and ask
 `--scope project` to `omd install` to install it for the current project only.
 
 A folder install runs the folder itself, not the release copy in `dist/` (see
-[Build a release copy](#build-a-release-copy)). After any edit, even whitespace, the mod stops until you review it
-again with `omd mods update my_mod`. Meanwhile `omd-mod status STORE` lists it under `rejected` as `source_changed`,
-where `STORE` is your mod store. To install a fixed version, use a Git tag or an npm package.
+[Build a release copy](#build-a-release-copy)). User-scope source edits and changes within approved capability
+scopes retain their grants; adding capabilities or secret environment names needs `omd mods update my_mod`.
+For a project-scope install, any source edit stops the mod until you review it with that command. Meanwhile
+`omd-mod status STORE` lists it under `rejected` as `source_changed`, where `STORE` is your mod store.
+To install a fixed version, use a Git tag or an npm package.
 
 In a shell with no terminal, the prompt can't show and the command stops with `package_approval_required`. Pass
 `--yes` only after you've read the permissions in `mod.json`.

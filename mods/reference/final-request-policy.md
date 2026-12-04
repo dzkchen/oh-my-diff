@@ -1,8 +1,7 @@
 # Final-request policy (`final_request_policy_v1`)
 
 The final-request stage runs `model_send` interceptors on the exact body of each model request, after every other
-edit. Use it when a mod must approve, redact or refuse the exact body of every model request, or when an
-administrator declares a required request policy. The capability is `request_policy` in [Capabilities](capabilities.md).
+edit. Use it when a mod must approve, redact or refuse the exact body of every model request. The capability is `request_policy` in [Capabilities](capabilities.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
@@ -137,7 +136,7 @@ failed activation, a fault or a failed reload.
 - While a required `model_send` interceptor or a declared policy exists, realtime calls and their websockets are
   refused (`request_policy_unsupported_transport`, naming the endpoint and the mods whose policy blocks it);
   Responses websockets are always off under OMD.
-- Disable the mod in `/mods` or `/omd` to send again (only the administrator can disable a managed policy).
+- Disable the mod in `/mods` or `/omd` to send again.
 - Status `request_policy_unavailable` names the reason every request except web search is being refused, or is
   `null`.
 - Without `model_send` interceptors or declared policies the stage does not run and the body is untouched.

@@ -60,7 +60,7 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 | [Running commands](running-commands.md) | `exec.run` arguments, sandbox, limits, results, output artifacts, guards, runs against a snapshot |
 | [Workspace files](workspace-files.md) | Workspace reads, lists and transactions, renames, `workspace_change`, `workspace.watch`, snapshots |
 | [State and storage](state-and-storage.md) | `store.*`, evidence and binary evidence, SVG assets, `api.state`, `api.uiState`, `state_scope`, migration, reactive state |
-| [Managed processes](managed-processes.md) | `process.*`, framing, raw streams, process environment, notifications, adapters, kernels, `api.host.tryCall` |
+| [Managed processes](managed-processes.md) | `process.*`, framing, raw streams, process environment, notifications, adapters, kernels, `api.host.tryCall` and `tryCallAll` |
 | [Events and lifecycle](events-and-lifecycle.md) | Every event, channels, timers, `api.time`, lifecycle events, `api.hook` and classic hooks |
 | [Contracts and receipts](contracts.md) | Contract documents and selection, `receipts.submit`, gates, the finding ledger, restrictions |
 | [Agents](agents.md) | `agents.spawn`, handles, parent history, failures, native subagents, definitions, `agent_spawn`, inventory, `workspace.integrate` |
@@ -89,12 +89,11 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 | [Graphics](graphics.md) | `image`, `terminal.image_sample`, rasters, `terminal.blit`, the underlay, raster processes, pixel buffers |
 | [Terminal operations](terminal-operations.md) | `terminal.*` operations, selection and clipboard, terminal identity, the `terminal` event `client` |
 
-### Protected authority and managed deployment
+### Protected authority
 
 | Page | Covers |
 | --- | --- |
-| [Protected authority (macOS)](protected-authority.md) | The authority broker, what it protects, its trust boundary, pinning and reset |
-| [Administrator policy and managed deployment](administrator-policy.md) | The policy file, controls and refusals, managed packages, `package-sync`, recovery |
+| [Protected authority (macOS)](protected-authority.md) | The trust model, what OMD protects, and what a same-user process can still do |
 
 ### Plugins and external clients
 

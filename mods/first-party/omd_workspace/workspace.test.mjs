@@ -38,7 +38,7 @@ function run(event, payload, { state = null, settings = {}, name, world = {} } =
       if (!('picked' in world)) throw new Error(world.promptError ?? 'client_surface_operation_unavailable: no attached client serves terminal.prompt');
       return world.picked ? { status: 'accepted', values: [world.picked] } : { status: 'declined' };
     }
-    if (operation === 'packages.list') return { packages: [{ id: 'omd_workspace', scope: world.managed ? 'managed' : 'user', enabled: true }], generation: 7, reload_error: null };
+    if (operation === 'packages.list') return { packages: [{ id: 'omd_workspace', scope: 'user', enabled: true }], generation: 7, reload_error: null };
     if (operation === 'packages.apply') return world.keep ? { status: 'declined' } : { status: 'applied', generation: 8 };
     throw new Error(`unexpected host operation ${operation}`);
   };
@@ -341,8 +341,6 @@ test('/workspace off asks where, and turns the mod off for this terminal or ever
   assert.deepEqual(everywhere.calls.map(call => call.operation), ['packages.list', 'packages.apply']);
   assert.deepEqual(everywhere.calls.at(-1).arguments, { action: 'disable', id: 'omd_workspace', scope: 'user', expected_generation: 7 });
   assert.equal(command('off everywhere', null, { world: { keep: true } }).value.display, 'Nothing changed');
-  const managed = command('off terminal', null, { world: { managed: true } });
-  assert.deepEqual([managed.value.display, managed.calls.map(call => call.operation)], ['Workspace stays on: your administrator manages this mod', ['packages.list']]);
   assert.match(command('off later', null).value.display, /^Usage: \/workspace off/);
 });
 

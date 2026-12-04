@@ -94,6 +94,27 @@ While other OMD sessions are open, the update waits for your next `codex` start.
 sign-in. After the update, `omd update`, the next `codex` start and `/update` report retired mods, new defaults left
 off for your install, and permissions that first-party mods gained.
 
+**Upgrading from 1.5.5 or earlier with the optional authority broker or administrator policy.**
+The update proceeds and OMD uses local, same-user grants and credentials immediately. The new host ignores the old
+administrator policy. Mod credentials held by the broker need to be enrolled again. The update leaves privileged
+macOS services and policy files in place for an administrator to retire.
+
+To retire the broker before updating, run `omd-package broker uninstall` from the old installation. This needs administrator approval,
+stops both broker services, restores the previous sleep setting if necessary, and removes broker-held credentials.
+To also delete the administrator policy and its backup, use `omd-package broker uninstall --purge`. Save any policy
+you intend to keep first. If you have already updated, the previous installation is normally still available
+at `~/.local/share/oh-my-diff/previous/bin/omd-package`. Run the same cleanup command with that executable.
+If your installation root is elsewhere, use its `previous/bin/omd-package`. If a later update has replaced that
+generation and the broker is still deployed, its installed management tool can perform the same cleanup:
+
+```sh
+/usr/bin/python3 -I "/Library/Application Support/OhMyDiff/tools/authority_broker.py" uninstall
+```
+
+Append `--purge` to that command to remove the policy files too. If you installed only a policy and the old
+management tool is gone, an administrator can archive or delete `policy.json` and `policy.json.previous` from
+`/Library/Application Support/OhMyDiff/`.
+
 If an enabled mod doesn't support the new mod API, `omd update` asks before updating. Pass `--yes` to update anyway.
 If the release can't be installed, for example because your Codex version differs or its executable fails,
 `omd update` exits with an error that names the reason.
@@ -140,18 +161,9 @@ omd-package activate direct
 
 ## Uninstall
 
-If you installed the authority broker, an optional macOS service that protects credentials, remove it first.
-[Trust and permissions](trust-and-permissions.md#protect-credentials-with-the-authority-broker) describes it.
+If this Mac previously used a 1.5.5 or earlier broker or administrator policy, follow the [manual cleanup instructions under Update](#update) to retire it.
 
-```sh
-omd-package broker uninstall
-```
-
-To remove an administrator policy and its rollback copy too, run `omd-package broker uninstall --purge` instead.
-This needs `sudo` and also works after the broker itself has been removed. A complete purge below requires this
-step whenever those policy files remain.
-
-Then remove OMD:
+Remove OMD:
 
 ```sh
 omd uninstall
@@ -175,7 +187,7 @@ If sign-out fails, purge stops and keeps the account directories for retry. Curs
 under `/private/tmp/omd-cursor-UID` are removed too.
 
 An empty `releases` folder and the installer coordination lock can remain; keeping the lock prevents an
-already waiting installer from racing another installation. Remove the authority broker first if deployed.
+already waiting installer from racing another installation.
 
 If the `omd` command is gone, run OMD's management script directly. It also takes `status` and `rollback`:
 

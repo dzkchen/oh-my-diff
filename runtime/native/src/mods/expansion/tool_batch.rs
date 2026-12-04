@@ -118,8 +118,8 @@ impl ToolBatchContributor for Mods {
                 .collect::<Vec<_>>();
             let payload = json!({"batch_id": input.batch_id, "thread_id": lead.thread.to_string(), "calls": calls});
             let runtime = this.runtime.clone();
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let _cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             let result = tokio::task::spawn_blocking(move || {
                 let mut runtime = runtime
                     .lock()
@@ -134,7 +134,7 @@ impl ToolBatchContributor for Mods {
                     ))
                 };
                 let options = ModInvokeOptions {
-                    active: &|| !cancelled.load(Ordering::Acquire),
+                    active: &|| !cancelled.is_cancelled(),
                     host: ModHostCallback::Own(&mut host),
                     ..ModInvokeOptions::default()
                 };

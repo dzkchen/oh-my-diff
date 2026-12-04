@@ -145,9 +145,8 @@ replaces it. Never delete a bundle release; a ruleset keeps its tag. Users who a
 
 Publication signs `omd-release.json` (`ssh-keygen -Y sign`, namespace `oh-my-diff-release`) with the
 `OMD_RELEASE_SIGNING_KEY` secret. Mod bundles sign `omd-mods.json` with the same key in the namespace
-`oh-my-diff-mods`, so neither manifest passes for the other. The installer (`install.sh`) and
-`scripts/authority_broker.py` verify both against a pinned public key. To rotate the key, change both pins and the
-secret together.
+`oh-my-diff-mods`, so neither manifest passes for the other. The installer (`install.sh`) verifies both against a pinned public key, and `.github/scripts/ci.py` pins the same key
+for the nightly update check and for signing. To rotate the key, change both pins and the secret together.
 
 The secret lives only in the `release` environment, which only `main` and `v*` tags can deploy to (recorded in
 `.github/settings.json`). The nightly, release and Mods publish jobs use that environment, so code on any other

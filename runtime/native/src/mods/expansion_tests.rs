@@ -281,7 +281,7 @@ async fn control_call(
             operation: operation.into(),
             arguments,
         },
-        &Arc::new(AtomicBool::new(false)),
+        &CancellationToken::new(),
     )
     .await
 }
@@ -334,7 +334,8 @@ async fn turn_abort_requires_event_or_user_and_stays_in_current_thread() {
         (runtime.grants("control"), runtime.generation())
     };
     let source = grants.as_ref().unwrap().source_sha256.clone();
-    let cancelled = Arc::new(AtomicBool::new(true));
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
     assert_eq!(
         super::operations::dispatch(
             &fixture.core,
@@ -1570,7 +1571,7 @@ async fn shared_parent_child_sessions_bind_data_and_tool_output_to_each_thread()
         depth: 1,
         ..parent.clone()
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     for first_child in [false, true] {
         let session = parent.host.open_session(ThreadId::new(), false).unwrap();
         *session.contract.lock().unwrap() =
@@ -1682,7 +1683,7 @@ async fn tools_original_is_readable_only_from_the_calls_own_chain() {
         .lock()
         .unwrap()
         .insert((thread, "victim".into()), Arc::from("secret"));
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     let read = |asked: &'static str| {
         let (caller, cancelled) = (caller(core, "keeper"), cancelled.clone());
         let request = ModHostCall {
@@ -2676,7 +2677,7 @@ async fn event_context_refuses_user_only_app_methods_before_the_client() {
         origin: Origin::Event,
         record_changes: false,
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     let request = |method: &str| ModHostCall {
         operation: "app.request".into(),
         arguments: json!({"method": method, "params": {"threadId": fixture.lead.thread.to_string()}}),
@@ -2738,7 +2739,7 @@ async fn session_snapshots_need_the_sessions_tools_capability() {
             operation: "sessions.snapshot".into(),
             arguments: json!({}),
         },
-        &Arc::new(AtomicBool::new(false)),
+        &CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -3147,7 +3148,12 @@ fn lanes_reject_changed_authority_before_committing_callback_state() {
                                 std::fs::write(config, serde_json::to_vec(&value)?)?;
                             }
                             "replace" => {
-                                std::fs::write(path.join("index.ts"), "export default () => {}")?;
+                                let manifest = path.join("mod.json");
+                                let mut value: Value =
+                                    serde_json::from_slice(&std::fs::read(&manifest)?)?;
+                                value["capabilities"] =
+                                    json!(["commands", "agents", "store", "events"]);
+                                std::fs::write(manifest, serde_json::to_vec(&value)?)?;
                                 std::thread::sleep(std::time::Duration::from_millis(2100));
                             }
                             "broken" => {
@@ -3274,7 +3280,7 @@ async fn model_fork_checks_history_authority_before_access() {
                 operation: "model.fork".into(),
                 arguments: json!({"prompt":"repeat the tool output"}),
             },
-            &Arc::new(AtomicBool::new(false)),
+            &CancellationToken::new(),
         )
         .await
         .unwrap_err();
@@ -3320,7 +3326,7 @@ async fn stream_call(
             operation: operation.into(),
             arguments,
         },
-        &Arc::new(AtomicBool::new(false)),
+        &CancellationToken::new(),
     )
     .await
 }
@@ -3410,7 +3416,7 @@ async fn model_completions_use_only_configured_worker_routes() {
         origin: Origin::Event,
         record_changes: false,
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     let complete = |arguments: Value| ModHostCall {
         operation: "model.complete".into(),
         arguments,
@@ -3519,7 +3525,7 @@ async fn mod_workers_may_run_on_a_registered_providers_lead_route() {
     )
     .unwrap();
     let grants = fixture.core.runtime.lock().unwrap().grants("delegate");
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     let spawn_model = |route: &'static str, model: Option<&'static str>| {
         let (core, lead, grants, cancelled) =
             (&fixture.core, &fixture.lead, grants.clone(), &cancelled);
@@ -3606,7 +3612,7 @@ async fn read_only_spawns_reject_tools_the_pinned_codex_lacks() {
     *fixture.lead.session.contract.lock().unwrap() =
         crate::contract::SessionContract::resolve(&fixture.lead.host, &[]);
     let grants = fixture.core.runtime.lock().unwrap().grants("delegate");
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     for tool in [
         "grep_files",
         "list_dir",
@@ -3756,7 +3762,7 @@ async fn dynamic_tools_are_defined_invoked_and_removed_by_their_mod() {
         origin: Origin::Event,
         record_changes: false,
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     let call = |operation: &str, arguments: Value| {
         let caller = Caller {
             grants: caller.grants.clone(),
@@ -3916,7 +3922,7 @@ async fn mcp_connect_builds_only_declared_servers_for_the_engine() {
         origin: Origin::Event,
         record_changes: false,
     };
-    let flag = AtomicBool::new(false);
+    let flag = CancellationToken::new();
     let connect = |server: &str| ModHostCall {
         operation: "mcp.connect".into(),
         arguments: json!({"server": server}),
@@ -4003,17 +4009,17 @@ async fn structured_http_reassesses_redirects_streams_cancels_and_records_receip
     *fixture.lead.session.contract.lock().unwrap() =
         crate::contract::SessionContract::resolve(&fixture.lead.host, &[]);
     let profiles =
-        codex_omd::credentials::CredentialProfiles::local(&fixture.core.host.root).unwrap();
+        codex_omd::credentials::CredentialProfiles::open(&fixture.core.host.root).unwrap();
     let up = profiles
         .create("up", "provider", Some("up"), Some("https://up.example"))
         .unwrap();
-    let flag = Arc::new(AtomicBool::new(false));
+    let flag = Mutex::new(CancellationToken::new());
     let call = |operation: &str, arguments: Value| ModHostCall {
         operation: operation.into(),
         arguments,
     };
     let run = |request: ModHostCall| {
-        let flag = flag.clone();
+        let flag = flag.lock().unwrap().clone();
         let (core, lead) = (fixture.core.clone(), fixture.lead.clone());
         async move {
             let (grants, generation) = {
@@ -4127,10 +4133,10 @@ async fn structured_http_reassesses_redirects_streams_cancels_and_records_receip
     .await
     .unwrap_err();
     assert_eq!(error, "http_timeout");
-    let cancel = flag.clone();
+    let cancel = flag.lock().unwrap().clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        cancel.store(true, Ordering::Release);
+        cancel.cancel();
     });
     let error = run(call(
         "http.request",
@@ -4139,7 +4145,7 @@ async fn structured_http_reassesses_redirects_streams_cancels_and_records_receip
     .await
     .unwrap_err();
     assert_eq!(error, "host_operation_cancelled");
-    flag.store(false, Ordering::Release);
+    *flag.lock().unwrap() = CancellationToken::new();
 
     let opened = run(call(
         "http.open",
@@ -4468,7 +4474,7 @@ async fn agent_definitions_are_offered_wrapped_and_observed_without_control() {
     })
     .await;
 
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
     let call = |operation: &str, arguments: Value| ModHostCall {
         operation: operation.into(),
         arguments,
@@ -4749,7 +4755,7 @@ async fn peer_messages_pass_receive_interceptors_as_untrusted_data() {
     *fixture.lead.session.contract.lock().unwrap() =
         crate::contract::SessionContract::resolve(&fixture.lead.host, &[]);
     let message = |data: &str, package: &str| {
-        json!({"id": "m1", "from": {"session": "other", "repository": "/repo", "package": "chat", "sha256": "a"},
+        json!({"id": "m1", "from": {"session": "other", "repository": fixture.lead.host.repository, "package": "chat", "sha256": "a"},
             "to": {"session": fixture.lead.thread.to_string(), "package": package},
             "correlation": "c", "data": data, "sent_at_ms": 1})
     };
@@ -4794,6 +4800,36 @@ async fn peer_messages_pass_receive_interceptors_as_untrusted_data() {
         )
         .await,
         ("refused", Some("no_peer_message_handler".to_owned()))
+    );
+    let mut outside = message("outside", "chat");
+    outside["from"]["repository"] = json!("/another-project");
+    assert_eq!(
+        peering::receive(&fixture.core, &fixture.lead, "chat", &outside).await,
+        ("failed", Some("peer_scope_denied".to_owned()))
+    );
+    assert_eq!(peering::current_endpoints(&fixture.core).await.len(), 2);
+    let configuration = fixture.lead.host.root.join("mods.json");
+    let mut config: Value =
+        serde_json::from_slice(&std::fs::read(&configuration).unwrap()).unwrap();
+    for selection in config["mods"].as_array_mut().unwrap() {
+        selection["expires_at"] = json!(0);
+    }
+    std::fs::write(configuration, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(peering::current_endpoints(&fixture.core).await.is_empty());
+    assert_ne!(
+        peering::receive(
+            &fixture.core,
+            &fixture.lead,
+            "chat",
+            &message("expired", "chat")
+        )
+        .await
+        .0,
+        "delivered"
+    );
+    assert_eq!(
+        fixture.core.runtime.lock().unwrap().state("chat").unwrap()["got"]["data"],
+        "HELLO"
     );
 }
 
@@ -6686,13 +6722,11 @@ async fn terminal_owner_configuration_routes_independent_tasks_and_reconnected_c
     let mut required: Value = serde_json::from_slice(&shared).unwrap();
     required["mods"][0]["required"] = json!(true);
     let source =
-        std::path::PathBuf::from(required["mods"][0]["path"].as_str().unwrap()).join("index.ts");
+        std::path::PathBuf::from(required["mods"][0]["path"].as_str().unwrap()).join("mod.json");
     let original_source = std::fs::read(&source).unwrap();
-    std::fs::write(
-        &source,
-        "export default () => { throw new Error('changed'); }",
-    )
-    .unwrap();
+    let mut grown: Value = serde_json::from_slice(&original_source).unwrap();
+    grown["capabilities"] = json!(["lifecycle", "commands", "store", "events"]);
+    std::fs::write(&source, serde_json::to_vec(&grown).unwrap()).unwrap();
     std::fs::write(
         fixture.core.host.root.join("mods.json"),
         serde_json::to_vec(&required).unwrap(),
@@ -6993,6 +7027,14 @@ async fn terminal_owner_user_commands_admit_settings_and_confirmed_package_contr
             .unwrap()["enabled"],
         false
     );
+    assert_eq!(
+        codex_omd::host::read_configuration(&a.0.to_string())
+            .unwrap()
+            .unwrap(),
+        read
+    );
+    assert!(codex_omd::host::read_configuration("00000000-0000-4000-8000-0000000000ff").is_none());
+    assert!(codex_omd::host::read_configuration("not-an-owner").is_none());
     assert_eq!(
         std::fs::read(fixture.core.host.root.join("mods.json")).unwrap(),
         shared
@@ -7739,4 +7781,126 @@ async fn events_publish_the_current_lead_thread_view() {
     assert_eq!(title().as_deref(), Some(lead.as_str()));
     fixture.core.event("contract", Value::Null, None).await;
     assert_eq!(title().as_deref(), Some(lead.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "Serialize tests that replace the shared dispatcher"
+)]
+async fn terminal_owner_render_dispatch_preserves_inputs_and_rejects_stale_contexts() {
+    let _guard = DISPATCHER_TEST.lock().await;
+    let mut registry = ExtensionRegistryBuilder::new();
+    let Some(fixture) = fixture_with_registry(
+        &[Package {
+            id: "render_owner",
+            capabilities: &["terminal"],
+            manifest: json!({"settings_schema":{"type":"object","properties":{"choice":{"type":"string","default":"saved"}}}}),
+            source: "export default api => { api.intercept('render', {}, event => ({tree:[{type:'text',id:'rendered',label:'Rendered',text:api.settings.choice + ':' + event.component + ':' + event.id + ':' + event.surface + ':' + event.lifecycle + ':' + event.viewport.columns + ':' + event.viewport.rows}]})); }",
+        }],
+        Some(&mut registry),
+    ) else {
+        return;
+    };
+    let a = codex_protocol::turn_input::TerminalOwner(
+        "00000000-0000-4000-8000-000000000081".parse().unwrap(),
+    );
+    let b = codex_protocol::turn_input::TerminalOwner(
+        "00000000-0000-4000-8000-000000000082".parse().unwrap(),
+    );
+    for (client, owner) in [("render-a", &a), ("render-b", &b)] {
+        clients::bind(client, owner.clone()).unwrap();
+        let mods = clients::for_owner(owner).unwrap();
+        expansion::lead_started(&mods.core, &fixture.lead, None);
+        assert_eq!(
+            mods.views.render_context()["thread_id"],
+            fixture.lead.thread.to_string()
+        );
+        let started = mods.views.render_context();
+        clients::select_thread(owner.clone(), &fixture.lead.thread.to_string())
+            .await
+            .unwrap();
+        assert_eq!(mods.views.render_context(), started);
+    }
+    clients::configuration("render-a", json!({"action":"write","id":"render_owner","values":{"choice":"local"},"target":"terminal"})).unwrap();
+    let request = |owner: &codex_protocol::turn_input::TerminalOwner, component: &str| {
+        let mods = clients::for_owner(owner).unwrap();
+        let generation = mods.runtime.lock().unwrap().generation();
+        json!({"action":"render","context":mods.views.render_context(),"generation":generation,
+            "input":{"component":component,"id":"specific-id","surface":"fullscreen","lifecycle":"live","viewport":{"columns":117,"rows":43},"owner":null,"props":{"header":"Working","kind":"exec"}}})
+    };
+    for component in ["spinner", "tool_call"] {
+        for (client, owner, choice) in [("render-a", &a, "local"), ("render-b", &b, "saved")] {
+            let request = request(owner, component);
+            let result = clients::configuration(client, request.clone()).unwrap();
+            assert_eq!(result["input"], request["input"]);
+            assert_eq!(
+                result["result"]["tree"][0]["text"],
+                format!("{choice}:{component}:specific-id:fullscreen:live:117:43")
+            );
+            let mut stale = request.clone();
+            stale["context"]["thread_id"] = json!(ThreadId::new().to_string());
+            assert_eq!(
+                clients::configuration(client, stale).unwrap_err(),
+                "terminal_context_changed"
+            );
+            let mut stale = request;
+            stale["generation"] = json!(u64::MAX);
+            assert_eq!(
+                clients::configuration(client, stale).unwrap_err(),
+                "terminal_context_changed"
+            );
+        }
+    }
+    assert_eq!(
+        clients::for_owner(&a)
+            .unwrap()
+            .views
+            .published()
+            .unwrap()
+            .input["render_hooks"]["matchers"],
+        json!([null])
+    );
+    let stale_owner = request(&a, "spinner");
+    clients::bind("render-a", b.clone()).unwrap();
+    assert_eq!(
+        clients::configuration("render-a", stale_owner).unwrap_err(),
+        "terminal_context_changed"
+    );
+    clients::bind("render-a", a.clone()).unwrap();
+    let old = request(&a, "spinner");
+    let mods = clients::for_owner(&a).unwrap();
+    let mut another = fixture.lead.clone();
+    another.thread = ThreadId::new();
+    expansion::turn_started(&mods.core, &another, "other-turn").await;
+    assert_eq!(
+        mods.views.render_context()["thread_id"],
+        another.thread.to_string()
+    );
+    expansion::turn_started(&mods.core, &fixture.lead, "original-turn").await;
+    assert_eq!(
+        clients::configuration("render-a", old).unwrap_err(),
+        "terminal_context_changed"
+    );
+    let old = request(&a, "spinner");
+    clients::configuration("render-a", json!({"action":"package","request":{"action":"disable","id":"render_owner","scope":"user","target":"terminal"}})).unwrap();
+    assert_eq!(
+        clients::configuration("render-a", old).unwrap_err(),
+        "terminal_context_changed"
+    );
+    let mods = clients::for_owner(&a).unwrap();
+    assert_eq!(
+        mods.views.published().unwrap().input["render_hooks"]["available"],
+        false
+    );
+    assert_eq!(
+        mods.views.published().unwrap().input["render_hooks"]["matchers"],
+        json!([])
+    );
+    assert!(clients::configuration("render-b", request(&b, "spinner")).is_ok());
+    clients::detached("render-a");
+    assert!(clients::configuration("render-a", request(&a, "spinner")).is_err());
+    clients::detached("render-b");
+    clients::release_owner(a);
+    clients::release_owner(b);
 }

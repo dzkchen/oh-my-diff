@@ -24,7 +24,7 @@ OMD is a one-person project, so replies to reports are best effort, with no prom
 
 - The installer and updates.
 - Sandbox, approval and permission checks in the patched Codex.
-- How mods are loaded, trusted and limited, and the authority broker.
+- How mods are loaded, trusted and limited.
 - The mods and plugins that ship with OMD.
 
 Where else to report:

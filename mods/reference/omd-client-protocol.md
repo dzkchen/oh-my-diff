@@ -158,7 +158,8 @@ omd/resource/read {reference}
 ### `omd/configuration`
 
 This experimental method targets the authenticated connection's terminal owner. It does not accept an owner
-ID or another client's token in the request. Unknown actions and extra fields fail.
+ID to select another owner or another client's token in the request. Render context tokens only fence the current
+owner; they grant no authority. Unknown actions and extra fields fail.
 
 ```text
 omd/configuration {action: 'read'}
@@ -171,6 +172,8 @@ omd/configuration {action: 'catalog'}
 // → {status, view, packages, builtins}
 omd/configuration {action: 'command', command, args}
 // → {status: 'completed', result, snapshot, catalog}
+omd/configuration {action: 'render', context, generation, input}
+// → {input, result, answered_by, trace}
 ```
 
 `read` returns the effective package list, including inherited values and terminal overrides. `write` follows
@@ -186,6 +189,14 @@ requires a selected conversation and retains capability, source, policy and turn
 the command outcome, `snapshot` the resulting view, and `catalog` the updated runtime status. It grants no
 additional permissions to tool or event callbacks. Delegated panels and prompts go only to that terminal's
 attached clients. View row actions should continue to use token-bound `omd/action`.
+
+Owner view publications expose `input.render_hooks` with `available`, `matchers`, `generation`, and `context`. The optional matcher array permits conservative filtering against the full render input; absent or null matchers require dispatch. For `render`,
+copy the generation and context from that publication and supply the full render input (component, ID, surface,
+viewport, lifecycle, owner, and props). The host preserves that input and checks the authenticated owner, selected
+conversation, context revision, and runtime generation before and after execution. A changed context returns
+`terminal_context_changed`; discard the answer and wait for the current owner's publication. Clients must also
+bind queued requests and cached results to their local connection and conversation, rejecting answers after either
+changes. Ordinary same-context state refreshes may retain the previous drawing while a new answer arrives.
 
 ### `omd/recovery/read` and `omd/recovery/apply`
 
@@ -209,9 +220,10 @@ Attached recovery reads report this terminal’s effective values, inherited def
   `config.set` they need the terminal (`/omd`) or `omd-mod` and fail for a client with
   `client_surface_operation_unavailable`.
 - `resettable` names the files `/omd` and `omd-mod` can reset; a client reads it but cannot reset them.
-- When a mod's source changes after trust, its last trusted code keeps running. The mod and `reload_error` both
-  report `source_changed: ...`. The new source loads after `omd-mod trust` and a reload. Administered content that
-  no longer matches its pin reports `managed_content_stale: ...` instead and loads after `omd-mod package-sync`.
+- A project-scope source edit, or an edit to a user-scope mod inside the session's repository, reports
+  `source_changed: ...` and requires renewed trust before the new source loads. Other user-scope source-only edits
+  reload without renewed trust; newly declared capabilities or secret environment
+  names still require approval.
 
 ## Host notifications and server requests
 

@@ -247,8 +247,8 @@ impl ApprovalGateContributor for Mods {
                 "agent_id": agent_id(input.thread_store), "host_decision": input.host_decision,
                 "policy": input.policy, "details": input.details, "assessment": input.assessment});
             let runtime = this.runtime.clone();
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let _cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             let repository = lead.host.repository.clone();
             let (kind, host_decision, details) = (
                 input.kind.to_owned(),
@@ -261,7 +261,7 @@ impl ApprovalGateContributor for Mods {
                     "approval",
                     payload,
                     ModInvokeOptions {
-                        active: &|| !cancelled.load(Ordering::Acquire),
+                        active: &|| !cancelled.is_cancelled(),
                         ..ModInvokeOptions::default()
                     },
                 );

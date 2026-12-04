@@ -39,6 +39,12 @@ impl Authority for NativeAuthority<'_> {
         !self.protected.iter().any(|root| path.starts_with(root)) && self.workspace.writable(path)
     }
 
+    fn program_writable(&self, path: &Path) -> bool {
+        self.workspace
+            .policy
+            .can_write_local_path_with_cwd(path, &self.workspace.repository)
+    }
+
     fn command(&self, argv: Vec<String>, access: &ExecAccess<'_>) -> Result<Command, String> {
         sandboxed_command(
             &self.workspace.policy,

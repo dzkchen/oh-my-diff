@@ -13,7 +13,7 @@ serde_yaml = { workspace = true }
 base64 = "=0.22.1"
 image = { workspace = true, features = ["jpeg", "png"] }
 sha2 = "=0.10.9"
-rustix = { version = "=1.1.4", features = ["fs", "process", "termios"] }
+rustix = { version = "=1.1.4", features = ["event", "fs", "process"] }
 ignore = "=0.4.30"
 toml = "=0.9.11"
 quick-xml = "=0.41.0"
@@ -24,10 +24,6 @@ codex-features = { workspace = true }
 codex-core-plugin-common = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 unicode-width = "=0.2.1"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "=3.5.1"
-security-framework-sys = "=2.15.0"
 
 [lints]
 workspace = true

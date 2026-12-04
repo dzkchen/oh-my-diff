@@ -1,40 +1,65 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+type Policy = Option<Arc<BTreeMap<String, Option<PathBuf>>>>;
+type Stamp = Vec<Option<(std::time::SystemTime, u64, u64)>>;
+
+static CACHE: Mutex<BTreeMap<(PathBuf, PathBuf), (Stamp, Policy)>> = Mutex::new(BTreeMap::new());
+
+fn stamp(database: &Path) -> Stamp {
+    ["", "-wal"]
+        .into_iter()
+        .map(|suffix| {
+            let mut path = database.as_os_str().to_owned();
+            path.push(suffix);
+            let metadata = std::fs::metadata(path).ok()?;
+            Some((metadata.modified().ok()?, metadata.len(), metadata.ino()))
+        })
+        .collect()
+}
 
 pub(crate) fn permitted(
     root: &Path,
     repository: &Path,
     configured_database: Option<&Path>,
     active: &dyn Fn() -> bool,
-) -> io::Result<Option<BTreeMap<String, Option<PathBuf>>>> {
-    let database = configured_database.map(Path::to_path_buf).unwrap_or(
-        root.parent()
-            .ok_or_else(|| io::Error::other("session_home_missing"))?
-            .join("state_5.sqlite"),
-    );
-    let home = database
+) -> io::Result<Policy> {
+    let home = root
         .parent()
         .ok_or_else(|| io::Error::other("session_home_missing"))?;
-    if home.try_exists()? {
-        for (ordinal, entry) in std::fs::read_dir(home)?.enumerate() {
-            if ordinal >= 4096 || !active() {
-                return Err(io::Error::other("session_policy_scan_limit_or_cancelled"));
+    let database = match configured_database {
+        Some(database) => database.to_path_buf(),
+        None => crate::sessions::state_database(home),
+    };
+    if !database.try_exists()? {
+        let directory = database
+            .parent()
+            .ok_or_else(|| io::Error::other("session_home_missing"))?;
+        let entries = match directory.read_dir() {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            if !active() {
+                return Err(io::Error::other("session_read_cancelled"));
             }
-            let name = entry?.file_name().to_string_lossy().into_owned();
-            if let Some(version) = name
-                .strip_prefix("state_")
-                .and_then(|value| value.strip_suffix(".sqlite"))
-                && version.parse::<u32>().map_or(true, |version| version > 5)
+            let entry = entry?;
+            if entry.file_name().to_str().is_some_and(|name| {
+                name.strip_prefix("state_")
+                    .and_then(|name| name.strip_suffix(".sqlite"))
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
+            }) && !entry.file_type()?.is_dir()
             {
-                return Err(io::Error::other("session_policy_version_unsupported"));
+                return Err(io::Error::other("session_policy_unavailable"));
             }
         }
-    }
-    if !database.try_exists()? {
         return Ok(None);
     }
     if database.canonicalize()? != database || !std::fs::symlink_metadata(&database)?.is_file() {
@@ -43,13 +68,41 @@ pub(crate) fn permitted(
     if !active() {
         return Err(io::Error::other("session_read_cancelled"));
     }
+    let key = (database.clone(), repository.to_path_buf());
+    let stamped = stamp(&database);
+    let cached = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .filter(|(cached, _)| *cached == stamped)
+        .map(|(_, policy)| policy.clone());
+    if let Some(policy) = cached {
+        return Ok(policy);
+    }
+    let policy = query(root, repository, &database, active)?;
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.len() >= 32 && !cache.contains_key(&key) {
+        cache.pop_first();
+    }
+    cache.insert(key, (stamped, policy.clone()));
+    Ok(policy)
+}
+
+fn query(
+    root: &Path,
+    repository: &Path,
+    database: &Path,
+    active: &dyn Fn() -> bool,
+) -> io::Result<Policy> {
     let hex: String = repository
         .as_os_str()
         .as_encoded_bytes()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let query = format!(
+    let sql = format!(
         "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; SELECT id,memory_mode,rollout_path FROM threads WHERE cwd=CAST(X'{hex}' AS TEXT) ORDER BY id LIMIT 4097;"
     );
     let mut child = Command::new("/usr/bin/sqlite3")
@@ -61,8 +114,8 @@ pub(crate) fn permitted(
             "-cmd",
             ".timeout 100",
         ])
-        .arg(&database)
-        .arg(query)
+        .arg(database)
+        .arg(sql)
         .env_clear()
         .env("HOME", "/nonexistent")
         .current_dir(root)
@@ -113,7 +166,7 @@ pub(crate) fn permitted(
         return Err(io::Error::other("session_policy_limit"));
     }
     if bytes.is_empty() {
-        return Ok(Some(BTreeMap::new()));
+        return Ok(Some(Arc::new(BTreeMap::new())));
     }
     let rows: Vec<Value> = serde_json::from_slice(&bytes)?;
     if rows.len() > 4096 {
@@ -132,5 +185,5 @@ pub(crate) fn permitted(
             );
         }
     }
-    Ok(Some(allowed))
+    Ok(Some(Arc::new(allowed)))
 }
