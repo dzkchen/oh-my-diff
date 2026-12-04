@@ -2948,6 +2948,12 @@ struct Registrations {
 }
 
 impl Registrations {
+    fn renders(&self) -> bool {
+        self.interceptors
+            .iter()
+            .any(|interceptor| interceptor.pattern == "render")
+    }
+
     fn calls_back(&self) -> bool {
         !self.events.is_empty()
             || !self.replacements.is_empty()
@@ -3713,7 +3719,7 @@ pub struct ModHost {
 
 impl Drop for ModHost {
     fn drop(&mut self) {
-        process::size_reused_pool(self.pool, None);
+        process::size_pools(self.pool, None);
     }
 }
 
@@ -5297,14 +5303,13 @@ impl ModHost {
     }
 
     fn publish_surfaces(&self) {
-        process::size_reused_pool(
+        let healthy = || self.loaded.values().filter(|m| m.error.is_none());
+        process::size_pools(
             self.pool,
-            Some(
-                self.loaded
-                    .values()
-                    .filter(|m| m.error.is_none() && m.registrations.calls_back())
-                    .count(),
-            ),
+            Some(process::PoolSize {
+                callbacks: healthy().filter(|m| m.registrations.calls_back()).count(),
+                renders: healthy().filter(|m| m.registrations.renders()).count(),
+            }),
         );
         let surfaces = MOD_INTERCEPT_SURFACES
             .iter()

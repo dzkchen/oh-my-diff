@@ -284,6 +284,51 @@ fn a_render_runner_killed_idle_by_the_watchdog_fails_the_next_render_once() {
 }
 
 #[test]
+fn render_runners_fit_every_rendering_package_without_respawning() {
+    let input = json!({"component":"tool_call"});
+    let request = json!({"source":"export default api => api.intercept('render', () => ({ ok: true }));",
+        "filename":"/fixture/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["terminal"],
+        "surface":{"events":{},"replacements":[],"middleware":[],"intercept":{"render":"terminal"},"state":"store","contracts":"contracts"},
+        "state":null,"settings":{},"event":"intercept","name":"0","serve":true,"hook_budget_ms":1000,
+        "payload":{"surface":"render","input":input,"original":input,"origin":{"caller":"engine"}}});
+    super::size_pools(u64::MAX, Some(super::PoolSize { callbacks: 0, renders: 6 }));
+    let keys = (0..6).map(|n| format!("render-pool-{n}")).collect::<Vec<_>>();
+    let render = |key: &str| {
+        evaluate_warm(
+            key,
+            &request,
+            None,
+            BUDGET,
+            &|| true,
+            super::Retention::Callback(&|_| true),
+            &mut |_| unreachable!(),
+        )
+        .unwrap();
+    };
+    let pids = || {
+        WARM.lock()
+            .unwrap()
+            .iter()
+            .filter(|runner| keys.contains(&runner.key))
+            .map(|runner| (runner.key.clone(), runner.child.id()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    for key in &keys {
+        render(key);
+    }
+    let first = pids();
+    assert_eq!(first.len(), 6);
+    for key in &keys {
+        render(key);
+    }
+    assert_eq!(pids(), first);
+    super::size_pools(u64::MAX, None);
+    for key in &keys {
+        super::invalidate_warm(key);
+    }
+}
+
+#[test]
 fn reused_process_keeps_each_packages_authority_and_host_identity() {
     let mut request = json!({"source":"export default api => { if (globalThis.activated) throw new Error('activation_leaked'); globalThis.activated = true; api.command('identity', () => { let writable = true; try { api.state.set(1); } catch { writable = false; } return {settings:api.settings, package:api.package.id, writable, caller:api.host.call('identity')}; }); };",
         "filename":"/fixture/a/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands","store"],

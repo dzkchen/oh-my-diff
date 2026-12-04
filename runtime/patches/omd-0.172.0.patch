@@ -136328,10 +136328,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1cd966c6bb625d835d431e9984ed7ebc4a4433f5
+index 0000000000000000000000000000000000000000..f3da1dfd4c0218be8439d1e8b0a227655782ea1b
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7653 @@
+@@ -0,0 +1,7658 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -139282,6 +139282,12 @@ index 0000000000000000000000000000000000000000..1cd966c6bb625d835d431e9984ed7ebc
 +}
 +
 +impl Registrations {
++    fn renders(&self) -> bool {
++        self.interceptors
++            .iter()
++            .any(|interceptor| interceptor.pattern == "render")
++    }
++
 +    fn calls_back(&self) -> bool {
 +        !self.events.is_empty()
 +            || !self.replacements.is_empty()
@@ -140047,7 +140053,7 @@ index 0000000000000000000000000000000000000000..1cd966c6bb625d835d431e9984ed7ebc
 +
 +impl Drop for ModHost {
 +    fn drop(&mut self) {
-+        process::size_reused_pool(self.pool, None);
++        process::size_pools(self.pool, None);
 +    }
 +}
 +
@@ -141631,14 +141637,13 @@ index 0000000000000000000000000000000000000000..1cd966c6bb625d835d431e9984ed7ebc
 +    }
 +
 +    fn publish_surfaces(&self) {
-+        process::size_reused_pool(
++        let healthy = || self.loaded.values().filter(|m| m.error.is_none());
++        process::size_pools(
 +            self.pool,
-+            Some(
-+                self.loaded
-+                    .values()
-+                    .filter(|m| m.error.is_none() && m.registrations.calls_back())
-+                    .count(),
-+            ),
++            Some(process::PoolSize {
++                callbacks: healthy().filter(|m| m.registrations.calls_back()).count(),
++                renders: healthy().filter(|m| m.registrations.renders()).count(),
++            }),
 +        );
 +        let surfaces = MOD_INTERCEPT_SURFACES
 +            .iter()
@@ -153328,10 +153333,10 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a81bdf664184308684d4c6c53f9385bef9c487f8
+index 0000000000000000000000000000000000000000..dbba78f0f937d5c9e0c918e225f06d74214c184c
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
-@@ -0,0 +1,1148 @@
+@@ -0,0 +1,1153 @@
 +use super::Result;
 +use super::code_cache::CacheRoot;
 +use super::code_cache::CodeCache;
@@ -154023,8 +154028,8 @@ index 0000000000000000000000000000000000000000..a81bdf664184308684d4c6c53f9385be
 +const WARM_RUNNERS: usize = 4;
 +const PINNED_RUNNERS: usize = 4;
 +const REUSED_RUNNERS: usize = 2;
-+const MAX_REUSED_RUNNERS: usize = 16;
-+static REUSED_POOL: Mutex<BTreeMap<u64, usize>> = Mutex::new(BTreeMap::new());
++const MAX_POOLED_RUNNERS: usize = 16;
++static POOL_SIZES: Mutex<BTreeMap<u64, PoolSize>> = Mutex::new(BTreeMap::new());
 +const WARM_IDLE: Duration = Duration::from_secs(60);
 +
 +static PENDING_INSPECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -154036,7 +154041,7 @@ index 0000000000000000000000000000000000000000..a81bdf664184308684d4c6c53f9385be
 +        use std::sync::atomic::Ordering::Relaxed;
 +        if PENDING_INSPECTIONS
 +            .try_update(Relaxed, Relaxed, |n| {
-+                (n < MAX_REUSED_RUNNERS).then_some(n + 1)
++                (n < MAX_POOLED_RUNNERS).then_some(n + 1)
 +            })
 +            .is_err()
 +        {
@@ -154314,26 +154319,31 @@ index 0000000000000000000000000000000000000000..a81bdf664184308684d4c6c53f9385be
 +    Err(warm.fail(error))
 +}
 +
-+/// Keeps one warm callback runner per active package that takes non-render callbacks; every host in the process shares the pool, so it fits the host with the most such packages (`None` forgets a host).
-+pub(super) fn size_reused_pool(host: u64, packages: Option<usize>) {
-+    let mut sizes = REUSED_POOL.lock().unwrap_or_else(PoisonError::into_inner);
-+    match packages {
-+        Some(count) => sizes.insert(host, count),
++/// Packages in one host that take non-render callbacks and that render.
++#[derive(Clone, Copy, Default)]
++pub(super) struct PoolSize {
++    pub(super) callbacks: usize,
++    pub(super) renders: usize,
++}
++
++/// Keeps one warm runner per active package for callbacks and one for renders; every host in the process shares the pools, so each fits the host with the most such packages (`None` forgets a host).
++pub(super) fn size_pools(host: u64, size: Option<PoolSize>) {
++    let mut sizes = POOL_SIZES.lock().unwrap_or_else(PoisonError::into_inner);
++    match size {
++        Some(size) => sizes.insert(host, size),
 +        None => sizes.remove(&host),
 +    };
 +}
 +
-+fn reused_pool() -> usize {
-+    reused_size(&REUSED_POOL.lock().unwrap_or_else(PoisonError::into_inner))
-+}
-+
-+fn reused_size(sizes: &BTreeMap<u64, usize>) -> usize {
-+    sizes
++fn pool_size(packages: fn(&PoolSize) -> usize, least: usize) -> usize {
++    POOL_SIZES
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
 +        .values()
++        .map(packages)
 +        .max()
-+        .copied()
 +        .unwrap_or_default()
-+        .clamp(REUSED_RUNNERS, MAX_REUSED_RUNNERS)
++        .clamp(least, MAX_POOLED_RUNNERS)
 +}
 +
 +fn retire_warm(retire: impl FnMut(&mut Warm) -> bool) -> Vec<Warm> {
@@ -154360,8 +154370,8 @@ index 0000000000000000000000000000000000000000..a81bdf664184308684d4c6c53f9385be
 +    }
 +    let size = match kind {
 +        (_, Some(_)) => usize::MAX,
-+        (true, None) => WARM_RUNNERS,
-+        (false, None) => reused_pool(),
++        (true, None) => pool_size(|size| size.renders, WARM_RUNNERS),
++        (false, None) => pool_size(|size| size.callbacks, REUSED_RUNNERS),
 +    };
 +    let evicted = match WARM.lock() {
 +        Ok(mut runners) => {
@@ -154482,10 +154492,10 @@ index 0000000000000000000000000000000000000000..a81bdf664184308684d4c6c53f9385be
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..69c916c61e4bac633015278a138cd0b5cda67079
+index 0000000000000000000000000000000000000000..59f9cbc7e59cd6394de6d75dd1361313ae3421ef
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,582 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -154769,6 +154779,51 @@ index 0000000000000000000000000000000000000000..69c916c61e4bac633015278a138cd0b5
 +    assert!(error.starts_with("mod_out_of_memory:"), "{error}");
 +    run().unwrap();
 +    super::invalidate_warm("idle-watchdog");
++}
++
++#[test]
++fn render_runners_fit_every_rendering_package_without_respawning() {
++    let input = json!({"component":"tool_call"});
++    let request = json!({"source":"export default api => api.intercept('render', () => ({ ok: true }));",
++        "filename":"/fixture/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["terminal"],
++        "surface":{"events":{},"replacements":[],"middleware":[],"intercept":{"render":"terminal"},"state":"store","contracts":"contracts"},
++        "state":null,"settings":{},"event":"intercept","name":"0","serve":true,"hook_budget_ms":1000,
++        "payload":{"surface":"render","input":input,"original":input,"origin":{"caller":"engine"}}});
++    super::size_pools(u64::MAX, Some(super::PoolSize { callbacks: 0, renders: 6 }));
++    let keys = (0..6).map(|n| format!("render-pool-{n}")).collect::<Vec<_>>();
++    let render = |key: &str| {
++        evaluate_warm(
++            key,
++            &request,
++            None,
++            BUDGET,
++            &|| true,
++            super::Retention::Callback(&|_| true),
++            &mut |_| unreachable!(),
++        )
++        .unwrap();
++    };
++    let pids = || {
++        WARM.lock()
++            .unwrap()
++            .iter()
++            .filter(|runner| keys.contains(&runner.key))
++            .map(|runner| (runner.key.clone(), runner.child.id()))
++            .collect::<std::collections::BTreeMap<_, _>>()
++    };
++    for key in &keys {
++        render(key);
++    }
++    let first = pids();
++    assert_eq!(first.len(), 6);
++    for key in &keys {
++        render(key);
++    }
++    assert_eq!(pids(), first);
++    super::size_pools(u64::MAX, None);
++    for key in &keys {
++        super::invalidate_warm(key);
++    }
 +}
 +
 +#[test]

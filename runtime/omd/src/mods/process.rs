@@ -689,8 +689,8 @@ static STEPPING: (Mutex<BTreeSet<String>>, Condvar) = (Mutex::new(BTreeSet::new(
 const WARM_RUNNERS: usize = 4;
 const PINNED_RUNNERS: usize = 4;
 const REUSED_RUNNERS: usize = 2;
-const MAX_REUSED_RUNNERS: usize = 16;
-static REUSED_POOL: Mutex<BTreeMap<u64, usize>> = Mutex::new(BTreeMap::new());
+const MAX_POOLED_RUNNERS: usize = 16;
+static POOL_SIZES: Mutex<BTreeMap<u64, PoolSize>> = Mutex::new(BTreeMap::new());
 const WARM_IDLE: Duration = Duration::from_secs(60);
 
 static PENDING_INSPECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -702,7 +702,7 @@ impl InspectedRunner {
         use std::sync::atomic::Ordering::Relaxed;
         if PENDING_INSPECTIONS
             .try_update(Relaxed, Relaxed, |n| {
-                (n < MAX_REUSED_RUNNERS).then_some(n + 1)
+                (n < MAX_POOLED_RUNNERS).then_some(n + 1)
             })
             .is_err()
         {
@@ -980,26 +980,31 @@ where
     Err(warm.fail(error))
 }
 
-/// Keeps one warm callback runner per active package that takes non-render callbacks; every host in the process shares the pool, so it fits the host with the most such packages (`None` forgets a host).
-pub(super) fn size_reused_pool(host: u64, packages: Option<usize>) {
-    let mut sizes = REUSED_POOL.lock().unwrap_or_else(PoisonError::into_inner);
-    match packages {
-        Some(count) => sizes.insert(host, count),
+/// Packages in one host that take non-render callbacks and that render.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PoolSize {
+    pub(super) callbacks: usize,
+    pub(super) renders: usize,
+}
+
+/// Keeps one warm runner per active package for callbacks and one for renders; every host in the process shares the pools, so each fits the host with the most such packages (`None` forgets a host).
+pub(super) fn size_pools(host: u64, size: Option<PoolSize>) {
+    let mut sizes = POOL_SIZES.lock().unwrap_or_else(PoisonError::into_inner);
+    match size {
+        Some(size) => sizes.insert(host, size),
         None => sizes.remove(&host),
     };
 }
 
-fn reused_pool() -> usize {
-    reused_size(&REUSED_POOL.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
-fn reused_size(sizes: &BTreeMap<u64, usize>) -> usize {
-    sizes
+fn pool_size(packages: fn(&PoolSize) -> usize, least: usize) -> usize {
+    POOL_SIZES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
         .values()
+        .map(packages)
         .max()
-        .copied()
         .unwrap_or_default()
-        .clamp(REUSED_RUNNERS, MAX_REUSED_RUNNERS)
+        .clamp(least, MAX_POOLED_RUNNERS)
 }
 
 fn retire_warm(retire: impl FnMut(&mut Warm) -> bool) -> Vec<Warm> {
@@ -1026,8 +1031,8 @@ fn pool(mut runner: Warm) {
     }
     let size = match kind {
         (_, Some(_)) => usize::MAX,
-        (true, None) => WARM_RUNNERS,
-        (false, None) => reused_pool(),
+        (true, None) => pool_size(|size| size.renders, WARM_RUNNERS),
+        (false, None) => pool_size(|size| size.callbacks, REUSED_RUNNERS),
     };
     let evicted = match WARM.lock() {
         Ok(mut runners) => {
