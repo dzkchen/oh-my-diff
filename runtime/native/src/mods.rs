@@ -646,6 +646,9 @@ fn publish(
     ledger: Value,
     active: impl Fn() -> bool,
 ) {
+    if !active() {
+        return;
+    }
     let mut input = json!({"event": event, "ledger": ledger, "identity": terminal_identity(runtime),
         "presentation": codex_omd::client_surface::presented(views.current_presentation()),
         "client": clients::client_facts(terminal_owner),
@@ -659,7 +662,10 @@ fn publish(
     }
     let pty_scope = json!({"epoch": codex_omd::client_surface::epoch(), "admission": codex_omd::client_surface::admission(), "configuration": runtime.configuration_sha256()});
     let rendered_ms = codex_omd::peers::now_ms();
-    let mut terminal = runtime.terminal_view(input.clone(), active);
+    let mut terminal = runtime.terminal_view(input.clone(), &active);
+    if !active() {
+        return;
+    }
     input["pty_scope"] = pty_scope;
     let status = runtime.status();
     let mut errors = status["mods"]

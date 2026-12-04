@@ -7,6 +7,7 @@ use codex_omd::ModInvokeOptions;
 use codex_omd::ModOpenOptions;
 use codex_omd::ModStore;
 use std::path::Path;
+use std::time::Duration;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -1850,6 +1851,76 @@ async fn channel_events_reach_subscribers_in_order() {
         command(core, "listener", "seen"),
         json!([["herald/ping", 1, 1], ["herald/ping", 2, {"n": 2}]])
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn displayed_side_thread_receives_channel_and_timer_callbacks() {
+    let Some(fixture) = fixture(&[Package {
+        id: "scene",
+        capabilities: &["events", "store", "commands"],
+        manifest: json!({"state_scope":"thread","subscriptions":{"channels":["scene/wake"]}}),
+        source: "export default api => { api.on('channel', () => { api.host.call('events.schedule', {key:'frame', delay_ms:16}); }); api.on('timer', () => { api.state.set('drawn'); }); api.command('seen', () => api.state.get()); }",
+    }]) else {
+        return;
+    };
+    let core = &fixture.core;
+    let thread = ThreadId::new();
+    let child = Lead {
+        thread,
+        session: core.host.open_session(thread, false).unwrap(),
+        ..fixture.lead.clone()
+    };
+    *child.session.contract.lock().unwrap() =
+        crate::contract::SessionContract::resolve(&child.host, &[]);
+    core.expansion.core.set(Arc::downgrade(core)).unwrap();
+    assert!(core.expansion.thread(child.thread).is_none());
+    core.expansion.focus(&child, true, |_| ());
+    let receipt =
+        delivery::publish(core, &child, "scene", json!({"channel":"wake","data":null})).unwrap();
+    assert_eq!(receipt["delivered"], 1);
+    delivery::deliver(core).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while core.expansion.pending.lock().unwrap().is_empty() {
+            core.expansion.wake.notified().await;
+        }
+    })
+    .await
+    .expect("the side thread's channel handler must schedule its timer");
+    delivery::deliver(core).await;
+    let _thread = codex_omd::StateThread::enter(Some(child.thread.to_string()));
+    assert_eq!(command(core, "scene", "seen"), json!("drawn"));
+    core.expansion.focus(&fixture.lead, true, |_| ());
+    assert!(core.expansion.delivery_thread(child.thread).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelled_render_keeps_the_published_conversation_view() {
+    let Some(fixture) = fixture(&[Package {
+        id: "backdrop",
+        capabilities: &["terminal"],
+        manifest: Value::Null,
+        source: "export default api => api.on('terminal', () => ({underlay:{raster:'scene'}}));",
+    }]) else {
+        return;
+    };
+    let core = &fixture.core;
+    let mut runtime = core.runtime.lock().unwrap();
+    let render = |runtime: &mut ModHost, event, active: bool| {
+        publish(
+            runtime,
+            &core.host,
+            &core.views,
+            Some("owner"),
+            event,
+            fixture.lead.ledger(),
+            || active,
+        );
+    };
+    render(&mut runtime, "start", true);
+    let shown = core.views.published().unwrap();
+    assert!(shown.view.underlay.is_some());
+    render(&mut runtime, "turn_end", false);
+    assert_eq!(core.views.published().unwrap(), shown);
 }
 
 #[tokio::test(flavor = "multi_thread")]

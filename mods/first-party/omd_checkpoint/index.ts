@@ -7,7 +7,8 @@ type Entry = {
   thread: string; turn: string; outcome: string; at: number; before: string; after: string; count: number; paths: string[];
   undone: { at: number; before: string; after: string } | null; undoing?: string;
 };
-type State = { entries: Entry[]; pending: Record<string, { turn: string; before: string; at: number }>; error: string | null; tidied?: boolean };
+type Pending = { turn: string; before: string; at: number };
+type State = { entries: Entry[]; pending: Record<string, Pending>; error: string | null; tidied?: boolean };
 type Outcome = { done: string; current: Snap; after: Snap } | { refused: string };
 
 const REFS = 'refs/omd/checkpoints/';
@@ -276,7 +277,7 @@ export default function activate(api: ModAPI) {
     if (r) keepRefs(r, state);
   });
 
-  api.on('turn_end', ({ turn_id, outcome }) => {
+  const finish = (turn: string | null, outcome: string) => {
     const state = load();
     const thread = here().thread ?? 'session';
     const pending = state.pending[thread];
@@ -284,12 +285,12 @@ export default function activate(api: ModAPI) {
     let r: Repo | null = null;
     try {
       r = repo();
-      if (pending && pending.turn === turn_id) {
-        const after = snapshot(r, `omd checkpoint: after turn ${turn_id}`);
+      if (pending && (turn === null || pending.turn === turn)) {
+        const after = snapshot(r, `omd checkpoint: after turn ${pending.turn}`);
         const moved = changes(r, pending.before, after.commit);
         if (moved.length) {
           state.entries = [...state.entries, {
-            thread, turn: turn_id, outcome, at: pending.at, before: pending.before, after: after.commit,
+            thread, turn: pending.turn, outcome, at: pending.at, before: pending.before, after: after.commit,
             count: moved.length, paths: moved.slice(0, SHOWN).map(change => change.path), undone: null,
           }].slice(-KEEP);
         }
@@ -300,7 +301,21 @@ export default function activate(api: ModAPI) {
     }
     save(state);
     if (r) keepRefs(r, state);
-  });
+  };
+
+  const recover = () => {
+    const state = load();
+    const thread = here().thread ?? 'session';
+    const pending = state.pending[thread];
+    if (pending && Date.now() - pending.at < STALE_MS) return finish(null, 'interrupted');
+    if (!pending) return;
+    delete state.pending[thread];
+    save(state);
+  };
+
+  api.on('turn_end', ({ turn_id, outcome }) => finish(turn_id, outcome));
+  api.on('start', recover);
+  api.on('resume', ({ restarted }) => { if (restarted) recover(); });
 
   const apply = (state: State, run: (r: Repo) => Outcome, settle: (outcome: Extract<Outcome, { done: string }>) => void, said: (done: string) => string) => {
     try {
@@ -348,7 +363,7 @@ export default function activate(api: ModAPI) {
         entry.undone = { at: Date.now(), before: entry.undoing ?? outcome.current.commit, after: outcome.after.commit };
         delete entry.undoing;
       },
-      done => `Undid the ${clock(entry.at)} UTC turn: ${done} /redo puts it back. Commits and branches are unchanged.`);
+      done => `Undid the ${clock(entry.at)} UTC ${entry.outcome === 'interrupted' ? 'interrupted turn (edits made before the restart are included)' : 'turn'}: ${done} /redo puts it back. Commits and branches are unchanged.`);
   }, { description: 'Undo the file changes of the last turn in this repository: /undo, /undo show, /undo force, /undo list', args_hint: '[force|show|list]' });
 
   api.command('redo', input => {

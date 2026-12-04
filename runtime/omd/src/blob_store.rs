@@ -1,11 +1,14 @@
-use crate::resource_data::ResourceStore;
+use crate::resource_data::{RESOURCE_BYTES, RESOURCE_RECORDS, ResourceStore};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::SystemTime;
 
 pub const BLOB_BYTES: usize = 16 * 1024 * 1024;
 pub const IMAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -137,6 +140,30 @@ fn svg(bytes: &[u8]) -> Result<(), &'static str> {
     }
 }
 
+static VERIFIED: LazyLock<Mutex<BTreeMap<PathBuf, (crate::FileStamp, bool)>>> =
+    LazyLock::new(Default::default);
+
+fn verified(path: &Path, stamp: crate::FileStamp) -> Option<bool> {
+    VERIFIED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(path)
+        .filter(|(known, _)| *known == stamp)
+        .map(|(_, utf8)| *utf8)
+}
+
+fn blob_usage(directory: &Path) -> io::Result<(usize, u64)> {
+    let (mut entries, mut total) = (0, 0u64);
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.path().extension().is_some_and(|e| e == "bin") {
+            entries += 1;
+            total = total.saturating_add(entry.metadata()?.len());
+        }
+    }
+    Ok((entries, total))
+}
+
 impl ResourceStore<'_> {
     fn blob_directory(&self) -> io::Result<PathBuf> {
         crate::workspace::private_path(&self.directory()?, &["blobs"], "blob_directory_invalid")
@@ -243,31 +270,20 @@ impl ResourceStore<'_> {
         let digest = crate::sha256_hex(bytes);
         let directory = self.blob_directory()?;
         let path = directory.join(format!("{digest}.bin"));
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(directory.join(".blobs.lock"))?;
-        lock.lock()?;
+        let _lock = crate::resource_data::lock(&self.directory()?)?;
         if !path.try_exists()? {
-            let (mut total, mut entries) = (0u64, 0usize);
-            for entry in fs::read_dir(&directory)? {
-                let entry = entry?;
-                if entry.path().extension().is_some_and(|e| e == "bin") {
-                    entries += 1;
-                    total = total.saturating_add(entry.metadata()?.len());
-                }
-            }
-            if entries >= BLOB_ENTRIES
-                || total.saturating_add(bytes.len() as u64) > BLOB_TOTAL_BYTES
-            {
+            let over = |(entries, total): (usize, u64)| {
+                entries >= BLOB_ENTRIES
+                    || total.saturating_add(bytes.len() as u64) > BLOB_TOTAL_BYTES
+            };
+            if over(blob_usage(&directory)?) && {
+                self.compact()?;
+                over(blob_usage(&directory)?)
+            } {
                 return Err(io::Error::other("blob_store_quota"));
             }
         }
-        crate::fsio::write_if_changed(&path, bytes)?;
+        crate::resource_data::write_fresh(&path, bytes)?;
         Ok(digest)
     }
 
@@ -287,29 +303,159 @@ impl ResourceStore<'_> {
         Ok(path)
     }
 
-    pub fn blob(&self, digest: &str) -> io::Result<Vec<u8>> {
+    fn open_blob(&self, digest: &str) -> io::Result<(PathBuf, fs::File, crate::FileStamp)> {
         let path = self.blob_path(digest)?;
-        let mut bytes = Vec::new();
-        fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(path)?
-            .take(BLOB_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if crate::sha256_hex(&bytes) != digest {
-            return Err(io::Error::other("blob_integrity_failed"));
+            .open(&path)?;
+        let stamp = crate::file_stamp(&file.metadata()?);
+        Ok((path, file, stamp))
+    }
+
+    pub fn blob(&self, digest: &str) -> io::Result<Vec<u8>> {
+        let (path, file, stamp) = self.open_blob(digest)?;
+        let mut bytes = Vec::new();
+        file.take(BLOB_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+        if verified(&path, stamp).is_none() {
+            if crate::sha256_hex(&bytes) != digest {
+                return Err(io::Error::other("blob_integrity_failed"));
+            }
+            let mut known = VERIFIED.lock().unwrap_or_else(PoisonError::into_inner);
+            if known.len() >= 1024 {
+                known.clear();
+            }
+            known.insert(path, (stamp, std::str::from_utf8(&bytes).is_ok()));
         }
         Ok(bytes)
     }
 
-    pub fn blob_text(&self, payload: &Value) -> io::Result<Option<String>> {
-        match payload.get("blob") {
-            Some(Value::String(digest)) => Ok(Some(
-                String::from_utf8_lossy(&self.blob(digest)?).into_owned(),
-            )),
-            Some(_) => Err(io::Error::other("blob_reference_invalid")),
-            None => Ok(None),
+    /// Bytes `start..=cursor + max_bytes` of a blob's lossy UTF-8 text (all of it unless the blob is verified UTF-8), with `start` and the text's length.
+    pub(crate) fn blob_window(
+        &self,
+        digest: &str,
+        cursor: usize,
+        max_bytes: usize,
+    ) -> io::Result<(Vec<u8>, usize, usize)> {
+        let (path, mut file, stamp) = self.open_blob(digest)?;
+        let total = stamp.2 as usize;
+        if verified(&path, stamp) == Some(true) {
+            let start = cursor.min(total);
+            let length = cursor
+                .saturating_add(max_bytes)
+                .saturating_add(1)
+                .min(total)
+                - start;
+            let mut window = Vec::with_capacity(length);
+            file.seek(io::SeekFrom::Start(start as u64))?;
+            file.take(length as u64).read_to_end(&mut window)?;
+            if window.len() != length {
+                return Err(io::Error::other("blob_integrity_failed"));
+            }
+            return Ok((window, start, total));
         }
+        let text = String::from_utf8_lossy(&self.blob(digest)?).into_owned();
+        let total = text.len();
+        Ok((text.into_bytes(), 0, total))
+    }
+
+    /// Evicts the oldest thread records until what they use and hold is within 3/4 of the room package records leave in each quota, then deletes settled blobs no record holds.
+    pub(crate) fn compact(&self) -> io::Result<()> {
+        let (directory, blobs) = (self.directory()?, self.blob_directory()?);
+        let mut records = Vec::new();
+        for entry in fs::read_dir(&directory)?.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let (Ok(metadata), Ok(bytes)) = (entry.metadata(), fs::read(&path)) else {
+                continue;
+            };
+            let record = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+            let package =
+                record["binding"]["thread"] == "package" && record["binding"]["generation"] == 0;
+            let blob = record["payload"]["blob"].as_str().map(str::to_owned);
+            records.push((metadata.modified()?, path, metadata.len(), package, blob));
+        }
+        records.sort();
+        let mut live = BTreeMap::<String, usize>::new();
+        for digest in records.iter().filter_map(|record| record.4.clone()) {
+            *live.entry(digest).or_default() += 1;
+        }
+        let size = |digest: &str| {
+            fs::metadata(blobs.join(format!("{digest}.bin")))
+                .ok()
+                .map(|metadata| metadata.len())
+        };
+        let pinned: BTreeSet<&String> = records
+            .iter()
+            .filter(|record| record.3)
+            .filter_map(|record| record.4.as_ref())
+            .collect();
+        let (mut held, mut held_bytes, mut pinned_held, mut pinned_bytes) = (0u64, 0u64, 0, 0);
+        for (digest, len) in live
+            .keys()
+            .filter_map(|digest| Some((digest, size(digest)?)))
+        {
+            (held, held_bytes) = (held + 1, held_bytes + len);
+            if pinned.contains(digest) {
+                (pinned_held, pinned_bytes) = (pinned_held + 1, pinned_bytes + len);
+            }
+        }
+        let packages = records.iter().filter(|record| record.3);
+        let (package_count, package_total) = (
+            packages.clone().count() as u64,
+            packages.map(|record| record.2).sum::<u64>(),
+        );
+        let within = |used: u64, pinned: u64, quota: u64| {
+            pinned >= quota || used - pinned <= (quota - pinned) / 4 * 3
+        };
+        let mut count = records.len();
+        let mut total = records.iter().map(|record| record.2).sum::<u64>();
+        for (_, path, len, package, blob) in &records {
+            if within(count as u64, package_count, RESOURCE_RECORDS as u64)
+                && within(total, package_total, RESOURCE_BYTES)
+                && within(held, pinned_held, BLOB_ENTRIES as u64)
+                && within(held_bytes, pinned_bytes, BLOB_TOTAL_BYTES)
+            {
+                break;
+            }
+            if *package {
+                continue;
+            }
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => (count, total) = (count - 1, total - len),
+            }
+            if let Some(digest) = blob
+                && let Some(users) = live.get_mut(digest)
+            {
+                *users -= 1;
+                if *users == 0
+                    && let Some(len) = size(digest)
+                {
+                    (held, held_bytes) = (held - 1, held_bytes - len);
+                }
+            }
+        }
+        let settled = SystemTime::now() - ORPHAN_GRACE;
+        for entry in fs::read_dir(&blobs)?.filter_map(Result::ok) {
+            let path = entry.path();
+            let orphan = path.extension().is_some_and(|extension| extension == "bin")
+                && path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|digest| live.get(digest).is_none_or(|users| *users == 0));
+            if orphan
+                && entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|modified| modified < settled)
+            {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        Ok(())
     }
 
     pub fn evidence_record(&self, arguments: Value) -> io::Result<Value> {

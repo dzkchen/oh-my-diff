@@ -245,7 +245,7 @@ pub(super) async fn deliver(core: &Arc<Core>) -> bool {
             budget = budget.saturating_sub(1);
             let Some(lead) = ThreadId::from_string(&event.thread)
                 .ok()
-                .and_then(|thread| core.expansion.thread(thread))
+                .and_then(|thread| core.expansion.delivery_thread(thread))
             else {
                 continue;
             };
@@ -375,7 +375,7 @@ async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending
             incarnation,
             data,
         } => {
-            let Some(lead) = core.expansion.thread(thread) else {
+            let Some(lead) = core.expansion.delivery_thread(thread) else {
                 if let Ok(mut timers) = core.expansion.timers.lock() {
                     let slot = (thread.to_string(), owner, key);
                     if timers

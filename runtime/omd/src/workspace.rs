@@ -452,13 +452,12 @@ impl WorkspaceIndex {
         let cached = HASHES
             .lock()
             .ok()
-            .and_then(|mut hashes| hashes.remove(repository))
+            .and_then(|hashes| hashes.get(repository).cloned())
             .unwrap_or_default();
         let settled = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |now| now.as_secs() as i64 - 2);
-        let mut stamped = BTreeMap::new();
-        let mut files = BTreeMap::new();
+        let mut found = Vec::new();
         let mut bytes = 0_usize;
         let walker = ignore::WalkBuilder::new(repository)
             .hidden(false)
@@ -471,13 +470,22 @@ impl WorkspaceIndex {
                     && matches!(entry.file_name().to_str(), Some(".git" | ".omd")))
             })
             .build();
+        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
         for entry in walker {
-            let entry = entry.map_err(io::Error::other)?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.io_error().is_some_and(gone) => continue,
+                Err(error) => return Err(io::Error::other(error)),
+            };
             let path = entry.path();
-            let metadata = fs::symlink_metadata(path)?;
+            let metadata = match fs::symlink_metadata(path) {
+                Ok(metadata) => metadata,
+                Err(error) if gone(&error) => continue,
+                Err(error) => return Err(error),
+            };
             if metadata.is_file() {
                 bytes = bytes.saturating_add(metadata.len() as usize);
-                if files.len() >= max_files || bytes > max_bytes {
+                if found.len() >= max_files || bytes > max_bytes {
                     return Err(invalid("workspace index exceeds bounds"));
                 }
                 let name = path
@@ -486,30 +494,34 @@ impl WorkspaceIndex {
                     .to_str()
                     .ok_or_else(|| invalid("non-UTF8 workspace path"))?
                     .to_owned();
-                let stamp = (
-                    metadata.len(),
-                    metadata.ctime(),
-                    metadata.ctime_nsec(),
-                    metadata.ino(),
-                );
-                let hash = match cached.get(&name) {
-                    Some((seen, hash)) if *seen == stamp => hash.clone(),
-                    // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
-                    _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
-                    _ => {
-                        let (content, _) = read_version(repository, &name, max_bytes)?
-                            .ok_or_else(|| invalid("workspace file disappeared during index"))?;
-                        crate::sha256_hex(&content)
-                    }
-                };
-                if stamp.1 < settled {
-                    stamped.insert(name.clone(), (stamp, hash.clone()));
-                }
-                files.insert(name, hash);
+                found.push((name, metadata));
             }
         }
+        let mut stamped = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        for (name, metadata) in found {
+            let stamp = (
+                metadata.len(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+                metadata.ino(),
+            );
+            let hash = match cached.get(&name) {
+                Some((seen, hash)) if *seen == stamp => hash.clone(),
+                // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
+                _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
+                _ => match read_version(repository, &name, max_bytes)? {
+                    Some((content, _)) => crate::sha256_hex(&content),
+                    None => continue,
+                },
+            };
+            if stamp.1 < settled {
+                stamped.insert(name.clone(), (stamp, hash.clone()));
+            }
+            files.insert(name, hash);
+        }
         if let Ok(mut hashes) = HASHES.lock() {
-            hashes.insert(repository.to_path_buf(), stamped);
+            hashes.insert(repository.to_path_buf(), std::sync::Arc::new(stamped));
         }
         Ok(Self { files })
     }
@@ -545,7 +557,7 @@ pub struct RecordedChange {
 static OBSERVED: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
 type Stamped = BTreeMap<String, ((u64, i64, i64, u64), String)>;
 /// Content hashes keyed by size, ctime and inode, so unchanged files are not reread.
-static HASHES: std::sync::Mutex<BTreeMap<PathBuf, Stamped>> =
+static HASHES: std::sync::Mutex<BTreeMap<PathBuf, std::sync::Arc<Stamped>>> =
     std::sync::Mutex::new(BTreeMap::new());
 static RECORDED: std::sync::Mutex<BTreeMap<PathBuf, Vec<RecordedChange>>> =
     std::sync::Mutex::new(BTreeMap::new());
@@ -1305,6 +1317,17 @@ mod transaction_tests {
         assert!(scoped_under(&root.join("project"), Some(&root.join("me"))));
         fs::create_dir(root.join(".git")).unwrap();
         assert!(scoped_under(&root, Some(&root.join("me"))));
+    }
+
+    #[test]
+    fn workspace_index_keeps_its_hash_cache_when_a_capture_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        WorkspaceIndex::capture(&root, 1, 1024).unwrap();
+        fs::write(root.join("b.txt"), "two\n").unwrap();
+        assert!(WorkspaceIndex::capture(&root, 1, 1024).is_err());
+        assert!(HASHES.lock().unwrap().contains_key(&root));
     }
 
     #[test]

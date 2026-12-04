@@ -244,6 +244,16 @@ impl State {
         self.threads.lock().ok()?.get(&thread)?.upgrade()
     }
 
+    fn delivery_thread(&self, thread: ThreadId) -> Option<Lead> {
+        self.thread(thread).or_else(|| {
+            let current = self.current.lock().ok()?;
+            let current = current.as_ref()?;
+            (current.displayed && current.lead.thread == thread)
+                .then(|| current.lead.upgrade())
+                .flatten()
+        })
+    }
+
     pub(super) fn prepare_thread(&self, core: &Arc<Core>, lead: &Lead) {
         let _ = self.core.set(Arc::downgrade(core));
         if let Ok(runtime) = core.runtime.try_lock() {

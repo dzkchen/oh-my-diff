@@ -335,3 +335,59 @@ fn later_metadata_and_state_database_opt_out_override_earlier_records() {
     fs::write(sqlite.join("state_6.sqlite"), b"future-state").unwrap();
     assert!(index.call("sessions.list", json!({}), || true).is_err());
 }
+
+#[test]
+fn projection_truncation_requires_an_extra_visible_record() {
+    let (_temp, repo, sessions) = fixture();
+    let index = SessionIndex {
+        database: None,
+        root: &sessions,
+        repository: &repo,
+        enabled: true,
+        tools: true,
+    };
+    let visible = json!({
+        "type": "response_item",
+        "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "extra"}]}
+    });
+    let hidden = json!({
+        "type": "response_item",
+        "payload": {"type": "message", "role": "assistant", "channel": "analysis", "content": [{"type": "output_text", "text": "hidden"}]}
+    });
+    let alias = repo.with_file_name("alias");
+    std::os::unix::fs::symlink(&sessions, &alias).unwrap();
+    let outside = json!({"type":"turn_context","payload":{"turn_id":"outside","cwd":alias}});
+    let hidden_context = json!({"type":"turn_context","payload":{"turn_id":"hidden","cwd":repo}});
+    for (id, additional, truncated) in
+        [("session-over", 4095, true), ("session-exact", 4094, false)]
+    {
+        let path = sessions.join(format!("{id}.jsonl"));
+        record(&path, &repo, id, "enabled");
+        let content = fs::read_to_string(&path).unwrap()
+            + &format!("{visible}\n").repeat(additional)
+            + &format!("{outside}\n{visible}\n{hidden_context}\n{hidden}\n");
+        fs::write(&path, content).unwrap();
+        let list = index.call("sessions.list", json!({}), || true).unwrap();
+        let summary = list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["session_id"] == id)
+            .unwrap();
+        let read = || {
+            index
+                .call(
+                    "sessions.read",
+                    json!({"session_id":id,"revision":summary["revision"],"handle":summary["handle"]}),
+                    || true,
+                )
+                .unwrap()
+        };
+        assert_eq!(read()["projection_truncated"], truncated, "{id}");
+        if !truncated {
+            fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(&repo, &alias).unwrap();
+            assert_eq!(read()["projection_truncated"], true);
+        }
+    }
+}

@@ -33,6 +33,7 @@ type ParsedHeads = BTreeMap<PathBuf, (FileStamp, Option<Arc<Parsed>>)>;
 static PARSED: Mutex<ParsedHeads> = Mutex::new(BTreeMap::new());
 static PROJECTIONS: Mutex<Vec<Arc<Projection>>> = Mutex::new(Vec::new());
 const PROJECTIONS_KEPT: usize = 4;
+const PROJECTION_RECORDS: usize = 4096;
 #[cfg(test)]
 static READS: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 
@@ -205,10 +206,8 @@ impl SessionIndex<'_> {
             .ok_or_else(|| io::Error::other("session_path_encoding"))
     }
 
-    fn scoped(&self, meta: &Value) -> bool {
-        meta["cwd"]
-            .as_str()
-            .and_then(|path| Path::new(path).canonicalize().ok())
+    fn scoped(&self, cwd: Option<&str>) -> bool {
+        cwd.and_then(|path| Path::new(path).canonicalize().ok())
             .as_deref()
             == Some(self.repository)
     }
@@ -351,7 +350,7 @@ impl SessionIndex<'_> {
             return Ok(None);
         };
         let meta = &parsed.meta;
-        if !self.scoped(meta)
+        if !self.scoped(meta["cwd"].as_str())
             || meta["memory_mode"]
                 .as_str()
                 .is_some_and(|mode| mode != "enabled")
@@ -414,7 +413,7 @@ impl SessionIndex<'_> {
             projection
                 .scopes
                 .iter()
-                .all(|(cwd, scoped)| self.scoped(&json!({ "cwd": cwd })) == *scoped)
+                .all(|(cwd, scoped)| self.scoped(Some(cwd)) == *scoped)
         }) {
             return Ok(projection.records.clone());
         }
@@ -460,6 +459,15 @@ impl SessionIndex<'_> {
         let mut records = Vec::new();
         let mut turn = String::new();
         let mut in_scope = false;
+        let mut pending_cwd = None;
+        let mut check_scope = |cwd: &str| {
+            if let Some(&scoped) = scopes.get(cwd) {
+                return scoped;
+            }
+            let scoped = self.scoped(Some(cwd));
+            scopes.insert(cwd.to_owned(), scoped);
+            scoped
+        };
         let lines = bytes
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -468,7 +476,11 @@ impl SessionIndex<'_> {
             if !active() {
                 return Err(cancelled());
             }
-            let value: Value = serde_json::from_slice(line)?;
+            let value: Value = match serde_json::from_slice(line) {
+                Ok(value) => value,
+                Err(_) if records.len() == PROJECTION_RECORDS => return Ok((records, true)),
+                Err(error) => return Err(error.into()),
+            };
             let payload = &value["payload"];
             if let Some(start) = session.meta["subagent_history_start_ordinal"].as_u64() {
                 let ordinal = value["ordinal"].as_u64().unwrap_or(index as u64 + 1);
@@ -477,10 +489,13 @@ impl SessionIndex<'_> {
                 }
             }
             if value["type"] == "turn_context" {
-                in_scope = self.scoped(payload);
-                if let Some(cwd) = payload["cwd"].as_str() {
-                    scopes.insert(cwd.to_owned(), in_scope);
+                let cwd = payload["cwd"].as_str();
+                if records.len() == PROJECTION_RECORDS {
+                    pending_cwd = cwd.map(str::to_owned);
+                    in_scope = false;
+                    continue;
                 }
+                in_scope = cwd.is_some_and(&mut check_scope);
                 turn = payload["turn_id"]
                     .as_str()
                     .filter(|id| token(id))
@@ -488,7 +503,7 @@ impl SessionIndex<'_> {
                     .to_owned();
                 continue;
             }
-            if !in_scope || value["type"] != "response_item" {
+            if (!in_scope && pending_cwd.is_none()) || value["type"] != "response_item" {
                 continue;
             }
             let parts = |content: &Value| {
@@ -548,6 +563,15 @@ impl SessionIndex<'_> {
                 }
                 _ => continue,
             };
+            if let Some(cwd) = pending_cwd.take() {
+                in_scope = check_scope(&cwd);
+                if !in_scope {
+                    continue;
+                }
+            }
+            if records.len() == PROJECTION_RECORDS {
+                return Ok((records, true));
+            }
             if field == "text" || self.tools {
                 let redacted = redact(&text);
                 let limited: String = redacted.chars().take(2048).collect();
@@ -559,9 +583,6 @@ impl SessionIndex<'_> {
                 record["sha256"] = json!(crate::sha256_hex(text.as_bytes()));
             }
             records.push(record);
-            if records.len() >= 4096 {
-                return Ok((records, true));
-            }
         }
         Ok((records, false))
     }
@@ -629,7 +650,9 @@ impl SessionIndex<'_> {
                             continue;
                         }
                     };
-                    if !self.scoped(&head) || !in_range(head["timestamp"].as_str(), since, until) {
+                    if !self.scoped(head["cwd"].as_str())
+                        || !in_range(head["timestamp"].as_str(), since, until)
+                    {
                         continue;
                     }
                     scanned = scanned.saturating_add(metadata.map_or(0, |meta| meta.len()));
@@ -746,5 +769,66 @@ impl SessionIndex<'_> {
             return Err(io::Error::other("session_policy_changed"));
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use std::cell::Cell;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn projection_revalidates_the_scope_used_to_build_its_records() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        fs::create_dir(&repo).unwrap();
+        let alias = root.join("alias");
+        symlink(&repo, &alias).unwrap();
+        let path = root.join("rollout.jsonl");
+        let meta = json!({"type":"session_meta","payload":{"id":"scope-test","cwd":repo,"timestamp":"2026-09-26T12:00:00Z"}});
+        let turn = json!({"type":"turn_context","payload":{"turn_id":"turn","cwd":alias}});
+        let record = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}});
+        let ignored = json!({"type":"turn_context","payload":{"turn_id":"ignored","cwd":root}});
+        let mut content = format!("{meta}\n{turn}\n");
+        content.push_str(&format!("{record}\n").repeat(PROJECTION_RECORDS));
+        content.push_str(&format!("{ignored}\n{turn}\n{record}\n"));
+        fs::write(&path, content).unwrap();
+        let index = SessionIndex {
+            database: None,
+            root: &root,
+            repository: &repo,
+            enabled: true,
+            tools: false,
+        };
+        let load = || index.load(&path, &|| true).unwrap().unwrap();
+        let line = Cell::new(0);
+        let first = index
+            .projection(&path, load(), &|| {
+                line.set(line.get() + 1);
+                if line.get() == PROJECTION_RECORDS + 2 {
+                    fs::remove_file(&alias).unwrap();
+                    symlink(&root, &alias).unwrap();
+                }
+                true
+            })
+            .unwrap();
+        assert_eq!(first.0.len(), PROJECTION_RECORDS);
+        let cached = PROJECTIONS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.path == path)
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            cached.scopes,
+            BTreeMap::from([(alias.to_str().unwrap().to_owned(), true)])
+        );
+        let next = index.projection(&path, load(), &|| true).unwrap();
+        assert!(next.0.is_empty());
     }
 }
