@@ -63,7 +63,7 @@ test('the file listing keeps names with spaces or glob characters whole', () => 
   assert.match(stdout, /^files \(2\): \* my notes\.txt$/m);
 });
 
-test('a subagent thread takes its own snapshot', () => {
+test('a subagent-scope request, from a native subagent or a mod worker, takes its own snapshot', () => {
   const subagent = send(null, () => ({ exit_code: 0, stdout: 'os: Linux\n', timed_out: false }), { thread_id: 't2', agent_id: 'a', kind: 'subagent' });
   assert.deepEqual(subagent.calls, ['exec.run', 'continuation.next']);
   assert.ok(subagent.sent.some(item => item.id === 'mod:omd_env_bootstrap'));
