@@ -128,7 +128,7 @@ export default function activate(api: ModAPI) {
       workspace(); refresh(true);
     }], limits: [60_000, refreshLimits], tick: [60_000, tick],
     ...gitNeeds(data).length ? { git: [effective(data).refresh_s * 1000, refreshGit] } : {},
-    ...config.github ? { github: [30_000, () => pollGithub()] } : {},
+    ...config.github && shows(['pr', 'ci'], data) ? { github: [30_000, () => pollGithub()] } : {},
     ...Object.fromEntries(configured.scripts.map(script => [`script:${script.id}`, [script.interval_s * 1000, () => runScript(script.id)]])),
   });
   const armedFor = JSON.stringify(config);
@@ -270,20 +270,24 @@ export default function activate(api: ModAPI) {
     if (outcome === 'compacted' || outcome === 'replaced') update(data => { data.context.compactions += 1; data.context.compacted = Date.now(); });
   });
   api.on('agent', ({ agent }) => update(data => {
-    data.agents[agent.agent_id ?? agent.thread_id] = agent.status;
-    for (const id of Object.keys(data.agents).slice(0, -16)) delete data.agents[id];
+    const id = agent.agent_id ?? agent.thread_id;
+    if (!shows(['agents'], data)) { delete data.agents[id]; return; }
+    data.agents[id] = agent.status;
+    for (const old of Object.keys(data.agents).slice(0, -16)) delete data.agents[old];
   }));
   api.on('tool_call', ({ call_id, agent_id }) => {
     if (agent_id) return;
     update(data => {
+      if (!shows(['tools'], data)) return;
       data.tools[call_id] = Date.now();
       for (const id of Object.keys(data.tools).slice(0, -16)) delete data.tools[id];
     });
   });
   api.on('tool_result', ({ call_id, tool, agent_id, thread_id }) => {
-    if (agent_id || thread_id && saved().thread && thread_id !== saved().thread) return;
-    update(data => { delete data.tools[call_id]; });
-    if (/patch|edit|write|exec|shell/.test(tool) && gitNeeds(saved()).length) soon(job => job === 'git', 2000);
+    const data = saved();
+    if (agent_id || thread_id && data.thread && thread_id !== data.thread) return;
+    if (call_id in data.tools) update(next => { delete next.tools[call_id]; });
+    if (/patch|edit|write|exec|shell/.test(tool) && gitNeeds(data).length) soon(job => job === 'git', 2000);
   });
   api.on('app_notification', ({ method, params, thread_id }) => {
     const update_ = object(params);
@@ -496,12 +500,12 @@ export default function activate(api: ModAPI) {
     const data = saved();
     const columns = number(input.client?.columns) ?? 120;
     const rows = number(input.client?.rows);
-    const viewport = rows !== null ? { columns, rows } : data.viewport;
+    const viewport = configured.scripts.length && rows !== null ? { columns, rows } : data.viewport;
     const mods = input.identity?.mods ?? data.mods;
     const changed = JSON.stringify([viewport, mods]) !== JSON.stringify([data.viewport, data.mods]);
     Object.assign(data, { viewport, mods });
     if (changed && input.ledger?.thread_id) api.state.set(data as unknown as Json);
     const settled = number(object(input.ledger?.cost).settled_task_charge_microusd);
-    return contribution(data, columns, input.ledger?.cwd ?? data.cwd, settled === null ? null : settled / 1e6);
+    return contribution(data, number(input.client?.chat?.columns) ?? columns, input.ledger?.cwd ?? data.cwd, settled === null ? null : settled / 1e6);
   });
 }

@@ -461,13 +461,30 @@ test('a plugin mod component is offered under Available and turned on with one r
 });
 
 test('the welcome card shows once on a fresh session without repeating the mod count', () => {
-  const show = (state, phase) => callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state, settings: {}, event: 'terminal',
-    payload: { presentation: { phase }, identity: { install_profile: 'full', mods: { active: 3, installed: 5, failed: 1 } } } }, () => assert.fail('no host calls'));
+  const show = (state, phase, client) => callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state, settings: {}, event: 'terminal',
+    payload: { presentation: { phase }, client, identity: { install_profile: 'full', mods: { active: 3, installed: 5, failed: 1 } } } }, () => assert.fail('no host calls'));
   const fresh = show(null, 'fresh');
   const texts = fresh.value.sites.welcome.components.slice(1).map(component => component.text).join('\n');
   assert.match(texts, /\/mods turns more on/);
   assert.doesNotMatch(texts, /of 5|failed/);
   assert.equal(show(null, 'resumed').value, null);
+});
+
+test('the welcome wraps to the welcome area and counts as seen only after a frame that could hold it', () => {
+  const show = (state, phase, welcome, columns = 80) => callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state, settings: {}, event: 'terminal',
+    payload: { presentation: { phase }, client: { columns, rows: 30, welcome }, identity: { install_profile: 'full', mods: { active: 3, installed: 5 } } } }, () => assert.fail('no host calls'));
+  const rowsOf = reply => reply.value.sites.welcome.components.slice(1).flatMap(component => component.text.split('\n'));
+  const narrow = show(null, 'fresh', { columns: 40, rows: 20 });
+  assert.ok(rowsOf(narrow).every(row => row.length <= 40));
+  assert.match(rowsOf(narrow).join(' '), /omd mods enable omd_auto_continue/);
+  assert.deepEqual(rowsOf(show(null, 'fresh', { columns: 40, rows: 3 })), ['Oh My Diff', '/mods turns more on, /omd fixes a broken', 'one.'], 'low-value lines go first when the area is short');
+  const short = show(null, 'fresh', { columns: 40, rows: 2 });
+  assert.equal(short.state, null, 'a pane too short for the welcome stays unseen');
+  assert.equal(show(short.state, 'started', null).state, null);
+  const seen = show(null, 'fresh', { columns: 40, rows: 20 });
+  assert.deepEqual(seen.state, { welcomed: true });
+  assert.deepEqual(show(seen.state, 'started', null).state, { welcomed: false, onboarded: true });
+  assert.equal(show({ welcomed: true }, 'fresh', null).state.welcomed, false, 'a later frame that cannot hold it takes the mark back');
 });
 
 test('an install that could not also turn the mod on says why it is still off', () => {

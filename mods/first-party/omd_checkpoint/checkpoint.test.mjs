@@ -122,6 +122,7 @@ function session(root, world = {}) {
       edit();
       run('turn_end', { turn_id: id, outcome: 'completed' });
     },
+    run,
     start: id => run('turn_start', { turn_id: id }),
     end: id => run('turn_end', { turn_id: id, outcome: 'completed' }),
     command: (name, args = '') => run('command', args, name)?.display ?? null,
@@ -379,6 +380,42 @@ test('a turn still marked running after three hours no longer blocks undo, and f
     assert.equal(text(root, 'build/keep.txt'), 'tracked though ignored\n');
     s.box.state.pending = { live: { turn: 'y', before: s.box.state.entries[0].before, at: Date.now() } };
     assert.match(s.command('redo'), /A turn is running/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('starting or resuming a thread settles the turn a crash left running, so undo works and the turn is recorded', () => {
+  const root = repo();
+  try {
+    for (const event of ['start', 'resume']) {
+      write(root, 'a.txt', 'one\n');
+      const s = session(root);
+      s.start('t-lost');
+      write(root, 'a.txt', 'half done\n');
+      assert.match(s.command('undo'), /A turn is running/);
+      const revived = session(root);
+      revived.box.state = s.box.state;
+      revived.run(event, event === 'start' ? null : { thread_id: 't1', last_turn: null, restarted: true });
+      assert.deepEqual(revived.box.state.pending, {});
+      assert.deepEqual(revived.box.state.entries.map(entry => [entry.turn, entry.outcome, entry.paths]), [['t-lost', 'interrupted', ['a.txt']]]);
+      assert.match(revived.command('undo'), /Undid the .* UTC interrupted turn \(edits made before the restart are included\): Restored 1 file\./);
+      assert.equal(text(root, 'a.txt'), 'one\n');
+      sh(root, 'checkout', '--', '.');
+    }
+    const live = session(root);
+    live.start('t-live');
+    write(root, 'a.txt', 'running\n');
+    live.run('resume', { thread_id: 't1', last_turn: null, restarted: false });
+    assert.deepEqual(Object.values(live.box.state.pending).map(pending => pending.turn), ['t-live']);
+    sh(root, 'checkout', '--', '.');
+    const quiet = session(root);
+    quiet.run('start', null);
+    assert.deepEqual(quiet.box.world.calls, ['session.info']);
+    const old = session(root);
+    old.start('t-old');
+    const late = session(root);
+    late.box.state = { ...old.box.state, pending: Object.fromEntries(Object.entries(old.box.state.pending).map(([key, pending]) => [key, { ...pending, at: pending.at - 3 * 60 * 60 * 1000 }])) };
+    late.run('start', null);
+    assert.deepEqual([late.box.state.pending, late.box.state.entries.length], [{}, old.box.state.entries.length]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

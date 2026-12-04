@@ -4037,6 +4037,11 @@ Each operation rechecks the effective managed, project or user selection and its
 | `image/svg+xml` | At most 1 MiB, checked as under [SVG assets](#svg-assets-svg_assets_v1) |
 | `application/octet-stream`, text | At most 16 MiB |
 
+Each repository and mod keeps at most 1,024 records (64 MiB) and 4,096 blobs (256 MiB). A write that finds the
+store full evicts the oldest records not imported from the package, then blobs no record holds, until thread records
+use at most 3/4 of the room package records leave. Writing or reusing a record makes it the newest. When package
+records alone fill the store, the write fails with `resource_store_quota` or `blob_store_quota`.
+
 `evidence.read` reads evidence back in pages: `max_bytes` is 1 to 65,536 and defaults to 65,536, and `cursor` is
 null after the last page. PNG and JPEG references can be attached through `composer.write` and image-capable app
 methods.
@@ -7738,8 +7743,9 @@ cells by the same rule and renderers as `image` (Kitty placeholders, iTerm2 inli
 `alt` under `NO_COLOR`).
 
 - The newest frame replaces the previous one, a cells blit replaces the frame and a frame replaces the cells.
-- It is never stored as a resource. Prefer it to a new `image` resource per frame, which uses up the record quota,
-  and to cells, which give two effective pixels a cell.
+- It is never stored as a resource. Prefer it to a new `image` resource per frame, which evicts older
+  [evidence](reference/state-and-storage.md#evidencewrite-and-evidenceread), and to cells, which give two effective pixels a
+  cell.
 - External clients whose renderer `formats` include the media type receive the frame as sent, other clients with
   `cells` receive half-block cells.
 
