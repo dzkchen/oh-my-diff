@@ -129306,10 +129306,10 @@ index 0000000000000000000000000000000000000000..5145c82702854a30ca61adffad0d9e3a
 +}
 diff --git a/codex-rs/omd/src/consents.rs b/codex-rs/omd/src/consents.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae85d18f19626d8e5899ce39a3dc18e9e6ebf998
+index 0000000000000000000000000000000000000000..d21c7226698ec0b54e21d1bb56ef64aff0b4fcbc
 --- /dev/null
 +++ b/codex-rs/omd/src/consents.rs
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,164 @@
 +//! Single-use user consents for prompts a mod captured, kept per thread outside mod state.
 +
 +use crate::resource_data::ResourceRef;
@@ -129404,17 +129404,23 @@ index 0000000000000000000000000000000000000000..ae85d18f19626d8e5899ce39a3dc18e9
 +    client_id: &str,
 +) -> io::Result<()> {
 +    with(root, thread, |consents| {
-+        let consent = consents
-+            .iter_mut()
-+            .find(|consent| consent.id == id && consent.owner == owner)
++        let position = consents
++            .iter()
++            .position(|consent| consent.id == id && consent.owner == owner)
 +            .ok_or_else(|| io::Error::other("consent_missing"))?;
++        let consent = &consents[position];
 +        if consent.client_id.is_some() {
 +            return Err(io::Error::other("consent_spent"));
 +        }
 +        if consent.sha256 != sha256 {
 +            return Err(io::Error::other("consent_content_changed"));
 +        }
-+        consent.client_id = Some(client_id.to_owned());
++        if consents.iter().enumerate().any(|(index, other)| {
++            index != position && other.client_id.as_deref() == Some(client_id)
++        }) {
++            return Err(io::Error::other("consent_client_id_in_use"));
++        }
++        consents[position].client_id = Some(client_id.to_owned());
 +        Ok(())
 +    })
 +}
@@ -129470,10 +129476,10 @@ index 0000000000000000000000000000000000000000..ae85d18f19626d8e5899ce39a3dc18e9
 +mod tests;
 diff --git a/codex-rs/omd/src/consents_tests.rs b/codex-rs/omd/src/consents_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..107b0d39f37843d673998496b524ce4aea8886b0
+index 0000000000000000000000000000000000000000..1bee322ec02337d3aa88bbcf693afc5a5d313494
 --- /dev/null
 +++ b/codex-rs/omd/src/consents_tests.rs
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,83 @@
 +use super::*;
 +
 +#[test]
@@ -129495,6 +129501,24 @@ index 0000000000000000000000000000000000000000..107b0d39f37843d673998496b524ce4a
 +        status(root.path(), "thread", "owner", "id")
 +            .unwrap()
 +            .is_some()
++    );
++}
++
++#[test]
++fn a_reused_client_id_cannot_confirm_a_second_consent() {
++    let root = tempfile::tempdir().unwrap();
++    let root = root.path();
++    let sha = digest("ship it", &[]);
++    grant(root, "t3", "queue", &sha, "a").unwrap();
++    grant(root, "t3", "queue", &sha, "b").unwrap();
++    consume(root, "t3", "queue", "a", &sha, "m1").unwrap();
++    assert_eq!(
++        consume(root, "t3", "queue", "b", &sha, "m1").map_err(|error| error.to_string()),
++        Err("consent_client_id_in_use".to_owned())
++    );
++    assert_eq!(
++        status(root, "t3", "queue", "b").unwrap().unwrap().client_id,
++        None
 +    );
 +}
 +
