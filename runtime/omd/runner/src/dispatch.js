@@ -14,7 +14,7 @@ if (request.event !== 'inspect') {
     : request.event === 'intercept' ? globalThis.__omd.intercept
     : request.event === 'component' ? globalThis.__omd.component : handlers.get(request.event);
   if (!handler && ['tool', 'command', 'service'].includes(request.event)) throw new Error('unknown_handler');
-  if (handler) value = await handler(request.payload) ?? null;
+  if (handler) value = await handler(request.event === 'terminal' ? globalThis.__omd.watch(request.payload) : request.payload) ?? null;
   await globalThis.__omd.flushSubscriptions();
 }
 if (globalThis.__omd.calls.length < (request.receipts ?? []).length) throw new Error('host_call_replay_diverged');

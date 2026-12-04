@@ -1,6 +1,7 @@
 use crate::app_routes::InvocationContext;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -451,6 +452,7 @@ pub enum Observed {
     Roster,
     Client,
     Mirrored {
+        thread: Option<String>,
         terminal_owner: Option<String>,
         caller: String,
         operation: String,
@@ -882,7 +884,12 @@ pub fn app_request(
         .ok_or("app_params_invalid: method")?
         .to_owned();
     let roots = crate::app_routes::route(&method)
-        .filter(|route| !route.root.is_empty())
+        .filter(|route| {
+            route
+                .root
+                .iter()
+                .any(|field| !arguments["params"][field.as_str()].is_null())
+        })
         .map(|_| crate::app_routes::session_roots(repository))
         .unwrap_or_default();
     let visible = VISIBLE
@@ -1166,6 +1173,7 @@ pub fn call_classified(
     let answer = wait_classified(pending, active.as_ref(), deadline)?;
     if let Some(arguments) = mirrored.filter(|_| answer["status"] != "backpressure") {
         notify(Observed::Mirrored {
+            thread: thread.map(str::to_owned),
             terminal_owner: TERMINAL_OWNER.with(|owner| owner.borrow().clone()),
             caller: caller.to_owned(),
             operation: operation.to_owned(),
@@ -1654,6 +1662,21 @@ pub fn unpacked(mut arguments: Value) -> Value {
     arguments
 }
 
+pub(crate) fn encoded_len(value: &Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
+}
+
 /// `terminal.blit` arguments checked against the caller's raster `owner` and `size`; glyph width is the renderer's.
 pub fn blit_request(
     caller: &str,
@@ -1661,11 +1684,36 @@ pub fn blit_request(
     size: Option<(u16, u16)>,
     arguments: &Value,
 ) -> Result<Blit, BlitError> {
-    if arguments.to_string().len() > BLIT_CALL_BYTES {
+    if encoded_len(arguments) > BLIT_CALL_BYTES {
         return Err("terminal_blit_too_large".into());
     }
-    let blit: WireBlit =
-        serde_json::from_value(arguments.clone()).map_err(|_| "terminal_blit_invalid")?;
+    parse_blit(caller, owner, size, arguments)
+}
+
+pub fn mirrored_cells_request(
+    caller: &str,
+    owner: Option<&str>,
+    size: Option<(u16, u16)>,
+    arguments: &Value,
+) -> Result<Blit, BlitError> {
+    let (width, height) = size.ok_or_else(|| BlitError::retryable("terminal_blit_unknown"))?;
+    let cells = arguments["cells"]
+        .as_array()
+        .ok_or("terminal_blit_invalid")?;
+    // Packed and image frames can expand past the producer byte limit in transit.
+    if cells.len() > usize::from(width) * usize::from(height) {
+        return Err("terminal_blit_too_large".into());
+    }
+    parse_blit(caller, owner, size, arguments)
+}
+
+fn parse_blit(
+    caller: &str,
+    owner: Option<&str>,
+    size: Option<(u16, u16)>,
+    arguments: &Value,
+) -> Result<Blit, BlitError> {
+    let blit = WireBlit::deserialize(arguments).map_err(|_| "terminal_blit_invalid")?;
     let (rect, image, pixels) = match (blit.rect, blit.cells, blit.packed, blit.image, blit.pixels)
     {
         (Some(rect), Some(cells), None, None, None) => {

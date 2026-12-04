@@ -75,7 +75,8 @@ def scratch_repo():
     lock = pin()
     if not SCRATCH.exists():
         run("git", "clone", "--quiet", "--depth", "1", "--branch", lock["tag"], "--no-checkout", lock["repository"], SCRATCH)
-    if not (SCRATCH / ".git/config").exists():
+    rebuild_config = not (SCRATCH / ".git/config").exists()
+    if rebuild_config:
         git(SCRATCH, "init", "--quiet")
         git(SCRATCH, "remote", "add", "origin", lock["repository"])
         git(SCRATCH, "config", "core.ignorecase", "true")
@@ -83,7 +84,8 @@ def scratch_repo():
     if not (SCRATCH / ".git/HEAD").exists():
         (SCRATCH / ".git/HEAD").write_text(lock["commit"] + "\n")
     if not git(SCRATCH, "tag", "-l", lock["tag"]).strip():
-        git(SCRATCH, "fetch", "--quiet", "origin", "tag", lock["tag"])
+        depth = ["--depth", "1"] if rebuild_config or (SCRATCH / ".git/shallow").exists() else []
+        git(SCRATCH, "fetch", "--quiet", *depth, "origin", "tag", lock["tag"])
     return lock["commit"]
 
 
@@ -115,6 +117,9 @@ def setup(args):
 def cargo_env(work, cargo_args=()):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_SQLITE_HOME", "FORCE_COLOR", "COLORTERM", "NO_COLOR")}
+    if cargo_args and cargo_args[0] in ("test", "nextest"):
+        for key in ("OMD_MODE", "OMD_MOD_STORE", "OMD_INSTALL_PROFILE"):
+            env.pop(key, None)
     env.update({
         "CARGO_TARGET_DIR": str(work / "target"),
         "CARGO_PROFILE_DEV_DEBUG": os.environ.get("CARGO_PROFILE_DEV_DEBUG", "0"),

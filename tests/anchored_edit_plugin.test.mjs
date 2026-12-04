@@ -98,9 +98,28 @@ test('only cited lines are verified; drift relocates uniquely and every failure 
   const retry = anchored('edit', { files: [{ path: 'a.txt', edits: [{ op: 'replace', anchor: stale.failures[0].moved_to, lines: ['C'] }] }] }, host);
   assert.equal(retry.status, 'applied');
   assert.equal(host.files['a.txt'], 'new\na\nB\nC\nD\n');
-  const overlap = anchored('edit', { files: [{ path: 'a.txt', edits: [{ op: 'replace', anchor: anchors(host, 'a.txt').a, lines: ['y'] }, { op: 'insert_before', anchor: anchors(host, 'a.txt').a, lines: ['z'] }] }] }, host);
+  const overlap = anchored('edit', { files: [{ path: 'a.txt', edits: [{ op: 'replace', anchor: anchors(host, 'a.txt').a, end: anchors(host, 'a.txt').C, lines: ['y'] }, { op: 'insert_after', anchor: anchors(host, 'a.txt').B, lines: ['z'] }] }] }, host);
   assert.match(overlap.failures[0].error, /overlapping/);
   assert.equal(writes(host), 2);
+});
+
+test('inserts beside a neighbouring edit apply; only edits sharing lines or two inserts at one spot overlap', () => {
+  const run = edits => {
+    const host = workspace({ 'a.txt': 'a\nb\nc\nd\n' });
+    const x = anchors(host, 'a.txt');
+    const result = anchored('edit', { files: [{ path: 'a.txt', edits: edits(x) }] }, host);
+    return { result, text: host.files['a.txt'] };
+  };
+  assert.equal(run(x => [{ op: 'insert_after', anchor: x.a, lines: ['i'] }, { op: 'replace', anchor: x.b, lines: ['B'] }]).text, 'a\ni\nB\nc\nd\n');
+  assert.equal(run(x => [{ op: 'replace', anchor: x.a, lines: ['A'] }, { op: 'insert_before', anchor: x.b, lines: ['i'] }]).text, 'A\ni\nb\nc\nd\n');
+  assert.equal(run(x => [{ op: 'insert_before', anchor: x.b, lines: ['i'] }, { op: 'delete', anchor: x.b }]).text, 'a\ni\nc\nd\n');
+  assert.equal(run(x => [{ op: 'replace', anchor: x.b, end: x.c, lines: ['Y'] }, { op: 'insert_before', anchor: x.b, lines: ['i', 'j'] }]).text, 'a\ni\nj\nY\nd\n');
+  assert.equal(run(x => [{ op: 'insert_after', anchor: x.a, lines: ['i'] }, { op: 'replace', anchor: x.b, end: x.d, lines: ['Y', 'Z'] }]).text, 'a\ni\nY\nZ\n');
+  for (const edits of [
+    x => [{ op: 'insert_after', anchor: x.a, lines: ['i'] }, { op: 'insert_before', anchor: x.b, lines: ['j'] }],
+    x => [{ op: 'replace', anchor: x.a, end: x.c, lines: ['y'] }, { op: 'insert_after', anchor: x.b, lines: ['z'] }],
+    x => [{ op: 'replace', anchor: x.b, lines: ['y'] }, { op: 'delete', anchor: x.b }],
+  ]) assert.match(run(edits).result.failures[0].error, /overlapping/);
 });
 
 test('denied, oversized, missing, generated and malformed edits never write', () => {

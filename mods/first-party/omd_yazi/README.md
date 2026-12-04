@@ -51,8 +51,9 @@ Change settings in `/mods`.
 ## Needs and limits
 
 - It asks to add commands, draw in a terminal pane, keep its state, run `yazi` outside the sandbox without network
-  access, insert text at the prompt and use the workspace's panel. The capabilities are `commands`, `terminal`, `store`,
-  `exec`, `os`, `pty`, `composer`, `inventory` and `services` (see
+  access, insert text at the prompt, use the workspace's panel and follow when the workspace shows or hides it. The
+  capabilities are `commands`, `terminal`, `store`, `exec`, `os`, `pty`, `composer`, `inventory`, `services`, `lifecycle`
+  and `events` (see
   [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
 - At most 16 mentions are inserted. Paths outside the session's root folder are skipped, and a notice says how many were
   skipped and why.
