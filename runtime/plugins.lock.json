@@ -19,10 +19,10 @@
   },
   "files": {
     ".agents/plugins/marketplace.json": "4bdd92f2f41cf2f44a791252a98c77a13ad0df1e914fa13533fad462dc02dbc6",
-    "plugins/omd-anchored-edit/.codex-plugin/omd.json": "3e86c728cd8b9b3ccd1f8747a7bb340ba330adf8083d24582906b0c0c027d02b",
+    "plugins/omd-anchored-edit/.codex-plugin/omd.json": "c7ba4f325bfdf962c47650e6e0ff6ddd534d71250220c3835634ed67ef59c571",
     "plugins/omd-anchored-edit/.codex-plugin/plugin.json": "9db0f6a6a44bd389e9cd45d54c6581a0c01f7c52d67d722910a4b91a48c1ed13",
     "plugins/omd-anchored-edit/README.md": "9dc60c03f8f011eff8eab7994f032faacfe79f0b269ef5460498341c28ad70cb",
-    "plugins/omd-anchored-edit/mod/index.ts": "b1963f36be56ea7462a93280fe512d6af691dd38d0c01b549a5b2e6038a8a05e",
+    "plugins/omd-anchored-edit/mod/index.ts": "ac80c27d95435cf3e0ff0e9db795324efed28168aa6c52f2586908bbdb8a2a0e",
     "plugins/omd-anchored-edit/mod/mod.json": "51edf11e34973334395c6c54102afbf3db186f7ca7b378470274524bf7820386",
     "plugins/omd-anchored-edit/skills/omd-anchored-edit/SKILL.md": "9a1fcb82de5db7bc9179e4b7383150c160f3757f3031cfa3d9d115cf7ffc9ae6"
   }

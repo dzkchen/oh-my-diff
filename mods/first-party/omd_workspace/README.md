@@ -210,11 +210,12 @@ Change settings in `/mods` (open the workspace's settings there). The same names
 ## Needs and limits
 
 - It asks to draw the whole screen and its panels, add `/workspace`, run `git` for the Changes panel, run the Shell and
-  your terminals in terminal panes, offer the `omd.workspace` service to other mods, follow turns and keep its state.
+  your terminals in terminal panes, offer the `omd.workspace` service to other mods, tell them when the shown panels change, follow turns and keep
+  its state.
   It also asks to write files and reach this computer's network so that `shell_write`, `shell_network` and terminals'
   `write` and `network` can work. Nothing writes or reaches the network unless you turn it on, and each start asks you
   first. The capabilities are `terminal`, `commands`, `exec`, `pty`, `fs.write`, `network`, `services`, `lifecycle`,
-  `inventory`, `packages` and `store` (see [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
+  `inventory`, `packages`, `events` and `store` (see [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
 - It holds the `packages` permission so that `/workspace off terminal` and `everywhere` can turn the mod off, after a
   confirmation. That permission also lets it change other mods' settings and model routes.
 - Turning the workspace off for a terminal or everywhere also removes the `omd_git` and `omd_files` panels from the
@@ -248,6 +249,12 @@ reason.
 | `arrange {tree}` | Sets the whole arrangement, unless the user has arranged it or the `arrangement` setting contains a valid tree (`/workspace reset` clears the user's arrangement but not that setting). A tree is `"chat"`, a panel id, `{split: 'horizontal' \| 'vertical', children: [2-4], ratio?}` or `{tabs: [panel ids]}`, with `chat` once and outside tabs | `{arranged: true}` |
 | `arrangement {}` | The arrangement with every shown panel | `{tree, by: 'user' \| 'mod' \| 'settings', preset?}` |
 | `mode {level, target?}` | Sets the screen mode like `/workspace mode`: `level` is `normal`, `half` or `full`, `target` is `chat` (the default), `dock` or a shown panel id. Unregistering the target clears it; refused while the workspace is off | `{mode}` |
+
+When the shown panels change, including `/workspace off` and `on` for the conversation, the workspace publishes
+`{panels: [ids]}` on the `omd_workspace/panels` [channel](../../reference/events-and-lifecycle.md#eventspublish). A
+change from its settings is published with its next command, key or turn end. `/workspace off terminal` and
+`everywhere` turn the mod off instead, which subscribers see as `mods_changed`. A terminal render can't call the
+service, so a mod that draws differently when docked subscribes to the channel, as `omd_lazygit` does.
 
 `register` fields:
 
