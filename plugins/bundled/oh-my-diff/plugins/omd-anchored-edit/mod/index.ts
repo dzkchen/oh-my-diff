@@ -90,7 +90,12 @@ function plan(rows: Row[], file: string, list: Edit[], failures: Json[]): Span[]
     else spans.push({ lo: start - 1, hi: end, lines: edit.lines });
   });
   spans.sort((a, b) => a.lo - b.lo || a.hi - b.hi);
-  for (let k = 1; k < spans.length; k++) if (spans[k].lo <= Math.max(spans[k - 1].lo, spans[k - 1].hi - 1)) throw new Error(`overlapping edits near line ${spans[k].lo + 1}; use one edit per range`);
+  let reach = 0;
+  spans.forEach((span, k) => {
+    const twin = spans[k - 1]?.lo === span.lo && span.hi === span.lo && spans[k - 1].hi === span.lo;
+    if (span.lo < reach || twin) throw new Error(`overlapping edits near line ${span.lo + 1}; use one edit per range`);
+    reach = Math.max(reach, span.hi);
+  });
   return spans;
 }
 

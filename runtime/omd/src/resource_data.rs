@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub const PAGE_BYTES: usize = 65_536;
 pub const SNAPSHOT_BYTES: usize = 262_144;
+pub(crate) const RESOURCE_RECORDS: usize = 1024;
+pub(crate) const RESOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 fn word(value: &str, extra: &[u8]) -> bool {
     !value.is_empty()
@@ -189,6 +191,76 @@ struct StoredResource {
     payload: Value,
 }
 
+pub(crate) fn lock(directory: &Path) -> io::Result<fs::File> {
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(directory.join(".resources.lock"))?;
+    let Some(budget) = LOCK_BUDGET.get() else {
+        lock.lock()?;
+        return Ok(lock);
+    };
+    let deadline = std::time::Instant::now() + budget;
+    let mut backoff = std::time::Duration::from_millis(1);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+            Err(fs::TryLockError::WouldBlock) => {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(io::Error::other("resource_store_busy"));
+                }
+                std::thread::sleep(backoff.min(left));
+                backoff = (backoff * 2).min(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+thread_local! {
+    static LOCK_BUDGET: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn within_lock_budget<T>(budget: std::time::Duration, work: impl FnOnce() -> T) -> T {
+    let previous = LOCK_BUDGET.replace(Some(budget));
+    let result = work();
+    LOCK_BUDGET.set(previous);
+    result
+}
+
+pub(crate) fn write_fresh(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    crate::fsio::write_if_changed(path, bytes)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)?
+        .set_modified(std::time::SystemTime::now())
+}
+
+fn record_usage(directory: &Path) -> io::Result<(usize, u64)> {
+    let (mut records, mut total) = (0, 0u64);
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_type()?.is_symlink() {
+            return Err(io::Error::other("resource_directory_invalid"));
+        }
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            records += 1;
+            total = total.saturating_add(entry.metadata()?.len());
+        }
+    }
+    Ok((records, total))
+}
+
 pub struct ResourceStore<'a> {
     pub root: &'a Path,
     pub binding: &'a ResourceBinding,
@@ -228,38 +300,20 @@ impl ResourceStore<'_> {
         let name = format!("{sha256}.json");
         let directory = self.directory()?;
         let path = directory.join(&name);
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(directory.join(".resources.lock"))?;
-        lock.try_lock()
-            .map_err(|_| io::Error::other("resource_store_busy"))?;
+        let _lock = lock(&directory)?;
         if !path.try_exists()? {
-            let mut total = 0u64;
-            let mut entries = 0;
-            for entry in fs::read_dir(&directory)?.take(1025) {
-                let entry = entry?;
-                entries += 1;
-                if entry.file_type()?.is_symlink() {
-                    return Err(io::Error::other("resource_directory_invalid"));
-                }
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "json")
-                {
-                    total = total.saturating_add(entry.metadata()?.len());
-                }
-            }
-            if entries >= 1024 || total.saturating_add(bytes.len() as u64) > 64 * 1024 * 1024 {
+            let over = |(records, total): (usize, u64)| {
+                records >= RESOURCE_RECORDS
+                    || total.saturating_add(bytes.len() as u64) > RESOURCE_BYTES
+            };
+            if over(record_usage(&directory)?) && {
+                self.compact()?;
+                over(record_usage(&directory)?)
+            } {
                 return Err(io::Error::other("resource_store_quota"));
             }
         }
-        crate::fsio::write_if_changed(&path, &bytes)?;
+        write_fresh(&path, &bytes)?;
         Ok(ResourceRef {
             reference: sha256.clone(),
             sha256,
@@ -316,19 +370,30 @@ impl ResourceStore<'_> {
             return Err(io::Error::other("resource_page_limit"));
         }
         let loaded = self.load(reference, kind)?;
-        let payload = match self.blob_text(&loaded)? {
-            Some(text) => text,
-            None => serde_json::to_string(&loaded)?,
+        let (window, start, total) = match loaded.get("blob") {
+            Some(Value::String(digest)) => self.blob_window(digest, cursor, max_bytes)?,
+            Some(_) => return Err(io::Error::other("blob_reference_invalid")),
+            None => {
+                let text = serde_json::to_vec(&loaded)?;
+                let total = text.len();
+                (text, 0, total)
+            }
         };
-        if cursor > payload.len() || !payload.is_char_boundary(cursor) {
+        let boundary = |at: usize| at == total || (window[at - start] as i8) >= -64;
+        if cursor > total || !boundary(cursor) {
             return Err(io::Error::other("resource_cursor_invalid"));
         }
-        let end = payload.floor_char_boundary(cursor.saturating_add(max_bytes));
-        if end == cursor && end < payload.len() {
+        let mut end = cursor.saturating_add(max_bytes).min(total);
+        while !boundary(end) {
+            end -= 1;
+        }
+        if end == cursor && end < total {
             return Err(io::Error::other("resource_page_too_small"));
         }
+        let text = std::str::from_utf8(&window[cursor - start..end - start])
+            .map_err(|_| io::Error::other("blob_integrity_failed"))?;
         Ok(
-            json!({"reference":reference,"text":&payload[cursor..end],"cursor":(end<payload.len()).then_some(end),"bytes":payload.len()}),
+            json!({"reference":reference,"text":text,"cursor":(end<total).then_some(end),"bytes":total}),
         )
     }
 }

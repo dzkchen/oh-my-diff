@@ -18,6 +18,23 @@ type Saved = {
 };
 const EMPTY: Saved = { info: null, open: false, notice: null, banner: [], overrides: {}, snoozed: null, skipped: null, shown: null, seen: 0, requests: 0, mark: null };
 const DAY = 86_400_000;
+const ASCII = /^[\x20-\x7e]*$/;
+const WIDE = /[ᄀ-ᅟ\u17A4⺀-꓏ꥠ-꥿가-퟿豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3ffff}]|\p{Extended_Pictographic}|\p{Emoji_Presentation}/u;
+const ZERO = /[\u1160-\u11ff\uD7B0-\uD7FF\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]/u;
+const EMOJI = /^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}]|[#*0-9]\uFE0F?\u20E3)[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]*$/u;
+let segments: Intl.Segmenter | undefined;
+const graphemes = (text: string) => [...(segments ??= new Intl.Segmenter()).segment(text)].map(item => item.segment);
+const widthOf = (text: string) => ASCII.test(text) ? text.length : graphemes(text).reduce((sum, grapheme) => sum + (EMOJI.test(grapheme) ? 2
+  : [...grapheme.replace(/([‘’“”])\uFE01/gu, '$1$1')].reduce((width, char) => width + (char !== '\u115F' && ZERO.test(char) ? 0 : char === '\u17D8' ? 3 : WIDE.test(char) ? 2 : 1), 0)), 0);
+const clip = (text: string, max: number) => {
+  if (widthOf(text) <= max) return text;
+  let kept = '';
+  for (const grapheme of graphemes(text)) {
+    if (widthOf(kept + grapheme) > max - 1) break;
+    kept += grapheme;
+  }
+  return `${kept}…`;
+};
 const CHOICES: Record<string, string[]> = { checks: ['on', 'off'], auto: ['off', 'on'], channel: ['stable', 'prerelease', 'nightly'], cadence: ['daily', 'weekly'] };
 
 export default function activate(api: ModAPI) {
@@ -128,19 +145,36 @@ export default function activate(api: ModAPI) {
   });
 
   // Dialog height counts text lines, so long text is wrapped here instead of by the renderer.
-  const wrap = (value: string, lines: number, width = 72) => visible(value, 2000).split(/(\n)| /).filter(word => word !== undefined).reduce<string[]>((rows, word) => {
-    if (word === '\n') return [...rows, ''];
-    const last = rows.length ? `${rows[rows.length - 1]} ${word}`.trimStart() : word;
-    if (rows.length && last.length <= width) rows[rows.length - 1] = last; else rows.push(word);
+  const wrapRows = (value: string, width: number) => visible(value, 2000).split('\n').flatMap(paragraph => {
+    const rows = [''];
+    for (const word of paragraph.split(' ').filter(Boolean)) {
+      const joined = rows[rows.length - 1] ? `${rows[rows.length - 1]} ${word}` : word;
+      if (widthOf(joined) <= width) { rows[rows.length - 1] = joined; continue; }
+      if (rows[rows.length - 1]) rows.push('');
+      for (const grapheme of graphemes(word)) {
+        if (widthOf(rows[rows.length - 1] + grapheme) > width) rows.push('');
+        rows[rows.length - 1] += grapheme;
+      }
+    }
     return rows;
-  }, []).slice(0, lines).join('\n');
-  const line = (id: string, label: string, value: string, tone: TerminalTone = 'normal', lines = 3, width = 72): TerminalComponent =>
+  });
+  const wrap = (value: string, lines: number, width: number) => {
+    const rows = wrapRows(value, width);
+    return (rows.length > lines ? [...rows.slice(0, lines - 1), clip(`${rows[lines - 1]}…`, width)] : rows).join('\n');
+  };
+  const lineAt = (width: number) => (id: string, label: string, value: string, tone: TerminalTone = 'normal', lines = 3): TerminalComponent =>
     ({ type: 'text', id: `omd_update_${id}`, label, text: wrap(value, lines, width), tone });
+  const welcome = (entries: string[], width: number, limit: number): TerminalComponent[] => {
+    const rows = entries.flatMap((value, index) => wrapRows(value, width).map(text => ({ text, tone: index === entries.length - 1 ? 'accent' : 'muted' as TerminalTone })));
+    const cut = rows.length > limit;
+    return (limit < 2 ? [] : [...rows.slice(0, cut ? limit - 1 : limit), ...cut ? [{ text: clip('… /update shows all', width), tone: 'muted' as TerminalTone }] : []])
+      .map((row, index): TerminalComponent => ({ type: 'text', id: `omd_update_welcome_${index}`, label: 'Update', text: row.text, tone: row.tone }));
+  };
   const button = (verb: string, label: string): TerminalComponent =>
     ({ type: 'button', id: `omd_update_${verb.replace(/\W+/g, '_')}`, label, text: label, action: { command: 'omd_update:update', args: verb } });
   const when = (seconds: number | null | undefined) => seconds ? new Date(seconds * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never';
 
-  const release = (state: Saved, available: Release): TerminalComponent[] => [
+  const release = (line: ReturnType<typeof lineAt>, state: Saved, available: Release): TerminalComponent[] => [
     line('available', 'Available', `Oh My Diff ${visible(available.version, 80)}${available.prerelease ? ' (prerelease)' : ''} is out. Choose Update now, then restart codex; or quit and run omd update in a shell.`, 'accent', 2),
     ...(available.notes ? [line('notes', 'Release notes', available.notes, 'normal', 8)] : []),
     ...(available.page ? [line('page', 'Release page', available.page, 'muted', 2)] : []),
@@ -150,7 +184,7 @@ export default function activate(api: ModAPI) {
     button('later', 'Remind me in a week'),
     button('skip', 'Skip this version'),
   ];
-  const modUpdates = (info: Info, mods: Mods): TerminalComponent[] => [
+  const modUpdates = (line: ReturnType<typeof lineAt>, info: Info, mods: Mods): TerminalComponent[] => [
     line('mods_out', 'Mod updates', `${out(mods)} Your Oh My Diff version stays the same.`, 'accent', 3),
     ...(same(mods, info.pending_mods) ? [line('mods_pending', 'Downloaded', 'Downloaded and verified; they install the next time OMD starts with no other session open.', 'success', 2)] : []),
     ...(same(mods, info.held_mods) ? [line('mods_held', 'Rolled back', 'You rolled these back; automatic updates skip them. Choose Update mods to install them again.', 'muted', 2)] : []),
@@ -160,7 +194,8 @@ export default function activate(api: ModAPI) {
     button('later', 'Remind me in a week'),
     button('skip', 'Skip these updates'),
   ];
-  const dialog = (state: Saved): TerminalComponent => {
+  const dialog = (state: Saved, width: number): TerminalComponent => {
+    const line = lineAt(width);
     const info = state.info;
     const checks = setting(state, 'checks'), auto = setting(state, 'auto'), channel = setting(state, 'channel'), cadence = setting(state, 'cadence');
     const status = !info ? [line('unmanaged', 'Installation', 'This Oh My Diff was not installed by the OMD installer, so it has no update checks.', 'muted')]
@@ -172,7 +207,7 @@ export default function activate(api: ModAPI) {
         ...(info.held ? [line('held', 'Rolled back', `You rolled back from ${visible(info.held.version, 40)}; automatic updates skip it. Run omd update to install it again.`, 'muted', 2)] : []),
         ...(info.failed ? [line('failed', 'Last update', `The update to ${visible(info.failed.version, 40)} failed and nothing changed: ${visible(info.failed.error, 300)}`, 'failure', 4)] : []),
         ...(info.failed_mods ? [line('failed_mods', 'Last mod update', `The first-party mod update failed and nothing changed: ${visible(info.failed_mods.error, 300)}`, 'failure', 4)] : []),
-        ...(info.available ? release(state, info.available) : info.mods ? modUpdates(info, info.mods) : info.blocked && !info.error ? []
+        ...(info.available ? release(line, state, info.available) : info.mods ? modUpdates(line, info, info.mods) : info.blocked && !info.error ? []
           : [line('current', 'Status', info.error ? `The last check failed: ${visible(info.error, 200)}` : info.checked_at ? 'You have the newest release for your settings.' : 'No check has run yet; run omd update check in a shell.', info.error ? 'attention' : 'muted', 3)]),
         ...(info.blocked ? [line('blocked', 'Not compatible', `Oh My Diff ${visible(info.blocked.version, 40)} needs: ${(info.blocked.reasons ?? []).map(reason => visible(reason, 120)).join('; ')}`, 'attention', 4)] : []),
       ];
@@ -195,11 +230,15 @@ export default function activate(api: ModAPI) {
     const state = saved();
     const presentation = input.presentation;
     const intro = state.banner.length > 0 && presentation?.phase === 'fresh' && presentation.surface !== 'inline';
-    if (intro && state.mark && presentation?.surface === 'fullscreen') save({ ...state.mark, mark: null });
-    if (!intro && !state.open) return null;
+    const { client } = input;
+    const room = client?.welcome;
+    const banner = intro ? welcome(state.banner, Math.min(56, room?.columns ?? client?.columns ?? 56), Math.min(7, (room?.rows ?? 12) - 6)) : [];
+    if (banner.length && state.mark && room !== null) save({ ...state.mark, mark: null });
+    if (!banner.length && !state.open) return null;
+    const stage = client?.chat && client.chat.columns >= 48 && client.chat.rows >= 14 ? client.chat.columns : client?.columns ?? 80;
     return { sites: {
-      ...(intro ? { welcome: { mode: 'wrap', components: [{ type: 'slot' }, ...state.banner.map((value, index) => line(`welcome_${index}`, 'Update', value, index === state.banner.length - 1 ? 'accent' : 'muted', 2, 56))] } } : {}),
-      ...(state.open ? { dialog: { mode: 'wrap', components: [{ type: 'slot' }, dialog(state)] } } : {}),
+      ...(banner.length ? { welcome: { mode: 'wrap', components: [{ type: 'slot' }, ...banner] } } : {}),
+      ...(state.open ? { dialog: { mode: 'wrap', components: [{ type: 'slot' }, dialog(state, Math.max(10, Math.min(72, stage - 8)))] } } : {}),
     } };
   });
 }

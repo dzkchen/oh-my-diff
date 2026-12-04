@@ -52,8 +52,9 @@ Change settings in `/mods`.
 ## Needs and limits
 
 - It asks to add commands, draw in a terminal pane, keep its state, run `lazygit` outside the sandbox with network
-  access, insert text at the prompt and use the workspace's panel. The capabilities are `commands`, `terminal`, `store`,
-  `exec`, `os`, `pty`, `composer`, `inventory` and `services` (see
+  access, insert text at the prompt, use the workspace's panel and follow when the workspace shows or hides it. The
+  capabilities are `commands`, `terminal`, `store`, `exec`, `os`, `pty`, `composer`, `inventory`, `services`, `lifecycle`
+  and `events` (see
   [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
 - For this run only, a small config file replaces lazygit's `os.edit`, `os.editAtLine` and `os.openDirInEditor` and
   sends the path and line to OMD.

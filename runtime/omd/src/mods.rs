@@ -910,6 +910,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(10);
 struct TerminalPayload {
     shared: Value,
     hash: String,
+    event: String,
     sites: Option<serde_json::Map<String, Value>>,
 }
 
@@ -924,10 +925,27 @@ impl TerminalPayload {
                 Value::Object(sites) => Some(sites),
                 _ => None,
             });
-        let hash = crate::sha256_hex(shared.to_string().as_bytes());
+        let rest = shared.as_object().map(|shared| {
+            shared
+                .iter()
+                .filter(|(name, _)| *name != "event")
+                .collect::<BTreeMap<_, _>>()
+        });
+        let hash = crate::sha256_hex(
+            rest.map_or_else(
+                || shared.to_string(),
+                |rest| serde_json::to_string(&rest).unwrap_or_default(),
+            )
+            .as_bytes(),
+        );
+        let event = shared
+            .get("event")
+            .map(Value::to_string)
+            .unwrap_or_default();
         Self {
             shared,
             hash,
+            event,
             sites,
         }
     }
@@ -941,12 +959,17 @@ impl TerminalPayload {
             .collect()
     }
 
-    fn key(&self, own: &serde_json::Map<String, Value>) -> String {
+    fn key(&self, stamp: &str, own: &serde_json::Map<String, Value>, event_read: bool) -> String {
+        let event = if event_read { self.event.as_str() } else { "" };
         if own.is_empty() {
-            return self.hash.clone();
+            return format!("{stamp}:{}:{event}", self.hash);
         }
         let sites = serde_json::to_string(own).unwrap_or_default();
-        format!("{}:{}", self.hash, crate::sha256_hex(sites.as_bytes()))
+        format!(
+            "{stamp}:{}:{event}:{}",
+            self.hash,
+            crate::sha256_hex(sites.as_bytes())
+        )
     }
 
     fn payload(&self, own: serde_json::Map<String, Value>) -> Value {
@@ -2980,6 +3003,8 @@ struct Reply {
     ui_written: bool,
     #[serde(default)]
     clock_read: bool,
+    #[serde(default)]
+    event_read: bool,
     value: Value,
     #[serde(default)]
     calls: Vec<ModHostCall>,
@@ -3599,6 +3624,7 @@ pub struct ModHost {
     renders: BTreeMap<String, (String, Value, Option<Instant>)>,
     terminal_revision: u64,
     clock_reads: BTreeSet<String>,
+    event_reads: BTreeSet<String>,
     ui_mods: Option<Vec<String>>,
     rendered: HashMap<String, render::Rendered>,
     chains: Vec<Value>,
@@ -3700,7 +3726,7 @@ pub fn terminal_shared(
             let stamp = host.terminal_state_key(&id, thread.as_deref());
             let key = stamp
                 .as_ref()
-                .map(|stamp| format!("{stamp}:{}", payload.key(&own)));
+                .map(|stamp| payload.key(stamp, &own, host.event_reads.contains(&id)));
             let cached = key.as_ref().and_then(|key| {
                 host.renders
                     .get(&id)
@@ -3717,7 +3743,7 @@ pub fn terminal_shared(
                     own,
                 ));
             }
-            results.push((id, cached.map(Ok), key, stamp));
+            results.push((id, cached.map(Ok), stamp.clone(), stamp));
         }
         (generation, revision, results, pending)
     };
@@ -3787,8 +3813,7 @@ pub fn terminal_shared(
         });
         for (index, value, input_stamp, stamp) in replies {
             results[index].1 = Some(value);
-            results[index].2 = input_stamp
-                .map(|stamp| format!("{stamp}:{}", payload.key(&payload.own(&results[index].0))));
+            results[index].2 = input_stamp;
             results[index].3 = stamp;
         }
         let mut host = runtime
@@ -3815,9 +3840,7 @@ pub fn terminal_shared(
                     let own = payload.own(id);
                     let begun = host.begin(id, generation, &active, thread.as_deref());
                     let stamp = host.terminal_state_key(&results[index].0, thread.as_deref());
-                    results[index].2 = stamp
-                        .as_ref()
-                        .map(|stamp| format!("{stamp}:{}", payload.key(&own)));
+                    results[index].2 = stamp.clone();
                     results[index].3 = stamp;
                     (index, begun, own)
                 })
@@ -3825,10 +3848,12 @@ pub fn terminal_shared(
             continue;
         }
         let mut accepted = Vec::new();
-        for (id, value, key, _) in results {
+        for (id, value, stamp, _) in results {
             let result = value.unwrap_or_else(|| Err(failure("callback_cancelled")));
-            match (&result, key) {
-                (Ok(value), Some(key)) => {
+            match (&result, stamp) {
+                (Ok(value), Some(stamp)) => {
+                    let key =
+                        payload.key(&stamp, &payload.own(&id), host.event_reads.contains(&id));
                     let clock = host.clock_reads.contains(&id).then(Instant::now);
                     host.renders.insert(id.clone(), (key, value.clone(), clock));
                 }
@@ -4428,6 +4453,7 @@ impl ModHost {
             renders: BTreeMap::new(),
             terminal_revision: 0,
             clock_reads: BTreeSet::new(),
+            event_reads: BTreeSet::new(),
             ui_mods: mod_ui_allowlist().map(<[String]>::to_vec),
             rendered: HashMap::new(),
             chains: Vec::new(),
@@ -6417,6 +6443,11 @@ impl ModHost {
             } else {
                 self.clock_reads.remove(&loaded.package.id);
             }
+            if reply.event_read {
+                self.event_reads.insert(loaded.package.id.clone());
+            } else {
+                self.event_reads.remove(&loaded.package.id);
+            }
         }
         Ok((reply.value, reply.state))
     }
@@ -6818,9 +6849,10 @@ impl ModHost {
                 continue;
             }
             let own = payload.own(&id);
-            let key = self
-                .terminal_state_key(&id, thread.as_deref())
-                .map(|stamp| format!("{stamp}:{}", payload.key(&own)));
+            let stamp = self.terminal_state_key(&id, thread.as_deref());
+            let key = stamp
+                .as_ref()
+                .map(|stamp| payload.key(stamp, &own, self.event_reads.contains(&id)));
             // A handler that read the clock is rerun once its result is a second old.
             if let (Some(key), Some((cached, value, clock))) = (&key, self.renders.get(&id))
                 && key == cached
@@ -6830,12 +6862,12 @@ impl ModHost {
                 continue;
             }
             let begun = self.begin(&id, generation, &active, thread.as_deref());
-            stale.push((results.len(), key, begun, own));
+            stale.push((results.len(), stamp, begun, own));
             results.push((id, None));
         }
         // Terminal handlers make no host calls, so their runners work in parallel.
         let payload = &payload;
-        let replies = concurrently(stale, &active, |(index, key, begun, own), active| {
+        let replies = concurrently(stale, &active, |(index, stamp, begun, own), active| {
             let reply = begun.and_then(|mut invocation| {
                 if invocation.migrate {
                     invocation.loaded.state =
@@ -6863,9 +6895,9 @@ impl ModHost {
                     });
                 Ok((invocation, reply))
             });
-            (index, key, reply)
+            (index, stamp, reply)
         });
-        for (index, key, reply) in replies {
+        for (index, stamp, reply) in replies {
             let id = results[index].0.clone();
             let result = match reply {
                 Ok((invocation, reply)) => {
@@ -6887,8 +6919,10 @@ impl ModHost {
                 }
                 Err(error) => Err(error),
             };
-            match (&result, key) {
-                (Ok(value), Some(key)) => {
+            match (&result, stamp) {
+                (Ok(value), Some(stamp)) => {
+                    let key =
+                        payload.key(&stamp, &payload.own(&id), self.event_reads.contains(&id));
                     let clock = self.clock_reads.contains(&id).then(Instant::now);
                     self.renders.insert(id.clone(), (key, value.clone(), clock));
                 }
@@ -6958,7 +6992,7 @@ impl ModHost {
         // A command's result stands in for the `terminal` handler for a second, like a clock read.
         if matched && let Some(stamp) = stamp {
             let payload = TerminalPayload::new(payload.clone());
-            let key = format!("{stamp}:{}", payload.key(&payload.own(id)));
+            let key = payload.key(&stamp, &payload.own(id), self.event_reads.contains(id));
             self.renders
                 .insert(id.to_owned(), (key, patch, Some(Instant::now())));
         }

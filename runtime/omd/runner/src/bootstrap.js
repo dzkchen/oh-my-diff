@@ -9,6 +9,7 @@ const packageAssets = () => parsedAssets ??= (Object.hasOwn(request, 'assets') ?
 request.hook_budget_ms ??= 1000;
 let now = request.virtual_time_ms;
 let clockRead = false;
+let eventRead = false;
 if (Number.isSafeInteger(now)) {
   const Frozen = class extends Date {
     constructor(...args) { if (!args.length) clockRead = true; super(...(args.length ? args : [now])); }
@@ -78,6 +79,7 @@ function serve(line) {
   receipts = request.receipts;
   if (Number.isSafeInteger(next.virtual_time_ms)) now = next.virtual_time_ms;
   clockRead = false;
+  eventRead = false;
   if (request.session_activation || request.event === 'component') {
     state = structuredCloneFallback(next.state);
     uiState = structuredCloneFallback(next.ui_state ?? null);
@@ -928,7 +930,12 @@ const api = Object.freeze({
   }),
 });
 globalThis.__omd = { api, handlers, intercept, flushSubscriptions, tools, dynamicTool: name => dynamicTools && (input => dynamicTools({ name, arguments: input })), commands, serviceHandlers, virtualReaders, completers, registrations, echo, updates,
-  state: () => rendering ? request.state : state, ui: () => ({ui_state: JSON.stringify(uiState), ui_read: uiRead, ui_written: uiWritten, clock_read: clockRead}), request, calls,
+  state: () => rendering ? request.state : state, ui: () => ({ui_state: JSON.stringify(uiState), ui_read: uiRead, ui_written: uiWritten, clock_read: clockRead, event_read: eventRead}), request, calls,
+  watch: input => {
+    if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'event')) return input;
+    let { event } = input;
+    return Object.defineProperty(input, 'event', { get() { eventRead = true; return event; }, set(value) { event = value; }, enumerable: true, configurable: true });
+  },
   ready: () => {
     activatedState = structuredCloneFallback(state); activating = false;
   }, serve, base, component: step };
