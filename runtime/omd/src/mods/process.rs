@@ -2,9 +2,11 @@ use super::Result;
 use super::code_cache::CacheRoot;
 use super::code_cache::CodeCache;
 use super::failure;
+use crate::host::Child;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
@@ -13,8 +15,6 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::path::PathBuf;
-use crate::host::Child;
-use std::fs::File;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::Condvar;
@@ -338,12 +338,7 @@ struct RunnerOutput {
 }
 
 impl RunnerOutput {
-    fn new(
-        stdout: File,
-        stderr: File,
-        wake: UnixStream,
-        shutdown: UnixStream,
-    ) -> Self {
+    fn new(stdout: File, stderr: File, wake: UnixStream, shutdown: UnixStream) -> Self {
         let wake = Arc::new(wake);
         let (lines, reader) = lines(RunnerPipe {
             pipe: stdout,

@@ -49340,7 +49340,7 @@ index b138a5a7d2848ce1a6aad0fd73b7dda178dea71a..ed2d8f948d3ee61788a1567a2d5644e8
      let key_hints = props.key_hints;
      // The configurable status line has its own layout. An agent label by itself still belongs
 diff --git a/codex-rs/tui/src/bottom_pane/list_selection_view.rs b/codex-rs/tui/src/bottom_pane/list_selection_view.rs
-index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb19e73d69 100644
+index eeea1342e41a416d0f18560d95aa5a24f94dd036..fafa0618131c60e674fce453859320f1d1487fbf 100644
 --- a/codex-rs/tui/src/bottom_pane/list_selection_view.rs
 +++ b/codex-rs/tui/src/bottom_pane/list_selection_view.rs
 @@ -3,6 +3,7 @@
@@ -49530,7 +49530,7 @@ index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb
      pub(crate) fn take_last_selected_index(&mut self) -> Option<usize> {
          self.last_selected_actual_idx.take()
      }
-@@ -1083,44 +1147,100 @@ impl ListSelectionView {
+@@ -1083,44 +1147,106 @@ impl ListSelectionView {
          };
          let mut lines = wrap_styled_line(hint, width);
          if self.reserve_result_rows {
@@ -49578,11 +49578,17 @@ index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb
 +    }
 +
 +    fn reserved(&self, width: u16) -> Reserved {
-+        if let Some(reserved) = self.reserved.get().filter(|reserved| reserved.width == width) {
++        if let Some(reserved) = self
++            .reserved
++            .get()
++            .filter(|reserved| reserved.width == width)
++        {
 +            return reserved;
 +        }
 +        let wrap = |line: Line<'static>| word_wrap_lines([line], usize::from(width.max(1))).len();
-+        let fits = |text: &str| !text.contains('\n') && UnicodeWidthStr::width(text) <= usize::from(width.max(1));
++        let fits = |text: &str| {
++            !text.contains('\n') && UnicodeWidthStr::width(text) <= usize::from(width.max(1))
++        };
 +        let hints = if self.reserve_result_rows {
 +            let mut distinct: Vec<&Line<'static>> = Vec::new();
 +            for hint in self
@@ -49662,7 +49668,7 @@ index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb
              self.selected_actual_idx()
                  .and_then(|idx| self.active_items().get(idx))
                  .and_then(|item| item.description.as_ref())
-@@ -1130,19 +1250,11 @@ impl ListSelectionView {
+@@ -1130,19 +1256,11 @@ impl ListSelectionView {
          }
          .or_else(|| self.footer_note.clone());
          let mut lines = note.map(wrap).unwrap_or_default();
@@ -49685,7 +49691,7 @@ index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb
          lines
      }
 
-@@ -1559,6 +1671,36 @@ impl Renderable for ListSelectionView {
+@@ -1559,6 +1677,36 @@ impl Renderable for ListSelectionView {
      }
 
      fn desired_height(&self, width: u16) -> u16 {
@@ -49722,7 +49728,7 @@ index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb
          // Inner content width after menu surface horizontal insets (2 per side).
          let inner_width = popup_content_width(width);
 
-@@ -1633,12 +1775,7 @@ impl Renderable for ListSelectionView {
+@@ -1633,12 +1781,7 @@ impl Renderable for ListSelectionView {
          height
      }
 
@@ -49736,7 +49742,7 @@ index eeea1342e41a416d0f18560d95aa5a24f94dd036..ced43cc641153c9ef90833a1ae8430cb
          let search_field_visible = self.search_field_visible();
          let inner_width = popup_content_width(area.width);
          let side_w = self.side_layout_width(inner_width);
-@@ -1925,6 +2062,14 @@ impl Renderable for ListSelectionView {
+@@ -1925,6 +2068,14 @@ impl Renderable for ListSelectionView {
                  Paragraph::new(hint_lines).dim().render(hint_area, buf);
              }
          }
@@ -153333,17 +153339,19 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dbba78f0f937d5c9e0c918e225f06d74214c184c
+index 0000000000000000000000000000000000000000..065e1f77913ddbf0fd795c58880924e57317bfdd
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
-@@ -0,0 +1,1153 @@
+@@ -0,0 +1,1148 @@
 +use super::Result;
 +use super::code_cache::CacheRoot;
 +use super::code_cache::CodeCache;
 +use super::failure;
++use crate::host::Child;
 +use serde_json::Value;
 +use std::collections::BTreeMap;
 +use std::collections::BTreeSet;
++use std::fs::File;
 +use std::io::BufRead;
 +use std::io::BufReader;
 +use std::io::Read;
@@ -153352,8 +153360,6 @@ index 0000000000000000000000000000000000000000..dbba78f0f937d5c9e0c918e225f06d74
 +use std::os::unix::net::UnixStream;
 +use std::path::Path;
 +use std::path::PathBuf;
-+use crate::host::Child;
-+use std::fs::File;
 +use std::process::Command;
 +use std::sync::Arc;
 +use std::sync::Condvar;
@@ -153677,12 +153683,7 @@ index 0000000000000000000000000000000000000000..dbba78f0f937d5c9e0c918e225f06d74
 +}
 +
 +impl RunnerOutput {
-+    fn new(
-+        stdout: File,
-+        stderr: File,
-+        wake: UnixStream,
-+        shutdown: UnixStream,
-+    ) -> Self {
++    fn new(stdout: File, stderr: File, wake: UnixStream, shutdown: UnixStream) -> Self {
 +        let wake = Arc::new(wake);
 +        let (lines, reader) = lines(RunnerPipe {
 +            pipe: stdout,
@@ -154492,10 +154493,10 @@ index 0000000000000000000000000000000000000000..dbba78f0f937d5c9e0c918e225f06d74
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..59f9cbc7e59cd6394de6d75dd1361313ae3421ef
+index 0000000000000000000000000000000000000000..e811943ee697c974ce38aba0ebd90bd2f55269fe
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,590 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -154789,8 +154790,16 @@ index 0000000000000000000000000000000000000000..59f9cbc7e59cd6394de6d75dd1361313
 +        "surface":{"events":{},"replacements":[],"middleware":[],"intercept":{"render":"terminal"},"state":"store","contracts":"contracts"},
 +        "state":null,"settings":{},"event":"intercept","name":"0","serve":true,"hook_budget_ms":1000,
 +        "payload":{"surface":"render","input":input,"original":input,"origin":{"caller":"engine"}}});
-+    super::size_pools(u64::MAX, Some(super::PoolSize { callbacks: 0, renders: 6 }));
-+    let keys = (0..6).map(|n| format!("render-pool-{n}")).collect::<Vec<_>>();
++    super::size_pools(
++        u64::MAX,
++        Some(super::PoolSize {
++            callbacks: 0,
++            renders: 6,
++        }),
++    );
++    let keys = (0..6)
++        .map(|n| format!("render-pool-{n}"))
++        .collect::<Vec<_>>();
 +    let render = |key: &str| {
 +        evaluate_warm(
 +            key,
@@ -154881,32 +154890,32 @@ index 0000000000000000000000000000000000000000..59f9cbc7e59cd6394de6d75dd1361313
 +        "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
 +        "state":null,"settings":{},"event":"command","name":"batch","hook_budget_ms":1000,"payload":null});
 +    let mut frames = Vec::new();
-+    let reply = super::evaluate(
-+        &request,
-+        None,
-+        BUDGET,
-+        &|| true,
-+        &mut |frame| {
-+            frames.push(frame.clone());
-+            let answer = |call: &serde_json::Value| match call["operation"].as_str() {
-+                Some("second") => json!({"error":"denied"}),
-+                _ => json!({"value":call["arguments"]}),
-+            };
-+            Ok(match frame["call_batch"].as_array() {
-+                Some(calls) => calls.iter().map(answer).collect(),
-+                None => answer(&frame["call"]),
-+            })
-+        },
-+    )
++    let reply = super::evaluate(&request, None, BUDGET, &|| true, &mut |frame| {
++        frames.push(frame.clone());
++        let answer = |call: &serde_json::Value| match call["operation"].as_str() {
++            Some("second") => json!({"error":"denied"}),
++            _ => json!({"value":call["arguments"]}),
++        };
++        Ok(match frame["call_batch"].as_array() {
++            Some(calls) => calls.iter().map(answer).collect(),
++            None => answer(&frame["call"]),
++        })
++    })
 +    .unwrap();
 +    assert_eq!(
 +        frames
 +            .iter()
 +            .map(|frame| frame["call_batch"].clone())
 +            .collect::<Vec<_>>(),
-+        [json!([{"operation":"first","arguments":1},{"operation":"second","arguments":null}]), json!(null)]
++        [
++            json!([{"operation":"first","arguments":1},{"operation":"second","arguments":null}]),
++            json!(null)
++        ]
 +    );
-+    assert_eq!(frames[1]["call"], json!({"operation":"third","arguments":3}));
++    assert_eq!(
++        frames[1]["call"],
++        json!({"operation":"third","arguments":3})
++    );
 +    assert_eq!(
 +        reply["value"],
 +        json!({"first":{"ok":true,"value":1},"second":{"ok":false,"error":"denied"},
@@ -193681,10 +193690,10 @@ index 0000000000000000000000000000000000000000..b1fd1ca56b82b02f6adf7a1e357fd538
 +}
 diff --git a/codex-rs/tui/src/chatwidget/omd_extensions.rs b/codex-rs/tui/src/chatwidget/omd_extensions.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8130d81b875e30cb6d4a1123b46d794b28a73103
+index 0000000000000000000000000000000000000000..f71df487d388c96cf34a80fc2bb608b286becf08
 --- /dev/null
 +++ b/codex-rs/tui/src/chatwidget/omd_extensions.rs
-@@ -0,0 +1,780 @@
+@@ -0,0 +1,781 @@
 +use super::*;
 +use crate::app_event::AppEvent;
 +use crate::bottom_pane::SearchMode;
@@ -193768,9 +193777,10 @@ index 0000000000000000000000000000000000000000..8130d81b875e30cb6d4a1123b46d794b
 +            .collect());
 +    }
 +    let store = ModStore::open(root.clone()).map_err(|error| error.to_string())?;
-+    let configuration =
-+        crate::mod_runtime::configuration_listing(|| codex_omd::package_controls::list(&store, None))
-+            .map_err(|error| error.to_string())?;
++    let configuration = crate::mod_runtime::configuration_listing(|| {
++        codex_omd::package_controls::list(&store, None)
++    })
++    .map_err(|error| error.to_string())?;
 +    let runtime = crate::omd::mod_status();
 +    let terminal = crate::mod_runtime::terminal_failures();
 +    let status = ModStore::open(root)
@@ -203001,10 +203011,10 @@ index 0000000000000000000000000000000000000000..079a8e47dde8d233708cf3f0ff340fc3
 +}
 diff --git a/codex-rs/tui/src/mod_render.rs b/codex-rs/tui/src/mod_render.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..977ababa0f6d9a11f1b4cc6d0179d4d5f243538c
+index 0000000000000000000000000000000000000000..f784a9008f3cd606cb27b03526f5f1831f6c969e
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_render.rs
-@@ -0,0 +1,1141 @@
+@@ -0,0 +1,1144 @@
 +use std::cell::Cell;
 +use std::collections::HashMap;
 +use std::collections::VecDeque;
@@ -203856,7 +203866,10 @@ index 0000000000000000000000000000000000000000..977ababa0f6d9a11f1b4cc6d0179d4d5
 +                        return latest(&instance, &binding);
 +                    };
 +                    return engine(|engine| {
-+                        if engine.context != context || !binding.current() || engine.binding.as_ref() != Some(&binding) {
++                        if engine.context != context
++                            || !binding.current()
++                            || engine.binding.as_ref() != Some(&binding)
++                        {
 +                            return None;
 +                        }
 +                        engine.remember(key, instance, rendered.clone(), cleared, context);
@@ -207639,10 +207652,10 @@ index 0000000000000000000000000000000000000000..29ae19a9e1b96f5fc5aca6803c0ccc85
 +}
 diff --git a/codex-rs/tui/src/mod_runtime_tests.rs b/codex-rs/tui/src/mod_runtime_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..573ffd3f36fa423dce0fe0c87e63ac17246f8e55
+index 0000000000000000000000000000000000000000..a16ddb3872d173c9a45dd3cfeb053dfbba7e0159
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime_tests.rs
-@@ -0,0 +1,2121 @@
+@@ -0,0 +1,2119 @@
 +use super::*;
 +use codex_omd::ModOpenOptions;
 +use pretty_assertions::assert_eq;
@@ -208968,9 +208981,7 @@ index 0000000000000000000000000000000000000000..573ffd3f36fa423dce0fe0c87e63ac17
 +        crate::mod_ui::refresh();
 +        crate::mod_render::enabled()
 +    });
-+    let target = |component| {
-+        serde_json::json!({"component": component, "id": "search", "props": {"query": "needle"}})
-+    };
++    let target = |component| serde_json::json!({"component": component, "id": "search", "props": {"query": "needle"}});
 +    assert!(render_may_match(&target("tool_call")));
 +    assert!(!render_may_match(&target("question")));
 +    store.enable(&package, false).unwrap();

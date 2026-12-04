@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.172.0.patch",
-    "sha256": "8fa90c6f27832aefa66c5649fd23cb737351fd74f7f9ad3fa8b521f057486450"
+    "sha256": "00a012bb398cbe92503b5657565bf54a0106ffc932956679bf7ba9d54a629f06"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1763,11 +1763,11 @@
     },
     "codex-rs/omd/src/mods/process.rs": {
       "before": null,
-      "after": "26916334abd3651b5c796c3010bbe0c124126dce42700482f9824fd427572ff0"
+      "after": "7d75f80b89cadf815343f8fa9e5bf2915547c586038d953e86e4ed34024db363"
     },
     "codex-rs/omd/src/mods/process_tests.rs": {
       "before": null,
-      "after": "85d874dbedf02842a14fb349cef2b5c26114fdf1d4df082029a97ba34e5eb215"
+      "after": "d30ea8acf679b12a73591c3898474d57f7b7ca0819a478a1c0bc04724014423d"
     },
     "codex-rs/omd/src/mods/render.rs": {
       "before": null,
@@ -2499,7 +2499,7 @@
     },
     "codex-rs/tui/src/bottom_pane/list_selection_view.rs": {
       "before": "23a6b21cc6125327416852e59a442043f9348fa5b5956289884de5b6e7395c5a",
-      "after": "3b707959e01fd5bceb137a7cb40d41825f86a388115539df9398cdf92e23852c"
+      "after": "ab8d0ad8895574a6ef6565bfb137ac77f6e6b74e3fc2564c08e1ca4013080e15"
     },
     "codex-rs/tui/src/bottom_pane/list_selection_view/mod_list.rs": {
       "before": null,
@@ -2611,7 +2611,7 @@
     },
     "codex-rs/tui/src/chatwidget/omd_extensions.rs": {
       "before": null,
-      "after": "4009cb81ccfb1ab80d7be533c6296a4eb5f31d6021e31a9103ba6ea4550e0a0c"
+      "after": "b7bc707903faffc15e7e7ec684ec4456b6cc6053f497ede73b926e8b1e7cef87"
     },
     "codex-rs/tui/src/chatwidget/omd_extensions_tests.rs": {
       "before": null,
@@ -3003,7 +3003,7 @@
     },
     "codex-rs/tui/src/mod_render.rs": {
       "before": null,
-      "after": "6714d34210051f843b4d4efc9644808ad2944b09c33167abcc298dbdf6cd4ce7"
+      "after": "5fd45e5ab19ea8f1bd9505bd5bd1c4f7652f108b6af0c0e5c476938024dfc3e3"
     },
     "codex-rs/tui/src/mod_render_tests.rs": {
       "before": null,
@@ -3015,7 +3015,7 @@
     },
     "codex-rs/tui/src/mod_runtime_tests.rs": {
       "before": null,
-      "after": "2efb51f78cdf36aa869c57b8abde9b117106edaae900ef0090b4129cad2c6724"
+      "after": "50e96aa79ba11d8a144a68e5c85ba8ae041166bb2666b63ca60dcc22dae7d571"
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,

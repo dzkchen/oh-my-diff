@@ -291,8 +291,16 @@ fn render_runners_fit_every_rendering_package_without_respawning() {
         "surface":{"events":{},"replacements":[],"middleware":[],"intercept":{"render":"terminal"},"state":"store","contracts":"contracts"},
         "state":null,"settings":{},"event":"intercept","name":"0","serve":true,"hook_budget_ms":1000,
         "payload":{"surface":"render","input":input,"original":input,"origin":{"caller":"engine"}}});
-    super::size_pools(u64::MAX, Some(super::PoolSize { callbacks: 0, renders: 6 }));
-    let keys = (0..6).map(|n| format!("render-pool-{n}")).collect::<Vec<_>>();
+    super::size_pools(
+        u64::MAX,
+        Some(super::PoolSize {
+            callbacks: 0,
+            renders: 6,
+        }),
+    );
+    let keys = (0..6)
+        .map(|n| format!("render-pool-{n}"))
+        .collect::<Vec<_>>();
     let render = |key: &str| {
         evaluate_warm(
             key,
@@ -383,32 +391,32 @@ fn a_host_call_batch_is_one_exchange_answered_in_order() {
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
         "state":null,"settings":{},"event":"command","name":"batch","hook_budget_ms":1000,"payload":null});
     let mut frames = Vec::new();
-    let reply = super::evaluate(
-        &request,
-        None,
-        BUDGET,
-        &|| true,
-        &mut |frame| {
-            frames.push(frame.clone());
-            let answer = |call: &serde_json::Value| match call["operation"].as_str() {
-                Some("second") => json!({"error":"denied"}),
-                _ => json!({"value":call["arguments"]}),
-            };
-            Ok(match frame["call_batch"].as_array() {
-                Some(calls) => calls.iter().map(answer).collect(),
-                None => answer(&frame["call"]),
-            })
-        },
-    )
+    let reply = super::evaluate(&request, None, BUDGET, &|| true, &mut |frame| {
+        frames.push(frame.clone());
+        let answer = |call: &serde_json::Value| match call["operation"].as_str() {
+            Some("second") => json!({"error":"denied"}),
+            _ => json!({"value":call["arguments"]}),
+        };
+        Ok(match frame["call_batch"].as_array() {
+            Some(calls) => calls.iter().map(answer).collect(),
+            None => answer(&frame["call"]),
+        })
+    })
     .unwrap();
     assert_eq!(
         frames
             .iter()
             .map(|frame| frame["call_batch"].clone())
             .collect::<Vec<_>>(),
-        [json!([{"operation":"first","arguments":1},{"operation":"second","arguments":null}]), json!(null)]
+        [
+            json!([{"operation":"first","arguments":1},{"operation":"second","arguments":null}]),
+            json!(null)
+        ]
     );
-    assert_eq!(frames[1]["call"], json!({"operation":"third","arguments":3}));
+    assert_eq!(
+        frames[1]["call"],
+        json!({"operation":"third","arguments":3})
+    );
     assert_eq!(
         reply["value"],
         json!({"first":{"ok":true,"value":1},"second":{"ok":false,"error":"denied"},
