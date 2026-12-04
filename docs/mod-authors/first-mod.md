@@ -142,22 +142,22 @@ Install the mod in your real store. From the `my_mod` folder, go up one level an
 ```sh
 cd ..
 omd install ./my_mod
-omd mods enable my_mod
 ```
 
-Each command lists in plain words what the mod can do, riskiest first, and asks `Proceed? [y/N]`. Answer `d` to
-see its source and integrity first. The mod runs from your next message in `codex`.
+The command lists in plain words what the mod can do, riskiest first, and asks `Proceed? [y/N]`. Answer `d` to
+see its source and integrity first. It then installs the mod and turns it on, and the mod runs from your next
+message in `codex`.
 
-A folder install runs the folder itself. After any edit to it, even whitespace, the mod stops until you review it
-again:
+A folder install runs the folder itself. By default it is trusted for your user: source edits and changes within
+approved capability scopes keep their grants. Adding a capability or secret environment name needs renewed approval:
 
 ```sh
 omd mods update my_mod
 ```
 
-Until then, `omd-mod status STORE` lists the mod under `rejected` as `source_changed`. `STORE` is the path of your
-mod store, listed under [`omd-mod`](../commands.md#omd-mod) in Commands. To install a fixed version instead, share
-the mod through Git or npm and install that.
+With `--scope project`, any source edit stops the mod until you review it again. `omd-mod status STORE` then lists
+it under `rejected` as `source_changed`. `STORE` is your mod store, listed under
+[`omd-mod`](../commands.md#omd-mod) in Commands. To install a fixed version, share the mod through Git or npm.
 
 ## If something goes wrong
 

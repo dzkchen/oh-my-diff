@@ -61,7 +61,8 @@ callback failure state.
 
 The host checks the mod's current source and authority when it admits a callback and again when the callback
 completes. It rejects the completion, and accepts none of the callback's state or results, when the callback was
-cancelled, the mod was disabled or revoked, its source was replaced or the executing generation changed.
+cancelled, the mod was disabled or revoked, its declared grants grew, its pinned source was replaced or the
+executing generation changed. User-scope source-only edits outside the session's repository do not revoke authority.
 
 **Effects already performed by a host call are not rolled back.** Don't rely on a disabled or replaced callback
 committing state after its host call finishes. Restoring the previous mods after a failed reload follows separate
@@ -90,8 +91,9 @@ nothing for it and changes no decision.
 ## Callback budgets and the clock
 
 The host answers each host call, including `next` and `time.sleep`, inside the running callback, so the callback runs
-once. A callback makes at most 512 host calls. Offline runners without an interactive host instead replay the
-callback once per host call.
+once. A callback makes at most 512 host calls, and each call in an
+[`api.host.tryCallAll` batch](managed-processes.md#several-host-calls-in-one-exchange-experimental) counts. Offline
+runners without an interactive host instead replay the callback once per host call.
 
 `Date.now()` and `new Date()` return the callback's start time. Only `time.sleep` advances it, by its `slept_ms`. This
 also applies in a state-conflict retry.
@@ -186,9 +188,8 @@ host-operation provenance.
 
 ## Composition order
 
-Dependencies run before the mods that use them; remaining mods run in lexical id order. For copies with the same mod ID,
-the host uses a managed copy instead of a project copy, and a project copy instead of a user copy. The selected copy inherits no state or
-grants from the copy it overrides. Observers run in the same order. Interceptors follow the [interceptor order](interceptors.md#interceptor-order).
+Dependencies run before consumers, and remaining mods use lexical id order. Project scope shadows user scope. A selection doesn't inherit state or grants from the selection it shadows. Observers compose in
+that order. Interceptors follow the [interceptor order](interceptors.md#interceptor-order).
 
 Exclusive replacements, contract ids, service providers and namespaced tools fail closed when contested. Native
 permissions, credentials, accounting, cancellation, evidence, workflow enforcement and provider authorization stay

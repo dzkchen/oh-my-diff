@@ -14,8 +14,8 @@ API `1.0.0` is stable.
 Terminal configuration targeting (`target`, `reset`, settings `scope`, package `reset` and `save-defaults` actions) and package
 inheritance metadata are experimental additions. Settings and enablement changes are saved for every terminal by default;
 `target: "terminal"` opts in to a change for the current terminal only.
-`PackageState.scope` now includes `managed`: `packages.list` already returned administrator-managed mods, and the type
-was corrected to match.
+`PackageState.scope` includes `managed`. It stays in the type for Mod API `1.0.0`, but nothing is administrator-managed
+any more, so `packages.list` returns only `user` and `project`.
 [The conformance registry](https://github.com/dzkchen/oh-my-diff/blob/main/mods/conformance/contract.json) marks each
 public operation, event, capability, interceptor, component, render site, view field, classic hook and author command as
 frozen or experimental:
@@ -64,6 +64,7 @@ These experimental features have no registry entry of their own:
 | `terminal_pty_v2` | The terminal pane extension: keys, mouse, cursor, OSC signals, session directories, binary pins and `autofocus` |
 | Plugin components | [The `.codex-plugin/omd.json` mod component descriptor and `omd COMMAND` shell dispatch](plugin-components.md) |
 | `package_contributes_v1` | The manifest's [`contributes`](packaging.md#contributes) declaration |
+| `host_call_batch_v1` | [`api.host.tryCallAll`](managed-processes.md#several-host-calls-in-one-exchange-experimental) |
 
 ### Frozen entries with experimental fields
 

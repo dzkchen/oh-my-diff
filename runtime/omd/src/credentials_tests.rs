@@ -3,7 +3,7 @@ use super::*;
 fn profiles() -> (tempfile::TempDir, CredentialProfiles) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let profiles = CredentialProfiles::local(&root).unwrap();
+    let profiles = CredentialProfiles::open(&root).unwrap();
     (temp, profiles)
 }
 

@@ -1,6 +1,6 @@
 # Glossary
 
-Use it when a reference page uses a term you don't know, or uses a word such as "grant", "store" or "managed" that
+Use it when a reference page uses a term you don't know, or uses a word such as "grant" or "store" that
 means more than one thing. Each entry gives the meaning used in this reference and links to the page that describes
 it.
 
@@ -43,21 +43,17 @@ it.
 | Permission | The user-facing word for a capability. The user docs say permission; the reference says capability. |
 | Authority grant | A capability that gives a mod authority beyond its sandbox, such as `os`, `http` or `approve`. Its scope is declared in the manifest and covered by the trust digest. It can expire and be revoked. See [Authority grants](authority-grants.md). |
 | Sandbox | Two meanings. The session sandbox is the one Codex runs the agent's commands in. `exec.run` uses it too, and an `os` grant runs listed programs outside it (`sandbox: "none"`, see [Running commands](running-commands.md#execrun-with-sandbox-none)). The runner sandbox is the macOS sandbox profile every `omd-runner` process runs under. It denies by default, so a runner can't write files and has no network ([Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md#the-sandbox)). |
-| Grant | Used alone, the set of capabilities and secret environment a user trusted for one selection. Other uses always carry a qualifier: authority grant, service grant, route grant file, runner grant. |
+| Grant | Used alone, the set of capabilities and secret environment a user trusted for one selection. Other uses always carry a qualifier: authority grant, service grant, route grant file. |
 | Service grant | An entry in `host.json` `services` that lets a mod run a sidecar or provider service, with its program, network, credentials and route. See [Routes](routes.md#provider-services). |
 | Route grant file | A JSON file an operator writes and a route's `grant` names by path and SHA-256, binding the route to a repository, provider, model and URL. See [Routes](routes.md#route-grant-files). |
-| Runner grant | The `omd-runner` path and digest the authority broker stores for a store. See [Protected authority](protected-authority.md#what-the-broker-protects). |
 | Credential profile | An enrolled token (ChatGPT sign-in, an API key or a provider key) bound to one origin. See [Credentials](credentials.md#credential-profiles-and-secrets). |
 | Secret | A credential profile of kind `secret` that belongs to one mod. Only that mod sees it in `credentials.list` and can remove it. |
 | Trust | A user's approval of one package's exact content, capabilities and scope. Changed content or a wider scope needs a new trust. |
-| Trust digest | The hash of a package's content and declared authority. A trust applies to this exact hash. |
+| Trust digest | The hash of a package's content and declared authority. Project-scope trust pins this hash, as does user-scope trust for a mod inside the session's repository; other user-scope trust permits source edits under the existing grants. |
 | Native confirmation | A confirmation Codex draws itself, outside every mod's view, such as an approval or the check before a mod writes Codex config. Its decision text, options and keys stay native. Pages use this term, not "native prompt" or "native dialog". See [Render hooks](render-hooks.md). |
-| Selection | One package a store runs, at managed, project or user scope. User and project selections are in `mods.json`; managed ones come from the administrator policy. |
-| Scope | The selection level, `managed`, `project` or `user`; managed overrides project, and project overrides user. Also used for the store scope of data (`thread`) and for the scopes of an authority grant. |
-| Managed | Deployed by an administrator policy. A managed package's grant is the policy itself. See [Administrator policy](administrator-policy.md). |
-| Tier | Where a managed package's interceptors sit: `prepend` outside every other mod, `append` inside. |
-| Authority broker | The macOS system service (LaunchDaemon) that stores credentials and grants outside the user's reach. See [Protected authority](protected-authority.md). |
-| Provenance | Three meanings. Package-source provenance is the broker's record of a verified install's origin ([Administrator policy](administrator-policy.md#package-source-provenance)). Manifest `provenance.source` is the repository a package says it comes from ([Packaging](packaging.md#provenancesource-for-git-installs)). A store record's `provenance` is the host-attested writer of that record. |
+| Selection | One package a store runs, at project or user scope, recorded in `mods.json`. |
+| Scope | The selection level, `project` or `user`; project overrides user. Also used for the store scope of data (`thread`) and for the scopes of an authority grant. |
+| Provenance | Two meanings. Manifest `provenance.source` is the repository a package says it comes from ([Packaging](packaging.md#provenancesource-for-git-installs)). A store record's `provenance` is the host-attested writer of that record. |
 | Receipt | Two meanings. A contract receipt is evidence a mod submits with `receipts.submit` ([Contracts and receipts](contracts.md#receiptssubmit)). An access receipt is the host's record of an HTTP, MCP, external file or environment call ([Authority grants](authority-grants.md#access-receipts)). |
 | Producer | Who made a contract receipt: `any`, `lead`, `host`, `integration` or `separate_agent`. See [Contracts and receipts](contracts.md#registering-a-contract). For rasters, a producer is the process that publishes frames ([Graphics](graphics.md#raster-processes-process_raster_v1)). |
 | Contract | A versioned document specifying which receipts the host must accept before completing a task or integrating workspace changes. See [Contracts and receipts](contracts.md). |

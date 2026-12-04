@@ -54,8 +54,8 @@ See [Mods, plugins, skills and hooks](how-omd-works.md#mods-plugins-skills-and-h
    ```
 
    The last command prints the command's result as JSON, for the scaffold `{"display": "Hello you"}`.
-6. Ask before installing into the user's store. From the folder that contains `ID/`, run `omd install ./ID` and
-   `omd mods enable ID`.
+6. Ask before installing into the user's store. From the folder that contains `ID/`, run `omd install ./ID`,
+   which installs the mod and turns it on.
 
 ## It is done when
 
@@ -150,7 +150,8 @@ file.
   `package_approval_required`. Show the user the permissions in `mod.json` and pass `--yes` only after they agree.
   `omd mods disable` doesn't ask for approval, so it's safe without a terminal.
 - `omd install --scope project` fails with `package_scope_conflict` if the same mod is installed for the user.
-- A folder install stops after any edit, with `source_changed`, until `omd mods update ID`.
+- A project-scope folder install stops after any edit, with `source_changed`, until `omd mods update ID`. User-scope
+  edits retain approved grants; adding capabilities or secret environment names needs renewed approval.
 - A changed `state_version` keeps the mod off with `state_migration_required` until its `migrate` handler runs.
 - The model finds mod tools through tool search, named `mod_<id>_<tool>`.
 - A denial you don't understand: run `omd-mod-author explain 'DENIAL TEXT'`.

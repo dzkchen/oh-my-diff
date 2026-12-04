@@ -615,7 +615,7 @@ test('the Cursor transport shows a foreign holder of its port neither the local 
   assert.ok(!seen.some(entry => entry.includes(token) || entry.includes('ready')));
 });
 
-test('Cursor setup enrolls through the SDK login, hands the key to the broker and refuses a denied enrollment', async () => {
+test('Cursor setup enrolls through the SDK login, hands the key to omd-mod and refuses a denied enrollment', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'omd-cursor-setup-')));
   const store = join(root, 'store');
   try {

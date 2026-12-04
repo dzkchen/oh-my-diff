@@ -17,7 +17,7 @@ const LINK = 'OMD_CURSOR_LINK';
 const RESULT = 'OMD_CURSOR_RESULT';
 const FAILURE = 'OMD_CURSOR_ERROR';
 const INSTALL_TIMEOUT_MS = 120_000;
-const BROKER_TIMEOUT_MS = 600_000;
+const STORE_SECRET_TIMEOUT_MS = 60_000;
 
 // O_EXLOCK (macOS open(2)) takes the flock the host holds on store.lock while it writes host.json; Node has no flock.
 const O_EXLOCK = 0x20;
@@ -97,7 +97,7 @@ async function findOmdMod() {
   throw new Error('omd_mod_unavailable: omd-mod is not on PATH');
 }
 
-// The SDK's browser login is the explicit enrollment. The minted key lives only in this process until the broker stores it as a secret owned by omd_cursor.
+// The SDK's browser login is the explicit enrollment. The minted key lives only in this process until `omd-mod` stores it as a secret owned by omd_cursor.
 async function enroll(sdk) {
   let saved;
   const store = { load: async () => saved, save: async value => { saved = value; }, clear: async () => { saved = undefined; } };
@@ -119,9 +119,9 @@ const publishable = accounts => {
 function storeSecret(omdMod, store, credential, name) {
   try {
     return JSON.parse(execFileSync(omdMod, ['credentials', store, 'add-secret', PROVIDER, label(name),
-      new URL(credential.backendUrl ?? 'https://api2.cursor.sh').origin], { input: credential.apiKey, stdio: ['pipe', 'pipe', 'pipe'], timeout: BROKER_TIMEOUT_MS, killSignal: 'SIGKILL' }));
+      new URL(credential.backendUrl ?? 'https://api2.cursor.sh').origin], { input: credential.apiKey, stdio: ['pipe', 'pipe', 'pipe'], timeout: STORE_SECRET_TIMEOUT_MS, killSignal: 'SIGKILL' }));
   } catch (error) {
-    throw new Error(`cursor_secret_not_stored: ${error.code === 'ETIMEDOUT' ? `omd-mod did not answer within ${BROKER_TIMEOUT_MS / 60_000} minutes (an authorization prompt may be unanswered); run /cursor setup again` : String(error.stderr ?? 'the host broker refused or is unavailable').trim().split('\n').pop()}`);
+    throw new Error(`cursor_secret_not_stored: ${error.code === 'ETIMEDOUT' ? `omd-mod did not answer within ${STORE_SECRET_TIMEOUT_MS / 60_000} minute; run /cursor setup again` : String(error.stderr ?? 'omd-mod refused or is unavailable').trim().split('\n').pop()}`);
   }
 }
 

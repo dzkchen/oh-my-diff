@@ -138,26 +138,6 @@ fn acquire_workspace_operation(repository_identity: &str) -> Result<OperationGua
     })
 }
 
-pub fn anchor_history(stream: &std::path::Path, sha256: &str) -> std::io::Result<()> {
-    codex_omd::broker::anchor(stream, sha256)
-}
-
-pub fn verify_history_anchor(stream: &std::path::Path, sha256s: &[String]) -> std::io::Result<()> {
-    let head = sha256s.iter().fold(String::new(), |head, sha256| {
-        codex_omd::broker::chain(&head, sha256)
-    });
-    match codex_omd::broker::anchored(stream)? {
-        Some(anchor) if anchor.count == 0 => match sha256s.last() {
-            Some(last) => codex_omd::broker::seed(stream, sha256s.len() as u64, &head, last),
-            None => Ok(()),
-        },
-        Some(anchor) if anchor.count != sha256s.len() as u64 || anchor.head != head => Err(
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "anchored chain differs"),
-        ),
-        _ => Ok(()),
-    }
-}
-
 pub fn install(
     registry: &mut ExtensionRegistryBuilder<Config>,
     manager: Weak<ThreadManager>,
@@ -673,7 +653,7 @@ impl Session {
         Ok(json!({"path": path, "sha256": codex_omd::sha256_hex(&bytes)}))
     }
 
-    /// Holds the contract lock so concurrent writers anchor and store states in the same order.
+    /// Holds the contract lock so concurrent writers store states in the same order.
     fn persist_contract(&self) -> Result<(), String> {
         let mut contract = self.contract.lock().map_err(|_| "contract_lock_poisoned")?;
         let status = contract.status();
@@ -686,10 +666,6 @@ impl Session {
         } else {
             write_bytes(&self.contract_state, &bytes, Durability::Durable)
                 .map_err(|error| error.to_string())
-                .and_then(|()| {
-                    codex_omd::broker::anchor(&self.contract_state, &codex_omd::sha256_hex(&bytes))
-                        .map_err(|error| error.to_string())
-                })
         };
         if let Err(error) = &result {
             contract.invalidate(error.clone());

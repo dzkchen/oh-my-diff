@@ -34,6 +34,12 @@ package before publishing, dry-run after the squash merge so the tag can reuse t
    python3 scripts/release.py render
    ```
 
+   For a stable release, also record it in the compatibility matrix on the same branch: set `host.latest_stable`
+   (and `as_of`) in `mods/conformance/compatibility.json` to VERSION, and add VERSION to the Codex row of the
+   Supported versions table in `mods/conformance/COMPATIBILITY.md` (a new row for a new Codex pin, or extend the range,
+   such as `1.3.0 to 1.4.2`). Then run `python3 scripts/mod_compatibility.py`. `scripts/release.py check VERSION`,
+   which the tag workflow runs, refuses a stable tag without them.
+
 2. If more pull requests merged to `main` since, run `mise run release -- VERSION` again. It merges `main` into the
    release branch and adds their lines to the entry. Edit and render again.
 3. Squash merge the pull request. Keep its `chore(release): VERSION` title: the tagging command finds that commit on
@@ -62,7 +68,15 @@ package before publishing, dry-run after the squash merge so the tag can reuse t
 6. The tag runs `release.yml`. It checks that the tag is on `main` and that versions and changelog agree, reuses a
    qualifying dry run or validates from scratch, then signs and publishes a draft release and makes it live.
    The installer and `omd update` read the live release. An
-   `-rc.N` tag is a prerelease, offered on the prerelease channel.
+   `-rc.N` tag is a prerelease, offered on the prerelease channel. Then the `smoke` job downloads VERSION's
+   `omd-release.json`, its signature, `install.sh` and archive with `curl`, checks the signature and the archive's
+   SHA-256, and pipes that `install.sh` to `sh` with `--asset-url` and `--asset-sha256` from the manifest, in an
+   empty home without the workflow's GitHub token. It checks that VERSION is installed and retries the install once in
+   a fresh home. If the signature or archive check fails, or both installs fail, it withdraws the release as in
+   [Withdraw a release](#withdraw-a-release) and the workflow fails. If the assets can't be downloaded at all, the job
+   fails and the release stays. Dry runs skip it. To run the same check on your Mac without withdrawing anything (it
+   installs into a temporary home and prints the withdrawal commands it would run), use
+   `python3 .github/scripts/ci.py smoke --version VERSION --dry-run`; VERSION can be any published release.
 7. Check that the release is live:
 
    ```sh
@@ -145,9 +159,20 @@ replaces it. Never delete a bundle release; a ruleset keeps its tag. Users who a
 
 Publication signs `omd-release.json` (`ssh-keygen -Y sign`, namespace `oh-my-diff-release`) with the
 `OMD_RELEASE_SIGNING_KEY` secret. Mod bundles sign `omd-mods.json` with the same key in the namespace
-`oh-my-diff-mods`, so neither manifest passes for the other. The installer (`install.sh`) and
-`scripts/authority_broker.py` verify both against a pinned public key. To rotate the key, change both pins and the
-secret together.
+`oh-my-diff-mods`, so neither manifest passes for the other. A signature verifies when any key in the pinned list
+`RELEASE_KEYS` made it. The installer (`scripts/omd_installer.py`, which `install.sh` carries) has its own copy of the list, because it
+runs before anything else is on disk; everything else, including `.github/scripts/ci.py` (nightly update check and signing),
+reads `scripts/release_signing.py`. `tests/test_release_security.py` fails when the two lists differ.
+
+Installed releases verify updates with the list they shipped with, so rotate the key in two releases:
+
+1. Generate the new key pair and add its public key to `RELEASE_KEYS` in both `scripts/omd_installer.py` and
+   `scripts/release_signing.py`, then run `python3 scripts/install_bundle.py`. Publish a release with that change, still signed with the old key.
+2. Once users have had time to update to it, replace the `OMD_RELEASE_SIGNING_KEY` secret with the new private key
+   and remove the old public key from both lists in the next release. Installs older than step 1 can't verify
+   releases signed with the new key; they reinstall with the curl command.
+
+If the old key leaked, skip the wait: remove it in step 1 and sign that release with the new key.
 
 The secret lives only in the `release` environment, which only `main` and `v*` tags can deploy to (recorded in
 `.github/settings.json`). The nightly, release and Mods publish jobs use that environment, so code on any other

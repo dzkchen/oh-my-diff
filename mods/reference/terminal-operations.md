@@ -277,10 +277,11 @@ sixteen). The host allows sixteen sessions in all.
 
 Sessions:
 
-- Are bound to the calling mod, thread and admitted generation.
+- Are bound to the calling mod and thread.
 - Render only in terminal components owned by that mod.
-- Stop when the thread, repository, permission context or admitted generation changes, or the mod unloads. A stop
-  hangs up the program (SIGHUP) and kills it 2 s later if it still runs.
+- Stop when the thread, repository or permission context changes, or when the mod is turned off, its source changes
+  or it loses the grant an unsandboxed session used. Reloading another mod, or changing a setting, leaves them
+  running. A stop hangs up the program (SIGHUP) and kills it 2 s later if it still runs.
 - Queued requests and terminal input retain their original binding and cannot address a replacement session.
 - A focused `terminal` component receives keys; Ctrl+] (or Ctrl+5) leaves it.
 

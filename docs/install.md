@@ -7,7 +7,7 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 
 - An Apple Silicon Mac. Other platforms are unsupported, and the installer refuses them.
 - Codex 0.172 (any 0.172.x). Don't update Codex until OMD supports the new version.
-- Python 3.12 or later. macOS ships 3.9.
+- A native arm64 Python 3.12 or later. macOS ships 3.9, and the installer skips it and any Intel (Rosetta) Python.
 
 If Codex is missing or on another version, the installer stops before installing anything (it leaves only an empty
 `~/.local/share/oh-my-diff/.install.lock`) and prints the command that installs the right one. Installing Codex with npm needs Node and npm:
@@ -16,7 +16,8 @@ If Codex is missing or on another version, the installer stops before installing
 npm install -g @openai/codex@0.172
 ```
 
-Homebrew's Codex (`brew install --cask codex`) works too while its version is 0.172.x.
+Homebrew's Codex (`brew install --cask codex`) works too while its version is 0.172.x. A Codex in `~/.local/bin`
+works as well when none is on your `PATH`: the installer moves it to `codex.before-omd` and `omd uninstall` puts it back.
 
 If your Python is older than 3.12, install a newer one:
 
@@ -90,15 +91,40 @@ omd update rollback   # undo the last update
 omd update enable     # install updates automatically
 ```
 
-While other OMD sessions are open, the update waits for your next `codex` start. It keeps your mods, settings and
-sign-in. After the update, `omd update`, the next `codex` start and `/update` report retired mods, new defaults left
+The new release installs beside the one you're running: new `codex` starts use it, and sessions that are already
+open keep their version until they restart. The release is installed and new sessions use it even while other
+sessions are open, but its first-party mod changes apply to your mod store at the first `codex` start with no other
+OMD session open; until then the new release runs the mods you already have, and `omd-package status` says the
+changes are waiting. A release that changes the mod API, and first-party mod updates, wait for your next `codex`
+start with no other OMD session open. The update keeps your mods, settings and sign-in. After the update, `omd update`, the next `codex` start and `/update` report retired mods, new defaults left
 off for your install, and permissions that first-party mods gained.
+
+**Upgrading from 1.5.5 or earlier with the optional authority broker or administrator policy.**
+The update proceeds and OMD uses local, same-user grants and credentials immediately. The new host ignores the old
+administrator policy. Mod credentials held by the broker need to be enrolled again. The update leaves privileged
+macOS services and policy files in place for an administrator to retire.
+
+To retire the broker before updating, run `omd-package broker uninstall` from the old installation. This needs administrator approval,
+stops both broker services, restores the previous sleep setting if necessary, and removes broker-held credentials.
+To also delete the administrator policy and its backup, use `omd-package broker uninstall --purge`. Save any policy
+you intend to keep first. If you have already updated, the previous installation is normally still available
+at `~/.local/share/oh-my-diff/previous/bin/omd-package`. Run the same cleanup command with that executable.
+If your installation root is elsewhere, use its `previous/bin/omd-package`. If a later update has replaced that
+generation and the broker is still deployed, its installed management tool can perform the same cleanup:
+
+```sh
+/usr/bin/python3 -I "/Library/Application Support/OhMyDiff/tools/authority_broker.py" uninstall
+```
+
+Append `--purge` to that command to remove the policy files too. If you installed only a policy and the old
+management tool is gone, an administrator can archive or delete `policy.json` and `policy.json.previous` from
+`/Library/Application Support/OhMyDiff/`.
 
 If an enabled mod doesn't support the new mod API, `omd update` asks before updating. Pass `--yes` to update anyway.
 If the release can't be installed, for example because your Codex version differs or its executable fails,
 `omd update` exits with an error that names the reason.
 
-`omd update`, `omd uninstall` and the installer's `status` print text; add `--json` for JSON.
+`omd update` (every action), `omd uninstall` and the installer's `status` print text; add `--json` for JSON.
 
 When an OMD+ release moves a mod it came with to experimental, the update turns that mod off once and leaves it
 installed. Turn it back on in `/mods` if you want it; later updates leave it as you set it. Mods you installed
@@ -140,18 +166,9 @@ omd-package activate direct
 
 ## Uninstall
 
-If you installed the authority broker, an optional macOS service that protects credentials, remove it first.
-[Trust and permissions](trust-and-permissions.md#protect-credentials-with-the-authority-broker) describes it.
+If this Mac previously used a 1.5.5 or earlier broker or administrator policy, follow the [manual cleanup instructions under Update](#update) to retire it.
 
-```sh
-omd-package broker uninstall
-```
-
-To remove an administrator policy and its rollback copy too, run `omd-package broker uninstall --purge` instead.
-This needs `sudo` and also works after the broker itself has been removed. A complete purge below requires this
-step whenever those policy files remain.
-
-Then remove OMD:
+Remove OMD:
 
 ```sh
 omd uninstall
@@ -175,13 +192,36 @@ If sign-out fails, purge stops and keeps the account directories for retry. Curs
 under `/private/tmp/omd-cursor-UID` are removed too.
 
 An empty `releases` folder and the installer coordination lock can remain; keeping the lock prevents an
-already waiting installer from racing another installation. Remove the authority broker first if deployed.
+already waiting installer from racing another installation.
 
 If the `omd` command is gone, run OMD's management script directly. It also takes `status` and `rollback`:
 
 ```sh
 sh ~/.local/share/oh-my-diff/current/prefix/management/install.sh uninstall
 ```
+
+Uninstall ignores a `.DS_Store` file or a `__pycache__` folder in the install. Any other file you added under it stops
+the uninstall, and the error names each one; move it and retry.
+
+## Repair a damaged install
+
+A damaged install is a `current` link that points nowhere, a missing `receipt.json`, or an installed file that no
+longer matches the release. `omd update` and `omd update rollback` stop with an error, and the installer's `status`
+(`sh ~/.local/share/oh-my-diff/current/prefix/management/install.sh status`) names the damage instead of failing. Other
+errors, such as a mod store that no longer matches the installation, stop the installer without offering to replace
+or remove anything. To repair:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/dzkchen/oh-my-diff/releases/latest/download/install.sh | sh -s -- --profile full
+```
+
+The installer shows the damage and asks `Replace it anyway? [y/N]`. Without a terminal, add `--yes`. To remove the
+install instead, pipe the same script with `uninstall` in place of `--profile full`; it asks `Remove it anyway?`, and
+`--yes` answers it. If the receipt is gone and you installed with `--bin-dir`, the installer finds that folder in the
+previous release's receipt or the update state; when neither names it, it asks you to pass `--bin-dir` again. Removing
+a damaged install skips the package's own cleanup: it puts back renamed commands and your stock `codex`, removes
+the `PATH` block and deletes the releases, but run `codex plugin marketplace remove oh-my-diff` yourself if `codex plugin list` still
+shows OMD plugins.
 
 To build OMD from source, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 

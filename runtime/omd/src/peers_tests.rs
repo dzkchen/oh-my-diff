@@ -1,17 +1,5 @@
 use super::*;
 
-struct TestSeal;
-
-impl Seal for TestSeal {
-    fn seal(&self, sha256: &str) -> io::Result<String> {
-        Ok(format!("tag:{sha256}"))
-    }
-
-    fn verify(&self, sha256: &str, tag: &str) -> io::Result<bool> {
-        Ok(tag == format!("tag:{sha256}"))
-    }
-}
-
 fn endpoint(package: &str, projects: &str) -> Endpoint {
     Endpoint {
         package: package.into(),
@@ -30,7 +18,7 @@ fn inbox_file(store: &Path, session: &str) -> PathBuf {
 }
 
 #[test]
-fn sessions_exchange_sealed_messages_and_receipts() {
+fn sessions_exchange_messages_and_receipts_through_private_mailboxes() {
     let store = tempfile::tempdir().unwrap();
     let alpha = Peers::open(store.path(), "alpha", Path::new("/repo")).unwrap();
     let beta = Peers::open(store.path(), "beta", Path::new("/repo")).unwrap();
@@ -42,7 +30,6 @@ fn sessions_exchange_sealed_messages_and_receipts() {
 
     let sent = alpha
         .send(
-            &TestSeal,
             &chat,
             "beta",
             "chat",
@@ -52,18 +39,29 @@ fn sessions_exchange_sealed_messages_and_receipts() {
         )
         .unwrap();
     assert_eq!(sent["status"], "queued");
+    let inbox = store.path().join("peers/inbox/beta");
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&inbox).unwrap().permissions())
+            & 0o077,
+        0
+    );
+    let before = beta.stamp();
     let replay = fs::read(inbox_file(store.path(), "beta")).unwrap();
-    let received = beta.receive(&TestSeal).unwrap();
+    let received = beta.receive().unwrap();
+    assert!(fs::read_dir(&inbox).unwrap().next().is_none());
+    assert_ne!(beta.stamp(), before);
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].message["from"]["session"], "alpha");
     assert_eq!(received[0].message["data"]["text"], "hi");
-    beta.receipt(&TestSeal, &received[0].message, "delivered", None)
+    beta.receipt(&received[0].message, "delivered", None)
         .unwrap();
 
     fs::create_dir_all(store.path().join("peers/inbox/beta")).unwrap();
     fs::write(store.path().join("peers/inbox/beta/replayed.json"), &replay).unwrap();
-    assert!(beta.receive(&TestSeal).unwrap().is_empty());
-    let receipts = alpha.receipts(&TestSeal).unwrap();
+    assert!(beta.receive().unwrap().is_empty());
+    assert_eq!(alpha.stamp(), None);
+    let receipts = alpha.receipts().unwrap();
+    assert!(alpha.stamp().is_some());
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].0, "chat");
     assert_eq!(receipts[0].1["status"], "delivered");
@@ -71,45 +69,27 @@ fn sessions_exchange_sealed_messages_and_receipts() {
 }
 
 #[test]
-fn tampered_and_expired_messages_are_not_delivered() {
+fn expired_and_unreadable_messages_are_not_delivered() {
     let store = tempfile::tempdir().unwrap();
     let alpha = Peers::open(store.path(), "alpha", Path::new("/repo")).unwrap();
     let beta = Peers::open(store.path(), "beta", Path::new("/repo")).unwrap();
     let chat = endpoint("chat", "same");
     beta.publish(std::slice::from_ref(&chat)).unwrap();
     alpha
-        .send(
-            &TestSeal,
-            &chat,
-            "beta",
-            "chat",
-            json!("original"),
-            None,
-            60_000,
-        )
+        .send(&chat, "beta", "chat", json!("original"), None, 60_000)
         .unwrap();
     let path = inbox_file(store.path(), "beta");
-    let mut envelope: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    envelope["message"]["data"] = json!("forged");
-    fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
-    assert!(beta.receive(&TestSeal).unwrap().is_empty());
-    fs::write(&path, br#"{"message": {}}"#).unwrap();
-    assert!(beta.receive(&TestSeal).unwrap().is_empty());
+    let mut expired: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    fs::write(&path, b"{").unwrap();
+    assert!(beta.receive().unwrap().is_empty());
     assert!(
         !path.exists(),
-        "an envelope without a tag is dropped, not retried"
+        "an unreadable message is dropped, not retried"
     );
-
-    let mut expired = envelope["message"].clone();
-    expired["data"] = json!("late");
     expired["expires_at_ms"] = json!(1);
-    fs::write(
-        &path,
-        serde_json::to_vec(&sealed(&TestSeal, "message", expired).unwrap()).unwrap(),
-    )
-    .unwrap();
-    assert!(beta.receive(&TestSeal).unwrap().is_empty());
-    let receipts = alpha.receipts(&TestSeal).unwrap();
+    fs::write(&path, serde_json::to_vec(&expired).unwrap()).unwrap();
+    assert!(beta.receive().unwrap().is_empty());
+    let receipts = alpha.receipts().unwrap();
     assert_eq!(receipts[0].1["status"], "expired");
 }
 
@@ -123,7 +103,7 @@ fn closed_sessions_and_other_projects_are_refused() {
         beta.publish(std::slice::from_ref(&chat)).unwrap();
         assert!(alpha.list(&chat, "chat").unwrap().is_empty());
         let error = alpha
-            .send(&TestSeal, &chat, "beta", "chat", json!(1), None, 60_000)
+            .send(&chat, "beta", "chat", json!(1), None, 60_000)
             .unwrap_err();
         assert_eq!(error.to_string(), "peer_scope_denied");
         let wide = endpoint("chat", "any");
@@ -133,7 +113,6 @@ fn closed_sessions_and_other_projects_are_refused() {
     }
     let error = alpha
         .send(
-            &TestSeal,
             &endpoint("chat", "any"),
             "beta",
             "chat",
@@ -144,24 +123,6 @@ fn closed_sessions_and_other_projects_are_refused() {
         .unwrap_err();
     assert!(error.to_string().starts_with("peer_closed"));
     assert!(Peers::open(store.path(), "alpha", Path::new("/repo")).is_err());
-}
-
-struct OpenGate;
-
-impl broker::Gate for OpenGate {
-    fn peer(&self, _stream: &std::os::unix::net::UnixStream) -> io::Result<()> {
-        Ok(())
-    }
-
-    fn authorize(
-        &self,
-        _stream: &std::os::unix::net::UnixStream,
-        _right: &str,
-        _authorization: &str,
-        _password: Option<&str>,
-    ) -> bool {
-        false
-    }
 }
 
 fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {
@@ -178,32 +139,29 @@ fn until<T>(mut check: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-/// One side of `two_processes_exchange_broker_sealed_messages`; idle unless that test runs it.
+/// One side of `two_processes_exchange_messages`; idle unless that test runs it.
 #[test]
 fn peer_process() {
-    let (Ok(role), Ok(store), Ok(socket)) = (
+    let (Ok(role), Ok(store)) = (
         std::env::var("OMD_PEER_ROLE"),
         std::env::var("OMD_PEER_STORE"),
-        std::env::var("OMD_PEER_SOCKET"),
     ) else {
         return;
     };
-    let seal = SocketSeal(PathBuf::from(socket));
     let chat = endpoint("chat", "same");
     let peers = Peers::open(Path::new(&store), &role, Path::new("/repo")).unwrap();
     peers.publish(std::slice::from_ref(&chat)).unwrap();
     if role == "beta" {
-        let message = until(|| peers.receive(&seal).unwrap().pop()).message;
+        let message = until(|| peers.receive().unwrap().pop()).message;
         assert_eq!(message["from"]["session"], "alpha");
         assert_eq!(message["data"], "across processes");
-        peers.receipt(&seal, &message, "delivered", None).unwrap();
+        peers.receipt(&message, "delivered", None).unwrap();
         until(|| Path::new(&store).join("alpha.done").exists().then_some(()));
         return;
     }
     until(|| (!peers.list(&chat, "chat").unwrap().is_empty()).then_some(()));
     peers
         .send(
-            &seal,
             &chat,
             "beta",
             "chat",
@@ -212,30 +170,21 @@ fn peer_process() {
             60_000,
         )
         .unwrap();
-    let receipt = until(|| peers.receipts(&seal).unwrap().pop()).1;
+    let receipt = until(|| peers.receipts().unwrap().pop()).1;
     assert_eq!(receipt["status"], "delivered");
     assert_eq!(receipt["by"]["session"], "beta");
     fs::write(Path::new(&store).join("alpha.done"), b"").unwrap();
 }
 
 #[test]
-fn two_processes_exchange_broker_sealed_messages() {
+fn two_processes_exchange_messages() {
     let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let root = base.join("broker");
-    fs::create_dir(&root).unwrap();
-    let socket = base.join("s");
-    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let server = std::sync::Arc::new(broker::Broker::open(root).unwrap());
-    std::thread::spawn(move || server.serve(listener, std::sync::Arc::new(OpenGate)));
-    let store = base.join("store");
-    fs::create_dir(&store).unwrap();
+    let store = temp.path().canonicalize().unwrap();
     let spawn = |role: &str| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "peers::tests::peer_process", "--nocapture"])
             .env("OMD_PEER_ROLE", role)
             .env("OMD_PEER_STORE", &store)
-            .env("OMD_PEER_SOCKET", &socket)
             .spawn()
             .unwrap()
     };

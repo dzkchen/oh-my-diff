@@ -66,6 +66,7 @@ pub(in crate::mods) async fn turn_started(core: &Arc<Core>, lead: &Lead, turn_id
         running.insert(thread, turn_id.to_owned());
     }
 
+    core.expansion.focus(lead, false, |_| ());
     record(core, lead, |turn| ActivityRecord::TurnStarted {
         turn_id: turn.to_owned(),
         at: now(),

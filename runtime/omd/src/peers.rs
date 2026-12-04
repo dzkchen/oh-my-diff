@@ -1,6 +1,5 @@
-//! Peer-session mailboxes in a shared mod store, countersigned by the authority broker.
+//! Unsigned same-user peer mailboxes in a shared mod store: one file per message, deleted by its receiver.
 
-use crate::broker;
 use crate::fsio::write_json;
 use serde_json::Value;
 use serde_json::json;
@@ -25,53 +24,6 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-pub trait Seal: Send + Sync {
-    fn seal(&self, sha256: &str) -> io::Result<String>;
-    fn verify(&self, sha256: &str, tag: &str) -> io::Result<bool>;
-}
-
-pub struct SocketSeal(pub PathBuf);
-
-impl Seal for SocketSeal {
-    fn seal(&self, sha256: &str) -> io::Result<String> {
-        broker::Client::at(&self.0)?
-            .call("peer.seal", json!({"sha256": sha256}))?
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| failure("authority_response_invalid"))
-    }
-
-    fn verify(&self, sha256: &str, tag: &str) -> io::Result<bool> {
-        Ok(broker::Client::at(&self.0)?
-            .call("peer.verify", json!({"sha256": sha256, "tag": tag}))?
-            == true)
-    }
-}
-
-/// The deployed authority broker, which admits only pinned OMD binaries; peers fail closed without it.
-pub struct BrokerSeal;
-
-impl BrokerSeal {
-    fn socket() -> io::Result<SocketSeal> {
-        if !broker::deployed() {
-            return Err(failure(
-                "peers_unavailable: the authority broker is not deployed",
-            ));
-        }
-        Ok(SocketSeal(PathBuf::from(broker::SOCKET)))
-    }
-}
-
-impl Seal for BrokerSeal {
-    fn seal(&self, sha256: &str) -> io::Result<String> {
-        Self::socket()?.seal(sha256)
-    }
-
-    fn verify(&self, sha256: &str, tag: &str) -> io::Result<bool> {
-        Self::socket()?.verify(sha256, tag)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,24 +90,6 @@ fn drain<T>(
         }
     }
     Ok((taken, true))
-}
-
-fn sealed(seal: &dyn Seal, key: &str, body: Value) -> io::Result<Value> {
-    let tag = seal.seal(&crate::sha256_hex(broker::canonical(&body).as_bytes()))?;
-    Ok(json!({key: body, "tag": tag}))
-}
-
-fn opened(seal: &dyn Seal, key: &str, envelope: &Value) -> io::Result<Option<Value>> {
-    let body = &envelope[key];
-    let Some(tag) = envelope["tag"]
-        .as_str()
-        .filter(|tag| !tag.is_empty() && tag.len() <= 4096)
-    else {
-        return Ok(None);
-    };
-    Ok(seal
-        .verify(&crate::sha256_hex(broker::canonical(body).as_bytes()), tag)?
-        .then(|| body.clone()))
 }
 
 impl Peers {
@@ -247,7 +181,6 @@ impl Peers {
     #[allow(clippy::too_many_arguments)]
     pub fn send(
         &self,
-        seal: &dyn Seal,
         from: &Endpoint,
         to: &str,
         package: &str,
@@ -298,10 +231,7 @@ impl Peers {
             "to": {"session": to, "package": package}, "correlation": correlation, "data": data,
             "sent_at_ms": sent_at_ms, "expires_at_ms": sent_at_ms + ttl_ms});
         private_directory(&inbox)?;
-        write_json(
-            &inbox.join(format!("{id}.json")),
-            &sealed(seal, "message", message)?,
-        )?;
+        write_json(&inbox.join(format!("{id}.json")), &message)?;
         if let Ok(mut sent) = self.sent.lock() {
             sent.insert(
                 id.clone(),
@@ -315,18 +245,15 @@ impl Peers {
         Ok(json!({"id": id, "status": "queued", "to": {"session": to, "package": package}}))
     }
 
-    /// Takes verified, unexpired, first-seen messages; expired ones get a receipt, replays are dropped.
-    pub fn receive(&self, seal: &dyn Seal) -> io::Result<Vec<Inbound>> {
+    /// Takes unexpired, first-seen messages; expired ones get a receipt, replays are dropped.
+    pub fn receive(&self) -> io::Result<Vec<Inbound>> {
         let inbox = self.root.join("inbox").join(&self.session);
         let now = now_ms();
         if let Ok(mut seen) = self.seen.lock() {
             seen.retain(|_, expires_at_ms| *expires_at_ms >= now);
         }
         let (messages, _) =
-            drain(&inbox, |envelope| {
-                let Some(message) = opened(seal, "message", envelope)? else {
-                    return Ok(None);
-                };
+            drain(&inbox, |message| {
                 if message["to"]["session"] != self.session.as_str() {
                     return Ok(None);
                 }
@@ -338,12 +265,26 @@ impl Peers {
                     return Ok(None);
                 }
                 if expires_at_ms.is_none_or(|at| at < now_ms()) {
-                    self.receipt(seal, &message, "expired", None)?;
+                    self.receipt(message, "expired", None)?;
                     return Ok(None);
                 }
-                Ok(Some(Inbound { message }))
+                Ok(Some(Inbound {
+                    message: message.clone(),
+                }))
             })?;
         Ok(messages)
+    }
+
+    /// Changes when this session's inbox or receipts change, or while a sent message awaits its receipt.
+    pub fn stamp(&self) -> Option<[Option<std::time::SystemTime>; 2]> {
+        if self.sent.lock().is_ok_and(|sent| !sent.is_empty()) {
+            return None;
+        }
+        Some(["inbox", "receipts"].map(|kind| {
+            fs::metadata(self.root.join(kind).join(&self.session))
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        }))
     }
 
     pub fn admits(&self, endpoint: &Endpoint, message: &Value) -> bool {
@@ -351,13 +292,7 @@ impl Peers {
             || message["from"]["repository"].as_str() == self.repository.to_str()
     }
 
-    pub fn receipt(
-        &self,
-        seal: &dyn Seal,
-        message: &Value,
-        status: &str,
-        reason: Option<String>,
-    ) -> io::Result<()> {
+    pub fn receipt(&self, message: &Value, status: &str, reason: Option<String>) -> io::Result<()> {
         let Some(sender) = message["from"]["session"]
             .as_str()
             .filter(|session| crate::resource_data::dotted_token(session))
@@ -370,25 +305,19 @@ impl Peers {
             "correlation": message["correlation"]});
         let receipts = self.root.join("receipts").join(sender);
         private_directory(&receipts)?;
-        write_json(
-            &receipts.join(format!("{id}.json")),
-            &sealed(seal, "receipt", receipt)?,
-        )
+        write_json(&receipts.join(format!("{id}.json")), &receipt)
     }
 
-    /// Verified receipts for messages this session sent, plus `expired` or `closed` for messages whose time ran out without one.
-    pub fn receipts(&self, seal: &dyn Seal) -> io::Result<Vec<(String, Value)>> {
+    /// Receipts for messages this session sent, plus `expired` or `closed` for messages whose time ran out without one.
+    pub fn receipts(&self) -> io::Result<Vec<(String, Value)>> {
         let directory = self.root.join("receipts").join(&self.session);
-        let (mut settled, complete) = drain(&directory, |envelope| {
-            let Some(receipt) = opened(seal, "receipt", envelope)? else {
-                return Ok(None);
-            };
+        let (mut settled, complete) = drain(&directory, |receipt| {
             Ok(self
                 .sent
                 .lock()
                 .ok()
                 .and_then(|mut sent| sent.remove(receipt["id"].as_str().unwrap_or_default()))
-                .map(|sent| (sent.package, receipt)))
+                .map(|sent| (sent.package, receipt.clone())))
         })?;
         if !complete {
             return Ok(settled);

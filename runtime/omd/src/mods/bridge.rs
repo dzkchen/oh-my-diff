@@ -197,6 +197,9 @@ fn authorize(loaded: &Loaded, call: &ModHostCall) -> Result<()> {
 struct Request<'a> {
     #[serde(flatten)]
     metadata: &'a Value,
+    state: &'a Value,
+    ui_state: &'a Value,
+    receipts: Value,
     #[serde(flatten)]
     invocation: Value,
     #[serde(skip)]
@@ -217,6 +220,11 @@ impl process::Kept for Request<'_> {
             .filter(|(field, _)| !process::KEPT_FIELDS.contains(&field.as_str()))
             .map(|(field, value)| (field.as_str(), value))
             .collect();
+        line.extend([
+            ("state", self.state),
+            ("ui_state", self.ui_state),
+            ("receipts", &self.receipts),
+        ]);
         line.extend(
             self.invocation
                 .as_object()
@@ -234,7 +242,12 @@ impl std::ops::Index<&str> for Request<'_> {
     type Output = Value;
 
     fn index(&self, field: &str) -> &Value {
-        self.invocation.get(field).unwrap_or(&self.metadata[field])
+        match field {
+            "state" => self.state,
+            "ui_state" => self.ui_state,
+            "receipts" => &self.receipts,
+            _ => self.invocation.get(field).unwrap_or(&self.metadata[field]),
+        }
     }
 }
 
@@ -309,7 +322,10 @@ pub(super) fn run(
     let mut request = Request {
         metadata,
         kept: *kept,
-        invocation: json!({"state": loaded.state, "ui_state": loaded.ui_state, "ui_revision": loaded.ui_revision, "event": event, "name": name, "payload": payload}),
+        state: &loaded.state,
+        ui_state: &loaded.ui_state,
+        receipts: json!(replay),
+        invocation: json!({"ui_revision": loaded.ui_revision, "event": event, "name": name, "payload": payload}),
     };
     request.invocation["virtual_time_ms"] = json!(now_ms.unwrap_or_else(crate::peers::now_ms));
     if event != "inspect" {
@@ -348,6 +364,10 @@ pub(super) fn run(
             }
             let mut key = Sha256::new();
             key.update(identity);
+            key.update("state");
+            key.update(request.state.to_string());
+            key.update("ui_state");
+            key.update(request.ui_state.to_string());
             for (field, value) in request.invocation.as_object().into_iter().flatten() {
                 if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
                     key.update(field);
@@ -358,7 +378,6 @@ pub(super) fn run(
         });
     let started = Instant::now();
     let budget = Duration::from_millis(loaded.package.hook_budget_ms);
-    request.invocation["receipts"] = Value::Array(receipts.clone());
     if event == "history" {
         fit_history(&mut request)?;
     }
@@ -368,49 +387,70 @@ pub(super) fn run(
         }
         let frame: Frame = serde_json::from_value(frame)?;
         forward(event, &frame.updates, &mut forwarded, progress)?;
-        let call = frame.call;
-        if expected.len() >= MAX_HOST_CALLS {
-            return Err(failure("host_call_limit"));
+        let (calls, batched) = match (frame.call, frame.call_batch) {
+            (Some(call), None) => (vec![call], false),
+            (None, Some(calls))
+                if (1..=MAX_BATCH_CALLS).contains(&calls.len())
+                    && calls
+                        .iter()
+                        .all(|call| call.operation != "continuation.next") =>
+            {
+                (calls, true)
+            }
+            _ => return Err(failure("invalid_host_call_sequence")),
+        };
+        let mut answered = Vec::with_capacity(calls.len());
+        for call in calls {
+            if expected.len() >= MAX_HOST_CALLS {
+                return Err(failure("host_call_limit"));
+            }
+            let continuation = call.operation == "continuation.next";
+            if continuation && event != "intercept" {
+                return Err(failure("continuation_outside_interceptor"));
+            }
+            if !continuation {
+                authorize(loaded, &call)?;
+            }
+            if !active() {
+                return Err(failure("callback_cancelled"));
+            }
+            let call_started = Instant::now();
+            let exempt = continuation
+                || call.operation == "time.sleep"
+                || !crate::client_surface::SURFACE_OPERATIONS.contains(&call.operation.as_str())
+                || crate::client_surface::awaits_user(&call.operation, &call.arguments)
+                // Clipboard delivery is external work bounded by the surface call lifetime.
+                || call.operation == "terminal.copy";
+            scope.charge_call()?;
+            let separator = usize::from(!receipts.is_empty());
+            let (receipt, receipt_bytes) =
+                receipt_for(&call, host(call.clone()), receipts_bytes + separator, scope)?;
+            expected.push(call);
+            receipts_bytes += receipt_bytes + usize::from(!receipts.is_empty());
+            receipts.push(receipt.clone());
+            if receipts_bytes > HOST_RECEIPT_BYTES {
+                return Err(failure("host_receipt_limit"));
+            }
+            scope.charge_receipt(receipt_bytes)?;
+            if exempt {
+                waited += call_started.elapsed();
+            }
+            scope.check_execution(started.elapsed().saturating_sub(waited))?;
+            answered.push(receipt);
         }
-        let continuation = call.operation == "continuation.next";
-        if continuation && event != "intercept" {
-            return Err(failure("continuation_outside_interceptor"));
-        }
-        if !continuation {
-            authorize(loaded, &call)?;
-        }
-        if !active() {
-            return Err(failure("callback_cancelled"));
-        }
-        let call_started = Instant::now();
-        let exempt = continuation
-            || call.operation == "time.sleep"
-            || !crate::client_surface::SURFACE_OPERATIONS.contains(&call.operation.as_str())
-            || crate::client_surface::awaits_user(&call.operation, &call.arguments)
-            // Clipboard delivery is external work bounded by the surface call lifetime.
-            || call.operation == "terminal.copy";
-        scope.charge_call()?;
-        let separator = usize::from(!receipts.is_empty());
-        let (receipt, receipt_bytes) =
-            receipt_for(&call, host(call.clone()), receipts_bytes + separator, scope)?;
-        expected.push(call);
-        receipts_bytes += receipt_bytes + usize::from(!receipts.is_empty());
-        receipts.push(receipt.clone());
-        if receipts_bytes > HOST_RECEIPT_BYTES {
-            return Err(failure("host_receipt_limit"));
-        }
-        scope.charge_receipt(receipt_bytes)?;
-        if exempt {
-            waited += call_started.elapsed();
-        }
-        scope.check_execution(started.elapsed().saturating_sub(waited))?;
-        Ok(receipt)
+        Ok(if batched {
+            Value::Array(answered)
+        } else {
+            answered.swap_remove(0)
+        })
     };
+
     let registered = |value: &Value| {
         value["registrations"].is_null()
             || serde_json::from_value::<Registrations>(value["registrations"].clone())
                 .is_ok_and(|registrations| registrations == *loaded.registrations)
     };
+    let mut inspected = None;
     let evaluated = match &warm {
         Some(key) => process::evaluate_warm(
             key,
@@ -418,7 +458,11 @@ pub(super) fn run(
             loaded.code_cache.as_deref(),
             budget,
             active,
-            &registered,
+            if event == "inspect" {
+                process::Retention::Inspection(&mut inspected)
+            } else {
+                process::Retention::Callback(&registered)
+            },
             &mut answer,
         ),
         None => process::evaluate(
@@ -455,6 +499,7 @@ pub(super) fn run(
     }
     forward(event, &reply.updates, &mut forwarded, progress)?;
     reply.receipts = receipts;
+    reply.inspected = inspected;
     Ok(reply)
 }
 
@@ -535,9 +580,14 @@ fn receipt_for(
 
 #[derive(Deserialize)]
 struct Frame {
-    call: ModHostCall,
+    #[serde(default)]
+    call: Option<ModHostCall>,
+    #[serde(default)]
+    call_batch: Option<Vec<ModHostCall>>,
     updates: Vec<String>,
 }
+
+const MAX_BATCH_CALLS: usize = 16;
 
 fn forward(
     event: &str,

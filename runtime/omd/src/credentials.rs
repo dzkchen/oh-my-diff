@@ -52,7 +52,6 @@ impl Index {
 
 pub struct CredentialProfiles {
     root: PathBuf,
-    broker: Option<(PathBuf, PathBuf)>,
 }
 
 pub struct CredentialSecret {
@@ -123,47 +122,12 @@ pub fn origin(value: &str) -> bool {
 
 impl CredentialProfiles {
     pub fn open(store: &Path) -> io::Result<Self> {
-        if !crate::broker::deployed() {
-            return Self::local(store);
-        }
-        if store.canonicalize()? != store {
-            return Err(failure("credential_root_invalid"));
-        }
-        Ok(Self::brokered(store, Path::new(crate::broker::SOCKET)))
-    }
-
-    pub fn brokered(store: &Path, socket: &Path) -> Self {
-        Self {
-            root: store.join("credentials"),
-            broker: Some((store.to_path_buf(), socket.to_path_buf())),
-        }
-    }
-
-    pub fn local(store: &Path) -> io::Result<Self> {
         if store.canonicalize()? != store {
             return Err(failure("credential_root_invalid"));
         }
         let root =
             crate::workspace::private_path(store, &["credentials"], "credential_root_invalid")?;
-        Ok(Self { root, broker: None })
-    }
-
-    fn remote(
-        &self,
-        op: &str,
-        mut arguments: serde_json::Value,
-        authorized: bool,
-    ) -> Option<io::Result<serde_json::Value>> {
-        let (store, socket) = self.broker.as_ref()?;
-        arguments["store"] = serde_json::json!(store);
-        let op = format!("credentials.{op}");
-        Some(crate::broker::Client::at(socket).and_then(|mut client| {
-            if authorized {
-                client.authorized(&op, arguments)
-            } else {
-                client.call(&op, arguments)
-            }
-        }))
+        Ok(Self { root })
     }
 
     fn with_index<T>(
@@ -205,16 +169,10 @@ impl CredentialProfiles {
     }
 
     pub fn list(&self) -> io::Result<Vec<CredentialProfile>> {
-        if let Some(value) = self.remote("list", serde_json::json!({}), false) {
-            return Ok(serde_json::from_value(value?)?);
-        }
         self.with_index(false, |index| Ok(index.profiles.clone()))
     }
 
     pub fn visible(&self, caller: &str) -> io::Result<Vec<serde_json::Value>> {
-        if let Some(value) = self.remote("visible", serde_json::json!({"caller": caller}), false) {
-            return Ok(serde_json::from_value(value?)?);
-        }
         self.list()?
             .iter()
             .filter(|profile| profile.kind != "secret" || profile.owner.as_deref() == Some(caller))
@@ -223,9 +181,6 @@ impl CredentialProfiles {
     }
 
     pub fn public(&self, profile: &CredentialProfile) -> io::Result<serde_json::Value> {
-        if let Some(value) = self.remote("public", serde_json::json!({"id": profile.id}), false) {
-            return value;
-        }
         let ready = self.enrolled(&profile.id)?;
         Ok(
             serde_json::json!({"id": profile.id, "label": profile.label, "kind": profile.kind,
@@ -261,13 +216,6 @@ impl CredentialProfiles {
         provider: Option<&str>,
         origin: Option<&str>,
     ) -> io::Result<CredentialProfile> {
-        if let Some(value) = self.remote(
-            "create",
-            serde_json::json!({"label": label, "kind": kind, "provider": provider, "origin": origin}),
-            false,
-        ) {
-            return Ok(serde_json::from_value(value?)?);
-        }
         let invalid = || failure("credential_profile_invalid");
         let origin = match (kind, origin) {
             ("provider", Some(origin)) => Some(
@@ -290,13 +238,6 @@ impl CredentialProfiles {
         origin_url: &str,
         owner: &str,
     ) -> io::Result<CredentialProfile> {
-        if let Some(value) = self.remote(
-            "create_secret",
-            serde_json::json!({"label": label, "origin": origin_url, "owner": owner}),
-            false,
-        ) {
-            return Ok(serde_json::from_value(value?)?);
-        }
         if !text(label, 64) || !origin(origin_url) || !text(owner, 128) {
             return Err(failure("credential_profile_invalid"));
         }
@@ -337,17 +278,7 @@ impl CredentialProfiles {
         Ok(profile)
     }
 
-    /// Asks for authorization only when the broker says the profile holds a secret.
     pub fn remove(&self, id: &str) -> io::Result<bool> {
-        if let Some(value) = self.remote("remove", serde_json::json!({"id": id}), false) {
-            let value = match value {
-                Err(error) if error.to_string() == "authority_challenge_invalid" => self
-                    .remote("remove", serde_json::json!({"id": id}), true)
-                    .unwrap_or_else(|| Err(failure("authority_broker_unavailable"))),
-                value => value,
-            };
-            return Ok(value?.as_bool().unwrap_or_default());
-        }
         let removed = self.with_index(true, |index| {
             let before = index.profiles.len();
             let was_default = index.profiles.iter().any(|p| p.id == id && p.default);
@@ -369,9 +300,6 @@ impl CredentialProfiles {
     }
 
     pub fn profile(&self, id: &str) -> io::Result<CredentialProfile> {
-        if let Some(value) = self.remote("profile", serde_json::json!({"id": id}), false) {
-            return Ok(serde_json::from_value(value?)?);
-        }
         self.list()?
             .into_iter()
             .find(|profile| profile.id == id)
@@ -379,13 +307,6 @@ impl CredentialProfiles {
     }
 
     pub fn store_secret(&self, id: &str, value: &str) -> io::Result<()> {
-        if let Some(result) = self.remote(
-            "store_secret",
-            serde_json::json!({"id": id, "value": value}),
-            true,
-        ) {
-            return result.map(drop);
-        }
         if value.is_empty() || value.len() > SECRET_BYTES {
             return Err(failure("credential_secret_invalid"));
         }
@@ -421,13 +342,6 @@ impl CredentialProfiles {
     }
 
     pub fn store_auth(&self, id: &str, auth: &str) -> io::Result<()> {
-        if let Some(result) = self.remote(
-            "store_auth",
-            serde_json::json!({"id": id, "auth": auth}),
-            true,
-        ) {
-            return result.map(drop);
-        }
         if auth.len() > 65_536 || serde_json::from_str::<serde_json::Value>(auth).is_err() {
             return Err(failure("credential_auth_invalid"));
         }
@@ -441,13 +355,6 @@ impl CredentialProfiles {
     }
 
     pub fn owned_secret(&self, id: &str, owner: &str) -> io::Result<serde_json::Value> {
-        if let Some(value) = self.remote(
-            "owned_secret",
-            serde_json::json!({"id": id, "owner": owner}),
-            false,
-        ) {
-            return value;
-        }
         let profile = self.profile(id)?;
         if profile.kind != "secret" || profile.owner.as_deref() != Some(owner) {
             return Err(failure(format!("credential_secret_not_owned: {id}")));
@@ -473,21 +380,6 @@ impl CredentialProfiles {
         origin: &str,
         owner: Option<&str>,
     ) -> io::Result<CredentialSecret> {
-        if let Some(value) = self.remote(
-            "secret",
-            serde_json::json!({"id": id, "origin": origin, "owner": owner}),
-            false,
-        ) {
-            let value = value?;
-            return Ok(CredentialSecret {
-                token: value["token"]
-                    .as_str()
-                    .filter(|token| !token.is_empty())
-                    .ok_or_else(|| failure("credential_store_invalid"))?
-                    .to_owned(),
-                account_id: value["account_id"].as_str().map(str::to_owned),
-            });
-        }
         let profile = self.profile(id)?;
         if profile.kind == "secret"
             && owner.is_some_and(|owner| profile.owner.as_deref() != Some(owner))
@@ -540,9 +432,6 @@ impl CredentialProfiles {
     }
 
     pub fn set_default(&self, id: &str) -> io::Result<()> {
-        if let Some(result) = self.remote("set_default", serde_json::json!({"id": id}), true) {
-            return result.map(drop);
-        }
         self.with_index(true, |index| {
             index.profile(id)?;
             for profile in &mut index.profiles {

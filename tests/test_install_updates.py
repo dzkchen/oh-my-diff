@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -18,16 +19,30 @@ import urllib.error
 import unittest
 from unittest.mock import patch
 
-from tests.test_authority_broker import signed, signing_key
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def signing_key(directory):
+    Path(directory).mkdir(exist_ok=True)
+    key = Path(directory) / "release-key"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", key], check=True)
+    return key, key.with_suffix(".pub").read_text().strip()
+
+
+def signed(key, path, body, namespace="oh-my-diff-release"):
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(body)
+    path.with_name(path.name + ".sig").unlink(missing_ok=True)
+    subprocess.run(["ssh-keygen", "-Y", "sign", "-q", "-f", key, "-n", namespace, path], check=True)
+    return path
+
+
 def installer():
-    code = (ROOT / "install.sh").read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-    module = types.ModuleType("omd_installer")
-    exec(compile(code, "install.sh", "exec"), module.__dict__)
+    spec = importlib.util.spec_from_file_location("omd_installer", ROOT / "scripts/omd_installer.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
     return module
 
 
@@ -61,6 +76,7 @@ class UpdateSelection(unittest.TestCase):
         cls.keys = tempfile.TemporaryDirectory(prefix="omd-release-keys-")
         cls.key, cls.public = signing_key(Path(cls.keys.name) / "release")
         cls.forger = signing_key(Path(cls.keys.name) / "forger")[0]
+        cls.successor, cls.successor_public = signing_key(Path(cls.keys.name) / "successor")
 
     @classmethod
     def tearDownClass(cls):
@@ -70,7 +86,6 @@ class UpdateSelection(unittest.TestCase):
         self.module = installer()
         self.temporary = tempfile.TemporaryDirectory(prefix="omd-update-test-", dir="/private/tmp")
         self.root = Path(self.temporary.name).resolve()
-        self.module.BROKER_POLICY = self.root / "system-policy.json"
         self.current = self.root / "releases" / ("0" * 32)
         store = self.root / "stores/platform"
         (store / "sources/omd_update").mkdir(parents=True)
@@ -82,11 +97,11 @@ class UpdateSelection(unittest.TestCase):
         (self.root / "current").symlink_to(self.current)
         (self.current / "receipt.json").write_text(json.dumps({"schema": 1, "generation": self.current.name, "profile": "platform",
                                                                "releases_url": "https://localhost/releases"}))
-        (self.current / "prefix/install.json").write_text(json.dumps({"version": "0.1.0", "store": str(store), "packages": {},
+        (self.current / "prefix/install.json").write_text(json.dumps({"version": "0.1.0", "mod_api": "1.0.0", "store": str(store), "packages": {},
                                                                       "author": {"node": "/usr/bin/true"}}))
         self.published = []
         self.mods_namespace = self.module.MODS_NAMESPACE
-        self.module.RELEASE_KEY = self.public
+        self.module.RELEASE_KEYS = (self.public,)
         self.signing = self.key
         self.module.fetch_json = self.fetch
         self.module.fetch_bytes = self.fetch_bytes
@@ -269,6 +284,50 @@ class UpdateSelection(unittest.TestCase):
             with self.subTest(upstream=upstream), self.assertRaisesRegex(ValueError, "OMD launcher"):
                 module.upstream_binary(types.SimpleNamespace(**vars(args) | {"upstream": upstream}), None, module.UPSTREAM_MINOR)
 
+    def test_a_stock_codex_in_the_bin_folder_is_found_and_kept_runnable_while_it_is_moved_aside(self):
+        module = installer()
+        version = json.loads((ROOT / "upstream.lock.json").read_text())["tag"].removeprefix("rust-v")
+        bin_dir, root = self.root / "bin", self.root / "omd"
+        bin_dir.mkdir()
+        real = self.root / "lib/codex-real"
+        real.parent.mkdir()
+        real.write_text(f"#!/bin/sh\nprintf '%s\\n' 'codex-cli {version}'\n")
+        real.chmod(0o755)
+        args = types.SimpleNamespace(upstream=None, bin_dir=bin_dir, root=root)
+        for link in (False, True):
+            with self.subTest(link=link):
+                (bin_dir / "codex").unlink(missing_ok=True)
+                if link:
+                    (bin_dir / "codex").symlink_to(real)
+                else:
+                    shutil.copy2(real, bin_dir / "codex")
+                with patch.dict(os.environ, {"PATH": str(self.root / "empty")}):
+                    found = module.upstream_binary(args, None, module.UPSTREAM_MINOR)
+                self.assertEqual(found["path"], str(bin_dir / "codex"))
+                kept = module.retain(root, bin_dir / "codex")
+                self.assertEqual(module.set_links(root, bin_dir), [str(bin_dir / "codex")])
+                self.assertEqual(module.run([kept, "--version"]).strip(), f"codex-cli {version}")
+                module.restore_links(root, bin_dir)
+                self.assertEqual(module.run([bin_dir / "codex", "--version"]).strip(), f"codex-cli {version}")
+                self.assertFalse((bin_dir / "codex.before-omd").exists())
+                self.assertEqual(module.run([kept, "--version"]).strip(), f"codex-cli {version}")
+        (bin_dir / "codex").unlink()
+        shutil.copy2(real, bin_dir / "codex")
+        with patch.object(module.os, "link", side_effect=OSError(module.errno.EXDEV, "cross-device link")):
+            kept = module.retain(root, bin_dir / "codex")
+        self.assertEqual(module.run([kept, "--version"]).strip(), f"codex-cli {version}")
+        module.set_links(root, bin_dir)
+        (bin_dir / "codex.before-omd").unlink()
+        module.restore_links(root, bin_dir)
+        module.uninstalled(root, bin_dir)
+        self.assertEqual(module.run([bin_dir / "codex", "--version"]).strip(), f"codex-cli {version}")
+        self.assertFalse((root / "upstream").exists())
+        with patch.dict(os.environ, {"PATH": str(self.root / "empty")}):
+            (bin_dir / "codex").unlink()
+            (bin_dir / "codex").symlink_to(root / "current/bin/codex")
+            with self.assertRaisesRegex(ValueError, "executable is required"):
+                module.upstream_binary(args, None, module.UPSTREAM_MINOR)
+
     def terminal(self, answer):
         def opened(path, mode="r", *arguments, **keywords):
             if path != "/dev/tty":
@@ -354,21 +413,16 @@ class UpdateSelection(unittest.TestCase):
         self.module.add_path(bin_dir, plan["profile"])
         self.assertEqual((self.home / ".zshrc").read_text(), self.module.path_block(bin_dir, self.home / ".zshrc"))
 
-    def test_summary_says_codex_cannot_start_while_the_broker_is_unpinned(self):
+    def test_summary_names_the_next_step(self):
         result = {"profile_label": "OMD+", "version": "1.0.0", "bin_dir": str(self.root / "bin"), "moved_aside": [],
-                  "prune_failures": []}
+                  "prune_failures": [], "store_sync_pending": False}
         def summary(**extra):
             lines = []
             with patch.object(self.module, "say", lambda line="": lines.append(line)):
                 self.module.installed(result | extra)
             return "\n".join(lines)
-        healthy = summary(authority_broker="pinned the active and previous installations")
-        self.assertIn("(OMD+) is installed.", healthy)
-        self.assertIn("run codex", healthy)
-        broken = summary(authority_broker="failed: launchctl refused; run omd-package broker pin")
-        self.assertIn("can't start until the authority broker is pinned", broken)
-        self.assertIn("Fix      omd-package broker pin", broken)
-        self.assertNotIn("Start", broken)
+        self.assertIn("(OMD+) is installed.", summary())
+        self.assertIn("run codex", summary())
         start = "Start    open a new terminal, then run codex"
         for extra in ({"path_added_to": str(self.home / ".zshrc")}, {"path_in": str(self.home / ".zshrc")}):
             opened = summary(**extra)
@@ -535,6 +589,14 @@ class UpdateSelection(unittest.TestCase):
         self.check()
         self.assertTrue(summary().endswith(". 0.1.0 was withdrawn; run omd update rollback"), summary())
         self.assertEqual(self.check(pin="0.0.9")["withdrawn"], {"version": "0.1.0", "run": "omd update"})
+
+    def test_a_manifest_signed_by_any_listed_release_key_verifies(self):
+        self.module.RELEASE_KEYS = (self.public, self.successor_public)
+        self.published = [release("0.2.0")]
+        for key in (self.key, self.successor):
+            with self.subTest(key=key.parent.name):
+                self.signing = key
+                self.assertEqual(self.check()["available"]["version"], "0.2.0")
 
     def test_unsigned_or_forged_manifests_are_refused_before_any_download(self):
         self.module.download = lambda *arguments: self.fail("downloaded an unverified release")
@@ -752,7 +814,7 @@ class UpdateSelection(unittest.TestCase):
         applied = []
         self.module.stage = lambda *arguments: None
         self.module.mod_request = lambda *arguments: None
-        self.module.apply = lambda args, root, current, available: applied.append(available["version"])
+        self.module.apply = lambda args, root, current, available: applied.append(available["version"]) or {"store_sync_pending": False}
         args = types.SimpleNamespace(session=os.getpid())
         for changes in ({"auto": "off"}, {"pin": "0.1.0"}, {"auto": "off", "pin": "0.1.0"}, {"channel": "stable"},
                         {"incompatible": True}, {"user_mods": True}, {"held": True}, {"failed": True}, {}):
@@ -780,6 +842,125 @@ class UpdateSelection(unittest.TestCase):
                     self.assertIsNone(self.module.state(self.root)["pending"])
                 self.module.upstream_binary = self.upstream
                 self.module.user_mods = lambda *arguments: []
+
+    def test_launch_installs_a_release_beside_open_sessions_unless_it_changes_the_mod_api(self):
+        applied = []
+        self.module.stage = lambda *arguments: None
+        self.module.mod_request = lambda *arguments: None
+        self.module.apply = lambda args, root, current, available: applied.append(available["version"]) or {"store_sync_pending": False}
+        self.settings = {"auto": "on"}
+        self.write_settings()
+        (self.root / "sessions").mkdir()
+        (self.root / "sessions/1").write_text(self.current.name)
+        args = types.SimpleNamespace(session=os.getpid())
+        for mod_api, installed in (("1.0.0", ["0.2.0"]), ("2.0.0", [])):
+            with self.subTest(mod_api=mod_api):
+                self.published = [release("0.2.0", mod_api=mod_api)]
+                self.module.tick(args, self.root, self.current)
+                applied.clear()
+                with contextlib.redirect_stderr(io.StringIO()) as said:
+                    self.module.launch(args, self.root, self.current)
+                self.assertEqual(applied, installed)
+                self.assertEqual("changes the mod API" in said.getvalue(), not installed)
+
+    def test_a_same_api_release_installs_beside_open_sessions_and_defers_only_the_store_update(self):
+        payload = self.root / "payload"
+        (payload / "runtime").mkdir(parents=True)
+        bin_dir = self.root / "bin"
+        args = types.SimpleNamespace(bin_dir=bin_dir, session=None, releases_url=None)
+        record = json.loads((self.current / "prefix/install.json").read_text())
+        (self.current / "prefix/install.json").write_text(json.dumps(record | {"store_pending": {"retired": []}}))
+        (self.root / "sessions").mkdir()
+        session = self.root / "sessions" / str(os.getpid())
+        seen = []
+
+        def install(command, **keywords):
+            seen.append((command, self.module.read_json(self.root / "update/journal.json", {}).get("deferred")))
+            prefix = Path(command[command.index("--prefix") + 1])
+            prefix.mkdir(parents=True)
+            (prefix / "install.json").write_text(json.dumps({"version": "0.2.0", "mod_api": "1.0.0"}))
+
+        for open_session, mod_api, deferred in ((True, "1.0.0", True), (False, "1.0.0", False), (True, "2.0.0", None)):
+            with self.subTest(open_session=open_session, mod_api=mod_api):
+                seen.clear()
+                if open_session:
+                    session.write_text(self.current.name)
+                else:
+                    session.unlink(missing_ok=True)
+                (payload / "runtime/release.lock.json").write_text(json.dumps({"mod_api": mod_api}))
+                transaction = lambda: self.module.transaction(args, self.root, self.current, self.root / "archive",
+                                                              "https://example.test/archive", "a" * 64, "platform",
+                                                              {"path": "/usr/bin/true"})
+                with patch.object(self.module, "extract", return_value=payload), patch.object(self.module, "status"), \
+                        patch.object(self.module, "run", side_effect=install), patch.object(self.module, "package") as packaged:
+                    if deferred is None:
+                        self.assertRaises(self.module.SessionsOpen, transaction)
+                        self.assertEqual(seen, [])
+                        continue
+                    result = transaction()
+                [(command, journaled)] = seen
+                self.assertEqual(("--defer-store" in command, journaled, result["store_sync_pending"]), (deferred,) * 3)
+                self.assertEqual(command[command.index("--previous") + 1], self.current / "prefix")
+                self.assertEqual((self.root / "update/store-sync").exists(), deferred)
+                self.assertEqual([(call.args[0], call.args[3:]) for call in packaged.call_args_list],
+                                 [(self.current, ("store-sync", "--discard"))])
+                self.assertEqual(self.module.pointer(self.root, "current"), Path(result["active"]))
+
+    def test_a_deferred_store_update_applies_at_the_first_launch_with_no_other_session(self):
+        record = json.loads((self.current / "prefix/install.json").read_text())
+        (self.current / "prefix/install.json").write_text(json.dumps(record | {"store_pending": {"retired": []}}))
+        marker = self.module.update_dir(self.root) / "store-sync"
+        marker.touch()
+        (self.root / "sessions").mkdir()
+        other = self.root / "sessions" / str(os.getpid())
+        other.write_text(self.current.name)
+        args = types.SimpleNamespace(session=None, bin_dir=self.root / "bin")
+        journals = []
+
+        def package(generation, upstream, bin_dir, *arguments):
+            journals.append((arguments, self.module.read_json(self.root / "update/journal.json", None)))
+            (generation / "prefix/install.json").write_text(json.dumps(record))
+
+        with patch.object(self.module, "package", side_effect=package):
+            self.module.sync_store(args, self.root, self.current)
+            self.assertEqual(journals, [])
+            self.assertTrue(marker.exists())
+            other.unlink()
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                self.module.sync_store(args, self.root, self.current)
+        self.assertEqual(journals, [(("store-sync",), {"generation": None, "created": None, "deferred": False})])
+        self.assertFalse(marker.exists() or (self.root / "update/journal.json").exists())
+        self.assertIn("Applied this release's first-party mod changes", said.getvalue())
+
+    def test_recovery_finishes_an_interrupted_store_sync_but_leaves_the_store_of_a_deferred_install(self):
+        args = types.SimpleNamespace(bin_dir=self.root / "bin", upstream=None)
+        for deferred, calls in ((False, [("reconcile",)]), (True, [])):
+            with self.subTest(deferred=deferred):
+                self.module.write_json(self.module.update_dir(self.root) / "journal.json",
+                                       {"generation": "1" * 32 if deferred else None, "created": None, "deferred": deferred})
+                with patch.object(self.module, "package") as packaged:
+                    self.module.recover(args, self.root, self.current)
+                self.assertEqual([call.args[3:] for call in packaged.call_args_list], calls)
+                self.assertFalse((self.root / "update/journal.json").exists())
+
+    def test_rollback_while_a_store_update_waits_keeps_the_previous_store_and_drops_the_wait(self):
+        bin_dir = self.root / "bin"
+        older = self.root / "releases" / ("1" * 32)
+        (older / "prefix").mkdir(parents=True)
+        (older / "receipt.json").write_text(json.dumps({"schema": 1, "generation": older.name, "profile": "platform", "version": "0.0.9"}))
+        (self.current / "receipt.json").write_text(json.dumps(json.loads((self.current / "receipt.json").read_text()) | {"version": "0.1.0"}))
+        record = json.loads((self.current / "prefix/install.json").read_text())
+        (self.current / "prefix/install.json").write_text(json.dumps(record | {"store_pending": {"retired": []}}))
+        (self.root / "previous").symlink_to(older)
+        (self.module.update_dir(self.root) / "store-sync").touch()
+        with patch.object(self.module, "status", return_value={"profile": "platform"}), \
+                patch.object(self.module, "package") as packaged, patch("builtins.print"):
+            self.module.rollback(types.SimpleNamespace(json=True, session=None, upstream=None), self.root, bin_dir, self.current)
+        self.assertEqual([(call.args[0], call.args[3:]) for call in packaged.call_args_list],
+                         [(older, ("reconcile",)), (self.current, ("catalog-align", "--to", older / "prefix")),
+                          (self.current, ("store-sync", "--discard"))])
+        self.assertEqual(self.module.pointer(self.root, "current"), older)
+        self.assertFalse((self.root / "update/store-sync").exists())
 
     def test_recovery_removes_only_a_store_the_interrupted_install_created(self):
         for existing in (False, True):
@@ -827,12 +1008,14 @@ class UpdateSelection(unittest.TestCase):
         self.module.collect(self.root)
         self.assertEqual([path.name for path in objects.iterdir()], ["shared"])
 
-    def test_background_prune_keeps_the_current_and_previous_generations_only(self):
+    def test_background_prune_keeps_the_current_and_previous_generations_and_those_open_sessions_run(self):
         releases = self.root / "releases"
-        previous, stale = releases / ("1" * 32), releases / ("2" * 32)
-        for generation in (previous, stale):
+        previous, stale, running = releases / ("1" * 32), releases / ("2" * 32), releases / ("4" * 32)
+        for generation in (previous, stale, running):
             generation.mkdir()
             (generation / "receipt.json").write_text("{}")
+        (self.root / "sessions").mkdir()
+        (self.root / "sessions" / str(os.getpid())).write_text(running.name + "\n")
         (releases / ("failed-" + "3" * 32)).mkdir()
         (self.root / "previous").symlink_to(previous)
         removed = []
@@ -952,6 +1135,7 @@ class UpdateSelection(unittest.TestCase):
             (generation / "receipt.json").write_text("{}")
             (generation / self.module.RELEASE_MANIFEST).write_text("{}")
             (generation / self.module.RELEASE_SIGNATURE).write_text("sig")
+        (older / "prefix/install.json").write_text(json.dumps({"broker": {"installed_path": "omd-broker"}}))
         (older / "prefix/personal.txt").write_text("keep")
         (self.root / "previous").symlink_to(older)
         (self.root / "releases/failed-stranded/prefix").mkdir(parents=True)
@@ -963,6 +1147,7 @@ class UpdateSelection(unittest.TestCase):
         (self.root / "catalog").mkdir()
 
         def package(generation, upstream, directory, *arguments):
+            self.assertEqual(arguments, ("uninstall", "--keep-broker") if generation == older else ("uninstall",))
             if (generation / "prefix/personal.txt").exists():
                 raise ValueError("installation prefix contains unmanaged files")
             shutil.rmtree(generation / "prefix")
@@ -974,7 +1159,7 @@ class UpdateSelection(unittest.TestCase):
         waited.start()
         try:
             with patch.object(self.module, "package", side_effect=package), patch.object(self.module, "status"), \
-                    patch.object(self.module, "broker_deployed", return_value=False), patch("builtins.print"):
+                    patch("builtins.print"):
                 with self.assertRaisesRegex(ValueError, "unmanaged files"):
                     self.module.uninstall(args, self.root, bin_dir, self.current)
                 self.assertTrue((self.root / "current").is_symlink() and (self.current / "receipt.json").is_file())
@@ -1051,7 +1236,7 @@ class UpdateSelection(unittest.TestCase):
         seen = self.module.sessions
         with patch.object(self.module, "sessions", side_effect=lambda *arguments: gated.append((self.root / "update/journal.json").exists()) or seen(*arguments)), \
                 patch.object(self.module, "package", side_effect=AssertionError("removed under a session")), patch.object(self.module, "status"), \
-                patch.object(self.module, "broker_deployed", return_value=False), patch.object(self.module, "set_links"):
+                patch.object(self.module, "set_links"):
             with self.assertRaises(self.module.SessionsOpen):
                 self.module.uninstall(types.SimpleNamespace(json=True, session=None), self.root, bin_dir, self.current)
         self.assertEqual((gated, (self.root / "update/journal.json").exists()), ([True], False))
@@ -1084,7 +1269,7 @@ class UpdateSelection(unittest.TestCase):
                         shutil.rmtree(generation / "prefix")
 
                 with patch.object(self.module, "package", side_effect=package), patch.dict(os.environ, {"PATH": str(root / "bin")}), \
-                        patch.object(self.module, "status"), patch.object(self.module, "broker_deployed", return_value=False), \
+                        patch.object(self.module, "status"), \
                         patch("builtins.print", side_effect=printed.append):
                     self.module.uninstall(types.SimpleNamespace(json=True, session=None, purge=purge), root, root / "bin", current)
                 result = json.loads(printed[0])
@@ -1143,7 +1328,7 @@ class UpdateSelection(unittest.TestCase):
                          "Update checks: off (OMD+, OMD Core).")
         self.assertEqual(self.module.update_text("now", {"installed": "0.1.0", "up_to_date": False, "error": "offline"}),
                          "Oh My Diff 0.1.0: the check failed: offline")
-        removed = {"uninstalled": True, "preserved_stores": str(self.home / "s"), "preserved_administrator_policy": [],
+        removed = {"uninstalled": True, "preserved_stores": str(self.home / "s"),
                    "purge_option": "omd uninstall --purge removes OMD mod data and saved sign-ins too",
                    "path_removed_from": [str(self.home / ".zshrc")], "restored_upstream": "/opt/homebrew/bin/codex"}
         self.assertEqual(self.module.uninstall_text(removed).splitlines(), [
@@ -1188,7 +1373,7 @@ class UpdateSelection(unittest.TestCase):
                 shutil.rmtree(generation / "prefix")
 
         with patch.object(self.module, "package", side_effect=package), patch.object(self.module, "status"), \
-                patch.object(self.module, "broker_deployed", return_value=False), patch.object(self.module.shutil, "rmtree", side_effect=remove), \
+                patch.object(self.module.shutil, "rmtree", side_effect=remove), \
                 self.assertRaisesRegex(PermissionError, "catalog is locked"):
             self.module.uninstall(types.SimpleNamespace(json=True, session=None, purge=True), self.root, bin_dir, self.current)
         journal = self.root / "update/journal.json"
@@ -1211,24 +1396,9 @@ class UpdateSelection(unittest.TestCase):
             self.assertFalse((root / "stores").is_symlink())
             self.assertTrue((self.root / "stores/platform/mods.json").is_file())
 
-    def test_uninstall_purge_requires_privileged_cleanup_and_default_reports_remaining_policy(self):
-        policy = self.root / "system/policy.json"
-        policy.parent.mkdir()
-        policy.write_text("{}")
-        args = types.SimpleNamespace(session=None, purge=True)
-        with patch.object(self.module, "BROKER_POLICY", policy):
-            for deployed in (True, False):
-                with self.subTest(deployed=deployed), patch.object(self.module, "broker_deployed", return_value=deployed), \
-                        self.assertRaisesRegex(ValueError, "omd-package broker uninstall --purge"):
-                    self.module.uninstall(args, self.root, self.root / "bin", self.current)
-                self.assertTrue((self.current / "prefix/install.json").exists())
-            self.module.update_dir(self.root)
-            self.assertEqual(self.module.uninstalled(self.root, self.root / "bin")["preserved_administrator_policy"], [str(policy)])
-        self.assertTrue(policy.is_file())
-
     def test_uninstall_purge_keeps_the_current_install_when_account_signout_fails(self):
         with patch.object(self.module, "package", side_effect=ValueError("Could not sign out OMD Claude account work")) as called, \
-                patch.object(self.module, "status"), patch.object(self.module, "broker_deployed", return_value=False), \
+                patch.object(self.module, "status"), \
                 self.assertRaisesRegex(ValueError, "Could not sign out"):
             self.module.uninstall(types.SimpleNamespace(json=True, session=None, purge=True), self.root, self.root / "bin", self.current)
         self.assertEqual(called.call_args.args[-1], "purge-accounts")
@@ -1286,7 +1456,7 @@ class UpdateSelection(unittest.TestCase):
             return {"profile": "platform"}
 
         with patch.object(self.module, "status", side_effect=status), patch.object(self.module, "package") as packaged, \
-                patch.object(self.module, "broker_deployed", return_value=False), patch("builtins.print"):
+                patch("builtins.print"):
             self.module.rollback(types.SimpleNamespace(json=True, session=None, upstream=None), self.root, bin_dir, self.current)
         self.assertEqual([(call.args[0], call.args[3:]) for call in packaged.call_args_list],
                          [(older, ("reconcile",)), (self.current, ("catalog-align", "--to", older / "prefix"))])
@@ -1310,8 +1480,7 @@ class UpdateSelection(unittest.TestCase):
         self.assertEqual(self.module.recorded_upstream(self.current), upstream)
         upstream.unlink()
         with patch.object(self.module, "status", return_value={"profile": "platform"}) as checked, \
-                patch.object(self.module, "package") as packaged, \
-                patch.object(self.module, "broker_deployed", return_value=False), patch("builtins.print"):
+                patch.object(self.module, "package") as packaged, patch("builtins.print"):
             self.module.rollback(types.SimpleNamespace(json=True, session=None, upstream=None), self.root,
                                  self.root / "bin", self.current)
         self.assertEqual({call.args[1] for call in checked.call_args_list + packaged.call_args_list},
@@ -1360,7 +1529,6 @@ class UpdateSelection(unittest.TestCase):
                 args = types.SimpleNamespace(json=True, session=None, upstream=None, bin_dir=None, root=root, command="uninstall",
                                              action=None, value=None)
                 with patch.object(self.module, "package", side_effect=package), patch.object(self.module, "status"), \
-                        patch.object(self.module, "broker_deployed", return_value=False), \
                         patch.object(Path, "unlink", unlink), patch.object(Path, "rmdir", rmdir), \
                         self.assertRaisesRegex(OSError, "interrupted"):
                     self.module.uninstall(args, root, bin_dir, current)
@@ -1396,6 +1564,65 @@ class UpdateSelection(unittest.TestCase):
         self.assertTrue(self.module.managed(self.root, bin_dir / "codex", "codex"))
         self.assertEqual((self.current / "prefix/stray.txt").read_text(), "stray")
 
+    def test_a_damaged_installation_is_reported_and_replaced_or_removed_only_when_confirmed(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for name in self.module.LINKS:
+            (bin_dir / name).symlink_to(self.root / "current/bin" / name)
+        (bin_dir / "codex.before-omd").write_text("upstream codex")
+        argv = lambda command, *flags: ["install.sh", command, "--root", str(self.root), *flags]
+
+        def main(command, *flags):
+            printed = []
+            with patch.object(sys, "argv", argv(command, *flags)), patch("builtins.print", side_effect=lambda *line, file=None, **keywords: file or printed.append(line[0])), \
+                    patch.object(self.module, "package", side_effect=AssertionError("package code is not trusted")), \
+                    self.terminal(None):
+                self.module.main()
+            return printed
+
+        folder = ("--bin-dir", str(bin_dir))
+        with patch.object(self.module, "status", side_effect=self.module.Damaged("managed file differs")):
+            with self.assertRaises(SystemExit):
+                main("status", *folder)
+            with self.assertRaisesRegex(ValueError, "needs a terminal; pass --yes"):
+                main("uninstall", *folder)
+            self.assertTrue((self.current / "receipt.json").is_file())
+        with patch.object(self.module, "status", side_effect=ValueError("mod store API no longer matches the installation")):
+            for command in ("status", "uninstall"):
+                with self.subTest(command=command), self.assertRaisesRegex(ValueError, "mod store API"):
+                    main(command, "--yes", *folder)
+            self.assertTrue((self.current / "receipt.json").is_file())
+        (self.current / "receipt.json").unlink()
+        shutil.rmtree(self.current)
+        for kind in ("status", "update"):
+            with self.subTest(kind=kind), self.assertRaises(SystemExit if kind == "status" else ValueError):
+                main(kind, *folder)
+        with self.assertRaisesRegex(ValueError, "pass --bin-dir"):
+            main("uninstall", "--yes")
+        self.module.save(self.root, bin_dir=str(bin_dir))
+        printed = main("uninstall", "--yes")
+        self.assertIn("Oh My Diff is uninstalled", printed[0])
+        self.assertTrue((self.root / "stores").is_dir())
+        self.assertFalse((self.root / "current").is_symlink() or (self.root / "releases").exists())
+        self.assertEqual((bin_dir / "codex").read_text(), "upstream codex")
+
+    def test_install_replaces_a_damaged_installation_only_after_confirmation(self):
+        args = types.SimpleNamespace(asset_url=None, asset_sha256=None, releases_url="https://localhost/releases", channel="stable",
+                                     session=None, json=True, bin_dir=self.root / "bin", yes=False)
+        self.published = [release("0.1.1")]
+        with patch.object(self.module.platform, "system", return_value="Darwin"), \
+                patch.object(self.module.platform, "machine", return_value="arm64"), \
+                patch.object(self.module, "profile_choice", return_value="platform"), \
+                patch.object(self.module, "path_plan", return_value={"shadowing": None, "profile": None, "write": False, "present": False}), \
+                patch.object(self.module, "refuse_sessions"), patch.object(self.module, "download", return_value=0), \
+                patch.object(self.module, "set_policy"), patch("builtins.print"):
+            with self.terminal("n\n"), self.assertRaisesRegex(ValueError, "Cancelled; nothing changed"):
+                self.module.install(args, self.root, None, "current points nowhere")
+            with patch.object(self.module, "transaction", side_effect=[self.module.Damaged("managed file differs"), {}]) as run, \
+                    self.terminal("y\n"):
+                self.module.install(args, self.root, self.current)
+            self.assertEqual([call.args[2] for call in run.call_args_list], [self.current, None])
+
     def test_install_requires_asset_url_and_sha256_together(self):
         self.module.download = lambda *arguments: self.fail("downloaded without a pinned pair")
         for url, sha256 in (("https://example.invalid/x", None), (None, "a" * 64)):
@@ -1408,6 +1635,18 @@ class UpdateSelection(unittest.TestCase):
         result = subprocess.run(["sh", ROOT / "install.sh", "--help"], cwd=self.root, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(planted.exists())
+
+    def test_installer_skips_a_python_that_fails_the_arm64_probe(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        ran = self.root / "ran.txt"
+        (tools / "python3.14").write_text(f'#!/bin/sh\n[ "$1" = -c ] && exit 1\necho run >> "{ran}"\n')
+        (tools / "python3.14").chmod(0o755)
+        result = subprocess.run(["sh", ROOT / "install.sh", "--help"], capture_output=True, text=True,
+                                env=os.environ | {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "OMD_PYTHON": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("usage: install.sh", result.stdout)
+        self.assertFalse(ran.exists())
 
     def test_a_refused_install_leaves_only_the_install_lock(self):
         fresh = self.root / "fresh"

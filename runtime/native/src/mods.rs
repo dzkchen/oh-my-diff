@@ -43,6 +43,7 @@ use codex_protocol::models::PermissionProfile;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) use access::AccessState;
 pub(crate) use expansion::take_route_selection;
@@ -107,6 +108,12 @@ fn facts(runtime: &ModHost) -> Facts {
             (id, (owner.sha256, grants))
         })
         .collect()
+}
+
+fn fact(runtime: &ModHost, id: &str) -> (String, Option<ModGrants>) {
+    runtime.grants(id).map_or_else(Default::default, |grants| {
+        (grants.source_sha256.clone(), Some(grants))
+    })
 }
 
 fn forward(
@@ -191,7 +198,7 @@ struct PendingTool {
     result: std::sync::mpsc::Sender<Result<Value, String>>,
     chain: tokio::task::JoinHandle<Result<codex_omd::ModChain, String>>,
     values: bool,
-    _cancellation: Cancellation,
+    _cancellation: tokio_util::sync::DropGuard,
 }
 
 impl Mods {
@@ -532,6 +539,7 @@ fn create_owner(
     let codex_config = input_runtime.codex_config();
     let runtime = Arc::new(Mutex::new(runtime));
     let views = Arc::new(view::Views::new(terminal_owner.is_none()));
+    views.bind_render_context(terminal_owner.as_deref(), None);
     let removed_features = Arc::new(Mutex::new(
         codex_omd::BuiltinSnapshot::from_controls(&input_runtime.builtin_controls())
             .removed_features(),
@@ -566,7 +574,7 @@ fn create_owner(
             codex_config,
             services: services::Services::new(terminal_owner.clone()),
             views,
-            expansion: expansion::State::scoped(terminal_owner.clone()),
+            expansion: expansion::State::scoped(terminal_owner.clone(), core.clone()),
             inventory,
             autonomy: autonomy::Queues::default(),
             peering: peering::Registry::default(),
@@ -667,6 +675,7 @@ fn publish(
         return;
     }
     input["pty_scope"] = pty_scope;
+    input["render_hooks"] = runtime.render_hooks(views.render_context());
     let status = runtime.status();
     let mut errors = status["mods"]
         .as_array()
@@ -794,10 +803,10 @@ impl Core {
         .unwrap_or_default();
         for (id, generation) in failed {
             self.agents.cleanup_owned(&id, generation).await;
-            self.services.cleanup_owned(&id, generation).await;
+            self.services.cleanup_owned(&id).await;
             expansion::release_owner(self, &id);
             if let Some(lead) = lead {
-                lead.session.processes.cleanup_owned(&id, generation);
+                lead.session.processes.cleanup_owned(&id);
                 lead.session.power.release_owner(&id);
                 access::release_servers(lead, generation, Some(&id)).await;
             }
@@ -825,8 +834,8 @@ impl Core {
         let host = self.host.clone();
         let views = self.views.clone();
         let terminal_owner = self.terminal_owner.clone();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancellation = Cancellation(cancelled.clone());
+        let cancelled = CancellationToken::new();
+        let _cancellation = cancelled.clone().drop_guard();
         let (requests, mut receiver) = tokio::sync::mpsc::channel::<HostRequest>(1);
         let current = self.runtime.lock().ok().map(|runtime| {
             let sources = runtime
@@ -834,15 +843,20 @@ impl Core {
                 .into_iter()
                 .map(|(id, owner)| (id, owner.sha256))
                 .collect::<BTreeMap<_, _>>();
-            (runtime.generation(), sources)
+            let authorized = sources
+                .keys()
+                .filter(|id| runtime.authority_current(id))
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>();
+            (runtime.generation(), sources, authorized)
         });
-        let generation = current.as_ref().map(|(generation, _)| *generation);
-        if let Some((generation, sources)) = &current {
+        let generation = current.as_ref().map(|(generation, ..)| *generation);
+        if let Some((generation, sources, authorized)) = &current {
             expansion::retain_sources(self, sources);
             if let Some(lead) = lead {
-                lead.session.processes.cleanup_stale(*generation);
+                lead.session.processes.cleanup_stale(sources, authorized);
                 lead.session.power.retain(sources);
-                self.services.cleanup_stale(*generation, sources).await;
+                self.services.cleanup_stale(sources, authorized).await;
                 access::release_servers(lead, *generation, None).await;
             }
         }
@@ -875,7 +889,7 @@ impl Core {
                 event,
                 payload,
                 private,
-                || !flag.load(Ordering::Acquire),
+                || !flag.is_cancelled(),
                 "native permissions",
                 |id, request| {
                     if !operations::event_allows(event, &request.operation) {
@@ -884,9 +898,7 @@ impl Core {
                             request.operation
                         )));
                     }
-                    forward(&requests, &facts, id, request, &|| {
-                        !flag.load(Ordering::Acquire)
-                    })
+                    forward(&requests, &facts, id, request, &|| !flag.is_cancelled())
                 },
             );
             let Ok(mut runtime) = runtime.lock() else {
@@ -900,7 +912,7 @@ impl Core {
                 terminal_owner.as_deref(),
                 event,
                 ledger,
-                || !flag.load(Ordering::Acquire),
+                || !flag.is_cancelled(),
             );
             if let Some(error) = runtime.status()["reload_error"].as_str() {
                 fragments.push(PromptFragment::developer_capability(
@@ -1663,8 +1675,8 @@ impl TurnLifecycleContributor for Mods {
                 "message": input.last_agent_message.map(|message| message.chars().take(8192).collect::<String>()),
                 "continued": input.continued, "limit": autonomy::CONTINUATIONS,
                 "provenance": this.autonomy.running(&thread).map(|owner| json!({"kind": "mod", "package": owner}))});
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let _cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             let chain = intercept::chain(
                 this.core.clone(),
                 lead,
@@ -1848,8 +1860,8 @@ impl TurnLifecycleContributor for Mods {
             if provenance.is_none() {
                 this.autonomy.user_turn(&lead.thread.to_string());
             }
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let _cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             let unavailable = |error: String| UserInputDecision::Deny {
                 notice: format!("Mod input interception failed; the prompt was not sent: {error}"),
             };
@@ -1865,7 +1877,7 @@ impl TurnLifecycleContributor for Mods {
                             "prompt",
                             prompt,
                             ModInvokeOptions {
-                                active: &|| !flag.load(Ordering::Acquire),
+                                active: &|| !flag.is_cancelled(),
                                 ..ModInvokeOptions::default()
                             },
                         );
@@ -1880,7 +1892,7 @@ impl TurnLifecycleContributor for Mods {
                 let _thread = codex_omd::StateThread::enter(scoped);
                 let mut runtime = boundary.lock().map_err(|_| "mod_runtime_poisoned")?;
                 runtime
-                    .refresh(&|| !boundary_cancelled.load(Ordering::Acquire))
+                    .refresh(&|| !boundary_cancelled.is_cancelled())
                     .map_err(|error| error.to_string())?;
                 *removed_features
                     .lock()
@@ -2751,8 +2763,8 @@ impl ToolLifecycleContributor for Mods {
                 return Ok(ToolInterception::Continue(None));
             };
             let (thread_id, lead_thread_id) = (lead.thread, lead.thread.to_string());
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let cancellation = cancelled.clone().drop_guard();
             let (reached, reached_at_executor) = tokio::sync::oneshot::channel::<Value>();
             let (result, results) = std::sync::mpsc::channel::<Result<Value, String>>();
             let (flag, mut reached) = (cancelled.clone(), Some(reached));
@@ -2827,7 +2839,7 @@ impl ToolLifecycleContributor for Mods {
                     .send(effective)
                     .map_err(|_| std::io::Error::other("tool_dispatch_stopped"))?;
                 loop {
-                    if flag.load(Ordering::Acquire) {
+                    if flag.is_cancelled() {
                         return Err(std::io::Error::other("callback_cancelled"));
                     }
                     match results.recv_timeout(std::time::Duration::from_millis(20)) {
@@ -3055,14 +3067,6 @@ impl ToolLifecycleContributor for Mods {
             }
             this.publish_workspace_changes(&lead).await;
         })
-    }
-}
-
-struct Cancellation(Arc<AtomicBool>);
-
-impl Drop for Cancellation {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
     }
 }
 

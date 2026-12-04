@@ -325,44 +325,8 @@ impl ModHost {
         if steps.len() > 256 {
             return Err(failure("offline_step_limit"));
         }
-        let mut tiers = BTreeMap::new();
-        for (id, tier) in scenario
-            .get("tiers")
-            .map(|tiers| {
-                tiers
-                    .as_object()
-                    .ok_or_else(|| failure("offline_tiers_must_be_an_object"))
-            })
-            .transpose()?
-            .into_iter()
-            .flatten()
-        {
-            let tier: ManagedTier = serde_json::from_value(tier.clone())
-                .map_err(|_| failure(format!("offline_tier_invalid: {id}")))?;
-            let loaded = self
-                .loaded
-                .get(id)
-                .ok_or_else(|| failure(format!("offline_tier_unknown_mod: {id}")))?;
-            tiers.insert(id.clone(), (tier, (*loaded.selection).clone()));
-        }
-        self.tier_selections = tiers
-            .iter()
-            .map(|(id, (_, selection))| (id.clone(), selection.clone()))
-            .collect();
-        let result = self.offline_steps(steps, &tiers, &mut host, &mut now_ms);
-        self.tier_selections.clear();
+        let result = self.offline_steps(steps, &mut host, &mut now_ms);
         process::detach(&host.owner);
-        for (id, (_, selection)) in tiers {
-            if let Some(loaded) = self
-                .loaded
-                .get_mut(&id)
-                .filter(|loaded| loaded.selection.scope == MANAGED_SCOPE)
-            {
-                let current = Arc::make_mut(&mut loaded.selection);
-                current.scope = selection.scope;
-                current.tier = selection.tier;
-            }
-        }
         self.virtual_time_ms = None;
         let outputs = result?;
         host.finish()?;
@@ -382,19 +346,11 @@ impl ModHost {
     fn offline_steps(
         &mut self,
         steps: &[Value],
-        tiers: &BTreeMap<String, (ManagedTier, ModSelection)>,
         host: &mut OfflineHost,
         now_ms: &mut u64,
     ) -> Result<Vec<Value>> {
         let mut outputs = Vec::new();
         for (index, step) in steps.iter().enumerate() {
-            for (id, (tier, _)) in tiers {
-                if let Some(loaded) = self.loaded.get_mut(id) {
-                    let selection = Arc::make_mut(&mut loaded.selection);
-                    selection.scope = MANAGED_SCOPE.to_owned();
-                    selection.tier = Some(*tier);
-                }
-            }
             let kind = step
                 .get("type")
                 .and_then(Value::as_str)
@@ -1094,11 +1050,6 @@ const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "package_not_trusted",
         "The store has no trusted selection for that mod or folder.",
         "Install it with omd install REFERENCE, or trust a folder with omd-mod trust STORE PACKAGE SHA256 CAPABILITIES_CSV.",
-    ),
-    (
-        "managed_by_policy",
-        "Administrator policy requires this mod, so it cannot be turned off locally.",
-        "Run omd-mod policy explain STORE to see the policy, then ask your administrator to change it.",
     ),
     (
         "explicit_repository_required",

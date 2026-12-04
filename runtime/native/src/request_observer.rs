@@ -111,14 +111,19 @@ impl crate::telemetry::WithStatus for ObservedStream {
     }
 }
 
-pub(crate) fn admit(
-    request: &mut Request,
-    body: Option<&EncodedJsonBody>,
-) -> Result<Option<Box<dyn ResponseAttempt>>, TransportError> {
-    match OBSERVER.get() {
-        Some(observer) => observer.before_send(request, body),
-        None => Ok(None),
-    }
+pub(crate) async fn admit(
+    mut request: Request,
+    body: Option<EncodedJsonBody>,
+) -> Result<(Request, Option<Box<dyn ResponseAttempt>>), TransportError> {
+    let Some(observer) = OBSERVER.get() else {
+        return Ok((request, None));
+    };
+    tokio::task::spawn_blocking(move || {
+        let attempt = observer.before_send(&mut request, body.as_ref())?;
+        Ok((request, attempt))
+    })
+    .await
+    .map_err(|error| TransportError::Build(error.to_string()))?
 }
 
 pub(crate) fn reject_policed_transport(transport: &str) -> Result<(), crate::error::ApiError> {

@@ -181,8 +181,8 @@ A surface marked experimental may change in any release ([Stability and migratio
 | `component_change` | `terminal` | experimental | [Terminal input](terminal-input.md#component_change-interceptor) |
 | `agent_offers` | `agents` | experimental | [Agents](agents.md#agent-definitions) |
 | `agent_spawn` | `agents` | experimental | [Agents](agents.md#agent_spawn-interceptors) |
-| `peer_send` | `peers` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer-message-authentication-and-delivery) |
-| `peer_receive` | `peers` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer-message-authentication-and-delivery) |
+| `peer_send` | `peers` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer-message-delivery) |
+| `peer_receive` | `peers` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer-message-delivery) |
 | `turn_stop` | `autonomous` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#turn_stop-interceptors) |
 | `elicitation` | `approvals` | experimental | [Events and lifecycle](events-and-lifecycle.md#elicitation-interceptor) |
 

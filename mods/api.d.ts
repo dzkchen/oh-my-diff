@@ -438,7 +438,7 @@ export interface HostOperations {
   'agents.inventory': { arguments: null; result: { agents: AgentRecord[] } };
   'peers.list': { arguments: { package?: string } | null; result: { session: string; peers: { session: string; package: string; repository: string; same_project: boolean }[] } };
   'peers.send': { arguments: { to: string; package?: string; data: Json; correlation?: string; ttl_ms?: number }; result: PeerReceipt };
-  /** Requires power_hold_v1 and the `power` grant: keeps the Mac awake until released, expired, the mod changes or OMD exits. */
+  /** Requires power_hold_v1 and the `power` grant: holds idle sleep until released, expired, the mod changes or OMD exits. `lid_closed: true` is accepted but the result is always `lid_closed: false`. */
   'power.hold': { arguments: { reason: string; lid_closed?: boolean; max_duration_ms: number; lease?: string }; result: { lease: string; lid_closed: boolean } };
   'power.release': { arguments: { lease: string }; result: { released: boolean } };
   'turns.queue': { arguments: { prompt: string; key: string; priority?: 'high' | 'normal' | 'low'; deadline_ms?: number }; result: { key: string; status: 'queued' | 'duplicate'; paused?: boolean } };
@@ -664,6 +664,8 @@ export type InterceptHandler<S extends keyof InterceptSurfaces> = (input: Readon
 export type InterceptOptions = { match?: InterceptMatcher; required?: boolean; before?: string[]; after?: string[] };
 export type InterceptRegistration<S extends keyof InterceptSurfaces> = { catch(handler: InterceptHandler<S>): void };
 export type BuiltinControls = { group_exec?: boolean; group_tools?: boolean; commands?: { hide?: string[]; replace?: Record<string, string> }; modes?: { disable?: string[] }; surfaces?: { disable?: ('status_line' | 'context_indicator')[] }; features?: { remove?: string[] }; keys?: Record<KeymapAction, KeymapKey | null> };
+export type HostTryResult<K extends keyof HostOperations> = { ok: true; value: HostOperations[K]['result'] } | { ok: false; error: string };
+export type HostCallPair = { [K in keyof HostOperations]: readonly [K, HostOperations[K]['arguments']] }[keyof HostOperations];
 /** Callback completion rejects cancelled or stale authority before committing state. The `crypto` global exists only when mod.json declares `"environment": ["crypto"]`. See REFERENCE.md. */
 export interface ModAPI {
   readonly version: '1.0.0';
@@ -673,7 +675,9 @@ export interface ModAPI {
   readonly settingsFile: Readonly<{ path: string; status: 'missing' | 'loaded' | 'invalid' | 'ignored'; error: string | null }>;
   readonly host: {
     call<K extends keyof HostOperations>(operation: K, arguments_: HostOperations[K]['arguments']): HostOperations[K]['result'];
-    tryCall<K extends keyof HostOperations>(operation: K, arguments_: HostOperations[K]['arguments']): { ok: true; value: HostOperations[K]['result'] } | { ok: false; error: string };
+    tryCall<K extends keyof HostOperations>(operation: K, arguments_: HostOperations[K]['arguments']): HostTryResult<K>;
+    /** Experimental: host_call_batch_v1. Runs 1-16 calls in order in one exchange with the host and returns each result as `tryCall` would. */
+    tryCallAll<const C extends readonly HostCallPair[]>(calls: C): { -readonly [I in keyof C]: HostTryResult<C[I][0]> };
   };
   readonly assets: { read(name: string): { text: string; sha256: string } };
   readonly services: { call<T extends Json = Json>(name: string, method: string, input?: Json): T };
