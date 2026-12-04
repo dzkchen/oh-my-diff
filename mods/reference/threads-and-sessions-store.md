@@ -75,7 +75,7 @@ const { turns, recording } = api.host.call('turns.activity', { last: 1 });
 
 ## `sessions.list`
 
-Recorded-session access rechecks the effective managed, project or user selection and its current grants on every call.
+Recorded-session access rechecks the effective project or user selection and its current grants on every call.
 
 `sessions.list {since?, until?, cursor?, limit?}` pages this repository's recorded sessions that allow memory (Codex
 memory mode `enabled`). It returns `{sessions, cursor, revision, scan_truncated, unavailable, projection}`; each
@@ -141,5 +141,8 @@ commands, mod CLI commands run with `omd COMMAND --repo PATH`, resolve the selec
 - If a repository or system configuration redirects SQLite, a standalone command requires that explicit directory
   rather than guessing.
 - Relative SQLite directories are rejected.
-- The reader opens `state_5.sqlite` read-only before and after a read, and doesn't modify transcripts or memory
-  opt-out state.
+- The reader queries the configured database read-only and caches the policy by database and WAL file stamps.
+  It rechecks the policy after a read and never modifies transcripts or memory opt-out state.
+- Standalone commands use the state database filename of the pinned Codex release. Other versions’ databases
+  can coexist in the same directory. If the selected file is missing and another state database exists,
+  session reads return `session_policy_unavailable`. Homes without a state database use transcript metadata.

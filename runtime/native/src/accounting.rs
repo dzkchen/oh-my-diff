@@ -1124,6 +1124,30 @@ impl Accounts {
     }
 }
 
+impl Accounts {
+    fn number(
+        &self,
+        request: &mut Request,
+        thread: &str,
+    ) -> Result<(String, u32, Option<String>), TransportError> {
+        let request_id = self.request_id();
+        request
+            .headers
+            .insert(REQUEST_HEADER, request_id.parse().map_err(denied)?);
+        let (attempt, retry_of) = self
+            .requests
+            .lock()
+            .ok()
+            .and_then(|mut state| state.retries.remove(thread))
+            .map_or((1, None), |(attempt, request)| (attempt, Some(request)));
+        request.headers.insert(
+            "x-omd-attempt",
+            attempt.to_string().parse().map_err(denied)?,
+        );
+        Ok((request_id, attempt, retry_of))
+    }
+}
+
 fn payload_scope(account: &Account, thread: &str) -> Value {
     json!({"thread_id":thread,
         "agent_id":if account.owner == "lead" { Value::Null } else { Value::String(account.owner.clone()) },
@@ -1178,6 +1202,12 @@ impl ResponseObserver for Accounts {
             else {
                 return Ok(());
             };
+            if mods
+                .try_lock()
+                .is_ok_and(|runtime| runtime.send_policy().is_none())
+            {
+                return Ok(());
+            }
             let mut value: Value = serde_json::from_slice(encoded.as_bytes()).map_err(denied)?;
             let request_id = self.request_id();
             if self.police(
@@ -1194,6 +1224,30 @@ impl ResponseObserver for Accounts {
             return Ok(());
         };
         account.mod_runtime = binding;
+        let selected = (account.owner == "lead")
+            .then(|| crate::mods::take_route_selection(&thread))
+            .flatten();
+        let mods = self.mods_for(account.mod_runtime.as_ref());
+        let (request_id, attempt, retry_of) = self.number(request, &thread)?;
+        if selected.is_none()
+            && account.max_output_tokens.is_none()
+            && account.cache_through.is_none()
+            && account
+                .rates
+                .as_ref()
+                .is_none_or(|rates| rates.included_subscription || rates.provider_billed)
+            && !codex_omd::model_request::has_queued_sections(&thread, retry_of.as_deref())
+            && mods.as_ref().is_none_or(|mods| {
+                mods.try_lock().is_ok_and(|runtime| {
+                    !runtime.has_event("history")
+                        && runtime.intercepts("model_request").is_none()
+                        && runtime.send_policy().is_none()
+                })
+            })
+        {
+            request.policy_context.insert(RequestAccount(Some(account)));
+            return Ok(());
+        }
         let mut value: Value = serde_json::from_slice(
             body.as_ref()
                 .ok_or_else(|| denied("missing JSON request"))?
@@ -1201,8 +1255,7 @@ impl ResponseObserver for Accounts {
         )
         .map_err(denied)?;
         let mut edited = false;
-        if account.owner == "lead"
-            && let Some(selected) = crate::mods::take_route_selection(&thread)
+        if let Some(selected) = selected
             && let Some(route) = account
                 .lead_routes
                 .iter()
@@ -1215,7 +1268,6 @@ impl ResponseObserver for Accounts {
             account.provider = route.provider;
             edited = true;
         }
-        let mods = self.mods_for(account.mod_runtime.as_ref());
         if let Some(mods) = &mods
             && let Some(items) = value["input"].as_array()
             && let Hook::Ran(result) = Self::middleware(
@@ -1258,20 +1310,6 @@ impl ResponseObserver for Accounts {
                 }
             }
         }
-        let request_id = self.request_id();
-        request
-            .headers
-            .insert(REQUEST_HEADER, request_id.parse().map_err(denied)?);
-        let (attempt, retry_of) = self
-            .requests
-            .lock()
-            .ok()
-            .and_then(|mut state| state.retries.remove(&thread))
-            .map_or((1, None), |(attempt, request)| (attempt, Some(request)));
-        request.headers.insert(
-            "x-omd-attempt",
-            attempt.to_string().parse().map_err(denied)?,
-        );
         let mut inserted = 0;
         if let Some(mods) = &mods {
             let intercepted =

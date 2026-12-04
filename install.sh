@@ -80,8 +80,6 @@ MAX_MEMBER_BYTES = 1_000_000_000
 NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException)
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_WAIT = "Waiting for the background update check or download to finish…"
-BROKER_DAEMON = Path("/Library/LaunchDaemons/dev.ohmydiff.broker.plist")
-BROKER_POLICY = Path("/Library/Application Support/OhMyDiff/policy.json")
 WEBSITE = "https://www.ohmydiff.me"
 DOCS = "https://github.com/dzkchen/oh-my-diff/blob/v{}/docs/install.md"
 MARK = ("╭─╮ ╭╮╭╮ ┌─╮", "│ │ │╰╯│ │ │", "╰─╯ ╵  ╵ └─╯")
@@ -148,27 +146,10 @@ def run(arguments, *, cwd=None, env=None):
     return result.stdout
 
 
-def broker_deployed():
-    return BROKER_DAEMON.is_file() and BROKER_DAEMON.stat().st_uid == 0
-
-
 def package(generation, upstream, bin_dir, *arguments):
     return run([sys.executable, "-m", "scripts.profiles", "--prefix", generation / "prefix",
                 "--bin-dir", generation / "bin", *arguments],
                cwd=generation / "prefix/management", env=environment(upstream, bin_dir))
-
-
-def repin(active, other, upstream, bin_dir):
-    if not broker_deployed():
-        return None
-    command = ["broker", "pin"]
-    if other:
-        command += ["--also", other / "prefix"]
-    try:
-        package(active, upstream, bin_dir, *command)
-    except ValueError as error:
-        return f"failed: {error}; run omd-package broker pin"
-    return "pinned the active and previous installations"
 
 
 def atomic_symlink(path, target):
@@ -598,20 +579,13 @@ def installed(result):
         step("Moved aside", moved, "!")
     if added := result.get("path_added_to"):
         step("Added to PATH", tilde(added))
-    broker = result.get("authority_broker")
-    unpinned = bool(broker and broker.startswith("failed"))
-    if broker:
-        step("Authority broker", broker, "!" if unpinned else "✓")
     say()
-    headline = f"Oh My Diff {result['version']} ({result['profile_label']}) is installed"
-    headline += ", but codex can't start until the authority broker is pinned." if unpinned else "."
+    headline = f"Oh My Diff {result['version']} ({result['profile_label']}) is installed."
     say(f"  {paint('+', '36')} {paint(headline, '1')}")
     say()
     rows = [("Mods", "/mods and /omd inside codex"), ("Update", "omd update"), ("Website", WEBSITE),
             ("Docs", DOCS.format(result["version"]))]
-    if unpinned:
-        rows.insert(0, ("Fix", "omd-package broker pin, then open a new terminal and run codex"))
-    elif shadowing := result.get("codex_on_path"):
+    if shadowing := result.get("codex_on_path"):
         say(f"  {paint('!', '33')} " + (f"codex on your PATH is {tilde(shadowing)}, not OMD's." if shadowing != "missing"
                                          else f"OMD isn't on your PATH: {tilde(result['bin_dir'])} is missing from it."))
         profile = tilde(result["shell_profile"]) if result["shell_profile"] else "your shell's startup file"
@@ -708,13 +682,11 @@ def transaction(args, root, current, archive, url, expected, profile, upstream, 
             raise
         (root / "update/journal.json").unlink(missing_ok=True)
         (update_dir(root) / "next").unlink(missing_ok=True)
-        pinned = repin(generation, current, Path(upstream["path"]), args.bin_dir)
         settled(root, record["version"], held=None)
         return {"installed": profile, "profile_label": PROFILE_LABELS[profile], "version": record["version"],
                 "active": str(generation), "previous": str(current) if current else None, "changes": installed.get("changes"),
                 "upstream": upstream["path"], "bin_dir": str(args.bin_dir),
-                "moved_aside": [f"{path} -> {path}.before-omd" for path in displaced],
-                **({"authority_broker": pinned} if pinned else {})}
+                "moved_aside": [f"{path} -> {path}.before-omd" for path in displaced]}
 
 
 def prune(root, current, args):
@@ -729,7 +701,7 @@ def prune(root, current, args):
             shutil.rmtree(old, ignore_errors=True)
             continue
         try:
-            remove_generation(old, upstream, args.bin_dir, "--keep-broker")
+            remove_generation(old, upstream, args.bin_dir)
         except (OSError, ValueError):
             pass
     collect(root)
@@ -790,10 +762,16 @@ def removing(generation):
     return (prefix / UNINSTALL_JOURNAL).is_file() or not prefix.is_dir() or not any(prefix.iterdir())
 
 
-def remove_generation(generation, upstream, bin_dir, *flags):
+def uninstall_generation(generation, upstream, bin_dir):
+    installed = read_json(generation / "prefix/install.json", {})
+    flags = ["--keep-broker"] if installed.get("broker") else []
+    package(generation, upstream, bin_dir, "uninstall", *flags)
+
+
+def remove_generation(generation, upstream, bin_dir):
     prefix = generation / "prefix"
     if not removing(generation):
-        package(generation, upstream, bin_dir, "uninstall", *flags)
+        uninstall_generation(generation, upstream, bin_dir)
     if (prefix / UNINSTALL_JOURNAL).is_file():
         shutil.rmtree(prefix)
     elif prefix.is_dir():
@@ -810,7 +788,7 @@ def remove_generation(generation, upstream, bin_dir, *flags):
 def discard(generation, upstream, bin_dir):
     if (generation / "bin/omd-package").is_file():
         try:
-            package(generation, upstream, bin_dir, "uninstall", "--keep-broker")
+            uninstall_generation(generation, upstream, bin_dir)
         except (OSError, ValueError):
             pass
     (generation / "receipt.json").unlink(missing_ok=True)
@@ -852,24 +830,15 @@ def rollback(args, root, bin_dir, current):
     (root / "update/journal.json").unlink()
     settled(root, receipt(previous)["version"], held={"version": receipt(current)["version"]})
     (root / "update/ready.json").unlink(missing_ok=True)
-    pinned = repin(previous, current, upstream, bin_dir)
     restored = {"restored": str(previous), "version": receipt(previous).get("version"), "profile": target["profile"],
-                "profile_label": PROFILE_LABELS[target["profile"]], **({"authority_broker": pinned} if pinned else {})}
-    report(args, restored, f"Rolled back to Oh My Diff {restored['version']} ({restored['profile_label']})."
-           + (f" Authority broker: {pinned}." if pinned else ""))
+                "profile_label": PROFILE_LABELS[target["profile"]]}
+    report(args, restored, f"Rolled back to Oh My Diff {restored['version']} ({restored['profile_label']}).")
 
 
 def uninstall(args, root, bin_dir, current):
     if not current:
         fail("No managed OMD installation is active.")
     purge = getattr(args, "purge", False)
-    if broker_deployed():
-        fail(f"The authority broker is deployed; run omd-package broker uninstall{' --purge' if purge else ''} first (it removes protected credentials).")
-    policies = [path for path in (BROKER_POLICY, BROKER_POLICY.with_name("policy.json.previous"))
-                if path.exists() or path.is_symlink()]
-    if purge and policies:
-        fail("Administrator policy files remain; run omd-package broker uninstall --purge first: "
-             + ", ".join(map(str, policies)))
     upstream = Path(upstream_binary(args, current)["path"])
     check_links(root, bin_dir)
     write_json(update_dir(root) / "journal.json", {"uninstall": current.name, "bin_dir": str(bin_dir), "purge": purge})
@@ -882,7 +851,7 @@ def uninstall(args, root, bin_dir, current):
         failures = []
         for generation in [item for item in generations if item != current]:
             try:
-                remove_generation(generation, upstream, bin_dir, "--keep-broker")
+                remove_generation(generation, upstream, bin_dir)
             except (OSError, ValueError) as error:
                 failures.append(f"{generation.name}: {error}")
         kept = (root / "previous").resolve()
@@ -932,8 +901,6 @@ def finish_uninstall(root, purge):
     with contextlib.suppress(OSError):
         (root / "releases").rmdir()
     return {"uninstalled": True, "purged_stores" if purge else "preserved_stores": str(root / "stores"),
-            "preserved_administrator_policy": [str(path) for path in
-                (BROKER_POLICY, BROKER_POLICY.with_name("policy.json.previous")) if path.exists() or path.is_symlink()],
             **({} if purge else {"purge_option": "omd uninstall --purge removes OMD mod data and saved sign-ins too"})}
 
 
@@ -1739,8 +1706,6 @@ def uninstall_text(result):
         lines.append(f"Removed OMD from PATH in {', '.join(map(tilde, result['path_removed_from']))}.")
     if result.get("restored_upstream"):
         lines.append(f"codex now runs {tilde(result['restored_upstream'])}.")
-    if result["preserved_administrator_policy"]:
-        lines.append(f"Administrator policy kept: {', '.join(result['preserved_administrator_policy'])}.")
     return "\n".join(lines)
 
 

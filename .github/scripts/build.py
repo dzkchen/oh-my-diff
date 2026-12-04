@@ -465,7 +465,7 @@ def artifacts(args):
     if build_provenance.hashes(output) != unsigned["unsigned"]:
         raise SystemExit("release artifacts changed during copying")
     for artifact in release_artifacts.ARTIFACTS:
-        if artifact.hardened:
+        if artifact.signed:
             release_lock.sign(output / artifact.name)
     build_provenance.record_signing(output, unsigned)
     pack_sdk(output)

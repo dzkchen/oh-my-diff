@@ -18,7 +18,6 @@ Binaries in this crate:
   `omd store export|reset --mod ID` recovers one mod's store without running mod code. The installed `omd` launcher
   also routes `omd update` to the installer.
 - `omd-contract`: inspects, plans, selects, requires or clears a workflow contract.
-- `omd-broker`: the helper for the OS-separated authority broker (see `omd-package broker`).
 
 `omd-mod`, the package and store manager, is built from [`runtime/native`](../native). With no first-party mods
 installed the host is modded Codex with no feature behavior; `scripts/check_native_ownership.py` fails if native

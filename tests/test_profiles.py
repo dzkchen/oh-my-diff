@@ -24,7 +24,7 @@ def installed_fixture(base):
     for name in profiles.LAUNCHERS:
         (bin_dir / name).write_text(f"launcher {name}")
         digests[name] = profiles.support.digest(bin_dir / name)
-    record = {key: {"installed_path": str(prefix / key)} for key in ("binary", "code_mode_host", "broker", "runner", "manager")}
+    record = {key: {"installed_path": str(prefix / key)} for key in ("binary", "code_mode_host", "runner", "manager")}
     record.update(author={"files": [], "launcher_sha256": digests["omd-mod-author"]},
                   management={"files": [], "launcher_sha256": digests["omd-package"]},
                   activation={"sha256": digests["codex"]},
@@ -33,7 +33,7 @@ def installed_fixture(base):
                   packages={"example": {"files": ["index.ts"]}},
                   sources={"example": ["index.ts"], "inactive": ["index.ts"]},
                   shared_state={"codex_home": str(base / "home")}, store=str(base / "store"))
-    for name in ("install.json", "binary", "code_mode_host", "broker", "runner", "manager"):
+    for name in ("install.json", "binary", "code_mode_host", "runner", "manager"):
         (prefix / name).touch()
     for identifier in record["sources"]:
         source = prefix / "sources" / identifier
@@ -44,8 +44,6 @@ def installed_fixture(base):
 
 def uninstalling(record):
     return (patch.object(profiles, "load", return_value=record), patch.object(profiles, "check"),
-            patch.object(profiles.authority_broker, "deployed", return_value=False),
-            patch.object(profiles.authority_broker, "POLICY", Path(record["store"]).parent / "system-policy.json"),
             patch.object(profiles, "CURSOR_DATA", Path(record["store"]).parent / "cursor-data"),
             patch.object(profiles.shutil, "which", return_value="/usr/bin/true"),
             patch.object(profiles.support, "binary_identity"))
@@ -183,7 +181,7 @@ class ProfileModeTests(unittest.TestCase):
             (base / "store/sources/omd_profiles").mkdir(parents=True)
             (base / "store/sources/omd_profiles/index.ts").write_text("stale")
             record = {"profile": "full", "store": str(base / "store"), "manager": {"installed_path": "m"}, "packages": {},
-                      "activation": {"selection": "full"}}
+                      "activation": {"selection": "full"}, "launcher_stamps": {}}
             locked = {"packages": {"omd_profiles": {"version": "1.0.0", "package_sha256": "abc", "files": ["index.ts"],
                                                     "capabilities": ["os"]}}}
             calls = []
@@ -207,10 +205,8 @@ class ProfileModeTests(unittest.TestCase):
             record = {"store": "/omd/store"}
             managed = {**record, "update": {"python": "python3", "installer": str(base / "installer"), "root": "/omd/root"}}
             for current, argv, expected in (
-                    (managed, ["uninstall", "--keep-broker"], "installer uninstall --root /omd/root --keep-broker"),
                     (managed, ["uninstall", "--purge"], "installer uninstall --root /omd/root --purge"),
                     (managed, ["update"], "installer update --root /omd/root"),
-                    (record, ["uninstall", "--keep-broker"], "control uninstall --keep-broker"),
                     (record, ["uninstall", "--purge"], "control uninstall --purge"),
                     (record, ["update"], "tool update /omd/store"),
                     (record, ["help", "--all"], "tool --help"),
@@ -322,10 +318,10 @@ class ProfileModeTests(unittest.TestCase):
             host = {"mods": [{"id": "omd_logo", "error": None}, {"id": "omd_bad", "error": "activation_failed"}], "rejected": []}
             with patch.object(profiles, "load", return_value=record), patch.object(profiles, "check"), \
                     patch.object(profiles, "invoke", return_value=host), patch.object(profiles.shutil, "which", return_value="/usr/local/bin/codex"), \
-                    patch.object(profiles.authority_broker, "status", return_value={"deployed": False, "loaded": False, "authority": "unprotected (same-user)"}):
+                    patch.object(profiles.Path, "cwd", return_value=Path.home()):
                 checks = {item["check"]: item for item in profiles.doctor_checks(base, base / "bin")}
                 self.assertEqual({name: item["status"] for name, item in checks.items()},
-                                 {"path": "fail", "launcher": "ok", "store": "fail", "runner": "ok", "broker": "ok", "updates": "warn"})
+                                 {"path": "fail", "launcher": "ok", "store": "fail", "runner": "ok", "updates": "warn"})
                 self.assertIn(f'export PATH="{base / "links"}:$PATH"', checks["path"]["fix"])
                 self.assertEqual(checks["store"]["detail"], "omd_bad: activation_failed")
                 self.assertTrue(checks["updates"]["detail"].startswith("stable channel, update checks off; 2.0.0 can't be installed"))
@@ -340,7 +336,7 @@ class ProfileModeTests(unittest.TestCase):
     def test_uninstall_uses_recorded_sources_and_preserves_unmanaged_files(self):
         for unmanaged in (False, True):
             with self.subTest(unmanaged=unmanaged), tempfile.TemporaryDirectory() as temporary:
-                prefix, bin_dir, record = installed_fixture(Path(temporary))
+                prefix, bin_dir, record = installed_fixture(Path(temporary).resolve())
                 if unmanaged:
                     (prefix / "personal.txt").write_text("preserve")
                 with contextlib.ExitStack() as stack:
@@ -352,7 +348,10 @@ class ProfileModeTests(unittest.TestCase):
                         self.assertEqual((prefix / "personal.txt").read_text(), "preserve")
                         self.assertTrue((bin_dir / "codex").exists())
                     else:
-                        self.assertTrue(profiles.uninstall(prefix, bin_dir)["uninstalled"])
+                        argv = ["omd-package", "--prefix", str(prefix), "--bin-dir", str(bin_dir), "uninstall", "--keep-broker"]
+                        with patch("sys.argv", argv), patch("builtins.print") as printed:
+                            profiles.main()
+                        self.assertTrue(json.loads(printed.call_args.args[0])["uninstalled"])
                         self.assertFalse(prefix.exists())
                         self.assertEqual(list(bin_dir.iterdir()), [])
 
@@ -413,44 +412,61 @@ class ProfileModeTests(unittest.TestCase):
             self.assertFalse(store.is_symlink())
             self.assertEqual((external / "source.ts").read_text(), "user source")
 
-    def test_uninstall_purge_requires_the_managed_coordinator_and_broker_removal(self):
-        for managed, keep in ((True, False), (False, True)):
-            with self.subTest(managed=managed, keep=keep), tempfile.TemporaryDirectory() as temporary:
-                prefix, bin_dir, record = installed_fixture(Path(temporary).resolve())
-                if managed:
-                    record["update"] = {"root": str(prefix.parent)}
-                with contextlib.ExitStack() as stack:
-                    for item in uninstalling(record):
-                        stack.enter_context(item)
-                    with self.assertRaisesRegex(ValueError, "omd uninstall --purge" if managed else "remove the broker first"):
-                        profiles.uninstall(prefix, bin_dir, keep_broker=keep, purge=True)
-                self.assertTrue((bin_dir / "codex").exists())
-                self.assertTrue(prefix.exists())
-
-    def test_uninstall_purge_requires_privileged_cleanup_and_default_reports_remaining_policy(self):
+    def test_managed_artifacts_are_checked_by_size_and_mtime_without_hashing(self):
         with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary).resolve()
-            prefix, bin_dir, record = installed_fixture(base)
-            policy = base / "system/policy.json"
-            policy.parent.mkdir()
-            policy.write_text("{}")
+            path = Path(temporary) / "codex"
+            path.write_text("binary")
+            details = profiles.stamped(path)
+            with patch.object(profiles.support, "digest", side_effect=AssertionError("hashed")):
+                self.assertTrue(profiles.unchanged(details))
+                os.utime(path, ns=(details["mtime_ns"] + 1,) * 2)
+                self.assertFalse(profiles.unchanged(details))
+                os.utime(path, ns=(details["mtime_ns"],) * 2)
+                path.write_text("binary!")
+                os.utime(path, ns=(details["mtime_ns"],) * 2)
+                self.assertFalse(profiles.unchanged(details))
+                path.unlink()
+                self.assertFalse(profiles.unchanged(details))
+
+    def test_admin_check_does_not_hash_managed_sources_or_launchers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix, bin_dir, record = installed_fixture(Path(temporary))
+            record["prefix"] = str(prefix)
+            for key in ("binary", "code_mode_host", "runner", "manager"):
+                record[key].update(profiles.stamped(Path(record[key]["installed_path"])))
+            for details in record["tools"].values():
+                details.update(profiles.stamped(Path(details["installed_path"])))
+            record["launcher_stamps"] = {name: profiles.stamped(bin_dir / name) for name in profiles.LAUNCHERS}
+            managed = []
+            for key in ("author", "management", "plugin_bundle"):
+                path = prefix / key / "fixture"
+                path.parent.mkdir()
+                path.write_text("original")
+                details = profiles.stamped(path)
+                record.setdefault(key, {}).update(files={"fixture": details["sha256"]}, stamps={"fixture": details})
+                managed.append((path, details))
+            with patch.object(profiles.support, "digest", side_effect=AssertionError("hashed")), \
+                    patch.object(profiles, "selected_text", return_value=(bin_dir / "codex").read_text()):
+                profiles.check(record, bin_dir)
+                for path, details in managed:
+                    path.write_text("changed!")
+                    with self.assertRaisesRegex(ValueError, "managed .* changed"):
+                        profiles.check(record, bin_dir)
+                    path.write_text("original")
+                    os.utime(path, ns=(details["mtime_ns"],) * 2)
+                    profiles.check(record, bin_dir)
+
+    def test_uninstall_purge_requires_the_managed_coordinator(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix, bin_dir, record = installed_fixture(Path(temporary).resolve())
+            record["update"] = {"root": str(prefix.parent)}
             with contextlib.ExitStack() as stack:
                 for item in uninstalling(record):
                     stack.enter_context(item)
-                stack.enter_context(patch.object(profiles.authority_broker, "POLICY", policy))
-                with self.assertRaisesRegex(ValueError, "omd-package broker uninstall --purge"):
+                with self.assertRaisesRegex(ValueError, "omd uninstall --purge"):
                     profiles.uninstall(prefix, bin_dir, purge=True)
-                result = profiles.uninstall(prefix, bin_dir)
-            self.assertEqual(result["preserved_administrator_policy"], [str(policy)])
-            self.assertTrue(policy.is_file())
-
-    def test_broker_uninstall_forwards_purge_and_other_actions_reject_it(self):
-        with patch.object(profiles, "load", return_value={}), patch.object(profiles, "check", return_value=(None, None)), \
-                patch.object(profiles.authority_broker, "main", return_value={"deployed": False}) as invoked:
-            profiles.broker(Path("/prefix"), Path("/bin"), "uninstall", purge=True)
-            invoked.assert_called_once_with(["uninstall", "--purge"])
-            with self.assertRaisesRegex(ValueError, "only valid with broker uninstall"):
-                profiles.broker(Path("/prefix"), Path("/bin"), "install", purge=True)
+            self.assertTrue((bin_dir / "codex").exists())
+            self.assertTrue(prefix.exists())
 
     def test_identical_files_across_generations_and_catalog_are_one_inode(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -486,13 +502,17 @@ class ProfileModeTests(unittest.TestCase):
             (root / "releases/new").mkdir(parents=True)
             prefix, bin_dir, record = installed_fixture(root / "releases/new")
             copies = []
+            management = []
             for name in ("old", "new"):
                 for relative in (f"releases/{name}/prefix/management/install.sh", f"releases/{name}/prefix/sources/example/index.ts",
                                  f"catalog/mod/{name}/index.ts"):
                     path = root / relative
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("same")
-                    copies.append(path)
+                    if "/management/" in relative:
+                        management.append(profiles.stamped(path))
+                    else:
+                        copies.append(path)
             store = root / "stores/full/sources/mod/index.ts"
             store.parent.mkdir(parents=True)
             store.write_text("same")
@@ -503,6 +523,7 @@ class ProfileModeTests(unittest.TestCase):
             unreadable.chmod(0)
             profiles.deduplicate(root)
             unreadable.chmod(0o644)
+            self.assertTrue(all(profiles.unchanged(details) for details in management))
             self.assertEqual({path.stat().st_ino for path in copies}, {copies[0].stat().st_ino})
             self.assertEqual(copies[0].stat().st_nlink, len(copies) + 1)
             self.assertEqual(store.stat().st_nlink, 1)
@@ -787,8 +808,7 @@ enabled = true
                 self.assertFalse((bin_dir / "omd-mod").exists())
                 (bin_dir / "codex").write_text("restored upstream")
                 with patch.object(profiles, "load", side_effect=ValueError("receipt gone")), \
-                        patch.object(profiles, "check", side_effect=ValueError("launcher gone")), \
-                        patch.object(profiles.authority_broker, "deployed", return_value=False):
+                        patch.object(profiles, "check", side_effect=ValueError("launcher gone")):
                     resumed = profiles.uninstall(prefix, bin_dir)
                 self.assertTrue(resumed["uninstalled"])
                 self.assertEqual(resumed["upstream"], str(profiles.support.resolved("/usr/bin/true")))
@@ -885,7 +905,7 @@ enabled = true
             (store / "package-index.json").write_text(json.dumps({"schema": 1, "packages": {"catalogued": [
                 {"version": "1.0.0", "integrity": "sha-old", "source": {"kind": "local", "path": "old"}}]}}))
             record = {"schema": profiles.SCHEMA, "product": profiles.PRODUCT, "prefix": str(prefix), "store": str(store),
-                      "management": {"files": {}}, "packages": {"one": {"sha256": "sha-old", "capabilities": ["old"]},
+                      "management": {"files": {}, "stamps": {}}, "packages": {"one": {"sha256": "sha-old", "capabilities": ["old"]},
                                                                   "two": {"sha256": "sha-same", "capabilities": ["same"]}},
                       "sources": {identifier: package["files"] for identifier, package in lock["packages"].items()}}
             profiles.write(prefix, record)
@@ -1157,33 +1177,6 @@ enabled = true
             self.assertEqual(trusted, [[{"path": str(store / "sources/omd_inspector"), "sha256": "omd_inspector" * 2,
                                          "capabilities": ["terminal"]}]])
             self.assertNotIn("enable", [command for command, *_ in commands])
-
-    def test_broker_install_imports_exact_grants_without_retrusting(self):
-        snapshot = {"mods": [{"path": "/mod", "scope": "project", "enabled": True,
-                              "sha256": "a" * 64, "capabilities": ["exec"],
-                              "secret_environment": ["API_TOKEN"], "expires_at": 4000000000}]}
-        record = {"store": "/store", "broker": {"installed_path": "/broker"}}
-        calls = []
-
-        def invoke(manager, command, store, *args):
-            calls.append((command, args))
-            if command == "selection-status":
-                return {"selections": [{**snapshot["mods"][0], "selected": True}]}
-            if command == "broker-grants-import" and not args:
-                return snapshot
-            if command == "broker-grants-import":
-                self.assertEqual(json.loads(args[0]), snapshot)
-            return {}
-
-        with patch.object(profiles, "load", return_value=record), \
-                patch.object(profiles, "check", return_value=(None, "/manager")), \
-                patch.object(profiles, "pinned_binaries", return_value=set()), \
-                patch.object(profiles, "signed_manifest", return_value=Path("/omd-release.json")), \
-                patch.object(profiles, "invoke", side_effect=invoke), \
-                patch.object(profiles.authority_broker, "main", return_value={"installed": True}):
-            profiles.broker(Path("/prefix"), Path("/bin"), "install")
-        self.assertEqual([command for command, _ in calls],
-                         ["broker-grants-import", "broker-grants-import", "reload"])
 
     @unittest.skipUnless(os.environ.get("OMD_TEST_MOD_BIN"), "set OMD_TEST_MOD_BIN for native offline coverage")
     def test_service_import_enable_requires_its_provider_in_isolated_store(self):

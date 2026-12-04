@@ -13,7 +13,6 @@ from scripts import mods_lock, profiles, build_provenance, release_artifacts
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "runtime/release.lock.json"
 TARGET = "aarch64-apple-darwin"
-ENTITLEMENTS = ROOT / "runtime/hardened-entitlements.plist"
 AUTHOR_ARCHIVE = "mod-api.tgz"
 SOURCES = (
     "scripts/build_provenance.py",
@@ -21,7 +20,6 @@ SOURCES = (
     "plugins/release-files.json",
     "scripts/profiles.py", "scripts/release_lock.py",
     "scripts/package.py", "scripts/install_support.py",
-    "scripts/authority_broker.py", "runtime/hardened-entitlements.plist",
     "upstream.lock.json", "runtime/patches/manifest.json", "runtime/plugins.lock.json",
     "extensions/index.json", "mods/package.json", "mods/api.d.ts", "mods/conformance/compatibility.json",
     "mods/author/cli.mjs",
@@ -33,14 +31,7 @@ SOURCES = (
 
 
 def sign(path):
-    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
-                    "--entitlements", str(ENTITLEMENTS), str(path)], check=True, capture_output=True)
-
-
-def hardened(path):
-    details = subprocess.run(["/usr/bin/codesign", "-d", "--verbose=4", str(path)],
-                             capture_output=True, text=True).stderr
-    return re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime", details, re.M) is not None
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(path)], check=True, capture_output=True)
 
 
 def sdk_sources():
@@ -83,8 +74,6 @@ def build(artifact_dir, package_mode=False, version=None):
         if not path.is_file() or "arm64" not in subprocess.check_output(
                 ["file", "-b", str(path)], text=True):
             raise ValueError(f"missing Apple Silicon release artifact: {name}")
-        if artifact.hardened and not hardened(path):
-            raise ValueError(f"release artifact lacks the hardened runtime signature: {name}")
         artifacts[name] = {"sha256": support.digest(path), "bytes": path.stat().st_size}
     archive = artifact_dir / AUTHOR_ARCHIVE
     if not archive.is_file():

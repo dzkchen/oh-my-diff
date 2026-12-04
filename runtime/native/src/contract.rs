@@ -121,17 +121,9 @@ impl SessionContract {
     pub(crate) fn restore(&mut self, path: &std::path::Path) -> Result<(), String> {
         use std::io::Read;
         use std::os::unix::fs::MetadataExt;
-        let anchor = codex_omd::broker::anchored(path).map_err(|error| error.to_string())?;
         let metadata = match std::fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return match anchor {
-                    Some(anchor) if anchor.count > 0 => {
-                        Err("contract_state_anchor_mismatch".into())
-                    }
-                    _ => Ok(()),
-                };
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.to_string()),
         };
         if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > STATE_BYTES as u64 {
@@ -148,17 +140,6 @@ impl SessionContract {
             .map_err(|error| error.to_string())?;
         if bytes.len() > STATE_BYTES {
             return Err("contract_state_byte_limit".into());
-        }
-        let digest = codex_omd::sha256_hex(&bytes);
-        match anchor {
-            Some(anchor) if anchor.count == 0 => {
-                codex_omd::broker::seed(path, 1, &codex_omd::broker::chain("", &digest), &digest)
-                    .map_err(|error| error.to_string())?;
-            }
-            Some(anchor) if anchor.last != Some(digest) => {
-                return Err("contract_state_anchor_mismatch".into());
-            }
-            _ => {}
         }
         self.restore_value(serde_json::from_slice(&bytes).map_err(|error| error.to_string())?)
     }

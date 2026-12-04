@@ -127,25 +127,32 @@ export function callback(request, host, receipts = [], { capture = error => !err
     writeSync(worker.input, JSON.stringify({ surface, max_host_calls: MAX_HOST_CALLS, ...request, receipts }) + '\n');
     for (;;) {
       const output = frame(worker);
-      if (!('call' in output)) return output;
-      if (receipts.length >= MAX_HOST_CALLS) throw new Error('host_call_limit');
-      let receipt;
-      try {
-        receipt = { value: host(output.call) };
-      } catch (error) {
-        if (!capture(error)) throw error;
-        receipt = { error: error.message };
+      if (!('call' in output) && !('call_batch' in output)) return output;
+      const [single, batch] = [output.call ?? null, output.call_batch ?? null];
+      if ((single === null) === (batch === null) || batch !== null && (!Array.isArray(batch) || batch.length < 1
+        || batch.length > 16 || batch.some(call => call?.operation === 'continuation.next'))) throw new Error('invalid_host_call_sequence');
+      const answered = [];
+      for (const call of output.call_batch ?? [output.call]) {
+        if (receipts.length >= MAX_HOST_CALLS) throw new Error('host_call_limit');
+        let receipt;
+        try {
+          receipt = { value: host(call) };
+        } catch (error) {
+          if (!capture(error)) throw error;
+          receipt = { error: error.message };
+        }
+        let bytes = Buffer.byteLength(JSON.stringify({ call, ...receipt }));
+        const separator = receipts.length ? 1 : 0;
+        if (bytes > HOST_RECEIPT_BYTES - spent - separator) {
+          receipt = { error: `host_result_limit: the ${bytes}-byte result exceeds the ${HOST_RECEIPT_BYTES - spent - separator} bytes left in this callback; the operation ran, request a smaller page or an artifact` };
+          bytes = Buffer.byteLength(JSON.stringify({ call, ...receipt }));
+        }
+        spent += bytes + separator;
+        receipts.push({ call, ...receipt });
+        if (spent > HOST_RECEIPT_BYTES) throw new Error('host_receipt_limit');
+        answered.push(receipt);
       }
-      let bytes = Buffer.byteLength(JSON.stringify({ call: output.call, ...receipt }));
-      const separator = receipts.length ? 1 : 0;
-      if (bytes > HOST_RECEIPT_BYTES - spent - separator) {
-        receipt = { error: `host_result_limit: the ${bytes}-byte result exceeds the ${HOST_RECEIPT_BYTES - spent - separator} bytes left in this callback; the operation ran, request a smaller page or an artifact` };
-        bytes = Buffer.byteLength(JSON.stringify({ call: output.call, ...receipt }));
-      }
-      spent += bytes + separator;
-      receipts.push({ call: output.call, ...receipt });
-      if (spent > HOST_RECEIPT_BYTES) throw new Error('host_receipt_limit');
-      writeSync(worker.input, JSON.stringify(receipt) + '\n');
+      writeSync(worker.input, JSON.stringify(output.call_batch ? answered : answered[0]) + '\n');
     }
   } finally {
     close(worker);

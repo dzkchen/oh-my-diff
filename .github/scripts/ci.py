@@ -19,9 +19,12 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import build
-from scripts import acceptance_environment, authority_broker, install_support as support, package as release_package, profile_acceptance, release_lock
+from scripts import acceptance_environment, install_support as support, package as release_package, profile_acceptance, release_lock
 from scripts.release import REPOSITORY
 
+RELEASE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGhcSdBwdX2rgdAjg2JwbF7A1KCswnSZpwbdFsaLKo6G"
+SIGNING_NAMESPACE = "oh-my-diff-release"
+MODS_NAMESPACE = "oh-my-diff-mods"
 WORK = Path(os.environ.get("OMD_NIGHTLY_ROOT", "/private/tmp/omd-nightly"))
 TREE = "nightly"
 CRATES = ["codex-omd", "codex-omd-runner", "codex-omd-extension", "codex-tui", "codex-core-plugins", "codex-git-utils"]
@@ -293,7 +296,10 @@ def update_acceptance(archive, version, upstream):
         for name in ("omd-release.json", "omd-release.json.sig"):
             support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
                             f"https://github.com/{REPOSITORY}/releases/latest/download/{name}", "--output", base / name])
-        latest = authority_broker.signed_releases([base / "omd-release.json"])[0]
+        body = (base / "omd-release.json").read_bytes()
+        if not release_signed(body, base / "omd-release.json.sig"):
+            raise ValueError("the latest release manifest is not signed by the Oh My Diff release key")
+        latest = json.loads(body)
         download = f"https://github.com/{REPOSITORY}/releases/download/v{latest['version']}"
         support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
                         f"{download}/install.sh", "--output", base / "previous-install.sh"])
@@ -363,7 +369,15 @@ def archive_acceptance(archive, upstream):
                 raise ValueError("archive installation changed shared Codex configuration")
 
 
-def sign(manifest, namespace=authority_broker.SIGNING_NAMESPACE):
+def release_signed(body, signature, namespace=SIGNING_NAMESPACE):
+    with tempfile.TemporaryDirectory(prefix="omd-signature-") as temporary:
+        signers = Path(temporary) / "signers"
+        signers.write_text(f'release namespaces="{namespace}" {RELEASE_KEY}\n')
+        return subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", signers, "-I", "release", "-n", namespace,
+                               "-s", signature], input=body, capture_output=True).returncode == 0
+
+
+def sign(manifest, namespace=SIGNING_NAMESPACE):
     key = os.environ.get("OMD_RELEASE_SIGNING_KEY")
     if not key:
         raise ValueError(f"OMD_RELEASE_SIGNING_KEY is required to sign {manifest.name}")
@@ -373,7 +387,7 @@ def sign(manifest, namespace=authority_broker.SIGNING_NAMESPACE):
         private.chmod(0o600)
         support.output(["ssh-keygen", "-Y", "sign", "-q", "-f", private, "-n", namespace, manifest])
     signature = manifest.with_name(manifest.name + ".sig")
-    if not authority_broker.release_signed(manifest.read_bytes(), signature, namespace):
+    if not release_signed(manifest.read_bytes(), signature, namespace):
         raise ValueError(f"{manifest} is not signed by the Oh My Diff release key")
     return signature
 
@@ -387,7 +401,7 @@ def publish_mods(directory, dry_run=False):
     if support.digest(directory / manifest["archive"]) != manifest["sha256"]:
         raise ValueError("mod bundle archive disagrees with its manifest")
     tag = f"mods-{manifest['omd']}-{manifest['serial']}"
-    assets = [directory / manifest["archive"], directory / "omd-mods.json", sign(directory / "omd-mods.json", authority_broker.MODS_NAMESPACE)]
+    assets = [directory / manifest["archive"], directory / "omd-mods.json", sign(directory / "omd-mods.json", MODS_NAMESPACE)]
     create = ["gh", "release", "create", tag, *assets, "--repo", os.environ["GITHUB_REPOSITORY"], "--target", manifest["commit"],
               "--title", f"First-party mods for Oh My Diff {manifest['omd']} ({manifest['serial']})",
               "--notes-file", directory / "notes.md", "--latest=false"]

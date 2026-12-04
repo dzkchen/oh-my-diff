@@ -34,7 +34,7 @@ nothing to migrate. OMD is in beta and runs only on Apple Silicon macOS.
 
 A mod is a small TypeScript program. It can add a slash command, give the model a new tool, add context to a request,
 draw a status line, panel or dialog, or react when the agent runs a tool. Before a mod runs, OMD shows its source,
-license and the permissions it asks for. You control which mods run, subject to any administrator policy.
+license and the permissions it asks for. You control which mods run.
 
 [How OMD works](docs/how-omd-works.md) · [Trust and permissions](docs/trust-and-permissions.md) ·
 [Write your first mod](docs/mod-authors/first-mod.md)

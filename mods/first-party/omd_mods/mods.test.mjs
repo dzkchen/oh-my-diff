@@ -15,7 +15,7 @@ function invoke(payload, { packages = [logo], generation = 1, ui_state, state = 
   const reply = callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state, settings: {}, event: 'command', name: 'mods', payload, ui_state }, call => {
     calls.push(call);
     if (call.operation in answers) return answers[call.operation](call.arguments);
-    if (call.operation === 'packages.list') return { generation, reload_error: null, packages };
+    if (call.operation === 'packages.list') return { generation, reload_error: null, packages: call.arguments?.fields ? packages.map(item => Object.fromEntries(call.arguments.fields.map(field => [field, item[field]]))) : packages };
     if (call.operation === 'packages.index') return { packages: [] };
     if (call.operation === 'commands.list') return { commands: [] };
     if (call.operation === 'plugins.components') return { components: [] };
@@ -31,12 +31,35 @@ test('a toggle leaves redrawing to the host after a change and corrects the pane
   const opened = invoke('');
   assert.equal(opened.panels[0].items.find(item => item.id === 'user:omd_logo').value, true);
   const declined = invoke('panel user user:omd_logo false', { ui_state: opened.ui, 'packages.apply': () => ({ status: 'declined' }) });
-  assert.deepEqual(operations(declined), ['packages.list', 'packages.apply', 'packages.list', 'commands.list', 'packages.list', 'plugins.components', 'terminal.panel']);
+  assert.deepEqual(operations(declined), ['packages.list', 'packages.apply', 'packages.list', 'commands.list', 'plugins.components', 'terminal.panel']);
   assert.equal(declined.panels[0].items.find(item => item.id === 'user:omd_logo').value, true);
   const applied = invoke('panel user user:omd_logo false', { ui_state: opened.ui, 'packages.apply': () => ({ status: 'applied', generation: 2 }) });
   assert.deepEqual(operations(applied), ['packages.list', 'packages.apply']);
   const redrawn = invoke('panel user', { ui_state: applied.ui, generation: 2, packages: [{ ...logo, enabled: false, effective: false }] });
   assert.equal(redrawn.panels[0].items.find(item => item.id === 'user:omd_logo').value, false);
+});
+
+test('opening /mods lists packages once and still shows what each mod declares, without saving it', () => {
+  const keyed = mod('omd_keyed', { maintainer: 'Someone', contributes: { commands: [{ name: 'keyed' }], keys: [{ key: 'ctrl+k' }] } });
+  const opened = invoke('', { packages: [logo, keyed] });
+  const lists = opened.calls.filter(call => call.operation === 'packages.list');
+  assert.equal(lists.length, 1);
+  assert.ok(lists[0].arguments.fields.includes('maintainer') && lists[0].arguments.fields.includes('contributes'));
+  const detail = opened.panels[0].items.find(item => item.id === 'user:omd_keyed').detail;
+  assert.match(detail, /Commands: \/keyed/);
+  assert.match(detail, /Keys: ctrl\+k/);
+  assert.match(detail, /By Someone/);
+  assert.deepEqual(opened.ui.packages, []);
+  const reopened = invoke('', { packages: [logo], ui_state: { ...opened.ui, packages: [keyed] } });
+  assert.ok(!reopened.panels[0].items.some(item => item.id === 'user:omd_keyed'));
+  assert.deepEqual(reopened.ui.packages, []);
+});
+
+test('a listing drawn without a fresh refresh fetches what mods declare itself', () => {
+  let lists = 0;
+  const failing = invoke('', { 'packages.list': () => { lists += 1; if (lists === 1) throw new Error('host busy'); return { generation: 1, reload_error: null, packages: [logo] }; } });
+  assert.equal(operations(failing).filter(operation => operation === 'packages.list').length, 2);
+  assert.equal(lists, 2);
 });
 
 test('Apply sends the generation the change was reviewed at', () => {
@@ -93,7 +116,7 @@ test('the mods mod cannot turn itself off or remove itself', () => {
   const opened = invoke('', { packages });
   assert.equal(opened.panels[0].items.find(item => item.id === 'user:omd_mods').kind, 'action');
   const pressed = invoke('panel user user:omd_mods', { packages, ui_state: opened.ui });
-  assert.deepEqual(operations(pressed), ['packages.list', 'commands.list', 'packages.list', 'plugins.components', 'terminal.panel']);
+  assert.deepEqual(operations(pressed), ['packages.list', 'commands.list', 'plugins.components', 'terminal.panel']);
   assert.deepEqual(invoke('omd_mods', { packages }).panels[0].items.map(item => item.id), ['do:update', 'do:rollback']);
   const typed = invoke('disable omd_mods', { packages });
   assert.deepEqual(operations(typed), ['packages.list']);
@@ -124,6 +147,20 @@ test('a large directory index is read in pages and stays inside the UI state lim
   const crowded = invoke('', { 'packages.index': ({ cursor = '0', limit }) => ({ packages: heavy.slice(Number(cursor), Number(cursor) + limit), cursor: String(Number(cursor) + limit) }) });
   assert.ok(crowded.ui.catalog.length >= 50 && crowded.ui.catalog.length < 120, `${crowded.ui.catalog.length}`);
   assert.ok(Buffer.byteLength(JSON.stringify(crowded.ui)) <= 65_536);
+});
+
+test('directory descriptions preserve printable text and clip at whole UTF-8 characters', () => {
+  const cases = [
+    ['A ~z', 'A ~z'],
+    ['x'.repeat(121), 'x'.repeat(120)],
+    ['a\tb\u007fc\u0085d\ne', 'a b c d\ne'],
+    ['é'.repeat(61), 'é'.repeat(60)],
+    ['x'.repeat(116) + '💡!', 'x'.repeat(116) + '💡'],
+    ['x'.repeat(117) + '💡', 'x'.repeat(117)],
+  ];
+  const packages = cases.map(([description], i) => ({ id: `mod_${i}`, description, latest: '1.0.0', versions: [], installed: null }));
+  const opened = invoke('', { 'packages.index': () => ({ packages }) });
+  assert.deepEqual(opened.ui.catalog.map(item => item.description), cases.map(([, expected]) => expected));
 });
 
 test('a required mod stays on and the directory offers installed mods only as updates', () => {
@@ -350,7 +387,7 @@ test('reset and save-defaults apply directly without new grants, otherwise revie
   assert.match(raw.value.display, /new permissions: os/);
 });
 
-test('a required mod keeps its settings editable and an administrator-managed one shows them read-only', () => {
+test('a required mod keeps its settings editable', () => {
   const required = { ...theme, required: true };
   const opened = invoke('theme', { packages: [required] });
   assert.ok(!opened.panels[0].items.some(item => item.id === 'enabled'));
@@ -359,13 +396,6 @@ test('a required mod keeps its settings editable and an administrator-managed on
   const saved = invoke('mod user:theme setting:greeting yo', { packages: [required], 'settings.write': args => { written = args; return { settings: args.values }; } });
   assert.deepEqual(written, { id: 'theme', scope: 'user', values: { greeting: 'yo' } });
   assert.equal(saved.ui.notice, 'Greeting saved.');
-  const managed = { ...theme, scope: 'managed', required: true };
-  const shown = invoke('mod managed:theme', { packages: [managed] });
-  assert.match(shown.panels[0].subtitle, /Your administrator manages this mod/);
-  assert.deepEqual(shown.panels[0].items.filter(item => item.id.startsWith('setting:')).map(item => [item.kind, item.description]), [['action', 'hi'], ['action', 'not set']]);
-  assert.ok(!shown.panels[0].items.some(item => item.id === 'target'));
-  const typed = invoke('mod managed:theme setting:greeting yo', { packages: [managed], ui_state: shown.ui });
-  assert.ok(!operations(typed).includes('settings.write'));
   const refused = invoke('mod user:theme setting:greeting yo', { packages: [theme], 'settings.write': () => { throw new Error('configuration_override_forbidden'); } });
   assert.doesNotMatch(refused.panels[0].subtitle, /configuration_override_forbidden/);
   for (const [error, notice] of [['grant_expired: trust the package again', 'Greeting was not saved (its permission expired; choose Trust again)'],

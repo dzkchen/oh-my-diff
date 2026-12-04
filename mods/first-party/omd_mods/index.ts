@@ -1,4 +1,4 @@
-import type { Json, ModAPI, PackageCatalogEntry, PackageContributes, PackageRequest, PackageState, TerminalComponent, TerminalIdentity, TerminalPanel, TerminalPanelItem, TerminalPatch } from '../../api.d.ts';
+import type { HostTryResult, Json, ModAPI, PackageCatalogEntry, PackageContributes, PackageRequest, PackageState, TerminalComponent, TerminalIdentity, TerminalPanel, TerminalPanelItem, TerminalPatch } from '../../api.d.ts';
 
 type Review = { request: PackageRequest; label: string; changes: Json; added: string[]; grants: string[]; warning?: string; from: string; generation: number; lines?: string[] };
 type Scope = 'user' | 'project';
@@ -15,21 +15,16 @@ const LIST = 'mods';
 const SELF = 'omd_mods';
 const UNSET = '-';
 const kept = (item: Pick<PackageState, 'id' | 'required'>) => item.id === SELF || item.required;
-const managed = (item: Pick<PackageState, 'scope'>) => item.scope === 'managed';
-const copy = ({ scope }: Pick<PackageState, 'scope'>) => scope === 'managed' ? {} : { scope };
 const owns = ({ overrides }: Pick<PackageState, 'overrides'>) => Boolean(overrides && (overrides.enabled !== undefined || Object.keys(overrides.settings).length));
 const shown = (value: Json | undefined) => value === null || value === undefined ? 'not set' : typeof value === 'boolean' ? value ? 'on' : 'off' : typeof value === 'string' ? value : JSON.stringify(value);
 const NEWER = 'it was built for a different Oh My Diff version; update the mod or Oh My Diff';
 const DEPENDS = 'it needs a different version of another mod; update the mods it depends on';
 const PLAIN: Record<string, string> = {
-  configuration_override_forbidden: 'your administrator manages this mod',
+  configuration_override_forbidden: 'its settings are fixed',
   grant_expired: 'its permission expired; choose Trust again',
   settings_file_invalid: 'its settings file has a mistake; fix or delete the file, then try again',
   source_changed: 'its files changed after you trusted them; review the change, then trust it again (omd mods update, from a shell)',
   capability_denied: 'it needs a permission you have not approved; review it with omd mods update from a shell',
-  grant_not_brokered: 'its saved permission could not be verified; trust it again',
-  managed_by_policy: 'your administrator requires this mod; ask them to change the policy',
-  managed_content_stale: 'its files differ from the version your administrator pinned; ask your administrator to sync it',
   invalid_mod_configuration: 'your mods configuration file has a mistake; fix or restore it, then reload',
   incompatible_api: NEWER, incompatible_package_schema: NEWER, incompatible_host_release: NEWER, incompatible_package: NEWER,
   dependency_version_incompatible: DEPENDS, service_version_incompatible: DEPENDS,
@@ -69,13 +64,27 @@ const INDEX_BYTES = 65_536;
 const TABS = [{ id: 'installed', title: 'All' }, { id: 'settings', title: 'Settings' }, { id: 'directory', title: 'Directory' }];
 const GROUPS = ['Needs attention', 'On', 'Off'];
 
+type Warmed = 'packages.list' | 'packages.index' | 'commands.list' | 'plugins.components';
+const LISTED = { fields: [...FIELDS, 'overrides', 'maintainer', 'contributes'] as (keyof PackageState)[] };
+
 export default function activate(api: ModAPI) {
+  let warmed: { [K in Warmed]?: HostTryResult<K> } = {};
+  const take = <K extends Warmed>(operation: K) => {
+    const ready = warmed[operation] as HostTryResult<K> | undefined;
+    delete warmed[operation];
+    return ready;
+  };
   const encoder = new TextEncoder();
+  let fresh: Map<string, Pick<PackageState, 'maintainer' | 'contributes'>> | null = null;
   const saved = (): Saved => ({ ...EMPTY, ...(api.uiState.get() as Partial<Saved> | null ?? {}) });
   const remembered = (): Remembered => (api.state.get() as Remembered | null) ?? {};
   const onboarded = () => remembered().onboarded ?? false;
   const visible = (value: string, limit = 400) => [...value.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ')].slice(0, limit).join('');
-  const clip = (value: string, bytes: number) => { const text = visible(value, bytes); return text.slice(0, encoder.encodeInto(text, new Uint8Array(bytes)).read); };
+  const clip = (value: string, bytes: number) => {
+    if (value.length <= bytes && !/[^\x20-\x7e]/.test(value)) return value;
+    const text = visible(value, bytes);
+    return text.slice(0, encoder.encodeInto(text, new Uint8Array(bytes)).read);
+  };
   const key = (item: Pick<PackageState, 'id' | 'scope'>) => `${item.scope}:${item.id}`;
   const scopeFlag = (item: Pick<PackageState, 'scope'>) => item.scope === 'project' ? ' --scope project' : '';
   const approval = (item: Pick<PackageState, 'id' | 'scope' | 'failed'>) => `${item.failed?.startsWith('grant_expired') ? 'Choose Trust again, or review' : 'Review'} it from a shell with omd mods update ${item.id}${scopeFlag(item)}`;
@@ -90,7 +99,8 @@ export default function activate(api: ModAPI) {
     return listed.ok && !ambiguous(listed.value.packages, argument) ? listed.value.packages.find(matches(argument)) ?? null : null;
   };
   const refresh = (state: Saved, notice: string | null): Saved => {
-    const listed = api.host.tryCall('packages.list', { fields: [...FIELDS, 'overrides'] });
+    const listed = take('packages.list') ?? api.host.tryCall('packages.list', LISTED);
+    fresh = listed.ok ? new Map(listed.value.packages.map(item => [key(item), item])) : null;
     if (!listed.ok) return { ...state, packages: [], notice: `The mod list is unavailable (${listed.error})` };
     const packages = unique(ordered(listed.value.packages.map(entry => ({ ...Object.fromEntries(FIELDS.map(field => [field, entry[field]])), own: owns(entry) }) as Listed)));
     return { ...state, packages, generation: listed.value.generation, reloadError: listed.value.reload_error, notice };
@@ -103,7 +113,7 @@ export default function activate(api: ModAPI) {
     const catalog: PackageCatalogEntry[] = [];
     let cursor: string | undefined, received = 0;
     do {
-      const found = api.host.tryCall('packages.index', { limit: Math.min(50, CATALOG - catalog.length), ...cursor && { cursor } });
+      const found = (!cursor && take('packages.index')) || api.host.tryCall('packages.index', { limit: Math.min(50, CATALOG - catalog.length), ...cursor && { cursor } });
       if (!found.ok) return { ...state, catalog: [], catalogError: found.error };
       catalog.push(...found.value.packages.map(trimmed));
       received += encoder.encode(JSON.stringify(found.value)).length;
@@ -161,7 +171,7 @@ export default function activate(api: ModAPI) {
     const label = labelOf(name, property);
     if (value === undefined) return { ...state, notice: property.type === 'number' ? `Enter a number for ${label}, like 5` : `Enter JSON for ${label}, like ${property.type === 'array' ? '[]' : '{}'}` };
     const target = scoped(state, item);
-    const written = api.host.tryCall('settings.write', { id: item.id, ...copy(item), values: { [name]: value }, ...target });
+    const written = api.host.tryCall('settings.write', { id: item.id, scope: item.scope as Scope, values: { [name]: value }, ...target });
     if (!written.ok) return refresh(state, `${label} was not saved (${plain(written.error)})`);
     store({ ...state, notice: target.target ? `${label} set for this terminal until you close it.` : `${label} saved.` });
     return null;
@@ -187,7 +197,7 @@ export default function activate(api: ModAPI) {
     const info = api.host.tryCall('session.info', null);
     return { ...state, choosing: { from: key(item), name, models, lead: info.ok ? info.value.model : null }, notice: null };
   };
-  const locked = (item: PackageState, state: Saved) => managed(item) ? 'Your administrator manages this mod' : item.effective ? null
+  const locked = (item: PackageState, state: Saved) => item.effective ? null
     : state.packages.some(other => other.id === item.id && other.effective) ? `${item.scope === 'user' ? "This project's" : 'Your own'} copy is in use; change its settings there`
       : 'Turn it on to change its settings';
   const act = (state: Saved, verb: string, argument: string, from = LIST, item?: PackageState): Saved | null => {
@@ -231,7 +241,7 @@ export default function activate(api: ModAPI) {
     if (!target) return { ...state, notice: `No installed mod ${argument || 'selected'}` };
     if (kept(target) && (verb === 'disable' || verb === 'remove' || (verb === 'toggle' && target.enabled)))
       return { ...state, notice: `${friendly(target.id)} stays on because Oh My Diff needs it; turn it off from a shell with omd mods disable ${target.id}` };
-    const request = { id: target.id, ...copy(target) };
+    const request = { id: target.id, scope: target.scope as Scope };
     if (verb === 'toggle') return apply(state, { action: target.enabled ? 'disable' : 'enable', ...request, ...scoped(state, target) }, `${target.enabled ? 'Turning off' : 'Turning on'} ${friendly(target.id)}`);
     if (verb === 'reset' || verb === 'save-defaults') {
       const label = verb === 'reset' ? `Use saved settings for ${friendly(target.id)}` : `Keep ${friendly(target.id)}'s choices for every terminal`;
@@ -265,13 +275,14 @@ export default function activate(api: ModAPI) {
   const attention = (item: Listed) => Boolean(item.failed || item.blocked || !item.compatible || item.conflicts.length);
   const group = (item: Listed) => attention(item) ? GROUPS[0] : item.enabled ? GROUPS[1] : GROUPS[2];
   const commands = (): Map<string, string[]> => {
-    const listed = api.host.tryCall('commands.list', null);
+    const listed = take('commands.list') ?? api.host.tryCall('commands.list', null);
     const owned = new Map<string, string[]>();
     for (const row of listed.ok ? listed.value.commands : []) if (row.owner && !row.hidden) owned.set(row.owner, [...owned.get(row.owner) ?? [], `/${row.command}`]);
     for (const [owner, names] of owned) owned.set(owner, names.filter(name => !(name.startsWith(`/${owner}:`) && names.includes(`/${name.slice(owner.length + 2)}`))));
     return owned;
   };
   const extras = (): Map<string, Pick<PackageState, 'maintainer' | 'contributes'>> => {
+    if (fresh) return fresh;
     const listed = api.host.tryCall('packages.list', { fields: ['id', 'scope', 'maintainer', 'contributes'] });
     return new Map(listed.ok ? listed.value.packages.map(item => [key(item), item]) : []);
   };
@@ -292,6 +303,9 @@ export default function activate(api: ModAPI) {
   });
   const listing = (state: Saved): TerminalPanel => {
     if (state.review?.from === LIST) return reviewing('Mods', state, `panel ${state.scope}`);
+    if (!warmed['commands.list'] && !warmed['plugins.components']) {
+      [warmed['commands.list'], warmed['plugins.components']] = api.host.tryCallAll([['commands.list', null], ['plugins.components', null]]);
+    }
     const installed = state.packages.filter(item => item.installed);
     const on = installed.filter(item => item.effective).length;
     const shown = installed.slice(0, SHOWN);
@@ -326,7 +340,7 @@ export default function activate(api: ModAPI) {
         : { id: `get:${item.id}`, tab: 'installed', group: 'Available', kind: 'action', label: `${friendly(item.id)} ${item.latest}`, description: [flag, item.description].filter(Boolean).join(' · '),
           keywords: item.id, detail: `Not installed${flag ? ` · ${flag.toLowerCase()}` : ''} · Enter reviews installing it for ${state.scope === 'project' ? 'this project' : 'you'}` })];
     });
-    const components = api.host.tryCall('plugins.components', null);
+    const components = take('plugins.components') ?? api.host.tryCall('plugins.components', null);
     const plugins = (components.ok ? components.value.components : []).filter(item => !item.installed).map(item => entry({
       id: `plugin:${item.marketplace}/${item.plugin}`, tab: 'installed', group: 'Available', kind: 'action', label: `${friendly(item.id ?? item.plugin)} (plugin)`,
       description: item.error ? `Can't be turned on: ${plain(item.error)}` : item.description ?? `The mod in the ${item.plugin} plugin`, keywords: `${item.plugin} ${item.id ?? ''}`,
@@ -344,7 +358,6 @@ export default function activate(api: ModAPI) {
     const current = item.settings?.[name];
     const base = { id: `setting:${name}`, label: labelOf(name, property), description: property.description };
     if (/\s/.test(name) || encoder.encode(base.id).length > 128) return null;
-    if (managed(item)) return entry({ ...base, kind: 'action', description: clip(shown(current), 256) });
     if (property.type === 'boolean') return entry({ ...base, kind: 'toggle', value: current === true });
     const options = [...new Set((property.enum ?? []).map(value => String(value)).filter(value => word(value) && encoder.encode(value).length <= 128))].slice(0, 32);
     if (property.choices === 'routes') {
@@ -405,13 +418,13 @@ export default function activate(api: ModAPI) {
         item.needs_approval ? `${approval(item)}.` : item.failed && `Why it failed: ${plain(item.failed)}`, ...item.conflicts.map(conflict => `Conflict: ${plain(conflict)}`), schema.length ? locked(item, state) : null, state.notice]),
       items: [
         ...fixed ? [] : [entry({ id: 'enabled', label: 'On', kind: 'toggle', value: item.enabled })],
-        ...!editable && !managed(item) ? [] : schema.slice(0, 150).map(([name, property]) => settingItem(item, name, property)).filter((value): value is TerminalPanelItem => value !== null),
+        ...!editable ? [] : schema.slice(0, 150).map(([name, property]) => settingItem(item, name, property)).filter((value): value is TerminalPanelItem => value !== null),
         ...!editable ? [] : schema.filter(([, property]) => property.choices === 'routes').slice(0, 8).flatMap(([name, property]) => [
           entry({ id: `choose:${name}`, kind: 'action', label: `Choose a model for ${labelOf(name, property)}`,
             description: 'Pick a ChatGPT model and effort on your plan; asks before changing anything' }),
           entry({ id: `route:${name}`, kind: 'action', label: `Add a helper model for ${labelOf(name, property)}`,
             description: `Uses the model you are chatting with on your ChatGPT plan; asks before changing anything${skips(item) ? `. ${friendly(item.id)} skips it while skip_same_model is on` : ''}` })]),
-        ...managed(item) || (fixed && !(editable && schema.length)) ? [] : [entry({ id: 'target', label: 'Changes apply to', kind: 'choice', value: scoped(state, item).target ?? 'shared',
+        ...fixed && !(editable && schema.length) ? [] : [entry({ id: 'target', label: 'Changes apply to', kind: 'choice', value: scoped(state, item).target ?? 'shared',
           options: [{ value: 'shared', label: 'Every terminal' }, { value: 'terminal', label: 'Only this terminal' }] })],
         ...!own ? [] : [entry({ id: 'do:reset', label: 'Use saved settings', kind: 'action', description: 'Drop the choices made only for this terminal' }), entry({ id: 'do:save-defaults', label: 'Keep these for every terminal', kind: 'action', description: 'Every terminal and future launches use them' })],
         ...actions.map(([verb, label]) => entry({ id: `do:${verb}`, label, kind: 'action' })),
@@ -422,7 +435,10 @@ export default function activate(api: ModAPI) {
     const shown = api.host.tryCall('terminal.panel', panel);
     return shown.ok ? null : { display: `/mods is unavailable: ${shown.error}` };
   };
-  const store = (state: Saved) => { api.uiState.set(state as unknown as Json); return state; };
+  const store = (state: Saved) => {
+    api.uiState.set({ ...state, packages: [] } as unknown as Json);
+    return state;
+  };
   const presenting = (target: PackageState, state: Saved) => show(details(target, store(state)));
 
   const words = (input: string, count: number) => {
@@ -436,7 +452,7 @@ export default function activate(api: ModAPI) {
     return [...out, rest];
   };
 
-  api.command('mods', input => {
+  const handle = (input: Json) => {
     const raw = String(input ?? '');
     const [verb = '', ...rest] = raw.trim().split(/\s+/);
     if (verb === 'closed') {
@@ -445,7 +461,11 @@ export default function activate(api: ModAPI) {
       return null;
     }
     const current = saved();
-    if (!verb || verb === 'open') return show(listing(store(search(refresh({ ...current, review: null }, null)))));
+    if (!verb || verb === 'open') {
+      [warmed['packages.list'], warmed['packages.index'], warmed['commands.list'], warmed['plugins.components']] = api.host.tryCallAll([
+        ['packages.list', LISTED], ['packages.index', { limit: 50 }], ['commands.list', null], ['plugins.components', null]]);
+      return show(listing(store(search(refresh({ ...current, review: null }, null)))));
+    }
     const lost = api.uiState.get() === null;
     const state = refresh(current, null);
     if (verb === 'panel') {
@@ -487,6 +507,9 @@ export default function activate(api: ModAPI) {
     const fallback = verb === 'cancel' ? state.review || state.choosing ? 'Cancelled' : 'Nothing to cancel'
       : verb === 'scope' ? `Installs go to ${next.scope === 'project' ? 'this project' : 'your user store'}` : 'No change';
     return { display: [next.notice, next.review && `${reviewText(next.review)}\nRun /mods apply or /mods cancel`].filter(Boolean).join('\n') || fallback };
+  };
+  api.command('mods', input => {
+    try { return handle(input); } finally { fresh = null; warmed = {}; }
   }, { description: 'Browse and install mods, turn them on or off and change their settings' });
 
   const wrap = (text: string) => text.split(' ').reduce<string[]>((rows, word) => {

@@ -973,8 +973,8 @@
       "alter": "run `os_access.programs` with the user's filesystem, outside-workspace working directories and, when `os_access.network` is true, external network",
       "replace": null,
       "timing": "any callback that may run the sandboxed operation, inside a current grant without a per-call prompt",
-      "ownership": "user: the hash-bound `os` grant, its expiry and `omd-mod revoke`; host: program scope, sanitized environment, limits, cancellation, process-group teardown on revoke, reload or disable",
-      "limits": "no host credentials, secret variables or secrets API; children run as the user and can read user-readable secret files and change mod stores; only the OS-separated broker protects grants, credentials and evidence anchors; guards, Unix sockets, loopback and snapshots need the sandbox",
+      "ownership": "user: the approved `os` grant, its expiry and `omd-mod revoke`; host: program scope, sanitized environment, limits, cancellation, process-group teardown on revoke, reload or disable",
+      "limits": "no host credentials, secret variables or secrets API; children run as the user and can read user-readable secret files and change mod stores; nothing protects grants, credentials or evidence from them; guards, Unix sockets, loopback and snapshots need the sandbox",
       "native": "no native equivalent",
       "covers": {
         "capabilities": [
@@ -1358,7 +1358,7 @@
       "alter": "deny, `ask` to force the native prompt, or `approve` inside a user-delegated `approve` grant (kinds, tools, roots, hosts; `approve.override` for requests the user's own rules forbid)",
       "replace": null,
       "timing": "before hooks, automatic review and full-access shortcuts",
-      "ownership": "mod: policy and delegated approvals inside its grant; host: grant checks, managed-policy floors, the decision, the prompt and the record",
+      "ownership": "mod: policy and delegated approvals inside its grant; host: grant checks, the decision, the prompt and the record",
       "limits": "any deny wins, then any ask, then a granted approve; errors, timeouts, invalid results, expired or out-of-scope grants ask; managed requirements and host denials stay final; a delegated approval shows a native notice",
       "native": "PermissionRequest hooks can approve but run after policy shortcuts and cannot force a prompt",
       "covers": {
@@ -1800,7 +1800,7 @@
       "alter": "change entry text only, for redaction; ids, call ids, roles, order and count are fixed",
       "replace": null,
       "timing": "synchronously before each rollout write; the live conversation keeps the original until the thread is reloaded",
-      "ownership": "user: the hash-bound, revocable `history_persist` grant; mod: entry text; host: entry selection, chunking, provenance and the rollout",
+      "ownership": "user: the revocable `history_persist` grant; mod: entry text; host: entry selection, chunking, provenance and the rollout",
       "limits": "no host operations; 48 KiB of JSON-encoded entries per callback, longer texts split across entries with the same index; identifiers, names, paths and status fields, images and binary payloads, encrypted content, extension-owned items, sub-agent activity and realtime transcripts are not offered; a failing required interceptor or persist runtime stores a placeholder and drops the prompt-recall entry",
       "native": "no native equivalent",
       "covers": {
@@ -1824,7 +1824,7 @@
       "alter": "insert, append, replace, reorder and delete message and paired tool call/output rows as one revision, or undo the latest revision",
       "replace": null,
       "timing": "idle threads only; the thread is unloaded, rewritten and reloaded, and clients re-page turns and items",
-      "ownership": "user: the hash-bound, revocable `history_write` grant; mod: which rows; host: revision CAS, pairing, provenance, kept originals, revision log and its broker anchor",
+      "ownership": "user: the revocable `history_write` grant; mod: which rows; host: revision CAS, pairing, provenance, kept originals and revision log",
       "limits": "current thread and threads the mod started; paginated persisted threads; rows before the newest compaction and opaque items are frozen, reasoning is delete-only; replacements keep role or call id, inserted call ids are new; rewritten items drop execution, delivery and tool inventory metadata; at most 256 edits",
       "native": "upstream `thread/revert` only truncates at a turn boundary",
       "covers": {
@@ -1845,7 +1845,7 @@
       "alter": "send requests to `http_access.origins` with an opaque `credential` profile attached only for its enrolled origin; change files under writable `fs_access.roots` with expected versions; connect or disconnect `mcp_servers` on the mod's thread through the engine's MCP refresh; environment.set changes only caller/source/thread-local future child environment, with declared-name grants",
       "replace": null,
       "timing": "lifecycle, interceptor, timer and channel callbacks in the session; external roots and `environment.read` also from commands",
-      "ownership": "user: the hash-bound `http`, `fs.external` and `mcp` grants, their expiry and `omd-mod revoke`; host: origin, redirect and root checks under the actual caller, deadlines, cancellation, stream and server teardown at reload, disable, revoke or expiry, receipts",
+      "ownership": "user: the approved `http`, `fs.external` and `mcp` grants, their expiry and `omd-mod revoke`; host: origin, redirect and root checks under the actual caller, deadlines, cancellation, stream and server teardown at reload, disable, revoke or expiry, receipts",
       "limits": "bodies 128 KiB per request result, 1 MiB per request body, 4 streams per mod closed after 60 s idle, 5 redirects each re-checked, no raw tokens; roots must be canonical and outside the workspace, mod stores and credential locations; MCP command servers run as the user like any configured server and their tools pass normal tool approvals",
       "native": "no native equivalent",
       "covers": {
@@ -1908,8 +1908,8 @@
       "alter": "refuse a package (`{deny}`) or withhold host namespaces inside `policy.namespaces` (`{withhold}`); an outer handler may only tighten the decision beneath it",
       "replace": null,
       "timing": "every reload; decisions are cached by package and policy digest, so changed content is judged again",
-      "ownership": "user: the hash-bound `policy` grant; host: native admission first, the policy mods and their dependencies are never judged, dependents of refused packages are refused, withheld namespaces fail with `capability_withheld`",
-      "limits": "no host operations during admission; a failing or faulted required policy refuses the other packages with `admission_policy_unavailable` until the policy mod is disabled or reloaded in `/omd`; policy cannot grant capabilities, change managed policy, broker grants or authority operations",
+      "ownership": "user: the approved `policy` grant; host: native admission first, the policy mods and their dependencies are never judged, dependents of refused packages are refused, withheld namespaces fail with `capability_withheld`",
+      "limits": "no host operations during admission; a failing or faulted required policy refuses the other packages with `admission_policy_unavailable` until the policy mod is disabled or reloaded in `/omd`; policy cannot grant capabilities or reach authority operations",
       "native": "no native equivalent",
       "covers": {
         "capabilities": [
@@ -1955,8 +1955,8 @@
       "alter": "send messages (`peers.send`), transform or refuse them outbound (`peer_send`) and inbound (`peer_receive`)",
       "replace": null,
       "timing": "delivered within about a second while the recipient session runs; receipts follow delivery, refusal, failure, expiry or a closed recipient",
-      "ownership": "user: the hash-bound, expiring and revocable `peers` grant with `peer_access`; host: broker countersignature, replay and expiry checks, both sides' project scope, mailbox limits",
-      "limits": "fails closed without the deployed authority broker; same-store sessions only; 64 KiB data, 1 s to 1 h TTL, 64 waiting messages per recipient; receiving never starts a turn or lends authority",
+      "ownership": "user: the expiring and revocable `peers` grant with `peer_access`; host: replay and expiry checks, both sides' project scope, mailbox limits",
+      "limits": "unsigned same-user mailbox; same-store sessions only; 64 KiB data, 1 s to 1 h TTL, 64 waiting messages per recipient; receiving never starts a turn or lends authority",
       "native": "no native equivalent",
       "covers": {
         "capabilities": [
@@ -1982,11 +1982,11 @@
       "group": "coordination",
       "decision": "Explicitly granted leases that keep the Mac awake",
       "observe": null,
-      "alter": "hold an idle-sleep assertion, and with the deployed broker `SleepDisabled`, until released or expired (`power.hold`, `power.release`)",
+      "alter": "hold an idle-sleep assertion until released or expired (`power.hold`, `power.release`)",
       "replace": null,
-      "timing": "immediate; a lease ends on release, expiry, session stop, host exit and broker or helper loss, and at the next host event after its mod is disabled, fails or changes",
-      "ownership": "user: the hash-bound, expiring and revocable `power` grant; host: per-mod leases and expiry; broker: reference-counted `SleepDisabled` restored to its previous value",
-      "limits": "lid-closed holds fail closed without the deployed broker; 60 s to 24 h per lease; 4 live leases per mod in a session",
+      "timing": "immediate; a lease ends on release, expiry, session stop and host exit, and at the next host event after its mod is disabled, fails or changes",
+      "ownership": "user: the expiring and revocable `power` grant; host: per-mod leases and expiry",
+      "limits": "`lid_closed: true` is accepted and answered `false`; 60 s to 24 h per lease; 4 live leases per mod in a session",
       "native": "upstream `features.prevent_idle_sleep` holds an idle assertion during a turn only",
       "covers": {
         "capabilities": [
@@ -2009,7 +2009,7 @@
       "alter": "queue prompts that start turns when the thread is idle (`turns.queue`, `turns.dequeue`) and continue a lead turn the model would end (`turn_stop` answering `{continue}`)",
       "replace": null,
       "timing": "a queued entry starts one second after the thread goes idle, after typed input; continuations run at the engine's stop point",
-      "ownership": "user: the hash-bound, expiring and revocable `autonomous` grant with `autonomy` limits; Esc pauses the thread's queues until the user types; host: provenance on the message, prompt event and input interceptors, route and permissions unchanged",
+      "ownership": "user: the expiring and revocable `autonomous` grant with `autonomy` limits; Esc pauses the thread's queues until the user types; host: provenance on the message, prompt event and input interceptors, route and permissions unchanged",
       "limits": "max_queued, max_turns, max_continuations (4 at most per turn) and optional spend_microusd; stale sources, expired grants and passed deadlines drop entries; continuations cannot pass verifiers or submit receipts",
       "native": "upstream Stop hooks and the thread queue are not mod-reachable",
       "covers": {

@@ -97,7 +97,7 @@ form is binary evidence (`binary_evidence_v1`).
 
 Evidence is bound to the mod, source digest, configuration generation, repository and current thread, including
 original tool output. Parent and child threads have separate bindings even when they share a host session.
-Each operation rechecks the effective managed, project or user selection and its current grants.
+Each operation rechecks the effective project or user selection and its current grants.
 
 | Media type | Size |
 | --- | --- |

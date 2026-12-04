@@ -110,7 +110,7 @@
       "id": "omd_awake",
       "version": "1.0.0",
       "extension_type": "mod",
-      "capability": "Replaces Prevent sleep while running with /awake: keeps the Mac awake, lid closed too, while agents work",
+      "capability": "Replaces Prevent sleep while running with /awake: keeps the Mac awake while agents work",
       "source": "mods/first-party/omd_awake",
       "license": "MIT",
       "maintainer": "Oh My Diff",

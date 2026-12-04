@@ -190,8 +190,9 @@ impl LeadHandle {
 }
 
 impl State {
-    pub(super) fn scoped(bus_scope: Option<String>) -> Self {
+    pub(super) fn scoped(bus_scope: Option<String>, core: std::sync::Weak<Core>) -> Self {
         Self {
+            core: core.into(),
             bus_scope: BusScope(bus_scope),
             ..Self::default()
         }
@@ -222,6 +223,16 @@ impl State {
         let pinned = previous.is_some_and(|previous| previous.displayed);
         if pinned && changed && !displayed {
             return None;
+        }
+        if previous.is_none_or(|previous| {
+            previous.lead.thread != lead.thread
+                || !std::ptr::eq(previous.lead.session.as_ptr(), Arc::as_ptr(&lead.session))
+        }) && let Some(core) = self.core.get().and_then(std::sync::Weak::upgrade)
+        {
+            core.views.bind_render_context(
+                core.terminal_owner.as_deref(),
+                Some(&lead.thread.to_string()),
+            );
         }
         *current = Some(CurrentLead {
             lead: LeadHandle::new(lead),
@@ -323,11 +334,7 @@ impl State {
             *stop = runtime.intercepts("turn_stop");
         }
         self.peers.store(
-            runtime.owners().iter().any(|(id, _)| {
-                runtime
-                    .grants(id)
-                    .is_some_and(|grants| grants.peer_access.is_some())
-            }),
+            !super::peering::endpoints(runtime).is_empty(),
             Ordering::Release,
         );
         let mut active: Vec<String> = runtime.owners().into_iter().map(|(id, _)| id).collect();
@@ -382,8 +389,8 @@ pub(super) async fn run<T: Send + 'static>(
     job: impl FnOnce(&Mutex<ModHost>, HostFn<'_>, &dyn Fn() -> bool) -> T + Send + 'static,
 ) -> Option<T> {
     let runtime = core.runtime.clone();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let _cancellation = Cancellation(cancelled.clone());
+    let cancelled = CancellationToken::new();
+    let _cancellation = cancelled.clone().drop_guard();
     let (requests, mut receiver) = tokio::sync::mpsc::channel::<HostRequest>(1);
     let generation = Arc::new(AtomicU64::new(0));
     let (flag, current) = (cancelled.clone(), generation.clone());
@@ -395,7 +402,7 @@ pub(super) async fn run<T: Send + 'static>(
             current.store(runtime.generation(), Ordering::Release);
             facts(&runtime)
         };
-        let active = || !flag.load(Ordering::Acquire);
+        let active = || !flag.is_cancelled();
         let mut host = |id: &str, request: ModHostCall| {
             if !operations::event_allows(event, &request.operation) {
                 return Err(std::io::Error::other(format!(
@@ -462,6 +469,18 @@ async fn invoke_one_guarded(
         move |runtime, host, active| {
             let (generation, before) = {
                 let runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
+                if matches!(event, "peer_message" | "peer_receipt") {
+                    let access = runtime
+                        .grants(&id)
+                        .and_then(|grants| grants.peer_access)
+                        .ok_or("grant_expired: peers")?;
+                    if event == "peer_message"
+                        && access.projects != "any"
+                        && payload["from"]["repository"].as_str() != owner.repository.to_str()
+                    {
+                        return Err("peer_scope_denied".to_owned());
+                    }
+                }
                 if let Some((key, source, incarnation)) = &timer {
                     // Validate source and schedule identity at the generation capture boundary.
                     let mut timers = timer_core
@@ -608,7 +627,7 @@ pub(super) async fn dispatch(
     lead: &Lead,
     caller: &Caller<'_>,
     request: ModHostCall,
-    cancelled: &Arc<AtomicBool>,
+    cancelled: &CancellationToken,
 ) -> Result<Value, String> {
     let host = lead.host.clone();
     let blocking = |job: Box<dyn FnOnce() -> Result<Value, String> + Send>| async move {
@@ -750,7 +769,7 @@ pub(super) async fn dispatch(
                         arguments.scope.as_deref(),
                         &caller,
                         Some(&thread),
-                        &|| active() && !cancelled.load(Ordering::Acquire),
+                        &|| active() && !cancelled.is_cancelled(),
                         host,
                     )
                     .map_err(|error| error.to_string())
@@ -931,7 +950,7 @@ async fn surface(
     lead: &Lead,
     caller: &Caller<'_>,
     request: ModHostCall,
-    cancelled: &Arc<AtomicBool>,
+    cancelled: &CancellationToken,
 ) -> Result<Value, String> {
     let context = match caller.origin {
         Origin::UserCommand | Origin::Cli => InvocationContext::User,
@@ -971,15 +990,23 @@ async fn surface(
         matches!(caller.origin, Origin::UserCommand) && core.terminal_owner.is_some();
     let terminal_owner = core.terminal_owner.clone();
     let admitted_source = source.clone();
-    let admission_cancelled = cancelled.clone();
+    let admission_cancelled = Arc::new(AtomicBool::new(false));
+    let relay = tokio_util::task::AbortOnDropHandle::new(tokio::spawn({
+        let (token, flag) = (cancelled.clone(), admission_cancelled.clone());
+        async move {
+            token.cancelled().await;
+            flag.store(true, Ordering::Release);
+        }
+    }));
     tokio::task::spawn_blocking(move || {
+        let _relay = relay;
         let _terminal_owner = codex_omd::client_surface::enter_terminal_owner(terminal_owner);
         let _terminal_user = codex_omd::client_surface::enter_terminal_user(terminal_user);
         let _authority = surface_authority.map(codex_omd::client_surface::Authority::enter);
         let owner = id.clone();
         let admitted_capabilities = capabilities.clone();
         let active: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return false;
             }
             let mut runtime = runtime

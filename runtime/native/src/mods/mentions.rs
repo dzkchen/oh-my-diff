@@ -90,7 +90,7 @@ impl Mods {
         lead: &Arc<Lead>,
         required: bool,
         name: String,
-        cancelled: &Arc<AtomicBool>,
+        cancelled: &CancellationToken,
     ) -> Option<String> {
         let thread = lead.thread.to_string();
         let chain = intercept::chain(
@@ -150,8 +150,8 @@ impl TurnInputContributor for Mods {
             else {
                 return Vec::new();
             };
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let _cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             let mut paths: Vec<String> = Vec::new();
             for name in names {
                 let path = match required {
@@ -167,7 +167,7 @@ impl TurnInputContributor for Mods {
                 read_mentions(&repository, paths, |path| {
                     authority
                         .call("workspace.read", json!({"paths": [path]}), || {
-                            !cancelled.load(Ordering::Acquire)
+                            !cancelled.is_cancelled()
                         })
                         .ok()
                 })

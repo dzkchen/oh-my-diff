@@ -86,6 +86,9 @@ pub trait Authority {
     fn repository(&self) -> &Path;
     fn readable(&self, path: &Path) -> bool;
     fn writable(&self, path: &Path) -> bool;
+    fn program_writable(&self, path: &Path) -> bool {
+        self.writable(path)
+    }
     fn command(&self, argv: Vec<String>, access: &ExecAccess<'_>) -> Result<Command, String>;
     fn protected(&self) -> &[PathBuf] {
         &[]
@@ -195,6 +198,52 @@ impl Drop for SessionRegistration {
             *installed = None;
         }
     }
+}
+
+pub type ConfigurationReader = Arc<dyn Fn(&str) -> Option<std::io::Result<Value>> + Send + Sync>;
+
+static CONFIGURATION_READER: Mutex<Option<(Arc<()>, ConfigurationReader)>> = Mutex::new(None);
+
+pub struct ConfigurationReaderRegistration(Arc<()>);
+
+impl Drop for ConfigurationReaderRegistration {
+    fn drop(&mut self) {
+        let mut installed = CONFIGURATION_READER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if installed
+            .as_ref()
+            .is_some_and(|(owner, _)| Arc::ptr_eq(owner, &self.0))
+        {
+            *installed = None;
+        }
+    }
+}
+
+pub fn install_configuration_reader(
+    reader: ConfigurationReader,
+) -> std::io::Result<ConfigurationReaderRegistration> {
+    let mut installed = CONFIGURATION_READER
+        .lock()
+        .map_err(|_| std::io::Error::other("host_installation_poisoned"))?;
+    if installed.is_some() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "host_already_installed",
+        ));
+    }
+    let owner = Arc::new(());
+    *installed = Some((owner.clone(), reader));
+    Ok(ConfigurationReaderRegistration(owner))
+}
+
+pub fn read_configuration(terminal_owner: &str) -> Option<std::io::Result<Value>> {
+    let reader = CONFIGURATION_READER
+        .lock()
+        .ok()?
+        .as_ref()
+        .map(|(_, reader)| reader.clone())?;
+    reader(terminal_owner)
 }
 
 pub fn install_session_dispatcher(
@@ -469,16 +518,21 @@ impl Drop for Running {
     }
 }
 
-struct Child {
+pub(crate) struct Child {
     pid: libc::pid_t,
+    session: bool,
     status: Option<std::process::ExitStatus>,
-    stdin: Option<fs::File>,
-    stdout: Option<fs::File>,
-    stderr: Option<fs::File>,
+    pub(crate) stdin: Option<fs::File>,
+    pub(crate) stdout: Option<fs::File>,
+    pub(crate) stderr: Option<fs::File>,
 }
 
 impl Child {
-    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+    pub(crate) fn id(&self) -> u32 {
+        self.pid as u32
+    }
+
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         use std::os::unix::process::ExitStatusExt;
         if self.status.is_none() {
             let mut status = 0;
@@ -496,9 +550,11 @@ impl Child {
         Ok(self.status)
     }
 
-    fn kill(&mut self) {
+    pub(crate) fn kill(&mut self) {
         if let Some(pid) = rustix::process::Pid::from_raw(self.pid) {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+            if self.session {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+            }
             if self.status.is_none() {
                 let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
             }
@@ -506,6 +562,22 @@ impl Child {
         while matches!(self.try_wait(), Ok(None)) {
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    pub(crate) fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        use std::os::unix::process::ExitStatusExt;
+        while self.status.is_none() {
+            let mut status = 0;
+            if unsafe { libc::waitpid(self.pid, &mut status, 0) } == -1 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            } else {
+                self.status = Some(std::process::ExitStatus::from_raw(status));
+            }
+        }
+        Ok(self.status.unwrap_or_default())
     }
 }
 
@@ -515,10 +587,10 @@ impl Drop for Child {
     }
 }
 
-/// Starts `command` as the leader of a new session without a controlling terminal; its environment must already be cleared and set in full.
-/// On macOS `POSIX_SPAWN_SETSID` does this without forking the multithreaded host, which a `pre_exec` hook would make std do.
+/// Starts `command` with only its standard streams, as the leader of a new session without a controlling terminal when `session`; its environment must already be cleared and set in full.
+/// On macOS `POSIX_SPAWN_SETSID` does this without forking the multithreaded host, which a `pre_exec` hook would make std do, and `POSIX_SPAWN_CLOEXEC_DEFAULT` keeps the host's other descriptors, whose close-on-exec flag is set only after they open, out of the child.
 #[cfg(target_os = "macos")]
-fn spawn_session(command: &Command, stdin: bool) -> std::io::Result<Child> {
+pub(crate) fn spawn_child(command: &Command, stdin: bool, session: bool) -> std::io::Result<Child> {
     use std::ffi::CString;
     use std::os::fd::AsRawFd;
     use std::os::fd::FromRawFd;
@@ -596,7 +668,7 @@ fn spawn_session(command: &Command, stdin: bool) -> std::io::Result<Child> {
             ))?;
             check(libc::posix_spawnattr_setflags(
                 &mut attributes,
-                (POSIX_SPAWN_SETSID
+                (if session { POSIX_SPAWN_SETSID } else { 0 }
                     | libc::POSIX_SPAWN_SETSIGMASK
                     | libc::POSIX_SPAWN_SETSIGDEF
                     | libc::POSIX_SPAWN_CLOEXEC_DEFAULT) as libc::c_short,
@@ -646,6 +718,7 @@ fn spawn_session(command: &Command, stdin: bool) -> std::io::Result<Child> {
     }
     Ok(Child {
         pid,
+        session,
         status: None,
         stdin: input.map(|(_, write)| fs::File::from(write)),
         stdout: Some(fs::File::from(stdout.0)),
@@ -654,34 +727,37 @@ fn spawn_session(command: &Command, stdin: bool) -> std::io::Result<Child> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn spawn_session(command: &Command, stdin: bool) -> std::io::Result<Child> {
+pub(crate) fn spawn_child(command: &Command, stdin: bool, session: bool) -> std::io::Result<Child> {
     use std::os::fd::OwnedFd;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
-    let mut session = Command::new(command.get_program());
-    session.args(command.get_args()).env_clear();
+    let mut child_command = Command::new(command.get_program());
+    child_command.args(command.get_args()).env_clear();
     for (name, value) in command.get_envs() {
         if let Some(value) = value {
-            session.env(name, value);
+            child_command.env(name, value);
         }
     }
     if let Some(cwd) = command.get_current_dir() {
-        session.current_dir(cwd);
+        child_command.current_dir(cwd);
     }
-    unsafe {
-        session.pre_exec(|| {
-            rustix::process::setsid()
-                .map(drop)
-                .map_err(std::io::Error::from)
-        });
+    if session {
+        unsafe {
+            child_command.pre_exec(|| {
+                rustix::process::setsid()
+                    .map(drop)
+                    .map_err(std::io::Error::from)
+            });
+        }
     }
-    let mut child = session
+    let mut child = child_command
         .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
     Ok(Child {
         pid: child.id() as libc::pid_t,
+        session,
         status: None,
         stdin: child
             .stdin
@@ -1481,6 +1557,8 @@ impl Host<'_> {
                 caller.id,
                 &program,
                 &digest,
+                self.repository(),
+                &|path| self.authority.program_writable(path),
                 self.active,
             )?
         {
@@ -1621,7 +1699,7 @@ impl Host<'_> {
             .env("TERM", "dumb");
         command.envs(&input.env);
         let started = Instant::now();
-        let mut child = spawn_session(&command, input.stdin.is_some())
+        let mut child = spawn_child(&command, input.stdin.is_some(), true)
             .map_err(|error| format!("exec_spawn_failed: {error}"))?;
         if let (Some(bytes), Some(mut pipe)) = (input.stdin, child.stdin.take()) {
             let bytes = bytes.into_bytes();
@@ -2177,6 +2255,32 @@ mod installation_tests {
         assert!(install_session_dispatcher(dispatcher()).is_err());
         drop(second);
         assert!(install_session_dispatcher(dispatcher()).is_ok());
+    }
+
+    #[test]
+    fn configuration_reader_answers_only_while_installed() {
+        assert!(read_configuration("owner").is_none());
+        let reader = || {
+            Arc::new(|owner: &str| (owner == "owner").then(|| Ok(json!({"packages": []}))))
+                as ConfigurationReader
+        };
+        let first = install_configuration_reader(reader()).unwrap();
+        assert!(
+            matches!(install_configuration_reader(reader()), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(
+            read_configuration("owner").unwrap().unwrap(),
+            json!({"packages": []})
+        );
+        assert!(read_configuration("other").is_none());
+        let stale = ConfigurationReaderRegistration(first.0.clone());
+        drop(first);
+        assert!(read_configuration("owner").is_none());
+        let second = install_configuration_reader(reader()).unwrap();
+        drop(stale);
+        assert!(read_configuration("owner").is_some());
+        drop(second);
+        assert!(read_configuration("owner").is_none());
     }
 }
 

@@ -4,8 +4,7 @@ Use it when a mod messages other live sessions, keeps the Mac awake, queues or c
 prompts the user captured. Session on this page means a live session: one running `codex` process. Reading recorded
 sessions, thread-scoped data and `turns.abort` are in [Thread data and recorded sessions](threads-and-sessions-store.md).
 
-Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS; `lid_closed` power holds
-need the [authority broker](protected-authority.md).
+Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS.
 
 ## Peer sessions (`peer_sessions_v1`)
 
@@ -15,6 +14,9 @@ Peer sessions are experimental: the `peers` capability, `peers.list`, `peers.sen
 A mod with the `peers` authority grant declares `peer_access: {projects: "same" | "any"}` in its manifest. While at
 least one loaded mod has the grant, each lead thread registers a peer session in the mod store (`peers/`). The
 registration stays live as long as its process has the session lock.
+
+Peers are a same-user mailbox: files in the mod store, unsigned. Any process of the same user can write a message
+or read the mailbox, so a recipient treats every message as untrusted input.
 
 ### `peers.list` and `peers.send`
 
@@ -35,17 +37,11 @@ Sessions in other repositories appear only when both packages declare `"any"`. I
 | --- | --- |
 | `peer_closed` | The recipient is closed |
 | `peer_scope_denied` | The scope does not match |
-| `peers_unavailable` | No broker is deployed; every peer operation fails closed |
 
-### Peer message authentication and delivery
-
-The [authority broker](protected-authority.md) countersigns every message and receipt. The signature covers the
-canonical digest of the sender identity (session, repository, package and source digest), recipient, correlation,
-data and expiry, so only pinned OMD binaries can mint one.
+### Peer message delivery
 
 The recipient session:
 
-- verifies the broker's countersignature tag;
 - drops replays of a message id it already took;
 - answers expired messages with `expired`;
 - re-checks its own package's scope;
@@ -77,20 +73,17 @@ Power holds are experimental: the `power` capability, `power.hold` and `power.re
 A mod with the `power` authority grant can keep the Mac awake.
 
 - `power.hold {reason, lid_closed?, max_duration_ms, lease?}` returns `{lease, lid_closed}`. Passing a `lease` that
-  is still live with the same `lid_closed` returns it unchanged. Otherwise a new lease starts.
+  is still live returns it unchanged. Otherwise a new lease starts. `lid_closed: true` is accepted but the result is
+  always `lid_closed: false`: OMD holds idle sleep only and doesn't keep a closed Mac running.
 - `power.release {lease}` returns `{released}`. It is false when the lease already ended or belongs to another mod.
 - Only event callbacks (lifecycle events, timers, channels) can call `power.hold`. Others fail with
   `host_operation_event_only`.
 
 Every lease creates an idle-sleep assertion, so the Mac doesn't sleep from inactivity while the lid is open; the
-display may still sleep. With `lid_closed: true` the lease also asks the authority broker to set `SleepDisabled`,
-which keeps a closed Mac running on battery. Leases from every mod and OMD process share that setting. The first
-lease records the previous value. When the last lease ends, the host restores that value and sleeps the Mac if the
-lid is closed.
+display may still sleep. Closing the lid sleeps the Mac as usual.
 
 A lease ends at `power.release`, after `max_duration_ms`, when the session stops and when OMD exits or crashes. A
-disabled, failed or changed mod loses its leases at the next host event in the session. If the broker or its helper
-exits, the setting is restored and the lease ends, so holding again with that `lease` starts a new one.
+disabled, failed or changed mod loses its leases at the next host event in the session.
 
 | Limit | Value |
 | --- | --- |
@@ -100,8 +93,6 @@ exits, the setting is restored and the lease ends, so holding again with that `l
 
 | Error | When |
 | --- | --- |
-| `power_unavailable` | `lid_closed` without the deployed broker, or a broker installed before power holds (run `omd-package broker install` again); lid-open holds still work |
-| `authority_power_unavailable` | The broker's power helper is not installed or could not change the setting |
 | `power_lease_limit` | The mod already has 4 leases |
 | `host_operation_event_only` | `power.hold` from a tool, CLI or component callback |
 | `power_request_invalid` | `reason` or `max_duration_ms` is out of range |

@@ -888,6 +888,7 @@ impl Services {
         drop(records);
         if let (Some(port), Some(route)) = (port, grant.route) {
             let ready = tokio::time::timeout(Duration::from_secs(3), async {
+                let mut pause = Duration::from_millis(1);
                 loop {
                     lead.session
                         .task
@@ -924,7 +925,8 @@ impl Services {
                             return Ok(());
                         }
                     }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(Duration::from_millis(20));
                 }
             })
             .await;

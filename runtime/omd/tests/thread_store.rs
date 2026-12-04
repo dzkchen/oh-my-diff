@@ -129,6 +129,20 @@ fn thread_scope_is_per_thread_forks_by_copy_and_is_removed_with_the_thread() {
 }
 
 #[test]
+fn removing_a_thread_also_removes_its_consent_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().canonicalize().unwrap();
+    codex_omd::consents::grant(&data, "thread-1", "owner", "digest", "id").unwrap();
+    let (json, lock) = (
+        data.join("consents/thread-1.json"),
+        data.join("consents/thread-1.lock"),
+    );
+    assert!(json.exists() && lock.exists());
+    assert!(!remove_thread_data(&data, "thread-1").unwrap());
+    assert!(!json.exists() && !lock.exists(), "consent_files_left");
+}
+
+#[test]
 fn a_failed_fork_publishes_nothing_and_never_merges_into_an_existing_thread() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();

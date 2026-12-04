@@ -118,7 +118,7 @@ Each helper sets one part of a scenario. Pass them to `runScenario` or `scenario
 | `hostOperations({op: [{result} \| {error}]})` | Mocked host operation replies |
 | `storeMock({get, put, delete})` | Ordered `store.*` replies, `null` for a missing key |
 | `packages(...paths)` | Extra packages (a policy package, a user package), trusted in that order before the project |
-| `tiers({prepend, append})` | Mod ids to run as [administrator-managed](administrator-policy.md) packages in that tier (see [`tiers`](#scenario-file-fields)) |
+| `tiers({prepend, append})` | Accepted for Mod API `1.0.0` compatibility; no managed tiers exist, so the mods run as ordinary packages (see [`tiers`](#scenario-file-fields)) |
 
 - `scenario(...parts)` merges parts: queues and packages append, settings and tiers merge, and the last value of any
   other field wins.
@@ -209,15 +209,14 @@ file.
 | `host_operations` | An ordered result/error queue for each approved host operation |
 | `settings` | A map from mod id to that mod's explicit settings |
 | `packages` | Additional trusted packages |
-| `tiers` | Maps loaded mod ids to `prepend` or `append` |
+| `tiers` | Maps loaded mod ids to `prepend` or `append`; accepted, with no effect |
 | `environment` | Nonsecret names mapped to string values (see [Offline environment](#offline-environment)) |
 
 - The author commands apply `settings` through `omd-mod settings` before the run, so configured behavior is testable
   offline.
 - `packages` allows provider/consumer and conflict fixtures without shared globals or ambient authority.
-- `tiers` runs the named mods as administrator-managed packages in that tier for the scenario only. A test then sees
-  the managed interceptor order, and that its answers can't skip a managed required guard. An `intercept` step's trace
-  shows the order.
+- `tiers` is a frozen Mod API `1.0.0` field. Administrator-managed tiers no longer exist, so the named mods run as
+  ordinary packages.
 
 - Any unmocked call fails before external work, and every result records `paid_requests: 0`.
 - `expect` is deep equality of the step's whole value, not a subset (`offline_expectation_failed`). A render `intercept`
@@ -332,8 +331,8 @@ and also disables or resets a mod.
 
 **Because `watch` approves what it watches, point it only at a scratch store** (`omd-mod init STORE`) that contains
 no other trusted mods, and run it only on code you wrote or reviewed. To try the mod in a real store, review the
-digest and approve it there yourself with `/omd` or `omd-mod trust`. Code an agent wrote is never trusted
-automatically.
+digest and approve it there yourself with `/omd` or `omd-mod trust`. Keep agent-written code in project scope so source edits require renewed trust. User-scope source edits
+reload under the grants you already approved.
 
 ### Watching an installed package
 

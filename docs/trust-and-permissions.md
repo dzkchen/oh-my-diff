@@ -14,13 +14,14 @@ The curated directory includes supported first-party mods, experimental mods and
 Experimental entries are not fully tested; listing does not guarantee a security review. Check each entry's support
 status and source before trusting it. OMD shows permissions and asks before you turn any mod on.
 
-OMD records a hash of the files and permissions you approved. If either changes, OMD stops the mod until you trust
-it again:
+Enabling a user-scope mod trusts its editable source. Source-only edits reload without asking again; newly declared
+capabilities or secret environment names need renewed trust. Project-scope mods, and user-scope mods kept inside the
+repository you run OMD in, also pin a digest (a hash) of their files, because the agent can edit the repository:
 
 - OMD's own updates are the exception: an update re-trusts the first-party mods it ships, and `omd update`, the
   next `codex` start and `/update` name each permission a mod gained.
 
-- A mod installed from a folder stops after any edit to the folder, even whitespace. Review it again with
+- A project-scope mod stops after any edit to its folder, even whitespace. Review it again with
   `omd mods update ID`.
 - Mods from the curated directory are pinned to a commit and a hash, and OMD refuses a download that differs
   (`package_integrity_failure`).
@@ -88,8 +89,10 @@ trust dialog says what each one exposes:
 | `power` (experimental) | Keep the Mac awake |
 | `autonomous` (experimental) | Start turns you didn't type, such as a monitor's result while the thread is idle, up to the queued-turn and turn limits its manifest lists |
 
-The manifest names the programs, HTTP origins or other resources each grant allows. If a mod asks for more access,
-you must approve it again. The [capabilities reference](../mods/reference/capabilities.md) lists every grant.
+The manifest declares each capability's scope, such as which programs or origins. User-scope source edits may
+change these scopes within capabilities you already approved. A new capability or secret environment name needs
+renewed trust. Project-scope source edits always need renewed trust. The
+[capabilities reference](../mods/reference/capabilities.md) lists every grant.
 
 A mod you allow to run programs outside the sandbox can do anything your user account can. A mod allowed to use the
 network or approve actions can do so without asking you each time. OMD works this way by design, so turn on only
@@ -118,26 +121,22 @@ omd-mod enable STORE PACKAGE
 
 An expired or revoked grant stops the mod's unsandboxed programs and turns its approvals back into questions for you.
 
-## Protect credentials with the authority broker
+## What OMD protects
 
-Without extra setup, mod credentials, the trusted grants and other mod state are files in your mod store, so any
-program running as your user can read or change them. On macOS you can protect them with the authority broker.
-Install it with `omd-package`, the tool that manages your install profile and the mods it came with. The command
-needs `sudo`:
+An installed mod is trusted like an npm package: after you trust it, it runs as your user with the permissions you
+gave it. OMD protects you from the agent and from accidents, not from yourself or from other programs running as your
+user:
 
-```sh
-omd-package broker install
-```
+- Commands the agent runs in Codex's sandbox can't read or change the mod store, a mod's grants or secret files.
+- Installing, updating, trusting and signing in always ask you; the agent, a mod's text or a package's scripts can't
+  answer for you.
+- Mods reach credentials only through the host, which attaches a token to requests for its own origin and redacts it
+  from output. Credentials are stored in a file readable only by you, like `~/.codex/auth.json`.
+- A mod in a repository, and any program it runs from the repository, is pinned to the exact files you trusted.
 
-The broker runs as a separate system account and stores credentials and secrets. The host then accepts only the
-grants the broker confirms, and changing a grant asks you to authenticate in a system dialog.
-
-The broker doesn't protect against an administrator or root, or against files your user can already read, such as
-`~/.codex/auth.json`. The [protected authority reference](../mods/reference/protected-authority.md) describes it in
-full.
-
-Organizations can also install an administrator policy that controls which mods may run. The
-[administrator policy reference](../mods/reference/administrator-policy.md) describes it.
+Commands Codex runs without its sandbox, and any other program running as your user, can read and change the mod
+store. The [protected authority reference](../mods/reference/protected-authority.md) lists each protection and its
+limits.
 
 Mods identify themselves by their declared ID. Copies with the same ID share storage and the right to use or manage
 credentials owned by that ID. A project-scoped copy takes precedence over a user-scoped copy. Check source paths

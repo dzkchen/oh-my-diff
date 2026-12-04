@@ -581,8 +581,7 @@ export default function activate(api: ModAPI) {
     const listed = api.host.tryCall('packages.list', { fields: ['id', 'scope', 'enabled'] });
     const self = listed.ok ? listed.value.packages.find(item => item.id === 'omd_workspace' && item.enabled) : undefined;
     if (!listed.ok || !self) return `Workspace stays on: ${listed.ok ? 'it is not in the mod list' : listed.error}`;
-    if (self.scope === 'managed') return 'Workspace stays on: your administrator manages this mod';
-    const applied = api.host.tryCall('packages.apply', { action: 'disable', id: self.id, scope: self.scope, ...(target === 'terminal' ? { target } : {}), expected_generation: listed.value.generation });
+    const applied = api.host.tryCall('packages.apply', { action: 'disable', id: self.id, scope: self.scope as 'user' | 'project', ...(target === 'terminal' ? { target } : {}), expected_generation: listed.value.generation });
     if (applied.ok ? applied.value.status === 'declined' : applied.error.startsWith('package_confirmation_declined')) return 'Nothing changed';
     if (!applied.ok) return `Workspace stays on: ${applied.error}`;
     return `Workspace is off ${target === 'terminal' ? 'in this terminal until you close it' : 'in every terminal'}; /mods turns it back on`;

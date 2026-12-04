@@ -29,16 +29,13 @@ impl ModStore {
             .position(|item| item.path == path)
             .ok_or_else(|| failure("package_not_trusted"))?;
         let selection = config.mods[index].clone();
-        if selection.scope == MANAGED_SCOPE || enabled.is_some() && selection.required {
+        if enabled.is_some() && selection.required {
             return Err(failure("configuration_override_forbidden"));
         }
         if !selection.authority_current() {
             return Err(failure("grant_expired: trust the package again"));
         }
         let (package, hash) = store::verified_package(path)?;
-        if hash != selection.sha256 {
-            return Err(failure("source_changed: inspect and trust the new digest"));
-        }
         let (file, file_values) = self.settings_file(&package, &selection);
         if let Some(error) = file.error {
             return Err(failure(format!("settings_file_invalid: {error}")));
@@ -58,6 +55,14 @@ impl ModStore {
         let mut merged = saved.clone();
         merged.extend(from_file.clone());
         validate_settings(&package, &merged)?;
+        selection_verdict(
+            &ModSelection {
+                settings: merged.clone(),
+                ..selection.clone()
+            },
+            &package,
+            &hash,
+        )?;
         let file_write = (from_file != file_values)
             .then(|| edited_settings_file(Path::new(&file.path), &file_values, &from_file))
             .transpose()?;
@@ -73,7 +78,7 @@ impl ModStore {
         }
         if let (Some(enabled), Some(id)) = (enabled, &installed) {
             let item = &lock.packages[id];
-            if item.integrity != hash || item.state_version != package.state_version {
+            if item.state_version != package.state_version {
                 return Err(failure("package_state_changed"));
             }
             if enabled && let Some(reason) = lock.blocked_reason(id, &item.version, &item.integrity)
@@ -102,7 +107,6 @@ impl ModStore {
                 &[],
                 action,
                 json!({"mod":package.id}),
-                &[],
                 file_write
                     .as_ref()
                     .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
@@ -160,10 +164,6 @@ impl ModStore {
         if present.is_empty() {
             return (file, BTreeMap::new());
         }
-        if selection.scope == MANAGED_SCOPE {
-            file.status = "ignored";
-            return (file, BTreeMap::new());
-        }
         let values = (|| {
             if present.len() > 1 {
                 return Err(failure("more_than_one_settings_file"));
@@ -214,7 +214,7 @@ impl ModStore {
             .find(|m| m.path == path)
             .ok_or_else(|| failure("package_not_trusted"))?;
         let (package, _, hash) = store::package(path)?;
-        if hash != selection.sha256 {
+        if !selection.source_current(&hash) {
             return Err(failure(format!(
                 "source_changed: {}: review it again with omd mods update {}",
                 package.id, package.id
@@ -281,8 +281,7 @@ impl ModStore {
         let config = self.configuration()?;
         let selection = selected(&config, target)?;
         let (package, source, hash, assets) = store::package_with_assets(&selection.path)?;
-        if hash != selection.sha256
-            || selection.capabilities != package.capabilities
+        if selection_verdict(selection, &package, &hash).is_err()
             || !package.capabilities.iter().any(|c| c == "store")
         {
             return Err(failure("migration_requires_trusted_store_capability"));
@@ -313,7 +312,6 @@ impl ModStore {
             selection.clone(),
             previous["value"].clone(),
         );
-        self.verified_runner()?;
         loaded.registrations = migration_registrations(&loaded)?;
         let state = run_migration(&loaded, from, &|| true)?;
         let backup = format!(
@@ -337,8 +335,7 @@ impl ModStore {
         let selection = selected(&config, target)?;
         let (package, _, hash) = store::package(&selection.path)?;
         if selection.enabled
-            || hash != selection.sha256
-            || selection.capabilities != package.capabilities
+            || selection_verdict(selection, &package, &hash).is_err()
             || !package
                 .capabilities
                 .iter()

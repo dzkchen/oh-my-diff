@@ -1,10 +1,10 @@
 use super::*;
-use codex_omd::peers::BrokerSeal;
 use codex_omd::peers::Endpoint;
 use codex_omd::peers::Peers;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
+const SETTLED: Duration = Duration::from_secs(2);
 const DEFAULT_TTL_MS: u64 = 60_000;
 
 #[derive(Default)]
@@ -12,7 +12,7 @@ pub(super) struct Registry {
     sessions: Mutex<BTreeMap<String, Arc<Peers>>>,
 }
 
-fn endpoints(runtime: &ModHost) -> Vec<Endpoint> {
+pub(super) fn endpoints(runtime: &ModHost) -> Vec<Endpoint> {
     runtime
         .owners()
         .into_iter()
@@ -64,7 +64,7 @@ impl Registry {
         }
         let endpoint = endpoints
             .iter()
-            .find(|endpoint| endpoint.package == caller.id)
+            .find(|endpoint| endpoint.package == caller.id && endpoint.sha256 == caller.source)
             .cloned()
             .ok_or("grant_expired: peers")?;
         let peers = self.session(lead, &endpoints)?;
@@ -83,7 +83,6 @@ impl Registry {
                 let to = arguments["to"].as_str().ok_or("peer_address_invalid")?;
                 peers
                     .send(
-                        &BrokerSeal,
                         &endpoint,
                         to,
                         &package,
@@ -101,12 +100,13 @@ impl Registry {
 pub(super) async fn current_endpoints(core: &Core) -> Vec<Endpoint> {
     let runtime = core.runtime.clone();
     tokio::task::spawn_blocking(move || {
-        runtime
-            .lock()
-            .map(|runtime| endpoints(&runtime))
-            .unwrap_or_default()
+        let mut runtime = runtime.lock().ok()?;
+        runtime.refresh(&|| true).ok()?;
+        Some(endpoints(&runtime))
     })
     .await
+    .ok()
+    .flatten()
     .unwrap_or_default()
 }
 
@@ -114,6 +114,7 @@ pub(super) fn start(core: &Arc<Core>, thread: ThreadId) {
     let core = core.clone();
     tokio::spawn(async move {
         let mut published = Vec::new();
+        let mut delivered = None;
         loop {
             tokio::time::sleep(POLL).await;
             let Some(lead) = core.expansion.lead(thread) else {
@@ -123,12 +124,14 @@ pub(super) fn start(core: &Arc<Core>, thread: ThreadId) {
             if !core.expansion.peers.load(Ordering::Acquire) {
                 core.peering.close(&thread.to_string());
                 published.clear();
+                delivered = None;
                 continue;
             }
             let endpoints = current_endpoints(&core).await;
             if endpoints.is_empty() {
                 core.peering.close(&thread.to_string());
                 published.clear();
+                delivered = None;
                 continue;
             }
             let peers = match core.peering.session(&lead, &endpoints) {
@@ -142,24 +145,35 @@ pub(super) fn start(core: &Arc<Core>, thread: ThreadId) {
                 if let Err(error) = peers.publish(&endpoints) {
                     core.views
                         .diagnostic(&core.host, "peers", Some(error.to_string()));
+                    continue;
                 }
                 published = endpoints.clone();
             }
-            if let Err(error) = deliver(&core, &lead, &peers, &endpoints).await {
-                core.views.diagnostic(&core.host, "peers", Some(error));
+            let stamp = peers.stamp();
+            if stamp.is_some() && stamp == delivered {
+                continue;
+            }
+            match deliver(&core, &lead, &peers).await {
+                Ok(()) => {
+                    delivered = stamp.filter(|stamp| {
+                        stamp
+                            .iter()
+                            .flatten()
+                            .all(|modified| modified.elapsed().is_ok_and(|age| age >= SETTLED))
+                    });
+                }
+                Err(error) => {
+                    delivered = None;
+                    core.views.diagnostic(&core.host, "peers", Some(error));
+                }
             }
         }
     });
 }
 
-async fn deliver(
-    core: &Arc<Core>,
-    lead: &Lead,
-    peers: &Arc<Peers>,
-    endpoints: &[Endpoint],
-) -> Result<(), String> {
+async fn deliver(core: &Arc<Core>, lead: &Lead, peers: &Arc<Peers>) -> Result<(), String> {
     let receiving = peers.clone();
-    let inbound = tokio::task::spawn_blocking(move || receiving.receive(&BrokerSeal))
+    let inbound = tokio::task::spawn_blocking(move || receiving.receive())
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
@@ -168,6 +182,7 @@ async fn deliver(
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        let endpoints = current_endpoints(core).await;
         let (status, reason) = match endpoints
             .iter()
             .find(|endpoint| endpoint.package == package)
@@ -179,17 +194,22 @@ async fn deliver(
             Some(_) => receive(core, lead, &package, &message).await,
         };
         let replying = peers.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            replying.receipt(&BrokerSeal, &message, status, reason)
-        })
-        .await;
+        let _ =
+            tokio::task::spawn_blocking(move || replying.receipt(&message, status, reason)).await;
     }
     let settling = peers.clone();
-    let receipts = tokio::task::spawn_blocking(move || settling.receipts(&BrokerSeal))
+    let receipts = tokio::task::spawn_blocking(move || settling.receipts())
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
     for (package, receipt) in receipts {
+        if !current_endpoints(core)
+            .await
+            .iter()
+            .any(|endpoint| endpoint.package == package)
+        {
+            continue;
+        }
         expansion::invoke_one(core, lead, package, "peer_receipt", receipt).await;
     }
     Ok(())
@@ -222,8 +242,8 @@ pub(super) async fn receive(
         return ("refused", Some("no_peer_message_handler".to_owned()));
     }
     if let Some(required) = required {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancellation = Cancellation(cancelled.clone());
+        let cancelled = CancellationToken::new();
+        let _cancellation = cancelled.clone().drop_guard();
         let chain = intercept::chain(
             core.clone(),
             Arc::new(lead.clone()),

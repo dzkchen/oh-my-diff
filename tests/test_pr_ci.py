@@ -199,7 +199,7 @@ class HostedJobs(unittest.TestCase):
             self.assertNotIn("--bins", args)
 
     def test_release_artifacts_are_built_copied_and_signed(self):
-        expected = ("codex", "codex-code-mode-host", "omd-mod", "omd", "omd-contract", "omd-broker", "omd-runner")
+        expected = ("codex", "codex-code-mode-host", "omd-mod", "omd", "omd-contract", "omd-runner")
         with TemporaryDirectory() as temporary:
             work = Path(temporary)
             built = work / "target/release"
@@ -226,7 +226,7 @@ class HostedJobs(unittest.TestCase):
             self.assertEqual({path.name: path.read_text() for path in (work / "artifacts").iterdir()},
                              {name: name for name in expected})
             self.assertEqual([call.args[0].name for call in sign.call_args_list],
-                             ["codex", "omd-mod", "omd", "omd-contract", "omd-broker"])
+                             ["codex", "omd-mod", "omd", "omd-contract"])
             packed.assert_called_once_with(work / "artifacts")
 
     def test_runner_is_built_with_the_packages_of_the_test_run(self):

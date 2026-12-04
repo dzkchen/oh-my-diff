@@ -9,6 +9,7 @@ const packageAssets = () => parsedAssets ??= (Object.hasOwn(request, 'assets') ?
 request.hook_budget_ms ??= 1000;
 let now = request.virtual_time_ms;
 let clockRead = false;
+let eventRead = false;
 if (Number.isSafeInteger(now)) {
   const Frozen = class extends Date {
     constructor(...args) { if (!args.length) clockRead = true; super(...(args.length ? args : [now])); }
@@ -78,6 +79,7 @@ function serve(line) {
   receipts = request.receipts;
   if (Number.isSafeInteger(next.virtual_time_ms)) now = next.virtual_time_ms;
   clockRead = false;
+  eventRead = false;
   if (request.session_activation || request.event === 'component') {
     state = structuredCloneFallback(next.state);
     uiState = structuredCloneFallback(next.ui_state ?? null);
@@ -256,6 +258,48 @@ function hostReply(operation, arguments_) {
   }
   const receipt = JSON.parse(exchange(`{"call":${text},"updates":${JSON.stringify(updates)}}`));
   return receipt.error ? { ok: false, error: receipt.error } : { ok: true, value: receipt.value };
+}
+function hostTryCallAll(list) {
+  if (activating) throw new Error('host_call_during_registration');
+  if (!Array.isArray(list) || list.length < 1 || list.length > 16) throw new Error('invalid_host_call_batch: 1-16 calls');
+  const operations = [];
+  const texts = list.map(entry => {
+    const operation = Array.isArray(entry) ? entry[0] : undefined;
+    if (typeof operation !== 'string' || operation === 'continuation.next') throw new Error('invalid_host_call_batch: [operation, arguments] pairs');
+    operations.push(operation);
+    return JSON.stringify({ operation, arguments: entry[1] ?? null });
+  });
+  const results = [];
+  const pending = [];
+  for (const text of texts) {
+    const call = JSON.parse(text);
+    const index = calls.length;
+    calls.push(call);
+    if (index < receipts.length) {
+      const receipt = receipts[index];
+      if (JSON.stringify(canonical(receipt.call)) !== JSON.stringify(canonical(call))) throw new Error('host_call_replay_diverged');
+      results.push(receipt.error ? { ok: false, error: receipt.error } : { ok: true, value: structuredCloneFallback(receipt.value) });
+    } else {
+      results.push(null);
+      pending.push(text);
+    }
+  }
+  if (pending.length) {
+    const answered = pending.length === 1
+      ? [JSON.parse(exchange(`{"call":${pending[0]},"updates":${JSON.stringify(updates)}}`))]
+      : JSON.parse(exchange(`{"call_batch":[${pending.join(',')}],"updates":${JSON.stringify(updates)}}`));
+    if (!Array.isArray(answered) || answered.length !== pending.length) throw new Error('mod_runner_failed');
+    let next = 0;
+    for (let at = 0; at < results.length; at += 1) {
+      if (results[at] !== null) continue;
+      const receipt = answered[next++];
+      results[at] = receipt.error ? { ok: false, error: receipt.error } : { ok: true, value: receipt.value };
+    }
+  }
+  return results.map((result, at) => {
+    if (result.ok && operations[at] === 'time.sleep' && Number.isSafeInteger(now) && Number.isSafeInteger(result.value?.slept_ms)) now += result.value.slept_ms;
+    return result;
+  });
 }
 function hostCall(operation, arguments_ = null) {
   const result = hostTryCall(operation, arguments_);
@@ -630,7 +674,7 @@ function number(value) { return Number.isFinite(value) ? value : null; }
 const api = Object.freeze({
   version: request.api,
   fieldPolicies: Object.freeze(structuredCloneFallback(request.field_policies ?? {})),
-  host: Object.freeze({ call: hostCall, tryCall: hostTryCall }),
+  host: Object.freeze({ call: hostCall, tryCall: hostTryCall, tryCallAll: hostTryCallAll }),
   assets: Object.freeze({ read(name) {
     if (name === request.entrypoint) return { text: entrySource, sha256: request.entrypoint_sha256 };
     if (typeof name !== 'string' || !Object.hasOwn(packageAssets(), name)) throw new Error('package_asset_unavailable');
@@ -928,7 +972,12 @@ const api = Object.freeze({
   }),
 });
 globalThis.__omd = { api, handlers, intercept, flushSubscriptions, tools, dynamicTool: name => dynamicTools && (input => dynamicTools({ name, arguments: input })), commands, serviceHandlers, virtualReaders, completers, registrations, echo, updates,
-  state: () => rendering ? request.state : state, ui: () => ({ui_state: JSON.stringify(uiState), ui_read: uiRead, ui_written: uiWritten, clock_read: clockRead}), request, calls,
+  state: () => rendering ? request.state : state, ui: () => ({ui_state: JSON.stringify(uiState), ui_read: uiRead, ui_written: uiWritten, clock_read: clockRead, event_read: eventRead}), request, calls,
+  watch: input => {
+    if (!input || typeof input !== 'object' || !Object.hasOwn(input, 'event')) return input;
+    let { event } = input;
+    return Object.defineProperty(input, 'event', { get() { eventRead = true; return event; }, set(value) { event = value; }, enumerable: true, configurable: true });
+  },
   ready: () => {
     activatedState = structuredCloneFallback(state); activating = false;
   }, serve, base, component: step };

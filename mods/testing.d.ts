@@ -30,7 +30,7 @@ export type ScenarioPart = {
   settings?: Record<string, Record<string, Json>>;
   /** Extra packages trusted before the project, in order. */
   packages?: string[];
-  /** Mod IDs run as administrator-managed packages in the `prepend` or `append` tier. */
+  /** Accepted for Mod API 1.0.0; no managed tiers exist, so these mods run as ordinary packages. */
   tiers?: Record<string, 'prepend' | 'append'>;
   host_operations?: HostMocks;
   steps?: Step[];
@@ -54,7 +54,7 @@ export function environment(values: Record<string, string>): { environment: Reco
 export function settings(id: string, values: Record<string, Json>): { settings: Record<string, Record<string, Json>> };
 /** Extra package folders trusted before the project, in order. */
 export function packages(...paths: string[]): { packages: string[] };
-/** Runs these mod IDs as administrator-managed packages: `prepend` outside every other mod, `append` inside. */
+/** Accepted for Mod API 1.0.0; no managed tiers exist, so these mods run as ordinary packages. */
 export function tiers(tiers: { prepend?: string[]; append?: string[] }): { tiers: Record<string, 'prepend' | 'append'> };
 export function hostOperations(operations: HostMocks): { host_operations: HostMocks };
 /** Deliberate negative fixtures. Set unsafe.arguments/result to bypass that boundary check; unknown operations still fail in the engine. */
@@ -64,7 +64,7 @@ export function unsafeStep(value: Record<string, Json>): Step;
 /** Ordered store replies, validated by the engine; persisted-state, authority and revision-conflict behavior require real-host tests. */
 export function storeMock(replies?: { get?: Json[]; put?: unknown[]; delete?: unknown[] }): { host_operations: HostMocks };
 export function scenario(...parts: ScenarioPart[]): Scenario;
-/** Runs the project and its tiers against the engine offline and returns the trace; needs `omd-mod` (`OMD_MOD_BIN`). */
+/** Runs the project against the engine offline and returns the trace; needs `omd-mod` (`OMD_MOD_BIN`). */
 export function runScenario(directory: string, ...parts: ScenarioPart[]): Trace;
 export function calls(trace: Trace, operation: string): Trace['host_calls'];
 
