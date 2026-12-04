@@ -16,6 +16,23 @@ spec.loader.exec_module(build)
 
 
 class ScratchRepoTests(unittest.TestCase):
+    def test_rebuilding_an_empty_scratch_cache_fetches_only_the_pin(self):
+        def git(tree, *args):
+            return subprocess.check_output(["git", "-C", tree, *args], text=True).strip()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            upstream, scratch = Path(temporary) / "upstream", Path(temporary) / "scratch"
+            upstream.mkdir()
+            (scratch / ".git/objects").mkdir(parents=True)
+            git(upstream, "init", "--quiet")
+            for message in ("old", "pin"):
+                git(upstream, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", message)
+            git(upstream, "tag", "rust-v0.0.1")
+            lock = {"tag": "rust-v0.0.1", "commit": git(upstream, "rev-parse", "HEAD"), "repository": upstream.as_uri()}
+            with patch.object(build, "SCRATCH", scratch), patch.object(build, "pin", return_value=lock):
+                self.assertEqual(build.scratch_repo(), lock["commit"])
+            self.assertEqual(git(scratch, "rev-list", "--count", lock["tag"]), "1")
+
     def test_scratch_repo_survives_the_tmp_cleaner_purging_head_and_config(self):
         with tempfile.TemporaryDirectory() as temporary:
             upstream, scratch = Path(temporary) / "upstream", Path(temporary) / "scratch"

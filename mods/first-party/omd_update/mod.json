@@ -33,6 +33,7 @@
     }
   },
   "compatibility": {
+    "optional_features": ["terminal_welcome_area_v1", "terminal_chat_area_v1"],
     "required_features": [
       "exec_v1",
       "store_v1",

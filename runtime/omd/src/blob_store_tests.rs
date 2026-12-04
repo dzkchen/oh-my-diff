@@ -290,3 +290,182 @@ fn package_imports_survive_config_and_thread_changes_but_keep_owner_source_and_r
         assert!(imported.blob(record["blob"].as_str().unwrap()).is_err());
     });
 }
+
+#[test]
+fn a_full_store_evicts_its_oldest_thread_records_and_unheld_blobs() {
+    with_store(|store| {
+        let directory = store.directory().unwrap();
+        let blobs = store.blob_directory().unwrap();
+        let settled = std::time::SystemTime::now() - 2 * ORPHAN_GRACE;
+        let age = |path: &std::path::Path, seconds: u64| {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(settled - std::time::Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let (dropped, held) = (
+            store.put_blob(b"dropped").unwrap(),
+            store.put_blob(b"held").unwrap(),
+        );
+        let mut package = store.binding.clone();
+        package.thread = "package".into();
+        package.generation = 0;
+        let imported = ResourceStore {
+            root: store.root,
+            binding: &package,
+        };
+        let import = imported.save("evidence", json!({"blob": held})).unwrap();
+        let oldest = store.save("evidence", json!({"blob": dropped})).unwrap();
+        for reference in [&import, &oldest] {
+            age(
+                &directory.join(format!("{}.json", reference.reference)),
+                5000,
+            );
+        }
+        for index in 0..1022 {
+            let path = directory.join(format!(
+                "{}.json",
+                crate::sha256_hex([index as u8, (index >> 8) as u8])
+            ));
+            fs::write(&path, b"{}").unwrap();
+            age(&path, 2000 - index);
+        }
+        for digest in [&dropped, &held] {
+            age(&blobs.join(format!("{digest}.bin")), 0);
+        }
+        let newest = store.save("turn", json!({"text": "new"})).unwrap();
+        let records = fs::read_dir(&directory)
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .count();
+        assert_eq!(records, 767);
+        assert!(store.load(&newest, "turn").is_ok());
+        assert!(store.load(&oldest, "evidence").is_err());
+        assert!(imported.load(&import, "evidence").is_ok());
+        assert!(store.blob(&held).is_ok() && store.blob(&dropped).is_err());
+    });
+}
+
+#[test]
+fn package_records_never_make_one_write_evict_every_thread_record() {
+    with_store(|store| {
+        let directory = store.directory().unwrap();
+        let record = |index: usize, body: &[u8]| {
+            let path = directory.join(format!(
+                "{}.json",
+                crate::sha256_hex([index as u8, (index >> 8) as u8])
+            ));
+            fs::write(&path, body).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(5000))
+                .unwrap();
+        };
+        for index in 0..800 {
+            record(index, br#"{"binding":{"thread":"package","generation":0}}"#);
+        }
+        for index in 800..1024 {
+            record(index, b"{}");
+        }
+        store.save("turn", json!({"text": "new"})).unwrap();
+        let threads = fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(|entry| fs::read(entry.unwrap().path()).ok())
+            .filter(|bytes| bytes.as_slice() == b"{}")
+            .count();
+        assert_eq!(threads, 168);
+    });
+}
+
+#[test]
+fn a_reused_record_is_the_newest() {
+    with_store(|store| {
+        let reference = store.save("turn", json!({"text": "same"})).unwrap();
+        let path = store
+            .directory()
+            .unwrap()
+            .join(format!("{}.json", reference.reference));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        store.save("turn", json!({"text": "same"})).unwrap();
+        assert!(fs::metadata(&path).unwrap().modified().unwrap() > old);
+    });
+}
+
+#[test]
+fn a_save_waits_for_a_concurrent_writer() {
+    with_store(|store| {
+        let lock = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(store.directory().unwrap().join(".resources.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        let budgeted =
+            crate::resource_data::within_lock_budget(std::time::Duration::from_millis(50), || {
+                store.save("turn", json!({}))
+            });
+        assert_eq!(budgeted.unwrap_err().to_string(), "resource_store_busy");
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| store.save("turn", json!({})));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            lock.unlock().unwrap();
+            assert!(saving.join().unwrap().is_ok());
+        });
+    });
+}
+
+#[test]
+fn blob_pages_split_the_lossy_text_on_character_boundaries() {
+    with_store(|store| {
+        for bytes in ["héllo wörld ✓".as_bytes(), b"ab\xffcd\xe2\x9c"] {
+            let blob = store.put_blob(bytes).unwrap();
+            let reference = store.save("evidence", json!({"blob": blob})).unwrap();
+            let text = String::from_utf8_lossy(bytes);
+            for _ in 0..2 {
+                let (mut read, mut cursor) = (String::new(), 0);
+                loop {
+                    let page = store.page(&reference, "evidence", cursor, 3).unwrap();
+                    assert_eq!(page["bytes"], text.len());
+                    read.push_str(page["text"].as_str().unwrap());
+                    match page["cursor"].as_u64() {
+                        Some(next) => cursor = next as usize,
+                        None => break,
+                    }
+                }
+                assert_eq!(read, text);
+            }
+            let error = |cursor, max_bytes| {
+                store
+                    .page(&reference, "evidence", cursor, max_bytes)
+                    .unwrap_err()
+                    .to_string()
+            };
+            assert_eq!(error(text.len() + 1, 3), "resource_cursor_invalid");
+            if text.starts_with('h') {
+                assert_eq!(error(2, 3), "resource_cursor_invalid");
+                assert_eq!(error(1, 1), "resource_page_too_small");
+            }
+            fs::write(store.blob_path(&blob).unwrap(), b"changed").unwrap();
+            assert!(store.page(&reference, "evidence", 0, 3).is_err());
+        }
+    });
+}

@@ -38,6 +38,9 @@ after later turns, as long as the files it touches haven't changed since.
   commit stays and only the files go back.
 - It refuses while a turn is running, and it checks that the session may write each file first. A turn still marked
   running after 3 hours (for example after a crash) no longer blocks it.
+- A turn cut short by a crash or restart is recorded as `interrupted` when the session comes back within 3 hours.
+  Its checkpoint ends at the restart, so edits you made before restarting count as that turn's; after 3 hours it is
+  dropped instead.
 - If the turn replaced a file with a directory and that directory now holds anything else, even ignored files, it
   refuses even with `force`, because putting the file back would delete them.
 - If an undo stops partway (a permission or Git error), run `/undo` again: files already put back count as done, and

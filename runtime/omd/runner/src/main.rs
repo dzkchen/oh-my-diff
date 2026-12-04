@@ -32,6 +32,14 @@ struct Compiled {
     data: Vec<u8>,
 }
 
+/// The fields a reused runner holds, with the request text and assets JSON they add to each callback.
+struct Kept {
+    fields: Map<String, Value>,
+    names: Option<Vec<Value>>,
+    text: String,
+    assets: String,
+}
+
 #[derive(Default)]
 struct Graph {
     assets: Value,
@@ -364,12 +372,13 @@ fn compile<'s>(
     let (offered, stored) = OFFERED
         .with_borrow(|offered| {
             use base64::Engine as _;
+            let offered = offered.as_ref()?;
             let name = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, key.as_bytes())
                 .as_ref()
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            let data = offered.as_ref()?.get(&name)?["data"]
+            let data = offered.get(&name)?["data"]
                 .as_str()
                 .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
             Some((name, data))
@@ -967,8 +976,9 @@ fn report(request: &Value, stack: &str) -> String {
 fn run(
     isolate: &mut v8::OwnedIsolate,
     prepared: Prepared,
-    request: &Value,
+    request: &mut Value,
     line: &str,
+    assets: &str,
     watchdog: &Watchdog,
 ) -> Result<Option<String>, String> {
     v8::scope!(let scope, isolate);
@@ -982,7 +992,7 @@ fn run(
     set(scope, global, "__request", line.into());
     let source = string(scope, request["source"].as_str().unwrap_or_default());
     set(scope, global, "__source", source.into());
-    let assets = string(scope, &request["assets"].to_string());
+    let assets = string(scope, assets);
     set(scope, global, "__assets", assets.into());
     if request["environment"]
         .as_array()
@@ -991,7 +1001,7 @@ fn run(
         let bridge = crypto::bridge(scope);
         set(scope, global, "__crypto", bridge.into());
     }
-    GRAPH.with_borrow_mut(|graph| graph.assets = request["assets"].clone());
+    GRAPH.with_borrow_mut(|graph| graph.assets = std::mem::take(&mut request["assets"]));
     match callback(scope, global, bootstrap, request, watchdog) {
         Ok(output) => Ok(output),
         Err(thrown) => {
@@ -1049,7 +1059,7 @@ fn main() {
     if !write_out("{\"ready\":true}\n") {
         std::process::exit(1);
     }
-    let mut kept: Option<Map<String, Value>> = None;
+    let mut kept: Option<Kept> = None;
     loop {
         let mut line = match read_line() {
             Ok(line) => line,
@@ -1075,29 +1085,65 @@ fn main() {
             OFFERED.set(Some(std::mem::take(offered)));
             continue;
         }
-        if let Some(names) = request["kept"].as_array().cloned() {
-            let Some(fields) = &mut kept else { break };
-            fields.retain(|field, _| names.iter().any(|name| name == field));
-            let mut text = String::new();
-            for name in names.iter().filter_map(Value::as_str) {
-                if let Some(value) = fields.get(name) {
-                    request[name] = value.clone();
-                    if !matches!(name, "source" | "assets") {
-                        text += &format!(",{}:{value}", Value::from(name));
-                    }
-                }
+        let reused = request["kept"].is_array();
+        let fresh;
+        let assets = if let Some(names) = request["kept"].as_array().cloned() {
+            let Some(held) = &mut kept else { break };
+            if held.names.as_ref() != Some(&names) {
+                held.fields
+                    .retain(|field, _| names.iter().any(|name| name == field));
+                held.text = names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|name| !matches!(*name, "source" | "assets"))
+                    .filter_map(|name| {
+                        Some(format!(",{}:{}", Value::from(name), held.fields.get(name)?))
+                    })
+                    .collect();
+                held.assets = held
+                    .fields
+                    .get("assets")
+                    .unwrap_or(&Value::Null)
+                    .to_string();
+                held.names = Some(names);
             }
-            line = format!("{}{text}}}", &line[..line.len() - 1]);
-        } else if request["reuse"] == true {
-            kept = request.as_object().cloned();
-        }
+            for (name, value) in &mut held.fields {
+                request[name.as_str()] = std::mem::take(value);
+            }
+            line = format!("{}{}}}", &line[..line.len() - 1], held.text);
+            held.assets.as_str()
+        } else {
+            if request["reuse"] == true {
+                kept = request.as_object().cloned().map(|fields| Kept {
+                    fields,
+                    names: None,
+                    text: String::new(),
+                    assets: String::new(),
+                });
+            }
+            fresh = request["assets"].to_string();
+            fresh.as_str()
+        };
         let Some(prepared) = spare.take() else {
             eprintln!("mod_runner_failed: context");
             std::process::exit(1);
         };
         LIVE.set(prepared.generation);
         let reuse = request["reuse"] == true;
-        let ran = run(&mut isolate, prepared, &request, &line, &watchdog);
+        let ran = run(
+            &mut isolate,
+            prepared,
+            &mut request,
+            &line,
+            assets,
+            &watchdog,
+        );
+        if reused && let Some(held) = &mut kept {
+            request["assets"] = GRAPH.with_borrow_mut(|graph| std::mem::take(&mut graph.assets));
+            for (name, value) in &mut held.fields {
+                *value = request[name.as_str()].take();
+            }
+        }
         OFFERED.set(None);
         COMPILED.take();
         match ran {

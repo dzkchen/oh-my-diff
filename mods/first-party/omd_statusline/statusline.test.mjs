@@ -286,6 +286,22 @@ test('git runs only for shown segments that need it, with only the commands they
   assert.doesNotMatch(pr[0], /status --porcelain|diff --shortstat|rev-parse/);
 });
 
+test('tool, agent and github work is kept only for the segments that show it', () => {
+  const quiet = started();
+  const toolCall = (state, settings = {}) => call({ event: 'tool_call', payload: { call_id: 'c1', tool: 'exec_command', arguments: {} }, state, settings });
+  assert.deepEqual(toolCall(quiet).state, quiet);
+  assert.deepEqual(call({ event: 'agent', payload: { agent: { agent_id: 'a1', thread_id: 't1', status: 'running' } }, state: quiet }).state, quiet);
+  assert.equal(call({ event: 'terminal', payload: { client: { columns: 100, rows: 30 }, ledger: { thread_id: 'lead' } }, state: quiet }).state.viewport, null);
+  const settings = { preset: 'custom', layout: 'model tools agents pr' };
+  const shown = toolCall(quiet, settings).state;
+  assert.deepEqual(Object.keys(shown.tools), ['c1']);
+  assert.deepEqual(call({ event: 'tool_result', payload: { call_id: 'c1', tool: 'read', agent_id: null, thread_id: 'lead' }, state: shown, settings }).state.tools, {});
+  assert.deepEqual(call({ event: 'agent', payload: { agent: { agent_id: 'a1', thread_id: 't1', status: 'running' } }, state: quiet, settings }).state.agents, { a1: 'running' });
+  assert.deepEqual(call({ event: 'agent', payload: { agent: { agent_id: 'a1', thread_id: 't1', status: 'completed' } }, state: { ...quiet, agents: { a1: 'running' } } }).state.agents, {}, 'an agent that finishes while hidden is forgotten');
+  assert.equal('github' in call({ event: 'start', payload: null }).state.due, false);
+  assert.equal('github' in call({ event: 'start', payload: null, settings }).state.due, true);
+});
+
 test('one shared timer per thread, and an exhausted timer pool still leaves the line updating', () => {
   const settings = { scripts: JSON.stringify([{ id: 'weather', command: ['sh', 'w.sh'] }]) };
   const start = call({ event: 'start', payload: null, settings });
@@ -295,7 +311,7 @@ test('one shared timer per thread, and an exhausted timer pool still leaves the 
   const state = feed(call({ event: 'start', payload: null }, full).state, [['model_response', response('r1')]], full);
   assert.equal(state.beat, null, 'a refused timer is retried by the next event');
   const armed = call({ event: 'resume', payload: null, state: { ...start.state, due: { limits: NOW - 1, settle: NOW - 1 } } });
-  assert.deepEqual(armed.state.due, { settle: NOW + 2000, limits: NOW + 60_000, tick: NOW + 60_000, git: NOW + 60_000, github: NOW + 30_000 }, 'resume waits for settle instead of running overdue jobs');
+  assert.deepEqual(armed.state.due, { settle: NOW + 2000, limits: NOW + 60_000, tick: NOW + 60_000, git: NOW + 60_000 }, 'resume waits for settle instead of running overdue jobs');
   const edit = state => call({ event: 'tool_result', payload: { call_id: 'c1', tool: 'apply_patch', agent_id: null, thread_id: 'lead' }, state, virtual_time_ms: NOW + 500 });
   const first = edit(armed.state);
   assert.ok(!edit(first.state).calls.some(item => item.operation === 'events.schedule'), 'a pending earlier timer is not pushed back');
@@ -333,7 +349,26 @@ test('a 46-column viewport drops segments that fit at 100 columns', () => {
   const state = { ...feed(started(), [['model_response', response('r1')]]), seed: 'model effort git context omd' };
   const draw = columns => lines(view(state, {}, { client: { kind: 'terminal', columns, rows: 30 } }));
   assert.match(draw(100)[0], /feat\/line.*left/);
-  assert.deepEqual(draw(46), ['gpt-6.1-sol · high']);
+  assert.deepEqual(draw(46), ['gpt-6.1-sol · high · 170k left (65%)']);
+});
+
+test('narrow widths keep the most useful segments that fit, so context and limits survive longest', () => {
+  const state = { ...feed(started(), [['model_response', response('r1')]]), seed: null };
+  const draw = (columns, extra = {}) => lines(view(state, {}, { client: { kind: 'terminal', columns, rows: 30, ...extra } }))[0];
+  assert.equal(draw(160), 'gpt-6.1-sol · █████░░░ 170k left (65%) · 7d 93% ↻24h00m · ~$1.25 est. · ⎇ feat/line* ↑2↓1 wt:line');
+  assert.equal(draw(60), 'gpt-6.1-sol · █████░░░ 170k left (65%) · 7d 93% ↻24h00m');
+  assert.equal(draw(50), 'gpt-6.1-sol · 170k left (65%) · 7d 93% ↻24h00m');
+  assert.equal(draw(40), '170k left (65%) · 7d 93% ↻24h00m');
+  assert.equal(draw(30), '█████░░░ 170k left (65%)');
+  assert.equal(draw(160, { chat: { x: 0, y: 0, columns: 40, rows: 30 } }), draw(40), 'a sidebar narrows the line to the chat column');
+});
+
+test('emoji presentation sequences count two cells so a clipped line never wraps the footer', () => {
+  const answer = host({ 'exec.run': () => ({ exit_code: 0, timed_out: false, stdout: GIT.replace('feat/line', '⚠️'.repeat(6)), stderr: '' }) });
+  const settings = { preset: 'custom', layout: 'git' };
+  const start = call({ event: 'start', payload: {}, settings }, answer);
+  const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
+  assert.ok(lines(view(state, settings, { client: { kind: 'terminal', columns: 14, rows: 30 } }))[0].startsWith('⎇ ⚠️⚠️⚠️…'));
 });
 
 test('startup retries refused config reads on the shared timer until the client is ready', () => {
@@ -342,7 +377,7 @@ test('startup retries refused config reads on the shared timer until the client 
   const retry = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000 }, refused);
   assert.equal(retry.state.seed, null);
   assert.equal(retry.state.due.settle, NOW + 32_000);
-  assert.deepEqual(retry.calls.filter(item => item.operation === 'events.schedule').map(item => item.arguments), [{ key: 'due', delay_ms: 28_000 }]);
+  assert.deepEqual(retry.calls.filter(item => item.operation === 'events.schedule').map(item => item.arguments), [{ key: 'due', delay_ms: 30_000 }]);
   assert.ok(!retry.calls.some(item => item.operation === 'exec.run'));
   const ready = host({ 'app.request': args => args.method === 'config/read'
     ? { config: { tui: { status_line: ['model-with-reasoning', 'git-branch'] } } }

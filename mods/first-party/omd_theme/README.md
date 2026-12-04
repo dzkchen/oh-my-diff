@@ -105,6 +105,8 @@ a saved scene, remove it and import the edited file. The Scenes tab has import, 
 - `NO_COLOR`, a 16-color terminal, fewer than 60 columns or inline mode (`--no-alt-screen`): no scene, and the
   usual welcome.
 - Sidebars, panels, overlays and dialogs draw over the scene.
+- The focused conversation keeps its scene beside the Codex file sidebar and in side chats. Each conversation
+  has its own animation. Returning to it can restore its last frame while the next one is drawn.
 
 ## Settings
 
