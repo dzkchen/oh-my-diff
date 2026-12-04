@@ -7,7 +7,7 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 
 - An Apple Silicon Mac. Other platforms are unsupported, and the installer refuses them.
 - Codex 0.172 (any 0.172.x). Don't update Codex until OMD supports the new version.
-- Python 3.12 or later. macOS ships 3.9.
+- A native arm64 Python 3.12 or later. macOS ships 3.9, and the installer skips it and any Intel (Rosetta) Python.
 
 If Codex is missing or on another version, the installer stops before installing anything (it leaves only an empty
 `~/.local/share/oh-my-diff/.install.lock`) and prints the command that installs the right one. Installing Codex with npm needs Node and npm:
@@ -16,7 +16,8 @@ If Codex is missing or on another version, the installer stops before installing
 npm install -g @openai/codex@0.172
 ```
 
-Homebrew's Codex (`brew install --cask codex`) works too while its version is 0.172.x.
+Homebrew's Codex (`brew install --cask codex`) works too while its version is 0.172.x. A Codex in `~/.local/bin`
+works as well when none is on your `PATH`: the installer moves it to `codex.before-omd` and `omd uninstall` puts it back.
 
 If your Python is older than 3.12, install a newer one:
 
@@ -90,8 +91,12 @@ omd update rollback   # undo the last update
 omd update enable     # install updates automatically
 ```
 
-While other OMD sessions are open, the update waits for your next `codex` start. It keeps your mods, settings and
-sign-in. After the update, `omd update`, the next `codex` start and `/update` report retired mods, new defaults left
+The new release installs beside the one you're running: new `codex` starts use it, and sessions that are already
+open keep their version until they restart. The release is installed and new sessions use it even while other
+sessions are open, but its first-party mod changes apply to your mod store at the first `codex` start with no other
+OMD session open; until then the new release runs the mods you already have, and `omd-package status` says the
+changes are waiting. A release that changes the mod API, and first-party mod updates, wait for your next `codex`
+start with no other OMD session open. The update keeps your mods, settings and sign-in. After the update, `omd update`, the next `codex` start and `/update` report retired mods, new defaults left
 off for your install, and permissions that first-party mods gained.
 
 **Upgrading from 1.5.5 or earlier with the optional authority broker or administrator policy.**
@@ -119,7 +124,7 @@ If an enabled mod doesn't support the new mod API, `omd update` asks before upda
 If the release can't be installed, for example because your Codex version differs or its executable fails,
 `omd update` exits with an error that names the reason.
 
-`omd update`, `omd uninstall` and the installer's `status` print text; add `--json` for JSON.
+`omd update` (every action), `omd uninstall` and the installer's `status` print text; add `--json` for JSON.
 
 When an OMD+ release moves a mod it came with to experimental, the update turns that mod off once and leaves it
 installed. Turn it back on in `/mods` if you want it; later updates leave it as you set it. Mods you installed
@@ -194,6 +199,29 @@ If the `omd` command is gone, run OMD's management script directly. It also take
 ```sh
 sh ~/.local/share/oh-my-diff/current/prefix/management/install.sh uninstall
 ```
+
+Uninstall ignores a `.DS_Store` file or a `__pycache__` folder in the install. Any other file you added under it stops
+the uninstall, and the error names each one; move it and retry.
+
+## Repair a damaged install
+
+A damaged install is a `current` link that points nowhere, a missing `receipt.json`, or an installed file that no
+longer matches the release. `omd update` and `omd update rollback` stop with an error, and the installer's `status`
+(`sh ~/.local/share/oh-my-diff/current/prefix/management/install.sh status`) names the damage instead of failing. Other
+errors, such as a mod store that no longer matches the installation, stop the installer without offering to replace
+or remove anything. To repair:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/dzkchen/oh-my-diff/releases/latest/download/install.sh | sh -s -- --profile full
+```
+
+The installer shows the damage and asks `Replace it anyway? [y/N]`. Without a terminal, add `--yes`. To remove the
+install instead, pipe the same script with `uninstall` in place of `--profile full`; it asks `Remove it anyway?`, and
+`--yes` answers it. If the receipt is gone and you installed with `--bin-dir`, the installer finds that folder in the
+previous release's receipt or the update state; when neither names it, it asks you to pass `--bin-dir` again. Removing
+a damaged install skips the package's own cleanup: it puts back renamed commands and your stock `codex`, removes
+the `PATH` block and deletes the releases, but run `codex plugin marketplace remove oh-my-diff` yourself if `codex plugin list` still
+shows OMD plugins.
 
 To build OMD from source, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 

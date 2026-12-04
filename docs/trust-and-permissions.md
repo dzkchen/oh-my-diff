@@ -7,8 +7,8 @@ Turning on a mod lets it run with the permissions you approve. Most permissions 
 
 Installing a mod puts it on disk. Turning it on lets it run, starting with your next message. Both steps show the
 mod's source, license and the permissions it asks for, and ask you before going on. In `/mods` this summary is the
-trust dialog. `omd install` and `omd mods enable` show the same summary in the shell. Trusting a mod means you accept
-this exact content with those permissions.
+trust dialog. `omd install` and `omd mods enable` show the same summary in the shell; `omd install` asks once and does both
+steps unless you pass `--off`. Trusting a mod means you accept this exact content with those permissions.
 
 The curated directory includes supported first-party mods, experimental mods and ports adapted from Claude Code.
 Experimental entries are not fully tested; listing does not guarantee a security review. Check each entry's support

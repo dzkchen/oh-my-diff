@@ -26,7 +26,7 @@ the [UI style guide](docs/STYLEGUIDE.md); for regression coverage, read [Tests](
 | `mods/` | The SDK (types, `author/` tooling and the reference), conformance data in `conformance/`, and mod packages in `first-party/`, `examples/` and `ports/` |
 | `plugins/` | Bundled plugins |
 | `extensions/` | The curated directory (`index.json`) |
-| `scripts/`, `tests/`, `install.sh` | Build, install and check tooling |
+| `scripts/`, `tests/`, `install.sh` | Build, install and check tooling. `install.sh` carries a generated copy of `scripts/omd_installer.py`: edit the module, then run `python3 scripts/install_bundle.py` |
 | `docs/` | User, author and contributor guides |
 | `release/` | The changelog source and its `git-cliff` config |
 | `docker/` | The Linux build container |

@@ -4184,8 +4184,10 @@ The `exec` capability grants `process.which`, `process.start`, `process.exchange
 `process.stop`. The host resolves an installed executable and its hash, verifies that identity at launch, and runs
 it in a read-only repository sandbox with restricted network access and a private scratch directory.
 
-- A process session is the named handle that `process.start` creates. Each one belongs to one mod and generation.
-  The host cleans it up when the mod is disabled or reloaded, the call is cancelled or the thread stops.
+- A process session is the named handle that `process.start` creates. Each one belongs to one mod. The host cleans
+  it up when that mod is disabled or its source changes, the call is cancelled or the thread stops; an unsandboxed
+  process also stops when the mod's `os` grant lapses. Reloading another mod, or changing a setting, leaves it
+  running.
 - A process cannot write the repository through this API.
 
 ### Process operations
@@ -6011,7 +6013,7 @@ compacts it.
 
 `providers.unregister {id}` is the counterpart of `providers.register`. It stops the provider service, which drops the
 provider's `providers.models` list, and returns `{stopped: true}`. It fails with `unknown_or_foreign_sidecar` for an id
-this mod didn't start in its current generation.
+this mod didn't start.
 
 #### Streaming providers
 
@@ -7828,8 +7830,8 @@ callback admission errors (`terminal_blit_unknown`, `terminal_blit_not_owned`, `
 
 - The host retains the original descriptor, copies a bounded immutable frame, and never reopens a process-supplied
   path. Replacing the pathname cannot redirect the read.
-- Handles are bound to the thread, mod generation, raster and process lifetime; stopping/reloading the process
-  revokes them.
+- Handles are bound to the thread, the mod's source, raster and process lifetime; stopping the process or changing
+  the mod revokes them.
 - Frames are limited to 4,096 pixels per side (64 MiB for RGBA), with one newest pending image per raster.
 - General POSIX shared memory is not granted by the sandbox; the private file works under the existing process
   sandbox.
@@ -8143,10 +8145,11 @@ sixteen). The host allows sixteen sessions in all.
 
 Sessions:
 
-- Are bound to the calling mod, thread and admitted generation.
+- Are bound to the calling mod and thread.
 - Render only in terminal components owned by that mod.
-- Stop when the thread, repository, permission context or admitted generation changes, or the mod unloads. A stop
-  hangs up the program (SIGHUP) and kills it 2 s later if it still runs.
+- Stop when the thread, repository or permission context changes, or when the mod is turned off, its source changes
+  or it loses the grant an unsandboxed session used. Reloading another mod, or changing a setting, leaves them
+  running. A stop hangs up the program (SIGHUP) and kills it 2 s later if it still runs.
 - Queued requests and terminal input retain their original binding and cannot address a replacement session.
 - A focused `terminal` component receives keys; Ctrl+] (or Ctrl+5) leaves it.
 

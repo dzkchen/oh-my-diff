@@ -100,3 +100,23 @@ jobs:
         run: |
           python3 scripts/release.py notes "$VERSION" > notes.md
           python3 .github/scripts/ci.py publish --directory release --notes notes.md --version "$VERSION" ${DRY_RUN:+--dry-run}
+
+  smoke:
+    needs: [check, publish]
+    if: github.event_name == 'push' && needs.publish.result == 'success'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: python@3.14.6
+      - name: Install the published release with curl, withdraw it if that fails
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: python3 .github/scripts/ci.py smoke --version "$VERSION"

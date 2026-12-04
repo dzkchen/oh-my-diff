@@ -11,8 +11,10 @@ The `exec` capability grants `process.which`, `process.start`, `process.exchange
 `process.stop`. The host resolves an installed executable and its hash, verifies that identity at launch, and runs
 it in a read-only repository sandbox with restricted network access and a private scratch directory.
 
-- A process session is the named handle that `process.start` creates. Each one belongs to one mod and generation.
-  The host cleans it up when the mod is disabled or reloaded, the call is cancelled or the thread stops.
+- A process session is the named handle that `process.start` creates. Each one belongs to one mod. The host cleans
+  it up when that mod is disabled or its source changes, the call is cancelled or the thread stops; an unsandboxed
+  process also stops when the mod's `os` grant lapses. Reloading another mod, or changing a setting, leaves it
+  running.
 - A process cannot write the repository through this API.
 
 ## Process operations

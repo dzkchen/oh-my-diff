@@ -898,18 +898,19 @@ pub(in crate::mods) fn blit_sink(
             .refresh(&|| true)
             .map_err(|_| codex_omd::client_surface::BlitError::retryable("callback_cancelled"))
             .and_then(|_| {
-                (runtime.generation() == generation
-                    && runtime.grants(&owner).is_some_and(|grants| {
+                runtime
+                    .grants(&owner)
+                    .is_some_and(|grants| {
                         grants.source_sha256 == admitted_source
                             && grants.capabilities == capabilities
-                    }))
-                .then_some(())
-                .ok_or_else(|| {
-                    codex_omd::client_surface::BlitError::new(
-                        codex_omd::client_surface::BlitErrorKind::Revoked,
-                        "process_raster_revoked",
-                    )
-                })
+                    })
+                    .then_some(())
+                    .ok_or_else(|| {
+                        codex_omd::client_surface::BlitError::new(
+                            codex_omd::client_surface::BlitErrorKind::Revoked,
+                            "process_raster_revoked",
+                        )
+                    })
             });
         *last
             .lock()

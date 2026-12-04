@@ -31,7 +31,8 @@ def repository(temporary):
 
 def paths(root):
     return mock.patch.multiple(release, ROOT=root, CHANGELOG=root / "release/changelog.json", MARKDOWN=root / "CHANGELOG.md",
-                               LOCK=root / "lock.json", CATALOG=root / "catalog.json")
+                               LOCK=root / "lock.json", CATALOG=root / "catalog.json",
+                               COMPATIBILITY=root / "compatibility.json", COMPATIBILITY_TABLE=root / "COMPATIBILITY.md")
 
 
 class ReleaseTests(unittest.TestCase):
@@ -55,6 +56,8 @@ class ReleaseTests(unittest.TestCase):
             (root / "lock.json").write_text(json.dumps({"version": "1.0.0"}))
             host_crates(root, "1.0.0")
             (root / "README.md").write_text("[changelog](CHANGELOG.md) [site](https://example.test)\n")
+            (root / "compatibility.json").write_text(json.dumps({"host": {"codex": "0.1.0", "latest_stable": "1.0.0"}}))
+            (root / "COMPATIBILITY.md").write_text("| 0.1.0 | 0.9.0 to 1.0.0 | 1 |\n")
             with paths(root), mock.patch.object(release, "history", return_value=[]), \
                     mock.patch.object(release, "run", return_value="README.md\nCHANGELOG.md"):
                 release.check("1.0.0")
@@ -66,6 +69,9 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "must pin and name OMD 1.0.0 and Codex 0.1.0 throughout"):
                     release.check("1.0.0")
                 host_crates(root, "1.0.0")
+                (root / "COMPATIBILITY.md").write_text("| 0.1.0 | 0.9.0 |\n")
+                with self.assertRaisesRegex(SystemExit, "needs latest_stable 1.0.0 and a Supported versions row for Codex 0.1.0 and OMD 1.0.0"):
+                    release.check("1.0.0")
                 with self.assertRaisesRegex(SystemExit, "release.lock.json is 1.0.0, not 1.0.1"):
                     release.check("1.0.1")
                 (root / release.HOST_CRATES[1]).write_text('[package]\nversion = "0.9.0"\n')

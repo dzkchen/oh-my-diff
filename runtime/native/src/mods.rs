@@ -803,10 +803,10 @@ impl Core {
         .unwrap_or_default();
         for (id, generation) in failed {
             self.agents.cleanup_owned(&id, generation).await;
-            self.services.cleanup_owned(&id, generation).await;
+            self.services.cleanup_owned(&id).await;
             expansion::release_owner(self, &id);
             if let Some(lead) = lead {
-                lead.session.processes.cleanup_owned(&id, generation);
+                lead.session.processes.cleanup_owned(&id);
                 lead.session.power.release_owner(&id);
                 access::release_servers(lead, generation, Some(&id)).await;
             }
@@ -843,15 +843,20 @@ impl Core {
                 .into_iter()
                 .map(|(id, owner)| (id, owner.sha256))
                 .collect::<BTreeMap<_, _>>();
-            (runtime.generation(), sources)
+            let authorized = sources
+                .keys()
+                .filter(|id| runtime.authority_current(id))
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>();
+            (runtime.generation(), sources, authorized)
         });
-        let generation = current.as_ref().map(|(generation, _)| *generation);
-        if let Some((generation, sources)) = &current {
+        let generation = current.as_ref().map(|(generation, ..)| *generation);
+        if let Some((generation, sources, authorized)) = &current {
             expansion::retain_sources(self, sources);
             if let Some(lead) = lead {
-                lead.session.processes.cleanup_stale(*generation);
+                lead.session.processes.cleanup_stale(sources, authorized);
                 lead.session.power.retain(sources);
-                self.services.cleanup_stale(*generation, sources).await;
+                self.services.cleanup_stale(sources, authorized).await;
                 access::release_servers(lead, *generation, None).await;
             }
         }

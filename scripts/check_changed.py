@@ -33,6 +33,7 @@ def checks(root, ancestor, paths):
         ["git", "diff", "--check", ancestor, "--"],
         ["git", "diff", "--cached", "--check", "--"],
         [sys.executable, "scripts/release.py", "check"],
+        [sys.executable, "scripts/install_bundle.py", "--check"],
     ]
     if any(not path.endswith(".md") or path.startswith(("runtime/", "mods/", "plugins/")) for path in paths):
         selected += [

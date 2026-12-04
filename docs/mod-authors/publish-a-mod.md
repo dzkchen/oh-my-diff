@@ -18,12 +18,11 @@ From the folder that contains `my_mod`:
 
 ```sh
 omd install ./my_mod
-omd mods enable my_mod
 ```
 
-Each command lists the mod's permissions in plain words, riskiest first, and asks `Proceed? [y/N]`; answer `d`
-(or pass `--details`) to see its source and integrity. Installing never turns a mod on. Add
-`--scope project` to `omd install` to install it for the current project only.
+The command lists the mod's permissions in plain words, riskiest first, and asks `Proceed? [y/N]`; answer `d`
+(or pass `--details`) to see its source and integrity. It then installs the mod and turns it on; `--off` installs
+it without turning it on. Add `--scope project` to install it for the current project only.
 
 A folder install runs the folder itself, not the release copy in `dist/` (see
 [Build a release copy](#build-a-release-copy)). User-scope source edits and changes within approved capability

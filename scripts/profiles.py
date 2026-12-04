@@ -33,6 +33,8 @@ LAUNCHERS = ("codex", "omd-mod-author", "omd-package", *HOST_TOOLS, "omd-mod")
 UNINSTALL_JOURNAL = ".uninstall.json"
 CURSOR_DATA = Path("/private/tmp") / f"omd-cursor-{os.getuid()}"
 MODS_MARKER = ".mods-applying.json"
+STORE_SYNC_PENDING = "This release's first-party mod changes apply the next time codex starts with no other OMD session open."
+DAMAGED_EXIT = 3
 ROUTES = {"profiles": "omd_profiles"}
 INSTALL_COMMAND = ("curl --proto '=https' --tlsv1.2 -fsSL "
                    "https://github.com/dzkchen/oh-my-diff/releases/latest/download/install.sh | sh -s -- --profile")
@@ -257,11 +259,15 @@ def keep_bundled_copies(manager, store):
             invoke(manager, "package-disable", store, item["id"])
 
 
-def retire_packages(manager, store, profile, previous):
-    retired = set(PACKAGES) - set(profile_packages("full")) - set(ROUTES.values())
+def retired_packages(profile, previous):
     if previous and profile != "full":
         return set(previous.get("retired", ()))
-    newly = retired - set(previous.get("retired", ())) if previous else set()
+    return set(PACKAGES) - set(profile_packages("full")) - set(ROUTES.values())
+
+
+def retire_packages(manager, store, profile, previous):
+    retired = retired_packages(profile, previous)
+    newly = retired - set(previous.get("retired", ())) if previous and profile == "full" else set()
     if newly:
         for item in invoke(manager, "selection-status", store)["selections"]:
             if item["selected"] and item["id"] in newly and item["path"] == str(store / "sources" / item["id"]):
@@ -306,6 +312,7 @@ def restore_selection(manager, store, record):
 
 
 def reconcile(prefix, bin_dir):
+    store_sync(prefix, bin_dir)
     record = load(prefix)
     _, manager = check(record, bin_dir)
     store = Path(record["store"])
@@ -538,8 +545,8 @@ def omd_text(record, tool, control):
 def omd_help(record, tool):
     rows = [("Mods", [("omd mods list", "Installed mods and whether each is on"),
                       ("omd mods catalog [QUERY]", "Search the mod directory"),
-                      ("omd install MOD", "Install a mod: a name, npm:PACKAGE, git+URL or ./folder"),
-                      ("omd mods enable MOD", "Turn on a mod you installed (disable turns it off)"),
+                      ("omd install MOD", "Install a mod and turn it on: a name, npm:PACKAGE, git+URL or ./folder"),
+                      ("omd mods enable MOD", "Turn on a mod that is off (disable turns it off)"),
                       ("omd mods remove MOD", "Uninstall a mod")])]
     rows.append(("Oh My Diff", [*([("omd update", "Install the newest release"),
                                    ("omd update status", "Check the install and update settings"),
@@ -576,8 +583,8 @@ def selected_text(record):
         lines += [f"mkdir -p {root}/sessions", "busy=", "unattended=", "skip=",
                   f'for a; do if [ -n "$skip" ]; then skip=; continue; fi; case "$a" in -V|--version|-h|--help|{"|".join(UNATTENDED_COMMANDS)}) unattended=1; break;; {"|".join(sorted(CODEX_VALUE_OPTIONS | {"-i", "--image"}))}) skip=1;; -*) ;; *) break;; esac; done',
                   f'for m in {root}/sessions/*; do [ -e "$m" ] && {{ kill -0 "${{m##*/}}" 2>/dev/null && busy=1 || rm -f "$m"; }}; done',
-                  f": > {marker}",
-                  f'if [ -z "$OH_MY_DIFF_UPDATED" ] && {{ [ -e {root}/update/journal.json ] || {{ [ -z "$unattended" ] && {{ {ready} || {{ [ -e {root}/update/state.json ] && {{ [ ! -e {root}/update/notice.json ] || [ {root}/update/state.json -nt {root}/update/notice.json ]; }}; }} || {{ [ -e {request} ] && {{ [ ! -e {root}/update/seen ] || [ {request} -nt {root}/update/seen ]; }} && grep -q \'"request":\' {request}; }}; }}; }}; }}; then',
+                  f"echo {shlex.quote(Path(record['prefix']).parent.name)} > {marker}",
+                  f'if [ -z "$OH_MY_DIFF_UPDATED" ] && {{ [ -e {root}/update/journal.json ] || {{ [ -z "$busy" ] && [ -e {root}/update/store-sync ]; }} || {{ [ -z "$unattended" ] && {{ {ready} || {{ [ -e {root}/update/state.json ] && {{ [ ! -e {root}/update/notice.json ] || [ {root}/update/state.json -nt {root}/update/notice.json ]; }}; }} || {{ [ -e {request} ] && {{ [ ! -e {root}/update/seen ] || [ {request} -nt {root}/update/seen ]; }} && grep -q \'"request":\' {request}; }}; }}; }}; }}; then',
                   f'  {installer} launch --root {root} --session $$ ${{unattended:+--unattended}}',
                   f'  OH_MY_DIFF_UPDATED=1 exec {root}/current/bin/codex "$@"',
                   "fi",
@@ -619,26 +626,30 @@ def contract(prefix, action, key):
     return json.loads(result.stdout)
 
 
+class Damaged(ValueError):
+    pass
+
+
 def check(record, bin_dir):
     binary = Path(record["binary"]["installed_path"])
     manager = Path(record["manager"]["installed_path"])
     for details in (record["binary"], record["code_mode_host"], record["runner"], record["manager"], *record.get("tools", {}).values()):
         if not unchanged(details):
-            raise ValueError(f"managed artifact changed: {details['installed_path']}")
+            raise Damaged(f"managed artifact changed: {details['installed_path']}")
     for name, details in record["launcher_stamps"].items():
         if (bin_dir / name).is_symlink() or not unchanged(details):
-            raise ValueError(f"managed launcher is absent or modified: {name}")
+            raise Damaged(f"managed launcher is absent or modified: {name}")
     if (bin_dir / "codex").read_text() != selected_text(record):
-        raise ValueError("managed launcher differs from effective settings")
+        raise Damaged("managed launcher differs from effective settings")
     bundle = record.get("plugin_bundle")
     if bundle:
         for name in bundle["files"]:
             if not unchanged(bundle["stamps"][name]):
-                raise ValueError(f"managed plugin source changed: {name}")
+                raise Damaged(f"managed plugin source changed: {name}")
     for key, label in (("author", "author package"), ("management", "package control")):
         for name in record[key]["files"]:
             if not unchanged(record[key]["stamps"][name]):
-                raise ValueError(f"managed {label} changed: {name}")
+                raise Damaged(f"managed {label} changed: {name}")
     return binary, manager
 
 
@@ -704,6 +715,7 @@ def status(prefix, bin_dir):
             "host_mode": "upstream_direct" if record["activation"]["selection"] == "direct" else "omd",
             "binary_sha256": record["binary"]["sha256"], "runtime_patch_sha256": record["runtime_patch_sha256"],
             "store": str(store), "mod_api": host["api"], "packages": packages,
+            "store_sync_pending": "store_pending" in record,
             "effective_mod_selection": selection,
             "plugin_bundle": record.get("plugin_bundle"),
             "author": record["author"],
@@ -721,6 +733,8 @@ def status_summary(result):
             "quarantined: " + package["quarantined"] if package.get("quarantined") else "enabled" if package["enabled_in_store"]
             else "off" if package["installed"] else "missing")
         lines.append(f"  {package['id']}: {state}")
+    if result.get("store_sync_pending"):
+        lines.append(STORE_SYNC_PENDING)
     lines.append("omd-package status --json prints every detail")
     return "\n".join(lines)
 
@@ -832,6 +846,13 @@ def activation_summary(result):
         return f"Direct mode: codex runs without mods. `omd-package activate {result['profile']}` brings them back."
     active = sum(1 for package in result["packages"] if package["active"])
     return f"{result['profile_label']} is active with {active} of {len(result['packages'])} mods on."
+
+
+def uninstall_summary(result):
+    purged = result.get("purged_mod_store")
+    return "\n".join(["Oh My Diff is uninstalled. Codex data stays.",
+                      "Mod data and saved sign-ins were removed." if purged else f"Mod data stays in {result['preserved_mod_store']}; {result['purge_option']}.",
+                      f"codex now runs {result['upstream']}."])
 
 
 def activate(prefix, bin_dir, selection):
@@ -987,7 +1008,7 @@ def author_launcher_text(node, cli):
 
 def enable_hint(selections, identifier):
     enable = f"omd mods enable {identifier}"
-    return enable if any(item.get("id") == identifier for item in selections) else f"omd install {identifier}, then {enable}"
+    return enable if any(item.get("id") == identifier for item in selections) else f"omd install {identifier}"
 
 
 def mini(prefix, bin_dir, codex):
@@ -1036,6 +1057,71 @@ def shelve(source, destination):
     return destination
 
 
+def attach_store(prefix, manager, store, installed, profile, retired_before, fresh):
+    packages = support.mods_lock()["packages"]
+    managed = prefix.name == "prefix" and prefix.parent.parent.name == "releases"
+    sources = store / "sources"
+    sources.mkdir(exist_ok=True)
+    curated, catalog = support.catalog(json.loads((ROOT / "extensions/index.json").read_text()))
+    for identifier in PACKAGES:
+        package = packages[identifier]
+        if identifier in curated:
+            shelf = (shelve(prefix / "sources" / identifier, prefix.parents[2] / "catalog" / identifier / package["package_sha256"])
+                     if managed else prefix / "sources" / identifier)
+            catalog[identifier] = [{"version": package["version"], "integrity": package["package_sha256"],
+                                    "source": {"kind": "local", "path": str(shelf)},
+                                    "description": curated[identifier]["capability"],
+                                    "support": curated[identifier]["support_status"]}]
+    trusted, enabled = [], []
+    for identifier, package in installed.items():
+        target = sources / identifier
+        if not target.is_dir():
+            shutil.copytree(prefix / "sources" / identifier, target)
+            trusted.append({"path": str(target), "sha256": package["sha256"], "capabilities": package["capabilities"]})
+            if identifier in DEFAULT_ACTIVE and fresh:
+                enabled.append(target)
+    support.atomic_text(store / "package-index.json", json.dumps({"schema": 1, "packages": catalog}, indent=2) + "\n")
+    granted = {Path(item["path"]).resolve(): item.get("capabilities")
+               for item in invoke(manager, "selection-status", store)["selections"]}
+    revoked = [identifier for identifier in PLATFORM_PACKAGES
+               if not granted.get((sources / identifier).resolve())
+               and all(item["path"] != str(sources / identifier) for item in trusted)]
+    for item in trusted:
+        verify(manager, Path(item["path"]), item["sha256"])
+    if trusted:
+        invoke(manager, "trust-all", store, json.dumps(trusted))
+    for target in enabled:
+        invoke(manager, "enable", store, target)
+    sync_sources(manager, store, prefix / "sources", installed)
+    keep_bundled_copies(manager, store)
+    retire_packages(manager, store, profile, None if retired_before is None else {"retired": retired_before})
+    refresh_kept_copies(manager, store, prefix / "sources", packages, installed)
+    if revoked:
+        invoke(manager, "trust-all", store, json.dumps([
+            {"path": str(sources / identifier), "sha256": installed[identifier]["sha256"],
+             "capabilities": installed[identifier]["capabilities"]} for identifier in revoked]))
+    for identifier in revoked:
+        invoke(manager, "enable", store, sources / identifier)
+    for identifier in PLATFORM_PACKAGES:
+        invoke(manager, "require", store, sources / identifier)
+    for identifier in installed:
+        verify(manager, sources / identifier, installed[identifier]["sha256"])
+
+
+def store_sync(prefix, bin_dir, discard=False):
+    record = load(prefix)
+    pending = record.pop("store_pending", None)
+    if pending is None:
+        return {"synced": False}
+    if not discard:
+        _, manager = check(record, bin_dir)
+        store = Path(record["store"])
+        attach_store(prefix, manager, store, record["packages"], record["profile"], pending["retired"], False)
+        record["changes"] = (record.get("changes") or {}) | update_catalog_copies(manager, store, support.mods_lock()["packages"])
+    write(prefix, record)
+    return {"synced": not discard, "changes": record.get("changes")}
+
+
 def install(args):
     prefix, bin_dir, store = paths(args.prefix, args.bin_dir, args.store)
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -1044,6 +1130,8 @@ def install(args):
         raise ValueError("managed prefix or launcher already exists")
     if store.exists() != args.attach_store:
         raise ValueError("use --attach-store for an existing mod store; omit it for a new store")
+    if args.defer_store and not (args.attach_store and args.previous):
+        raise ValueError("--defer-store needs --attach-store and --previous")
     upstream_lock = json.loads((ROOT / "upstream.lock.json").read_text())
     patch_lock = json.loads((ROOT / "runtime/patches/manifest.json").read_text())
     if support.digest(ROOT / patch_lock["patch"]["path"]) != patch_lock["patch"]["sha256"]:
@@ -1130,60 +1218,18 @@ def install(args):
         tools["omd-mod"] = stamped(installed_manager)
         if args.profile == "full":
             plugin_bundle = copy_plugins(prefix / "bundles/oh-my-diff")
-        sources = store / "sources"
-        sources.mkdir(exist_ok=True)
-        trusted, enabled = [], []
-        curated, catalog = support.catalog(json.loads((ROOT / "extensions/index.json").read_text()))
         routed = previous.get("providers", {}) if previous and previous["profile"] == args.profile else {}
         wanted = set(profile_packages(args.profile)) | {identifier for identifier in ROUTES.values() if identifier in routed}
         for identifier in PACKAGES:
             package = packages[identifier]
             for name in package["files"]:
                 place(ROOT / package["source"] / name, prefix / "sources" / identifier / name, objects)
-            if identifier in curated:
-                shelf = (shelve(prefix / "sources" / identifier, prefix.parents[2] / "catalog" / identifier / package["package_sha256"])
-                         if managed else prefix / "sources" / identifier)
-                catalog[identifier] = [{"version": package["version"], "integrity": package["package_sha256"],
-                                        "source": {"kind": "local", "path": str(shelf)},
-                                        "description": curated[identifier]["capability"],
-                                        "support": curated[identifier]["support_status"]}]
-            if identifier not in wanted:
-                continue
-            installed[identifier] = {"version": package["version"], "sha256": package["package_sha256"],
-                                     "files": package["files"], "capabilities": package["capabilities"]}
-            target = sources / identifier
-            if not target.is_dir():
-                shutil.copytree(prefix / "sources" / identifier, target)
-                trusted.append({"path": str(target), "sha256": package["package_sha256"],
-                                "capabilities": package["capabilities"]})
-                if identifier in DEFAULT_ACTIVE and not args.attach_store:
-                    enabled.append(target)
-        support.atomic_text(store / "package-index.json", json.dumps({"schema": 1, "packages": catalog}, indent=2) + "\n")
-        granted = {Path(item["path"]).resolve(): item.get("capabilities")
-                   for item in invoke(installed_manager, "selection-status", store)["selections"]}
-        revoked = [identifier for identifier in PLATFORM_PACKAGES
-                   if not granted.get((sources / identifier).resolve())
-                   and all(item["path"] != str(sources / identifier) for item in trusted)]
-        for item in trusted:
-            verify(installed_manager, Path(item["path"]), item["sha256"])
-        if trusted:
-            invoke(installed_manager, "trust-all", store, json.dumps(trusted))
-        for target in enabled:
-            invoke(installed_manager, "enable", store, target)
-        sync_sources(installed_manager, store, prefix / "sources", installed)
-        keep_bundled_copies(installed_manager, store)
-        retired = retire_packages(installed_manager, store, args.profile, previous)
-        refresh_kept_copies(installed_manager, store, prefix / "sources", packages, installed)
-        if revoked:
-            invoke(installed_manager, "trust-all", store, json.dumps([
-                {"path": str(sources / identifier), "sha256": installed[identifier]["sha256"],
-                 "capabilities": installed[identifier]["capabilities"]} for identifier in revoked]))
-        for identifier in revoked:
-            invoke(installed_manager, "enable", store, sources / identifier)
-        for identifier in PLATFORM_PACKAGES:
-            invoke(installed_manager, "require", store, sources / identifier)
-        for identifier in installed:
-            verify(installed_manager, sources / identifier, installed[identifier]["sha256"])
+            if identifier in wanted:
+                installed[identifier] = {"version": package["version"], "sha256": package["package_sha256"],
+                                         "files": package["files"], "capabilities": package["capabilities"]}
+        retired_before = (previous.get("store_pending") or previous).get("retired", []) if previous else None
+        if not args.defer_store:
+            attach_store(prefix, installed_manager, store, installed, args.profile, retired_before, not args.attach_store)
         home, sqlite = support.state_roots()
         record = {"schema": SCHEMA, "product": PRODUCT,
                   "installed_at": datetime.now(timezone.utc).isoformat(),
@@ -1208,10 +1254,12 @@ def install(args):
                   "runtime_patch_sha256": patch_lock["patch"]["sha256"],
                   "shared_state": {"codex_home": str(home), "codex_sqlite_home": str(sqlite),
                                    "policy": "inherited unchanged; never removed by uninstall"},
-                  "activation": {"selection": args.profile}, "retired": sorted(retired),
+                  "activation": {"selection": args.profile}, "retired": sorted(retired_packages(args.profile, previous)),
                   "default_active": sorted(set(DEFAULT_ACTIVE) & set(installed))}
         if previous:
             record["changes"] = update_changes(installed_manager, store, previous, record)
+        if args.defer_store:
+            record["store_pending"] = {"retired": retired_before}
         if managed:
             record["update"] = {"root": str(prefix.parents[2]), "installer": str(management_root / "install.sh"),
                                 "python": sys.executable}
@@ -1253,7 +1301,7 @@ def install(args):
         failed = [(package["id"], package["error"]) for package in result["packages"] if package["error"]]
         if failed:
             raise ValueError(f"first-party mod failed to load during installation: {failed}")
-        if previous:
+        if previous and not args.defer_store:
             record["changes"] |= update_catalog_copies(installed_manager, store, packages)
             write(prefix, record)
         if managed:
@@ -1398,9 +1446,12 @@ def uninstall(prefix, bin_dir, purge=False):
         root = Path(bundle["marketplace"])
         managed.add(root / ".agents/plugins/marketplace.json")
         managed.update(root / name for name in bundle["files"])
-    actual = {path for path in prefix.rglob("*") if path.is_file() or path.is_symlink()}
-    if not (actual <= managed if resuming else actual == managed - {journal}):
-        raise ValueError("installation prefix contains unmanaged files; move them before uninstall")
+    actual = {path for path in prefix.rglob("*") if (path.is_file() or path.is_symlink())
+              and path.name != ".DS_Store" and "__pycache__" not in path.relative_to(prefix).parts}
+    if stray := sorted(actual - managed):
+        raise ValueError(f"installation prefix contains unmanaged files; move them before uninstall: {', '.join(map(str, stray))}")
+    if not resuming and (absent := sorted(managed - {journal} - actual)):
+        raise ValueError(f"installation prefix is missing managed files: {', '.join(map(str, absent))}")
     if resuming:
         return removed(prefix, bin_dir, record)
     found = shutil.which("codex", path=support.path_without(bin_dir))
@@ -1477,6 +1528,10 @@ def main():
     install_parser.add_argument("--store", type=Path, required=True)
     install_parser.add_argument("--attach-store", action="store_true")
     install_parser.add_argument("--previous", type=Path, help="prefix of the installation this one replaces")
+    install_parser.add_argument("--defer-store", action="store_true",
+                                help="leave the attached mod store unchanged and record its update for store-sync (used by install.sh)")
+    store_sync_parser = commands.add_parser("store-sync", help="apply the mod store update an install deferred (used by install.sh)")
+    store_sync_parser.add_argument("--discard", action="store_true", help="drop the deferred update without applying it")
     reconcile_parser = commands.add_parser("reconcile", help="restore this installation's first-party mod sources in its store (used by install.sh)")
     align_parser = commands.add_parser("catalog-align", help="move catalog-installed first-party mods to another installation's versions (used by install.sh)")
     align_parser.add_argument("--to", type=Path, required=True)
@@ -1519,6 +1574,7 @@ def main():
     plugin_mod_parser.add_argument("action", choices=("enable", "disable"))
     plugin_mod_parser.add_argument("plugin", metavar="PLUGIN[@MARKETPLACE]", help="marketplace defaults to oh-my-diff")
     uninstall_parser = commands.add_parser("uninstall", help="remove this installation and its launchers")
+    uninstall_parser.add_argument("--json", action="store_true", help="print the result as JSON")
     removal = uninstall_parser.add_mutually_exclusive_group()
     removal.add_argument("--keep-broker", action="store_true", help=argparse.SUPPRESS)
     removal.add_argument("--purge", action="store_true", help="also remove this installation's mod data and saved sign-ins; Codex data stays")
@@ -1541,6 +1597,8 @@ def main():
             print("Oh My Diff restored your mod choices after the reset."
                   + (f" Turn these back on in /mods: {', '.join(others)}." if others else ""))
             return
+    elif args.command == "store-sync":
+        result = store_sync(prefix, bin_dir, args.discard)
     elif args.command == "catalog-align":
         target = load(args.to)
         result = align_catalog(args.to, Path(target["manager"]["installed_path"]), Path(target["store"]))
@@ -1577,11 +1635,17 @@ def main():
         return
     else:
         result = uninstall(prefix, bin_dir, args.purge)
+        if not args.json:
+            print(uninstall_summary(result))
+            return
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":
     try:
         main()
+    except Damaged as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(DAMAGED_EXIT) from error
     except (OSError, RuntimeError, ValueError) as error:
         raise SystemExit(str(error)) from error

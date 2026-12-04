@@ -54,8 +54,8 @@ See [Mods, plugins, skills and hooks](how-omd-works.md#mods-plugins-skills-and-h
    ```
 
    The last command prints the command's result as JSON, for the scaffold `{"display": "Hello you"}`.
-6. Ask before installing into the user's store. From the folder that contains `ID/`, run `omd install ./ID` and
-   `omd mods enable ID`.
+6. Ask before installing into the user's store. From the folder that contains `ID/`, run `omd install ./ID`,
+   which installs the mod and turns it on.
 
 ## It is done when
 

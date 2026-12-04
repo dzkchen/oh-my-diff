@@ -60,7 +60,7 @@ class ChangedChecks(unittest.TestCase):
             for name in ("test_example.py", "example.test.mjs", "manual.test.mjs", "test_manual.py"):
                 (root / "tests" / name).write_text("")
             docs = check_changed.checks(root, "base", ["CONTRIBUTING.md", "docs/STYLEGUIDE.md"])
-            self.assertEqual([command[1:] for command in docs if command[0] == sys.executable], [["scripts/release.py", "check"]])
+            self.assertEqual([command[1:] for command in docs if command[0] == sys.executable], [["scripts/release.py", "check"], ["scripts/install_bundle.py", "--check"]])
             self.assertFalse(any(command[0] in ("mise", "node", "cargo") for command in docs))
             shipped_docs = check_changed.checks(root, "base", ["plugins/README.md"])
             self.assertIn([sys.executable, "-m", "scripts.plugin_lock"], shipped_docs)

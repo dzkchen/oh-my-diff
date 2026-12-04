@@ -42,7 +42,9 @@ Change settings in `/update`, or with `omd update` in a shell (see the [install 
 - It asks to add `/update`, check for update news when a session starts, read the update status OMD passes in its
   environment, keep its state and draw its notice and panel. The capabilities are `commands`, `lifecycle`, `exec`,
   `store` and `terminal` (see [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
-- A running session is never replaced. Updates install when OMD next starts with no other session open.
+- A running session is never replaced. A release installs beside it when OMD next starts, and open sessions keep
+  their version until they restart. Its first-party mod changes apply at the first start with no other session open.
+  A release that changes the mod API waits until no other session is open.
 - First-party mod updates keep your OMD version and each mod's on or off state. Automatic ones download in the
   background and install when OMD next starts with no other session open; a version pin turns them off.
 - Automatic updates skip mods you installed yourself.

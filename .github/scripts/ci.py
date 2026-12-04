@@ -20,11 +20,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import build
 from scripts import acceptance_environment, install_support as support, package as release_package, profile_acceptance, release_lock
-from scripts.release import REPOSITORY
+from scripts.release_signing import MODS_NAMESPACE, SIGNING_NAMESPACE, verified
+from scripts.release import REPOSITORY, rollback as withdraw
 
-RELEASE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGhcSdBwdX2rgdAjg2JwbF7A1KCswnSZpwbdFsaLKo6G"
-SIGNING_NAMESPACE = "oh-my-diff-release"
-MODS_NAMESPACE = "oh-my-diff-mods"
+MAX_DOWNLOAD_BYTES = 300_000_000
 WORK = Path(os.environ.get("OMD_NIGHTLY_ROOT", "/private/tmp/omd-nightly"))
 TREE = "nightly"
 CRATES = ["codex-omd", "codex-omd-runner", "codex-omd-extension", "codex-tui", "codex-core-plugins", "codex-git-utils"]
@@ -253,7 +252,7 @@ def package(version=None):
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f"oh-my-diff-{version}-aarch64-apple-darwin.tar.xz"
     support.output([sys.executable, "-m", "scripts.package", "pack", "--artifact-dir", artifact_dir, "--output", archive])
-    if archive.stat().st_size > 150_000_000:
+    if archive.stat().st_size > MAX_DOWNLOAD_BYTES:
         raise ValueError("nightly archive exceeds the curl installer download limit")
     pin = build.pin()
     upstream = upstream_codex(pin["tag"], work / "upstream-bin")
@@ -297,7 +296,7 @@ def update_acceptance(archive, version, upstream):
             support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
                             f"https://github.com/{REPOSITORY}/releases/latest/download/{name}", "--output", base / name])
         body = (base / "omd-release.json").read_bytes()
-        if not release_signed(body, base / "omd-release.json.sig"):
+        if not verified(body, (base / "omd-release.json.sig").read_bytes()):
             raise ValueError("the latest release manifest is not signed by the Oh My Diff release key")
         latest = json.loads(body)
         download = f"https://github.com/{REPOSITORY}/releases/download/v{latest['version']}"
@@ -340,6 +339,50 @@ def update_acceptance(archive, version, upstream):
             server.server_close()
 
 
+def smoke(version, dry_run=False):
+    download = f"https://github.com/{REPOSITORY}/releases/download/v{version}"
+    fetch = ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3"]
+    with tempfile.TemporaryDirectory(prefix="omd-release-smoke-", dir="/private/tmp") as temporary:
+        base = Path(temporary).resolve()
+        for name in ("omd-release.json", "omd-release.json.sig", "install.sh"):
+            support.output([*fetch, f"{download}/{name}", "--output", base / name])
+        body = (base / "omd-release.json").read_bytes()
+        manifest = json.loads(body)
+        support.output([*fetch, f"{download}/{manifest['archive']}", "--output", base / "release.tar.xz"])
+        upstream = upstream_codex(manifest["upstream_tag"], base / "upstream")
+
+        def withdrawn(error):
+            print(f"v{version} failed the post-publish install check: {error}", file=sys.stderr)
+            withdraw(version, dry_run)
+            return SystemExit(1)
+
+        if not verified(body, (base / "omd-release.json.sig").read_bytes()) or manifest.get("version") != version:
+            raise withdrawn(f"omd-release.json is not the signed manifest of {version}")
+        if support.digest(base / "release.tar.xz") != manifest["sha256"]:
+            raise withdrawn(f"{manifest['archive']} disagrees with omd-release.json")
+        flags = ["--profile", "full", "--upstream", str(upstream), "--asset-url", f"{download}/{manifest['archive']}",
+                 "--asset-sha256", manifest["sha256"]]
+        for attempt in (1, 2):
+            work = base / f"attempt-{attempt}"
+            home = work / "home"
+            home.mkdir(parents=True)
+            environment = {name: value for name, value in acceptance_environment.isolated_environment(work, home, upstream).items()
+                           if name not in ("GH_TOKEN", "GITHUB_TOKEN")} | {
+                "CODEX_HOME": str(home / ".codex"), "CODEX_SQLITE_HOME": str(home / ".codex")}
+            try:
+                with (base / "install.sh").open() as script:
+                    subprocess.run(["sh", "-s", "--", *flags], env=environment, stdin=script, start_new_session=True, check=True)
+                installed = json.loads(support.output([home / ".local/bin/omd-package", "status", "--json"], env=environment))["version"]
+                if installed != version:
+                    raise ValueError(f"the published installer installed {installed}, not {version}")
+                break
+            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+                if attempt == 2:
+                    raise withdrawn(error) from error
+                print(f"v{version} install attempt {attempt} failed, retrying: {error}", file=sys.stderr)
+    print(f"v{version} installs with the published install.sh")
+
+
 def archive_acceptance(archive, upstream):
     archive, upstream = archive.resolve(), upstream.resolve()
     with tempfile.TemporaryDirectory(prefix="omd-nightly-install-", dir="/private/tmp") as temporary:
@@ -369,14 +412,6 @@ def archive_acceptance(archive, upstream):
                 raise ValueError("archive installation changed shared Codex configuration")
 
 
-def release_signed(body, signature, namespace=SIGNING_NAMESPACE):
-    with tempfile.TemporaryDirectory(prefix="omd-signature-") as temporary:
-        signers = Path(temporary) / "signers"
-        signers.write_text(f'release namespaces="{namespace}" {RELEASE_KEY}\n')
-        return subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", signers, "-I", "release", "-n", namespace,
-                               "-s", signature], input=body, capture_output=True).returncode == 0
-
-
 def sign(manifest, namespace=SIGNING_NAMESPACE):
     key = os.environ.get("OMD_RELEASE_SIGNING_KEY")
     if not key:
@@ -387,7 +422,7 @@ def sign(manifest, namespace=SIGNING_NAMESPACE):
         private.chmod(0o600)
         support.output(["ssh-keygen", "-Y", "sign", "-q", "-f", private, "-n", namespace, manifest])
     signature = manifest.with_name(manifest.name + ".sig")
-    if not release_signed(manifest.read_bytes(), signature, namespace):
+    if not verified(manifest.read_bytes(), signature.read_bytes(), namespace):
         raise ValueError(f"{manifest} is not signed by the Oh My Diff release key")
     return signature
 
@@ -462,12 +497,12 @@ def publish(directory, notes=None, dry_run=False, expected_version=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Hosted validation, packaging and publication for nightlies and tagged releases")
-    parser.add_argument("command", choices=("validate", "tests", "package", "publish", "publish-mods"))
+    parser.add_argument("command", choices=("validate", "tests", "package", "publish", "publish-mods", "smoke"))
     parser.add_argument("--job", choices=("build", "native", "core", "lint", "acceptance"), help="validate: the job's steps")
     parser.add_argument("--directory", type=Path, default=Path("release"))
     parser.add_argument("--suite", choices=("native", "core", "core-integration"))
     parser.add_argument("--release", action="store_true", help="validate: the core integration suite reports but does not gate")
-    parser.add_argument("--version", help="package this stable release version, or require it when publishing")
+    parser.add_argument("--version", help="package this stable release version, require it when publishing, or smoke-test it")
     parser.add_argument("--notes", type=Path, help="publish a stable release with these notes")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -477,6 +512,10 @@ def main():
         raise SystemExit(validate(args.job, args.release))
     if args.command == "publish":
         publish(args.directory, args.notes, args.dry_run, args.version)
+    elif args.command == "smoke":
+        if not args.version:
+            parser.error("smoke requires --version")
+        smoke(args.version, args.dry_run)
     elif args.command == "publish-mods":
         publish_mods(args.directory, args.dry_run)
     elif args.command == "package":

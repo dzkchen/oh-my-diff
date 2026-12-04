@@ -14,6 +14,8 @@ MARKDOWN = ROOT / "CHANGELOG.md"
 LOCK = ROOT / "runtime/release.lock.json"
 CATALOG = ROOT / "extensions/index.json"
 REFERENCE = ROOT / "mods/REFERENCE.md"
+COMPATIBILITY = ROOT / "mods/conformance/compatibility.json"
+COMPATIBILITY_TABLE = ROOT / "mods/conformance/COMPATIBILITY.md"
 HOST_CRATES = ("runtime/omd/Cargo.toml", "runtime/omd/runner/Cargo.toml")
 REPOSITORY = "dzkchen/oh-my-diff"
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-rc\.\d+)?")
@@ -123,7 +125,7 @@ def reference_drift():
     return None
 
 
-def check(version=None, crates=True):
+def check(version=None, tagged=True):
     entries = json.loads(CHANGELOG.read_text())
     problems, seen, versions = [], set(), set()
     for entry in entries:
@@ -152,12 +154,18 @@ def check(version=None, crates=True):
             problems.append(f"{version} is not vMAJOR.MINOR.PATCH or -rc.N")
         if lock_version() != version:
             problems.append(f"runtime/release.lock.json is {lock_version()}, not {version}")
-        if crates and host_versions() != {version}:
+        if tagged and host_versions() != {version}:
             problems.append(f"the OMD host crates are {', '.join(sorted(host_versions()))}, not {version}")
         if not entries or entries[0].get("version") != version:
             problems.append(f"the newest changelog entry is not {version}")
         if (catalog := json.loads(CATALOG.read_text())) != pinned(catalog, version):
             problems.append(f"extensions/index.json must pin and name OMD {version} and Codex {catalog['release_pin']['codex']} throughout")
+        if tagged and "-" not in version:
+            codex = json.loads(COMPATIBILITY.read_text())["host"]
+            if codex["latest_stable"] != version or not re.search(
+                    rf"^\| {re.escape(codex['codex'])} \| (?:[\d.]+ to )?{re.escape(version)} \|", COMPATIBILITY_TABLE.read_text(), re.M):
+                problems.append(f"mods/conformance needs latest_stable {version} and a Supported versions row for Codex "
+                                f"{codex['codex']} and OMD {version}")
         problems += history(entries, version)
     problems += [f"broken link {item}" for item in broken_links()]
     if drift := reference_drift():
@@ -247,7 +255,7 @@ def prepare(version, summary):
     entries.insert(0, release_entry(entries, version, summary))
     CHANGELOG.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
     MARKDOWN.write_text(render(entries))
-    check(version, crates=False)
+    check(version, tagged=False)
     run("git", "add", LOCK, CATALOG, CHANGELOG, MARKDOWN)
     run("git", "commit", "--message", f"chore(release): {version}")
     run("git", "push", "--set-upstream", "origin", branch)
@@ -271,7 +279,7 @@ def refresh(version, branch):
         entries[0]["commits"] += commits
         CHANGELOG.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
         MARKDOWN.write_text(render(entries))
-        check(version, crates=False)
+        check(version, tagged=False)
         run("git", "add", CHANGELOG, MARKDOWN)
         run("git", "commit", "--message", f"chore(release): add changes merged since {version} was prepared")
     run("git", "push", "origin", branch)
