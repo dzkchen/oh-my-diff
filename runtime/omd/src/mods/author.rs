@@ -697,6 +697,17 @@ impl ModHost {
             }
             "invoke" => {
                 let id = required_string(step, "mod")?;
+                if !self.loaded.contains_key(id) {
+                    let loaded = self
+                        .loaded
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(failure(format!(
+                        "mod_disabled: no mod \"{id}\" in this scenario; loaded: {loaded}"
+                    )));
+                }
                 let event = required_string(step, "event")?;
                 let name = required_string(step, "name")?;
                 self.invoke(

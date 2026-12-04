@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.172.0.patch",
-    "sha256": "677a821f584e2a0572874ec71c93c85e0cde579cbe3746765a3c92cd8ea82b6c"
+    "sha256": "f5830f66bac252b25851c7dc80cbabcde18a42f6f230ac85187d775f09f5c348"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1727,11 +1727,11 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "e36bcceccda303bcc0582dc01c6bd40461d2905492e661bdb70557e444fae3b4"
+      "after": "38149e30052d15afc4d9ef1571ed80805d2f0204e9294baa69fe1f9b1f3479b5"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
-      "after": "06fd0d3a38489a754852a6f26a2cd01533aa8b201b69cd7fb8d7dcd0fcefb87a"
+      "after": "4212bcfd7c10d677efff26a01c98592287a72b3582085b9ad3adfe025b28e495"
     },
     "codex-rs/omd/src/mods/bridge.rs": {
       "before": null,
@@ -1935,7 +1935,7 @@
     },
     "codex-rs/omd/tests/mods.rs": {
       "before": null,
-      "after": "e1f33b179d365d3dcbda94ddf4fabec6129905624c73f3c40f162aa47d0f515d"
+      "after": "9d06e9347d9066dcbedc12bbf33f06d953d3e1009cd02204c9fe10f4bd7ff3ab"
     },
     "codex-rs/omd/tests/packages.rs": {
       "before": null,
