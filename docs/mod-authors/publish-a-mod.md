@@ -48,7 +48,8 @@ This writes `my_mod/dist/my_mod-0.1.0/` and prints its path and `sha256`. The fo
 The digest is the same one `omd-mod inspect` reports for your source folder, so use the copy to check which files a
 package of this version contains.
 
-It fails with `package_target_exists` if that folder exists, so delete `dist/` or bump `version` before you build
+A failed build can be retried after correcting the error. If a completed package already exists, the command reports
+`package_target_exists`. Move that version’s output folder aside or bump `version` before you build
 again. It writes a folder, not a tarball. For npm, check the tarball `pnpm pack` makes (see
 [Publish it to npm](#publish-it-to-npm)). Installing, Git and npm don't need this copy.
 

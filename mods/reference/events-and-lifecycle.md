@@ -245,6 +245,10 @@ quotes and escapes. The host passes it to the timer callback, so arguments need 
 An omitted field stays omitted; explicit `null` is delivered as `null`. Replacing or cancelling a timer drops its
 old payload. An oversized payload fails with `timer_data_limit` before replacing the existing timer.
 
+For a recurring job, reuse a key such as `refresh` and put the changing cursor or frame number in `data`.
+This lets a focus change or manual refresh replace the pending timer even when all slots are occupied. If the
+first schedule returns `timer_limit`, retry on the next relevant user action. A failed schedule produces no callback.
+
 ### `api.time` helpers
 
 - `api.time.sleep(ms)` calls `time.sleep {ms}` (experimental, capability `events`, at most 60 s). The callback waits

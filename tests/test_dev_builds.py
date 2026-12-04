@@ -26,6 +26,14 @@ class DeveloperBuildTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["cwd"], Path("/scratch/codex/codex-rs"))
         self.assertIn("aarch64-apple-darwin", environment["RUSTY_V8_ARCHIVE"])
 
+    def test_native_tests_started_in_omd_use_their_own_host(self):
+        session = {"OMD_MODE": "omd", "OMD_MOD_STORE": "/live", "OMD_INSTALL_PROFILE": "full"}
+        with mock.patch.dict(os.environ, session, clear=True), mock.patch.object(
+                build, "run", return_value=b"host: aarch64-apple-darwin\n"):
+            for command in ("test", "nextest"):
+                self.assertTrue(session.keys().isdisjoint(build.cargo_env(Path("/scratch"), [command])))
+            self.assertEqual(build.cargo_env(Path("/scratch"), ["run"])["OMD_MOD_STORE"], "/live")
+
     def test_setup_reuses_verified_downloads_and_preserves_native_edits(self):
         with tempfile.TemporaryDirectory() as temporary:
             work, cache = Path(temporary) / "work", Path(temporary) / "cache"

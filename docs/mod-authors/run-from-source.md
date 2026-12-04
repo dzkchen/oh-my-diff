@@ -20,13 +20,13 @@ From the checkout's root folder, in the shell you work in:
 ```sh
 pnpm --dir mods install
 export OMD_MOD_BIN=/absolute/path/to/omd-mod
-mkdir -p ~/.local/bin
-printf '#!/bin/sh\nexec node /absolute/path/to/checkout/mods/author/cli.mjs "$@"\n' > ~/.local/bin/omd-mod-author
-chmod +x ~/.local/bin/omd-mod-author
+author_bin=$(mktemp -d)
+ln -s "$PWD/mods/author/cli.mjs" "$author_bin/omd-mod-author"
+export PATH="$author_bin:$PATH"
 ```
 
-`~/.local/bin` must be on your `PATH`: a mod's `pnpm check`, `pnpm test` and `pnpm watch` scripts run
-`omd-mod-author` as a program, so a shell function or alias won't work.
+The temporary launcher selects this checkout for the current shell and its child processes. Other terminal
+sessions keep their usual command lookup.
 
 `OMD_MOD_BIN` tells `omd-mod-author` which `omd-mod` to run. Without it, `omd-mod-author` looks for `omd-mod` on your
 `PATH`.
@@ -38,8 +38,6 @@ omd-mod-author --help
 ```
 
 It prints the usage line, starting with `usage: omd-mod-author create DIR [ID]`.
-
-Node prints an `ExperimentalWarning` for `stripTypeScriptTypes` on each command. It's harmless.
 
 ## Next steps
 

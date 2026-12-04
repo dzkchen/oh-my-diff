@@ -4037,6 +4037,11 @@ Each operation rechecks the effective managed, project or user selection and its
 | `image/svg+xml` | At most 1 MiB, checked as under [SVG assets](#svg-assets-svg_assets_v1) |
 | `application/octet-stream`, text | At most 16 MiB |
 
+Each repository and mod keeps at most 1,024 records (64 MiB) and 4,096 blobs (256 MiB). A write that finds the
+store full evicts the oldest records not imported from the package, then blobs no record holds, until thread records
+use at most 3/4 of the room package records leave. Writing or reusing a record makes it the newest. When package
+records alone fill the store, the write fails with `resource_store_quota` or `blob_store_quota`.
+
 `evidence.read` reads evidence back in pages: `max_bytes` is 1 to 65,536 and defaults to 65,536, and `cursor` is
 null after the last page. PNG and JPEG references can be attached through `composer.write` and image-capable app
 methods.
@@ -4102,6 +4107,9 @@ The location of `api.state` follows the manifest's `state_scope` (`state_scopes_
   user copy's state. The state forks with the thread and is removed when the thread is deleted.
   - Routing and compaction decisions made while a thread is set up see that thread's state. For a fork, the host
     makes the fork's copy first.
+  - A fork copies saved values. Timers and terminal rasters belong to the thread that created them. If a mod
+    saves a raster key or timer status, record the owning thread ID alongside it. On a thread view's
+    `opened` event, use `view_id` to detect a fork and start the work its view needs.
   - Registration reads the state of the thread whose callback reloaded the mods. At process start there is no such
     thread.
   - Terminal handlers wait until a thread exists; they do not receive the pre-thread `startup` callbacks.
@@ -4614,6 +4622,10 @@ The optional `data` field is experimental (`timer_data_v1`): at most 65,536 UTF-
 quotes and escapes. The host passes it to the timer callback, so arguments need not be saved in `api.state`.
 An omitted field stays omitted; explicit `null` is delivered as `null`. Replacing or cancelling a timer drops its
 old payload. An oversized payload fails with `timer_data_limit` before replacing the existing timer.
+
+For a recurring job, reuse a key such as `refresh` and put the changing cursor or frame number in `data`.
+This lets a focus change or manual refresh replace the pending timer even when all slots are occupied. If the
+first schedule returns `timer_limit`, retry on the next relevant user action. A failed schedule produces no callback.
 
 #### `api.time` helpers
 
@@ -7731,8 +7743,9 @@ cells by the same rule and renderers as `image` (Kitty placeholders, iTerm2 inli
 `alt` under `NO_COLOR`).
 
 - The newest frame replaces the previous one, a cells blit replaces the frame and a frame replaces the cells.
-- It is never stored as a resource. Prefer it to a new `image` resource per frame, which uses up the record quota,
-  and to cells, which give two effective pixels a cell.
+- It is never stored as a resource. Prefer it to a new `image` resource per frame, which evicts older
+  [evidence](reference/state-and-storage.md#evidencewrite-and-evidenceread), and to cells, which give two effective pixels a
+  cell.
 - External clients whose renderer `formats` include the media type receive the frame as sent, other clients with
   `cells` receive half-block cells.
 
@@ -7755,8 +7768,8 @@ same way: the underlay is dropped and the conflict names that mod.
   with edge background colors extended into newly exposed cells until fresh blits replace them. Glyphs stay clipped
   to the previous frame. A reply with `frame: 1` and `queued: 1` means the raster restarted, so send it whole.
   The underlay fills the terminal grid; padding and pixels outside that grid belong to the terminal application.
-- Suspended frames are cached by repository, thread, raster key and mod owner. Returning to another context never
-  draws a cached frame from the previous one; an evicted frame needs a fresh blit.
+- On return to a conversation, the TUI can restore its last frame while the mod prepares the next one. The cache
+  matches the repository, thread, mod owner, raster key, host epoch and mod configuration. An evicted frame needs a fresh blit.
 - Its glyphs are painted after the transcript and before the bottom pane, so popups clear them. Its background
   tint is painted after the bottom pane and before selection, layout regions, the sidebar, overlays, the `welcome`
   site and dialogs, so all of those draw over it.
@@ -7768,8 +7781,10 @@ same way: the underlay is dropped and the conflict names that mod.
   character plus a 2-cell gutter. Raised surfaces, transcript images and the footer never show them,
   and OMD's own copies never include them. The terminal's own selection (for example Shift-drag) copies what the
   screen shows.
-- Image and pixel frames draw nothing. Nothing draws under `NO_COLOR`, with fewer than 256 colors (`colors: '16'`),
-  below 60 columns, inline (`--no-alt-screen`) or in an external client.
+- A fullscreen Codex TUI attached to an app-server also paints cell underlays. The server sizes the underlay
+  from that terminal's reported grid and sends accepted cell updates to the owning terminal.
+  Underlays require at least 60 columns and 256 colors. Inline mode, `NO_COLOR`, and image or pixel underlays
+  leave the background to the terminal. Other client applications control their own rendering.
 
 ### Raster processes (`process_raster_v1`)
 

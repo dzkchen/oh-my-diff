@@ -17,7 +17,7 @@ type Border = 'rounded' | 'plain' | 'double' | 'thick';
 type State = {
   off: boolean; registered: Panel[]; arranged: Arranged | null; saved: Record<string, Node>; ratios: Record<string, number[]>;
   recent: string[]; tabs: Record<string, number>; mode: Mode | null; threads: Record<string, Thread>;
-  arranging: { id: string; at: number } | null; restore: Mode | null;
+  arranging: { id: string; at: number } | null; restore: Mode | null; published: string[] | null;
 };
 type Bind = { rank: number; panel?: Panel; key: string; action: KeyAction; label: string };
 
@@ -91,14 +91,18 @@ const clip = (text: string, limit: number) => {
 export default function activate(api: ModAPI) {
   const load = (): State => {
     const stored = obj(api.state.get());
-    const empty: State = { off: false, registered: [], arranged: null, saved: {}, ratios: {}, recent: [], tabs: {}, mode: null, threads: {}, arranging: null, restore: null };
+    const empty: State = { off: false, registered: [], arranged: null, saved: {}, ratios: {}, recent: [], tabs: {}, mode: null, threads: {}, arranging: null, restore: null, published: null };
     return Object.fromEntries(Object.entries(empty).map(([key, value]) => [key, own(stored, key) ?? value])) as State;
   };
   const save = (state: State) => api.state.set(state as unknown as Json);
+  const shown = (state: State) => (state.off ? [] : panels(state).map(panel => panel.id));
   const changed = <T>(change: (state: State) => T): T => {
     const state = load();
     const before = JSON.stringify(state);
+    const was = (state.published ?? shown(state)).join();
     const result = change(state);
+    const now = shown(state);
+    if (now.join() !== was && api.host.tryCall('events.publish', { channel: 'panels', data: { panels: now } }).ok) state.published = now;
     if (JSON.stringify(state) !== before) save(state);
     return result;
   };

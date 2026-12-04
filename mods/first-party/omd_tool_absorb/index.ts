@@ -194,7 +194,9 @@ export default function activate(api: ModAPI) {
     const groups = new Map<string, Call[]>();
     for (const call of batch.calls) {
       const key = keyOf(call.tool, call.arguments);
-      groups.set(key, [...(groups.get(key) ?? []), call]);
+      const group = groups.get(key);
+      if (group) group.push(call);
+      else groups.set(key, [call]);
     }
     const merge = [...groups.values()].filter(calls => calls.length >= 2).slice(0, MERGES)
       .map(calls => ({ call_ids: calls.map(call => call.call_id), tool: 'batch', arguments: { batch: batch.batch_id, calls: calls as unknown as Json }, success_per_call: true }));

@@ -234,6 +234,30 @@ fn terminal_shared_releases_host_and_rechecks_cached_state() {
 }
 
 #[test]
+fn terminal_renders_rerun_on_event_changes_only_for_handlers_that_read_it() {
+    for (reads, body) in [
+        (false, "String(Math.random())"),
+        (true, "input.event + Math.random()"),
+    ] {
+        let source =
+            format!("export default api => api.on('terminal', input => ({{greeting: {body}}}))");
+        let (temp, _, _) = fixture(&source, &["terminal"]);
+        let mut host = host(&temp);
+        let mut render = |event| {
+            host.terminal_view(json!({"event": event}), || true)
+                .view
+                .greeting
+        };
+        let first = render("tool_result");
+        assert_eq!(
+            first == render("assistant_message"),
+            !reads,
+            "reads={reads}"
+        );
+    }
+}
+
+#[test]
 fn terminal_shared_rejects_obsolete_work_before_publication() {
     for change in ["render", "reload", "cancel"] {
         let (temp, store, path) = fixture(

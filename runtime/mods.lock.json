@@ -109,11 +109,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "63702a766f34dbdae0f2906073e914662cbafd891698458a443830096bbfbd3b",
+        "index.ts": "bca7dc955c7b4ff9618be035b2feeb01f84aecfff27ca95d898246f71230157a",
         "mod.json": "8ea25691ab437d159a476f185e485a37070a7557e3356db3e6a0e6d69c07b99d"
       },
       "id": "omd_checkpoint",
-      "package_sha256": "86a47db629fd318ccc6313080c19e9994b967136f73ff527f481d574599d407f",
+      "package_sha256": "cd13c9a1292ec36c225dcc102db6b56210697876a61949856663673fadd2d1eb",
       "source": "mods/first-party/omd_checkpoint",
       "version": "1.0.2"
     },
@@ -200,13 +200,13 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "04986d6f7189ae063555c6e920c40eea66d8080c8550c314dbddfc834946fbf1",
-        "mod.json": "f7d1f669572e61e1cd0bb1db067cb82da46526cfb52a3d06a6da6026455331fd"
+        "index.ts": "e51fc919ebb2f0dbbc0671a7017fbac5742b5af427e92f5ab1a3656bbd440bc2",
+        "mod.json": "f6afacd0920240716b5f455e10bed44f6efb7706a4b8a21ca72671b76fa2590b"
       },
       "id": "omd_edit_guard",
-      "package_sha256": "29a13437f3bb0707a8aa234a9b9d63a24efb0be24fa68765935a1d7dc6d2977b",
+      "package_sha256": "19735c5fe797522ff276ef56145091e9478ca83da5365eda5d1641ba43db7df4",
       "source": "mods/first-party/omd_edit_guard",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     "omd_env_bootstrap": {
       "api": "1.0.0",
@@ -355,15 +355,17 @@
         "pty",
         "composer",
         "inventory",
-        "services"
+        "services",
+        "lifecycle",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "a724d9039d8aef90f0e699fc8dd464637dcc2dfed8f67ffc5eceeecea047d701",
-        "mod.json": "ce3b2a94bd0e084bf779956d021aa4f55ca4aba19bf87ee2bdee35d1c3e1b17d"
+        "index.ts": "9807c5e17066ee5a9732e5b70060550a2688fe7a23e8fcdbc833412fa0874700",
+        "mod.json": "b1129eceda28e30bbc356087ff6164826f044404aac8849fa92ae7686965fb3d"
       },
       "id": "omd_lazygit",
-      "package_sha256": "cfdc09995ffe1e5f3a4d6057a2fcfab93c50b488af1041b3830fb4400a96dd0d",
+      "package_sha256": "3127ec58541e2771a376cbeb2de71a6199bba0692e72db8b2d45d375f0d1bb37",
       "source": "mods/first-party/omd_lazygit",
       "version": "1.0.0"
     },
@@ -499,11 +501,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "1b12013622a9f45f0527077393b278934e43b40f11410f24bd6be1f4a16f67dc",
-        "mod.json": "e42c30d16aa79f5c7584c3aeb132732e8fb78743f40ce53c9dfb59437ad78749"
+        "index.ts": "47d51e41c721d3b06556194961e2297f34882cfd4ad8c949ef1946d5fb919336",
+        "mod.json": "2ac00419b4e263ec3dba7e18960eda60cb02d1366111d2b1505f85314b4137d1"
       },
       "id": "omd_mods",
-      "package_sha256": "644fc579df1df8ca63a56b03e52b5e74d9d590a53c90082dbd9bcfd08ddbf0f3",
+      "package_sha256": "da1e21936680078bfbd9d6db09af3197fa04d50522d8f62eff8d258136797705",
       "source": "mods/first-party/omd_mods",
       "version": "1.1.1"
     },
@@ -750,13 +752,13 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "b243b598d97a49556ae3808eaf76aaf4a488d459d15c00245201edf7da27f91b",
-        "mod.json": "04c52dcbbb0357f19cb6ca30d71913c68ae26472bc6b5f8735ddf6c513927535",
-        "segments.ts": "569be8ce9b1e414fd32ccf8c6d288d6723943d888ec2e7d01deae57faff4a4c7",
+        "index.ts": "1227a75ca0239f72aef94735b1ad86f361de3f07e87bec8e831c78ed02c0b199",
+        "mod.json": "b451137eab0c994dc696f9c0b98a5a9431874ec97c5b8a235595ca53cbe21848",
+        "segments.ts": "000394cf9df9e4a93cd240ad1b90ca4161b46431845f7fbd5d7e2da4e86e8904",
         "sources.ts": "c751a1a1867ffc88c0bd502e06b6f10e2c633d234d84ae96478a8e6da59f9413"
       },
       "id": "omd_statusline",
-      "package_sha256": "7e34a6ab5541b6df567195173f524df9f11f6b1106d353736ba2a6832f84df25",
+      "package_sha256": "309529a62079de2ccbf0a035362440e9fa32fcdf53810e8ef974eb2bdb96cd85",
       "source": "mods/first-party/omd_statusline",
       "version": "1.0.2"
     },
@@ -812,15 +814,15 @@
         "collection/prism.omd-scene.json": "197f0368ca9ffa5551aa2d35f33aee1d014544371089442061d0c7bb9f34b9f3",
         "custom.ts": "dc99698e69e7b34c2a3aaf7249b75536d8afb703c5d83a1573ad1f3f76b5462a",
         "effects.ts": "2d4998e734099cba0c9a0cd8ce9930d02828463e7e7c75fe012a79e0d841200f",
-        "index.ts": "0ba32933a66248895622b8d9aded150bf463e6865bda5358bcd44dfb522d352d",
-        "mod.json": "0a1be0e2e7d412c4eb1043bc5344b677faa881642788344657c4c19e23a40fd7",
-        "scenes.ts": "fd0678ca7fb53eec0c9821387d8b3a4c96a8927781b7ff2bbf0782ed202cc024",
+        "index.ts": "36146ac5216d977e5dd15799d99e3997088937c8fc67d3ac0757e9c06685d499",
+        "mod.json": "834402c3db336b50b5b4f52d95a43058d9604a589b27cd3240db468890ed8105",
+        "scenes.ts": "f5c548ea031b2551b00a6bb8055f56cd846f0217d110d7a480965936456188e6",
         "steps.ts": "94f79d6f963178b87a347403dee7a8765351afc19b1c4e4ca39be870cfd73127"
       },
       "id": "omd_theme",
-      "package_sha256": "2fad127c0964600a4c856a373c42bf3a86acb573ae25c78ca7dc0f2675581191",
+      "package_sha256": "f77b72be0ebe83d0274dabd2f0d18bef3941708f3a8103120948ea44fa79ba8f",
       "source": "mods/first-party/omd_theme",
-      "version": "1.1.2"
+      "version": "1.1.3"
     },
     "omd_tool_absorb": {
       "api": "1.0.0",
@@ -836,11 +838,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "ff32b5de4a00ff280ea0d95d058a65b73132f7677bc1401cf10dbe6913d978f8",
+        "index.ts": "0c335c3e1945a668fe31733bc7cc5ca25fd8b04941d0702d27df29e909ee5db9",
         "mod.json": "af1cea941dd29ddd8b4379e3be4f3ec4efe17706866ccd10bafdcf843a794f53"
       },
       "id": "omd_tool_absorb",
-      "package_sha256": "b8a3e0f909b6ecdcd4aedc2beb63d76371511d32d30888165c62c015382b4b23",
+      "package_sha256": "91db9e73e2a51a3bfec739d87b9971e1da1f50dfa47b05d966830f7e413dec6f",
       "source": "mods/first-party/omd_tool_absorb",
       "version": "1.0.1"
     },
@@ -889,11 +891,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "ee9d4eb5c5c4e67baa178d1061e7f9161cad8e0ad890239a583bd33d8dfbd9f3",
-        "mod.json": "a7f9576268cd31e8f71fdc57ec528b2fe6209815b50927751cbe4a33d6c83b6c"
+        "index.ts": "ed046955cf746b4fd633a670687267c939e97e16d11ddbc493a244f0ed965f64",
+        "mod.json": "0267e2e22d38bda9735875825bda2cb3603ff8caed0e19b1eb22418a6ca2fd75"
       },
       "id": "omd_update",
-      "package_sha256": "5115dfa700282c0299f804289dc175fb598d746192bdfcece63122346da43d46",
+      "package_sha256": "2041381e51c5c3f9404fe144a9baee13372afdb3c7bfd5c1301b18862b32520f",
       "source": "mods/first-party/omd_update",
       "version": "1.0.3"
     },
@@ -985,16 +987,17 @@
         "services",
         "lifecycle",
         "inventory",
-        "packages"
+        "packages",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "fc3005e37464a16108ee280dfaa88b5a9b64c156bdc29482adb4c6ca2c0987d3",
-        "mod.json": "1043a8d87011364b0b2173a21d8ed282cb5a47fe5001a3cf335a1dc451a340b9",
+        "index.ts": "ddb28a69bb02015289e3c3ad88f175a5c1c442dac2de382950ff77de3bc6a95b",
+        "mod.json": "35e3b1ca797fa11da23f6eb43b7e456deb9db59be06c58136b09632742c36ece",
         "tree.ts": "bf7fbea96846738c7fad9738cac75182c8dd46a796837f4b175a2f8eb9ce28f6"
       },
       "id": "omd_workspace",
-      "package_sha256": "018316047ebd3f5e1d90d2327ae62a71ad1318ffd2795a935d4d50da572bcc67",
+      "package_sha256": "0e68cdbb77041af447912257f03f4af73b83c39423a53af2e81ae8c4cfb161d2",
       "source": "mods/first-party/omd_workspace",
       "version": "1.3.0"
     },
@@ -1009,15 +1012,17 @@
         "pty",
         "composer",
         "inventory",
-        "services"
+        "services",
+        "lifecycle",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "234dc57434570170de199a668f36a2cb2c292457a09f618715c1ff662ca91a30",
-        "mod.json": "3ef0c0eaa080f8b491ee687be3b46f764633f4ba176d2330f35619a4a6f0a766"
+        "index.ts": "9b066e6ab260dc2f5f741a1b2536444075396631904a77f6115def5a17e9db16",
+        "mod.json": "9955608f35320a5963d990206b7e9a9bdfa865d97762837e99a304e9d51c0b34"
       },
       "id": "omd_yazi",
-      "package_sha256": "80c8874934448e915b983691ac9267b0113d532183763aab6d8e069481552429",
+      "package_sha256": "eacdea5fd7fb6aae42e922a53cdf9c82fee7028ba817d82239b5ba1a5a0a0b11",
       "source": "mods/first-party/omd_yazi",
       "version": "1.0.0"
     }

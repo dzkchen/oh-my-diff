@@ -38,8 +38,8 @@ pub(super) fn valid_input(original: &Value, input: &Value) -> bool {
 
 pub(super) fn valid_result(result: &Value) -> bool {
     result.as_object().is_some_and(|object| object.len() == 1)
-        && serde_json::to_vec(result).is_ok_and(|bytes| bytes.len() <= TREE_BYTES)
-        && serde_json::from_value::<Vec<ModComponent>>(result["tree"].clone())
+        && crate::client_surface::encoded_len(result) <= TREE_BYTES
+        && Vec::<ModComponent>::deserialize(&result["tree"])
             .is_ok_and(|tree| view::invalid_render_tree(&tree).is_none())
 }
 
@@ -140,14 +140,14 @@ pub fn component_shared(
 
 /// A component module step's tree must parse, pass the render checks, stay under 256 KiB and not draw the native component.
 pub(super) fn checked_tree(step: &Value) -> Result<()> {
-    let tree = serde_json::from_value::<Vec<ModComponent>>(step["tree"].clone())
+    let tree = Vec::<ModComponent>::deserialize(&step["tree"])
         .map_err(|error| failure(format!("invalid_component_tree: {error}")))?;
     if let Some(reason) = view::invalid_render_tree(&tree).or_else(|| {
         (tree
             .iter()
             .any(|node| node.contains(&|node| matches!(node, ModComponent::Native { .. })))
-            || serde_json::to_vec(&step["tree"]).map_or(true, |bytes| bytes.len() > TREE_BYTES))
-        .then(|| "the tree draws the native component or exceeds 256 KiB".to_owned())
+            || crate::client_surface::encoded_len(&step["tree"]) > TREE_BYTES)
+            .then(|| "the tree draws the native component or exceeds 256 KiB".to_owned())
     }) {
         return Err(failure(format!("invalid_component_tree: {reason}")));
     }

@@ -15,6 +15,7 @@ function run(event, payload, { state = null, settings = {}, name, world = {} } =
   const calls = [];
   const host = ({ operation, arguments: args }) => {
     calls.push({ operation, arguments: args });
+    if (event === 'terminal') throw new Error('host_operation_unavailable: requires a native task');
     switch (operation) {
       case 'session.info': return { thread_id: 't1', root: '/repo', cwd: '/repo/app' };
       case 'exec.run':
@@ -54,10 +55,11 @@ function run(event, payload, { state = null, settings = {}, name, world = {} } =
 
 const command = (args, options) => run('command', args, { ...options, name: 'lazygit' });
 const emit = (state, payload, options) => run('component_event', { thread_id: 't1', origin: 'user', component: ID, ...payload }, { ...options, state });
-const draw = (state, rows = 40, settings = {}, world = {}) => run('terminal', { event: 'redraw', ledger: { thread_id: 't1', cwd: '/repo', cost: null }, client: { columns: 120, rows } }, { state, settings, world }).value;
+const draw = (state, rows = 40, settings = {}) => run('terminal', { event: 'redraw', ledger: { thread_id: 't1', cwd: '/repo', cost: null }, client: { columns: 120, rows } }, { state, settings }).value;
 const ops = (result, operation) => result.calls.filter(call => call.operation === operation).map(call => call.arguments);
 const notify = (state, text, options) => emit(state, { kind: 'notify', text }, options);
-const running = { running: true, panel: false };
+const running = { running: true, panel: false, docked: false };
+const idle = { running: false, panel: false, docked: false };
 
 test('a missing lazygit shows the install hint and starts nothing', () => {
   const result = command('', { world: { missing: true } });
@@ -85,7 +87,7 @@ test('start runs lazygit unsandboxed in the session directory with the user conf
   assert.equal(os.editInTerminal, false);
   for (const [key, template] of [['edit', /^f=\{\{filename\}\};.*omd-edit:%s:\\007' "\$f" >/], ['editAtLine', /^f=\{\{filename\}\};.*omd-edit:%s:%s\\007' "\$f" \{\{line\}\} >/], ['openDirInEditor', /^f=\{\{dir\}\};.*omd-edit:%s:\\007' "\$f" >/]]) assert.match(os[key], template);
   assert.deepEqual(ops(result, 'terminal.pane'), [{ action: 'focus', id: ID }]);
-  assert.deepEqual(result.state, { running: true, panel: true });
+  assert.deepEqual(result.state, { running: true, panel: true, docked: false });
   assert.match(result.value.display, /^lazygit started/);
 });
 
@@ -118,24 +120,25 @@ test('panel is the default placement; it registers a workspace panel shown in th
   assert.equal(result.value.display, 'lazygit started (Ctrl+] leaves it)');
   assert.equal(command('', { settings: { placement: 'panel' }, world: { docked: true } }).value.display, 'lazygit started in its workspace tab (Ctrl+] leaves it)');
   assert.deepEqual(ops(result, 'mods.service'), [{ name: 'omd.workspace', method: 'register', input: { id: 'lazygit', title: 'Lazygit', site: SITE, show: true } }, { name: 'omd.workspace', method: 'panels', input: null }]);
-  assert.deepEqual(result.state, { running: true, panel: true });
-  const view = draw(result.state, 40, {}, { docked: true });
+  assert.deepEqual(result.state, { running: true, panel: true, docked: false });
+  const placed = command('', { settings: { placement: 'panel' }, world: { docked: true } }).state;
+  assert.deepEqual(placed, { running: true, panel: true, docked: true });
+  const view = draw(placed);
   assert.equal(view.layout, undefined);
   assert.equal(view.sites[SITE].components[0].autofocus, true);
   assert.ok(draw(result.state).layout);
   const fallback = command('', { settings: { placement: 'panel' }, world: { noWorkspace: true } });
-  assert.deepEqual(fallback.state, { running: true, panel: false });
-  assert.deepEqual(draw(null, 40, { placement: 'panel' }, { docked: true }).sites[SITE].components.map(item => item.type), ['text']);
+  assert.deepEqual(fallback.state, { running: true, panel: false, docked: false });
+  assert.deepEqual(draw({ ...idle, docked: true }, 40, { placement: 'panel' }).sites[SITE].components.map(item => item.type), ['text']);
   assert.equal(draw(null, 40, { placement: 'panel' }), null);
-  assert.equal(draw(null, 40, { placement: 'panel' }, { noWorkspace: true }), null);
 });
 
 test('--stop closes a running lazygit and says so when none runs', () => {
-  const stopped = command('--stop', { state: { running: true, panel: true } });
+  const stopped = command('--stop', { state: { running: true, panel: true, docked: true } });
   assert.equal(stopped.value.display, 'lazygit stopped');
   assert.deepEqual(ops(stopped, 'terminal.pty'), [{ action: 'stop', session: 'lazygit' }]);
   assert.deepEqual(ops(stopped, 'mods.service').map(call => call.method), ['unregister']);
-  assert.deepEqual(stopped.state, { running: false, panel: false });
+  assert.deepEqual(stopped.state, { running: false, panel: false, docked: false });
   assert.equal(command('--stop').value.display, 'lazygit is not running');
   assert.equal(command('stop', { state: running }).value.display, 'lazygit stopped');
 });
@@ -185,15 +188,29 @@ test('exit stops the session, unregisters the panel and clears the state', () =>
   const full = emit(running, { kind: 'exit', session: 'lazygit', exit_code: 0, files: {} }, ended);
   assert.deepEqual(ops(full, 'terminal.pty'), [{ action: 'read', session: 'lazygit' }, { action: 'stop', session: 'lazygit' }]);
   assert.deepEqual(ops(full, 'mods.service'), []);
-  assert.deepEqual(full.state, { running: false, panel: false });
+  assert.deepEqual(full.state, idle);
   assert.equal(draw(full.state), null);
   const panel = emit({ running: true, panel: true }, { kind: 'exit', session: 'lazygit', exit_code: 1, files: {} }, { world: { ended: true, text: 'boot\n\nfatal: not a git repository\n  \n' } });
   assert.deepEqual(ops(panel, 'mods.service'), [{ name: 'omd.workspace', method: 'unregister', input: { id: 'lazygit' } }]);
-  assert.deepEqual(panel.state, { running: false, panel: false });
+  assert.deepEqual(panel.state, idle);
   assert.deepEqual(ops(panel, 'terminal.notice'), [{ text: 'lazygit exited with 1: fatal: not a git repository', kind: 'warning' }]);
   assert.deepEqual(ops(full, 'terminal.notice'), []);
   const gone = emit(running, { kind: 'exit', session: 'lazygit', exit_code: null }, ended);
-  assert.deepEqual([gone.state, ops(gone, 'terminal.notice')], [{ running: false, panel: false }, []]);
+  assert.deepEqual([gone.state, ops(gone, 'terminal.notice')], [idle, []]);
+});
+
+test('start, resume, idle and mods_changed record whether the workspace lists the panel, since drawing cannot ask', () => {
+  for (const event of ['start', 'resume', 'mods_changed', 'idle']) {
+    assert.deepEqual(run(event, null, { world: { docked: true } }).state, { ...idle, docked: true });
+    assert.deepEqual(run(event, null, { state: { ...idle, docked: true } }).state, idle);
+  }
+});
+
+test('the workspace panels channel updates the docked flag at once, from the workspace only', () => {
+  const channel = (panels, state, publisher = 'omd_workspace') => run('channel', { publisher, channel: 'omd_workspace/panels', data: { panels }, correlation: null, sequence: 1, dropped: 0 }, { state }).state;
+  assert.deepEqual(channel(['changes', 'lazygit'], idle), { ...idle, docked: true });
+  assert.deepEqual(channel([], { ...running, docked: true }), running);
+  assert.deepEqual(channel(['lazygit'], idle, 'omd_other'), idle);
 });
 
 test('a stale exit from an earlier session leaves the running one alone', () => {
@@ -207,11 +224,12 @@ test('full placement asks the workspace for its full screen mode, and falls back
   assert.deepEqual(ops(docked, 'mods.service'), [
     { name: 'omd.workspace', method: 'register', input: { id: 'lazygit', title: 'Lazygit', site: SITE, show: true } },
     { name: 'omd.workspace', method: 'mode', input: { level: 'full', target: 'lazygit' } },
+    { name: 'omd.workspace', method: 'panels', input: null },
   ]);
-  assert.deepEqual(docked.state, { running: true, panel: true });
+  assert.deepEqual(docked.state, { running: true, panel: true, docked: false });
   assert.equal(docked.value.display, 'lazygit started (Ctrl+] leaves it)');
-  assert.equal(draw(docked.state, 40, {}, { docked: true }).layout, undefined);
+  assert.equal(draw({ ...docked.state, docked: true }).layout, undefined);
   const off = command('', { world: { off: true } });
-  assert.deepEqual(ops(off, 'mods.service').map(call => call.method), ['register', 'mode', 'unregister']);
-  assert.deepEqual(off.state, { running: true, panel: false });
+  assert.deepEqual(ops(off, 'mods.service').map(call => call.method), ['register', 'mode', 'unregister', 'panels']);
+  assert.deepEqual(off.state, { running: true, panel: false, docked: false });
 });

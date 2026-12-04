@@ -29,6 +29,34 @@ test('a new release is announced once on a fresh screen and not again within a d
   assert.match(welcome(drawn.value)[0], /^Oh My Diff 1\.1\.0 is out/);
   assert.equal(drawn.state.shown.version, '1.1.0');
   assert.deepEqual(run('start', {}, drawn.state, { info }).state.banner, []);
+  const unknown = run('terminal', { presentation: { phase: 'fresh' } }, started.state);
+  assert.equal(unknown.value.sites.welcome.components.length > 1, true);
+  assert.equal(unknown.state.shown.version, '1.1.0', 'a banner drawn without a known surface is marked seen');
+});
+
+test('the banner and dialog wrap to the cells the host gives them and never drop text silently', () => {
+  const info = { installed: '1.1.0', last: { from: '1.0.0', to: '1.1.0', at: 5, retired: ['omd_old'], left_off: ['omd_new_one', 'omd_new_two'], capabilities: { omd_auto: ['exec', 'network', 'credentials'] }, catalog_updated: ['omd_a', 'omd_b'] },
+    available: { version: '1.2.0', notes: '修复'.repeat(60) } };
+  const started = run('start', {}, null, { info });
+  const draw = (client, state = started.state) => run('terminal', { ...fresh, client }, state);
+  const rowsOf = patch => patch.sites.welcome.components.filter(item => item.type === 'text').flatMap(item => item.text.split('\n'));
+  const narrow = draw({ columns: 80, rows: 30, welcome: { columns: 40, rows: 20 } });
+  assert.ok(rowsOf(narrow.value).every(row => row.length <= 40), 'no welcome row is wider than the area');
+  assert.match(rowsOf(narrow.value).join(' '), /New permissions: omd_auto \(exec, network, credentials\)/);
+  const short = draw({ columns: 80, rows: 30, welcome: { columns: 40, rows: 9 } });
+  assert.deepEqual(rowsOf(short.value).slice(-1), ['… /update shows all']);
+  assert.equal(short.state.shown.version, '1.2.0');
+  assert.equal(rowsOf(short.value).length, 3, 'six rows stay free for the other welcome cards');
+  assert.equal(draw({ columns: 80, rows: 30, welcome: { columns: 40, rows: 7 } }).state.shown, null, 'a banner that would crowd out the other cards stays unseen');
+  assert.equal(draw({ columns: 80, rows: 30, welcome: { columns: 40, rows: 2 } }).state.shown, null, 'a banner that cannot fit the area stays unseen');
+  assert.equal(draw({ columns: 80, rows: 30, welcome: null }).state.shown, null, 'and so does one the welcome cannot show');
+  assert.equal(narrow.state.shown.version, '1.2.0');
+  const opened = run('command', '', started.state, { name: 'update' }).state;
+  const dialog = patch => patch.sites.dialog.components[1].children.filter(item => item.type === 'text').flatMap(item => item.text.split('\n'));
+  const cells = text => [...text].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e80 ? 2 : 1), 0);
+  assert.ok(dialog(run('terminal', { client: { columns: 80, rows: 30 } }, opened).value).every(row => cells(row) <= 72));
+  assert.ok(dialog(run('terminal', { client: { columns: 48, rows: 30 } }, opened).value).every(row => cells(row) <= 40), 'the dialog is the screen width minus 8 below 80 columns');
+  assert.ok(dialog(run('terminal', { client: { columns: 200, rows: 30, chat: { x: 100, y: 0, columns: 60, rows: 30 } } }, opened).value).every(row => cells(row) <= 52), 'a sidebar narrows it to the chat column');
 });
 
 test('/update queues the offered release, and later or skip silence it', () => {

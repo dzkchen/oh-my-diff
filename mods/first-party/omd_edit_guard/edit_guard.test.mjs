@@ -42,7 +42,7 @@ test('each checkable file of a patch runs its checker once', () => {
   const { runs, append } = run(patch(`*** Add File: new.py\n+x\n*** Update File: ${ROOT}/src/app.mjs\n*** Move to: src/moved.js\n*** Update File: notes.md\n*** Update File: ../out.py`));
   assert.equal(append, null);
   assert.deepEqual(runs.map(({ path, extension, checker }) => [path, extension, checker[0]]), [['new.py', '.py', 'python3'], ['src/app.mjs', '.mjs', 'node'], ['src/moved.js', '.js', 'node']]);
-  assert.ok(runs.every(entry => entry.timeout === 3000));
+  assert.ok(runs.every(entry => entry.timeout === 10000));
   assert.equal(run(patch('*** Update File: a.py', false)).runs.length, 0);
 });
 
@@ -55,6 +55,8 @@ test('an error whose HEAD version parses is reported without host noise and stay
   const node = `${ROOT}/a.js:2\nlet = ;\n^^^\n\nSyntaxError: Unexpected token '='\n    at checkSyntax (node:internal/main/check_syntax:84:5)\n\nNode.js v24.22.1`;
   const broken = run(patch('*** Update File: a.js'), null, { 'a.js': [3, node] });
   assert.equal(broken.append, `${INTRODUCED}a.js:2\nlet = ;\n^^^\nSyntaxError: Unexpected token '='`);
+  const shim = "python3: error: couldn't create cache file '/tmp/xcrun_db-x' (errno=Operation not permitted)\n" + '2026-12-01 00:44:02.198 xcodebuild[86521:20017919]  DVTFilePathFSEvents: Failed to start fs event stream.\na.py:2:18: SyntaxError: x';
+  assert.equal(run(patch('*** Update File: a.py'), null, { 'a.py': [3, shim] }).append, `${INTRODUCED}a.py:2:18: SyntaxError: x`, 'macOS tool stubs log to stderr');
   const again = run(patch('*** Update File: a.js'), broken.state, { 'a.js': [5, 'a.js:3: SyntaxError'] });
   assert.equal(again.append, `${INTRODUCED}a.js:3: SyntaxError`);
   const fixed = run(patch('*** Update File: a.js'), again.state);
