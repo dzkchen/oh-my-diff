@@ -2,6 +2,38 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.6.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.6.0) — 2026-12-05
+
+Mod authors get clearer diagnostics, a typed API and the SDK on npm; the installer repairs itself and mods stop only their own processes.
+
+### New
+
+- Mod authors: `omd-mod-author check` warns about every missing capability or activation error at once; `--strict` fails on them and `--fix` declares the missing capabilities.
+- Mod authors: `omd-mod-author dev` starts the live loop in one command, and an idle session applies a mod reload at once instead of at the next turn.
+- Mod authors: `test --summary` prints one line, and scenarios warn about unknown keys with a suggestion.
+- Mod API: typed command results (`CommandOutcome`), tool handlers that declare their argument type, JSX fragments and text elements that derive their own id and label. All additive under Mod API 1.0.0.
+- SDK: `@oh-my-diff/mod-api` is published on npm.
+- Mods: `api.host.tryCallAll` sends up to 16 host calls in one batched exchange.
+
+### Changed
+
+- Trust: user-scope mods reload source edits under the grants you already approved; project-scope mods and mods inside the repository still need renewed trust. Programs outside the repository and other agent-writable paths no longer prompt after a Homebrew or system upgrade.
+- Trust: the separate authority broker, signed grants, managed policy and power daemon are gone; protected paths, user-only operations, package confirmation, the credential store, redaction and the sandboxed runner stay.
+- OMD runs in any directory, including `$HOME` and `/`.
+- Mods: processes, sidecars and panes stop only when their own mod is disabled, edited or loses its grant. `omd install` turns the mod on (`--off` opts out).
+- Installer: finds the stock Codex, skips unusable Pythons and repairs a damaged install. Releases install beside open sessions, and first-party mod changes apply at the first launch with no other session open.
+- Performance: `/mods` opens interactive on first use, warm commands fit in one frame, idle redraws on mouse moves are gone and the render runner pool grows with the number of rendering mods.
+- Switching to another provider's smaller-window model compacts the history on the previous provider first.
+- Mod manifest and source errors name the field, the value, a suggestion and `FILE:LINE`.
+- Docs: the README shows a demo and each default-on mod; the docs index is split into Use it, Extend it, Contribute and Advanced, with a glossary.
+
+### Fixed
+
+- `omd_edit_guard` reports reliably when macOS tool stubs are slow in the sandbox.
+- Terminal themes stay visible, and mod packaging can be retried after a failure.
+- Prompt consents reject a `client_id` already held by another consent in the thread, and deleting a thread removes its consent files.
+- Light themes and narrow terminals adapt correctly; client detach, `/undo` crash recovery and lazygit/yazi docking work again.
+
 ## [1.5.5](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.5.5) — 2026-11-28
 
 OMD now runs Codex 0.172.0 and keeps theme backgrounds visible when native side panes are open.
