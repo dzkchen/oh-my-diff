@@ -1080,10 +1080,6 @@ impl ModStore {
         self.commit_configuration_transaction(lock, config, lifecycle, event, detail, None)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one store transaction carries every changed document"
-    )]
     pub(super) fn commit_configuration_transaction(
         &self,
         lock: ModPackageLock,

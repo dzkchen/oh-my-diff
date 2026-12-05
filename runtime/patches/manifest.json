@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.172.0.patch",
-    "sha256": "05d176d717f38abe9981bf3c998ec4b8b2b7449ddc190e8d83a46704f71c19bc"
+    "sha256": "2ef2feaa0a35a7cd3389bf27b40ca29df9440d57bb9c127f958e309a5a4c3026"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1715,7 +1715,7 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "7d5b5b6af977ee4388ec11666d9c65c6f2c3aef764afd4e0f87754367fea7255"
+      "after": "587246163b7a1a389602b5a2894518580a72b5ab904608f939f3ebad88549526"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
@@ -1751,7 +1751,7 @@
     },
     "codex-rs/omd/src/mods/package_manager.rs": {
       "before": null,
-      "after": "1faf839d1f5305087d1a212879484c20cdf3e9d4b3f4cd3d77d064b9ced3fe20"
+      "after": "f6cb9566a195cd227b38d812a7fe97cfb7626da5da4a49a727fb55b6a1e3b432"
     },
     "codex-rs/omd/src/mods/packages.rs": {
       "before": null,
@@ -1763,7 +1763,7 @@
     },
     "codex-rs/omd/src/mods/process.rs": {
       "before": null,
-      "after": "7d75f80b89cadf815343f8fa9e5bf2915547c586038d953e86e4ed34024db363"
+      "after": "783e447188bf6d508e5b75be11b46054d48ea2e7a2e58214206c9f4071212343"
     },
     "codex-rs/omd/src/mods/process_tests.rs": {
       "before": null,
@@ -1783,7 +1783,7 @@
     },
     "codex-rs/omd/src/mods/store.rs": {
       "before": null,
-      "after": "9a988c8ffae121889fe841dba1b9624d3d7981d30980628f6a640200ed9d22f7"
+      "after": "4165fd3d552ec2c01b318a70e285cfaf25a221a05e65b16623e96810031c6e05"
     },
     "codex-rs/omd/src/mods/view.rs": {
       "before": null,
@@ -1839,7 +1839,7 @@
     },
     "codex-rs/omd/src/program_trust.rs": {
       "before": null,
-      "after": "ed824c4f12ff961f0016af748b6b38ecb6e4bce2bae8b7a159329c0362a24cef"
+      "after": "eea7078e82d6f0d626121fb087aac60a2be883aaf25f12c1d29df1fa20534c95"
     },
     "codex-rs/omd/src/resource_data.rs": {
       "before": null,
@@ -1855,7 +1855,7 @@
     },
     "codex-rs/omd/src/scoped_data.rs": {
       "before": null,
-      "after": "639c663ed4a31b1edd561ff8eaf8ddbe5b494504f6ea8a51f2c82b791bead724"
+      "after": "9ea801e55f03ea5d041ff6e09f522db4bdd946fa6125fb73d78c1f2d8d8ec7ec"
     },
     "codex-rs/omd/src/scoped_data_tests.rs": {
       "before": null,

@@ -136519,7 +136519,7 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8cfe7d086e78ceb4d6ffc3b2f1a2b570399d19b4
+index 0000000000000000000000000000000000000000..0802f401025ce804572f86c162fb8f595ad69daa
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
 @@ -0,0 +1,7537 @@
@@ -142435,7 +142435,7 @@ index 0000000000000000000000000000000000000000..8cfe7d086e78ceb4d6ffc3b2f1a2b570
 +            self.configuration_stamp = None;
 +        }
 +        let mut selections = match configuration {
-+            Ok(config) if config.schema == 1 => config.mods.iter().cloned().collect::<Vec<_>>(),
++            Ok(config) if config.schema == 1 => config.mods.to_vec(),
 +            _ => return Err(failure("callback_authority_changed")),
 +        };
 +        for selection in &mut selections {
@@ -149924,10 +149924,10 @@ index 0000000000000000000000000000000000000000..e25e0ed2ff1e1bb787435731d9ca471e
 +}
 diff --git a/codex-rs/omd/src/mods/package_manager.rs b/codex-rs/omd/src/mods/package_manager.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0e2cd82ecc1be3db05ca2a5c73c21e9bf83f5aa1
+index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d32cca6fd
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/package_manager.rs
-@@ -0,0 +1,2603 @@
+@@ -0,0 +1,2599 @@
 +use super::*;
 +use serde_json::Map;
 +use std::io::Read;
@@ -151010,10 +151010,6 @@ index 0000000000000000000000000000000000000000..0e2cd82ecc1be3db05ca2a5c73c21e9b
 +        self.commit_configuration_transaction(lock, config, lifecycle, event, detail, None)
 +    }
 +
-+    #[expect(
-+        clippy::too_many_arguments,
-+        reason = "one store transaction carries every changed document"
-+    )]
 +    pub(super) fn commit_configuration_transaction(
 +        &self,
 +        lock: ModPackageLock,
@@ -153501,7 +153497,7 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..065e1f77913ddbf0fd795c58880924e57317bfdd
+index 0000000000000000000000000000000000000000..632265c50e5bf85d3b0b2160e5c42592aceebe66
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
 @@ -0,0 +1,1148 @@
@@ -153572,7 +153568,7 @@ index 0000000000000000000000000000000000000000..065e1f77913ddbf0fd795c58880924e5
 +/// Stops a runner, reporting whether the memory watchdog had already killed it.
 +fn stop(mut child: Child) -> bool {
 +    let exceeded = untrack(child.id());
-+    let _ = child.kill();
++    child.kill();
 +    let _ = child.wait();
 +    exceeded
 +}
@@ -154633,7 +154629,7 @@ index 0000000000000000000000000000000000000000..065e1f77913ddbf0fd795c58880924e5
 +        }
 +    }
 +    let exceeded = untrack(child.id());
-+    let _ = child.kill();
++    child.kill();
 +    let status = child.wait();
 +    let errors = pipes.finish();
 +    if exceeded || overran {
@@ -156205,10 +156201,10 @@ index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189
 +}
 diff --git a/codex-rs/omd/src/mods/store.rs b/codex-rs/omd/src/mods/store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b51e4b674154e17828d972f367616f610f68c3c
+index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb227382bb45
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/store.rs
-@@ -0,0 +1,1246 @@
+@@ -0,0 +1,1243 @@
 +use super::FileStamp;
 +use super::ModConfiguration;
 +use super::ModPackage;
@@ -156235,6 +156231,7 @@ index 0000000000000000000000000000000000000000..3b51e4b674154e17828d972f367616f6
 +use std::sync::LazyLock;
 +use std::sync::Mutex;
 +
++pub(crate) type DataSelection = (u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>);
 +pub struct Trust {
 +    pub path: PathBuf,
 +    pub sha256: String,
@@ -156837,11 +156834,7 @@ index 0000000000000000000000000000000000000000..3b51e4b674154e17828d972f367616f6
 +        Ok(())
 +    }
 +
-+    pub(crate) fn data_selection(
-+        &self,
-+        owner: &str,
-+        source_sha256: &str,
-+    ) -> Result<(u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>)> {
++    pub(crate) fn data_selection(&self, owner: &str, source_sha256: &str) -> Result<DataSelection> {
 +        let configuration = self.configuration()?;
 +        let mut stamps = Some(Vec::new());
 +        let selection = super::ModHost::select(
@@ -163929,7 +163922,7 @@ index 0000000000000000000000000000000000000000..c1f5c12542ce890d42bf0d90a3244e46
 +}
 diff --git a/codex-rs/omd/src/program_trust.rs b/codex-rs/omd/src/program_trust.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cc4b70be43c046531f34f73ee5b492501efdb05
+index 0000000000000000000000000000000000000000..a1e916ef86795f41a8c5786748f47ecc51e8807a
 --- /dev/null
 +++ b/codex-rs/omd/src/program_trust.rs
 @@ -0,0 +1,308 @@
@@ -163978,7 +163971,7 @@ index 0000000000000000000000000000000000000000..0cc4b70be43c046531f34f73ee5b4925
 +            || program.starts_with(canonical(repository))
 +            || temporary.iter().any(|root| {
 +                !root.as_os_str().is_empty()
-+                    && (program.starts_with(&root) || program.starts_with(canonical(root)))
++                    && (program.starts_with(root) || program.starts_with(canonical(root)))
 +            })
 +            || writable(program)
 +                && ![
@@ -165180,10 +165173,10 @@ index 0000000000000000000000000000000000000000..067f09beb4a2bb3fafddb21430380911
 +}
 diff --git a/codex-rs/omd/src/scoped_data.rs b/codex-rs/omd/src/scoped_data.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7fb1624e03d09c3ed517cb85b372245df230642d
+index 0000000000000000000000000000000000000000..8360d0fa662a5a0d62d5ad966afbc55e91d11756
 --- /dev/null
 +++ b/codex-rs/omd/src/scoped_data.rs
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,266 @@
 +use crate::resource_data::{ResourceBinding, ResourceStore};
 +use crate::sessions::SessionIndex;
 +use serde_json::Value;
@@ -165202,12 +165195,14 @@ index 0000000000000000000000000000000000000000..7fb1624e03d09c3ed517cb85b372245d
 +    pub session_root: Option<PathBuf>,
 +    pub session_database: Option<PathBuf>,
 +    pub binding: ResourceBinding,
-+    selected: Option<(
-+        crate::FileStamp,
-+        crate::mods::ModSelection,
-+        Vec<(PathBuf, crate::FileStamp)>,
-+    )>,
++    selected: Option<SelectedData>,
 +}
++
++type SelectedData = (
++    crate::FileStamp,
++    crate::mods::ModSelection,
++    Vec<(PathBuf, crate::FileStamp)>,
++);
 +
 +pub fn operation(name: &str) -> bool {
 +    matches!(
