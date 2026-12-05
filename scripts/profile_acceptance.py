@@ -107,7 +107,7 @@ def run(artifact_dir, upstream, output):
         command("platform", "activate", "direct", "--json")
         assert command("platform", "status", "--json")["host_mode"] == "upstream_direct"
         command("platform", "activate", "platform", "--json")
-        assert call([base / "platform-bin/omd-package", "uninstall"], env)["upstream"] == str(upstream)
+        assert call([base / "platform-bin/omd-package", "uninstall", "--json"], env)["upstream"] == str(upstream)
         assert platform_store.is_dir()
         observations["platform"] = {"first_party_defaults": ["omd_logo", "omd_mods", "omd_update"], "user_mod_tool": offline["steps"][0]["value"],
                                     "disable": True, "broken_mod_recovery": True,
@@ -176,7 +176,7 @@ def run(artifact_dir, upstream, output):
         assert not next(item for item in disabled["packages"] if item["id"] == "omd_statusline")["enabled_in_store"]
         side_by_side = command("full-upgrade", *(install + ["--attach-store"]))
         assert not next(item for item in side_by_side["packages"] if item["id"] == "omd_statusline")["enabled_in_store"]
-        command("full-upgrade", "uninstall")
+        command("full-upgrade", "uninstall", "--json")
         assert (base / "full-bin/codex").is_file()
         assert not next(item for item in command("full", "status", "--json")["packages"]
                         if item["id"] == "omd_statusline")["enabled_in_store"]
@@ -188,20 +188,20 @@ def run(artifact_dir, upstream, output):
         note = base / "full-prefix/personal-note.txt"
         note.write_text("User file to preserve\n")
         try:
-            command("full", "uninstall")
+            command("full", "uninstall", "--json")
         except RuntimeError as error:
             assert "unmanaged files" in str(error) and note.is_file()
         else:
             raise AssertionError("uninstall removed an unmanaged user file")
         note.unlink()
-        assert call([base / "full-bin/omd-package", "uninstall"], env)["upstream"] == str(upstream)
+        assert call([base / "full-bin/omd-package", "uninstall", "--json"], env)["upstream"] == str(upstream)
         assert "oh-my-diff" not in tomllib.loads((home / "config.toml").read_text()).get("marketplaces", {})
         assert full_store.is_dir() and tomllib.loads(sentinel.read_text())["model"] == "preserve-user-choice"
         attached = command("full", *(install + ["--attach-store"]))
         assert [item["id"] for item in attached["packages"] if item["loaded_by_profile"]] == sorted(set(expected_defaults()) - {"omd_statusline"})
         enabled = command("full", "mod", "enable", "omd_statusline", "--json")
         assert next(item for item in enabled["packages"] if item["id"] == "omd_statusline")["loaded_by_profile"]
-        assert call([base / "full-bin/omd-package", "uninstall"], env)["upstream"] == str(upstream)
+        assert call([base / "full-bin/omd-package", "uninstall", "--json"], env)["upstream"] == str(upstream)
         observations["full"] = {"installed_mods": [item["id"] for item in full["packages"]],
                                 "default_active": active, "staged_plugins": full["plugin_bundle"]["plugins"],
                                 "inert_tool_binaries": full["installed_tools"],
