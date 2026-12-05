@@ -188,31 +188,31 @@ const LISTING_RUNTIME_FIELDS: [&str; 7] = [
 ];
 
 /// The store side of a listing, reused while the store files and every package file are unchanged.
-fn selections(store: &ModStore) -> io::Result<Arc<Selections>> {
-    let key = store.listing_stamp();
+fn selections(
+    store: &ModStore,
+    key: Value,
+    load: impl FnOnce() -> io::Result<(crate::ModPackageLock, crate::ModConfiguration)>,
+) -> io::Result<Arc<Selections>> {
     let listed = LISTED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    if let (Some(key), Some((cached, stamps, selections))) = (&key, listed)
-        && key == &cached
+    if let Some((cached, stamps, selections)) = listed
+        && key == cached
         && ModStore::stamps_unchanged(&stamps)
     {
         return Ok(selections);
     }
-    let lock = store.package_lock()?;
-    let configuration = store.configuration()?;
-    let stamps = key.as_ref().and_then(|_| {
-        ModStore::package_stamps(
-            configuration
-                .mods
-                .iter()
-                .map(|selection| selection.path.as_path()),
-        )
-    });
+    let (lock, configuration) = load()?;
+    let stamps = ModStore::package_stamps(
+        configuration
+            .mods
+            .iter()
+            .map(|selection| selection.path.as_path()),
+    );
     let mut manifests = Vec::new();
     let status =
-        store.selection_status_inspected_in(None, &configuration, &lock, Some(&mut manifests))?;
+        store.selection_status_inspected_in(&configuration, &lock, Some(&mut manifests))?;
     let selections = Arc::new(Selections {
         lock,
         configuration,
@@ -220,7 +220,7 @@ fn selections(store: &ModStore) -> io::Result<Arc<Selections>> {
         manifests,
         listing: stamps.as_ref().map(|_| Mutex::default()),
     });
-    if let (Some(key), Some(stamps)) = (key, stamps) {
+    if let Some(stamps) = stamps {
         *LISTED.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((key, stamps, selections.clone()));
     }
@@ -279,9 +279,32 @@ pub fn project_fields(mut listed: Value, arguments: Value) -> io::Result<Value> 
 }
 
 pub fn list(store: &ModStore, runtime: Option<&Value>) -> io::Result<Value> {
-    let selections = selections(store)?;
+    let selections = selections(store, store.listing_stamp(), || {
+        Ok((store.package_lock()?, store.configuration()?))
+    })?;
+    list_selected(&selections, runtime)
+}
+
+pub(crate) fn owned_list(
+    store: &ModStore,
+    runtime: &Value,
+    repository: &Path,
+    terminal_owner: Option<&str>,
+    key: Value,
+    config: &crate::ModConfiguration,
+    lock: &crate::ModPackageLock,
+) -> io::Result<(Value, Value)> {
+    let selections = selections(store, key, || Ok((lock.clone(), config.clone())))?;
+    let listed = list_selected(&selections, Some(runtime))?;
+    Ok((
+        with_route_choices(store.root(), listed, Some(repository), terminal_owner),
+        selections.status.clone(),
+    ))
+}
+
+fn list_selected(selections: &Selections, runtime: Option<&Value>) -> io::Result<Value> {
     let Some(cache) = &selections.listing else {
-        return Ok(listing(&selections, runtime)?.0);
+        return listing(selections, runtime);
     };
     let read = listing_key(runtime);
     let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
@@ -290,10 +313,8 @@ pub fn list(store: &ModStore, runtime: Option<&Value>) -> io::Result<Value> {
     {
         return Ok(listed.clone());
     }
-    let (listed, cacheable) = listing(&selections, runtime)?;
-    if cacheable {
-        *cache = Some((read, listed.clone()));
-    }
+    let listed = listing(selections, runtime)?;
+    *cache = Some((read, listed.clone()));
     Ok(listed)
 }
 
@@ -404,7 +425,7 @@ pub fn listing_key(runtime: Option<&Value>) -> Value {
     })
 }
 
-fn listing(selections: &Selections, runtime: Option<&Value>) -> io::Result<(Value, bool)> {
+fn listing(selections: &Selections, runtime: Option<&Value>) -> io::Result<Value> {
     let Selections {
         lock,
         configuration,
@@ -412,7 +433,6 @@ fn listing(selections: &Selections, runtime: Option<&Value>) -> io::Result<(Valu
         manifests,
         ..
     } = selections;
-    let mut cacheable = true;
     let generation = configuration.revision;
     let selections = status["selections"]
         .as_array()
@@ -436,18 +456,7 @@ fn listing(selections: &Selections, runtime: Option<&Value>) -> io::Result<(Valu
                 .packages
                 .get(id)
                 .filter(|_| selection["packaged"] == true);
-            let pending_manifest;
-            let manifest = if selection["reason"] == "managed_pending_sync" {
-                cacheable = false;
-                pending_manifest = selection["path"]
-                    .as_str()
-                    .and_then(|path| ModStore::inspect_package(Path::new(path)).ok())
-                    .map(|inspected| inspected["manifest"].clone())
-                    .unwrap_or(Value::Null);
-                &pending_manifest
-            } else {
-                &manifests[index]
-            };
+            let manifest = &manifests[index];
             let api = manifest["api"]
                 .as_str()
                 .or(locked.map(|package| package.api.as_str()))
@@ -543,14 +552,11 @@ fn listing(selections: &Selections, runtime: Option<&Value>) -> io::Result<(Valu
                 })
             }),
     );
-    Ok((
-        json!({
-            "packages": packages,
-            "generation": generation,
-            "reload_error": runtime.map_or(Value::Null, |runtime| runtime["reload_error"].clone()),
-        }),
-        cacheable,
-    ))
+    Ok(json!({
+        "packages": packages,
+        "generation": generation,
+        "reload_error": runtime.map_or(Value::Null, |runtime| runtime["reload_error"].clone()),
+    }))
 }
 
 pub fn preview(store: &ModStore, arguments: Value) -> io::Result<PackagePreview> {

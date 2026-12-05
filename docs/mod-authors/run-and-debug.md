@@ -1,6 +1,6 @@
 # Run and debug a mod
 
-Use `pnpm watch` to reload a mod as you edit it in a scratch store. The commands below also report failures and
+Use `pnpm dev` to reload a mod in a scratch store as you edit it. The commands below also report failures and
 measure startup time and memory use. For all author commands, see the [authoring reference](../../mods/reference/authoring.md).
 
 ## Before you begin
@@ -15,6 +15,20 @@ You need:
 ## Run it in a scratch store
 
 A scratch store is an empty mod store you create for testing, so your real mods and their data aren't touched.
+
+### Start the live loop in one command
+
+From the mod's folder:
+
+```sh
+pnpm dev
+```
+
+`pnpm dev` creates the scratch store `.omd/dev-store` in the mod's folder the first time, prints the command that
+starts `codex` on it, then watches the mod as in step 2 below. Run the printed command in a second terminal. To use
+another store, pass its path: `pnpm dev /tmp/my-store`.
+
+### Set it up step by step
 
 1. Create the store:
 
@@ -32,7 +46,7 @@ A scratch store is an empty mod store you create for testing, so your real mods 
 
    - inspects the folder
    - trusts its current version in the store and turns it on
-   - queues a reload of any `codex` running on that store
+   - asks any `codex` running on that store to reload
    - copies the store's type declarations into `.omd/`
    - reloads the mod 100 ms after each saved change
 
@@ -55,8 +69,8 @@ A scratch store is an empty mod store you create for testing, so your real mods 
      -c 'model_providers.offline={name="offline",base_url="http://127.0.0.1:9/v1",wire_api="responses"}'
    ```
 
-A running `codex` picks up a reload between turns. `/omd` > **Reload mods** reloads at once while no
-turn is running.
+A `codex` with no turn running applies the reload at once. During a turn, it applies the reload when the turn
+ends. When the edited mod fails to activate, `watch` prints `activation_failed` with the error.
 
 Point `watch` only at a scratch store, and only at code you wrote or reviewed: it trusts whatever it watches. To try
 the mod in your real store, [install it](publish-a-mod.md#install-it-from-a-folder) and review its permissions.

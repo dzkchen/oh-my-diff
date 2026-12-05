@@ -177,7 +177,7 @@ impl ContractDocument {
     }
 
     pub fn digest(&self) -> String {
-        let value = crate::broker::canonical(&serde_json::to_value(self).unwrap_or(Value::Null));
+        let value = crate::canonical_json(&serde_json::to_value(self).unwrap_or(Value::Null));
         crate::sha256_hex(value)
     }
 

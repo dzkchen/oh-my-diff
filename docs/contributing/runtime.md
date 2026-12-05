@@ -253,8 +253,7 @@ docker run --rm -it -v omd-work:/home/omd/work oh-my-diff
 
 Inside the container, run the `build.py` commands on this page. The work root is `/home/omd/work`, kept in the
 `omd-work` volume. Rebuild the image after you change the checkout. The binaries build, and the Python,
-`mods:check` and most `mods:test` checks pass there. Tests that start a mod runner or the authority broker fail by
-design.
+`mods:check` and most `mods:test` checks pass there. Tests that start a mod runner fail by design.
 
 ## build.py commands
 

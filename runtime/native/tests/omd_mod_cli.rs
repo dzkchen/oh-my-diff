@@ -100,7 +100,7 @@ fn credentials_cli_stores_and_replaces_a_mod_owned_secret_from_stdin() {
     );
     let second = add("second-key");
     assert_eq!(second["id"], first["id"]);
-    let profiles = codex_omd::credentials::CredentialProfiles::local(&store).unwrap();
+    let profiles = codex_omd::credentials::CredentialProfiles::open(&store).unwrap();
     let id = first["id"].as_str().unwrap();
     assert_eq!(
         profiles.owned_secret(id, "fixture_mod").unwrap()["value"],

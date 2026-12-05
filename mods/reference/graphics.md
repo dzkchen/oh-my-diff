@@ -208,8 +208,8 @@ callback admission errors (`terminal_blit_unknown`, `terminal_blit_not_owned`, `
 
 - The host retains the original descriptor, copies a bounded immutable frame, and never reopens a process-supplied
   path. Replacing the pathname cannot redirect the read.
-- Handles are bound to the thread, mod generation, raster and process lifetime; stopping/reloading the process
-  revokes them.
+- Handles are bound to the thread, the mod's source, raster and process lifetime; stopping the process or changing
+  the mod revokes them.
 - Frames are limited to 4,096 pixels per side (64 MiB for RGBA), with one newest pending image per raster.
 - General POSIX shared memory is not granted by the sandbox; the private file works under the existing process
   sandbox.

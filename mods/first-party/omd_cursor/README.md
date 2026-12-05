@@ -38,8 +38,8 @@ For example, `/cursor setup work` enrolls a second account, whose models appear 
 Run `/cursor setup` again when the key expires or after changing the SDK dependencies. Each run is a fresh enrollment
 that replaces the stored key. A denied, abandoned or timed-out login leaves any existing enrollment untouched.
 
-Setup gives up after 30 minutes overall, 2 minutes for the `pnpm` install and 10 minutes for handing the key to
-`omd-mod` (which can wait for your authorization). Each timeout says to run `/cursor setup` again.
+Setup gives up after 30 minutes overall, 2 minutes for the `pnpm` install and 1 minute for handing the key to
+`omd-mod`. Each timeout says to run `/cursor setup` again.
 
 ## Settings
 
@@ -49,8 +49,8 @@ It has no settings.
 
 - Node 22.18 or later and `pnpm` on your `PATH`, and `omd-mod` (the installer links it into `~/.local/bin`). The SDK
   isn't bundled: setup installs `@cursor/sdk@1.0.35`, and Cursor's license applies.
-- The [authority broker](../../../docs/trust-and-permissions.md#protect-credentials-with-the-authority-broker) stores
-  the API key for `omd_cursor`. The key never touches disk, and neither the mod nor the model receives it.
+- `omd-mod` stores the API key for `omd_cursor` in the mod store's credential file (mode 0600, readable by your user,
+  like `~/.codex/auth.json`), behind the credential gateway. Neither the mod nor the model receives it.
 - The SDK dependency tree is pinned in the service grant and launched from a private snapshot. A custom SDK entrypoint
   (`node setup.mjs SDK_ENTRY`, for tests) must be in its own directory, separate from the mod store. Setup refuses one
   that contains the store.

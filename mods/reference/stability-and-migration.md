@@ -9,13 +9,14 @@ Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 
 ## Stability
 
-API `1.0.0` is stable.
+API `1.0.0` is stable. The `@oh-my-diff/mod-api` package has its own version: `omd.api` in its `package.json` names
+the Mod API it describes, and SDK fixes that leave the API unchanged ship as `1.0.1`, `1.0.2` and so on.
 
 Terminal configuration targeting (`target`, `reset`, settings `scope`, package `reset` and `save-defaults` actions) and package
 inheritance metadata are experimental additions. Settings and enablement changes are saved for every terminal by default;
 `target: "terminal"` opts in to a change for the current terminal only.
-`PackageState.scope` now includes `managed`: `packages.list` already returned administrator-managed mods, and the type
-was corrected to match.
+`PackageState.scope` includes `managed`. It stays in the type for Mod API `1.0.0`, but nothing is administrator-managed
+any more, so `packages.list` returns only `user` and `project`.
 [The conformance registry](https://github.com/dzkchen/oh-my-diff/blob/main/mods/conformance/contract.json) marks each
 public operation, event, capability, interceptor, component, render site, view field, classic hook and author command as
 frozen or experimental:
@@ -23,6 +24,9 @@ frozen or experimental:
 - Frozen entries keep their shape through `2027-10-19`. A breaking change to one needs a major version and a migration
   note.
 - Experimental ones may change in any release.
+- A frozen event or render prop can gain a new value in a minor release, such as `compaction_end`'s
+  `outcome: "stopped"` in OMD 1.5.4. Give every `switch` on such a value a default branch rather than an exhaustive
+  `never` check.
 - A frozen entry's `experimental_fields` (fields added after 1.0.0, such as the `workspace.watch` `key`) are
   experimental too.
 
@@ -31,7 +35,9 @@ Version and support rules are in
 
 ### Experimental entries in the registry
 
-The registry marks these entries experimental in Mod API `1.0.0`:
+The registry marks these entries experimental in Mod API `1.0.0`. `api.d.ts` tags each one `@experimental`, or lists
+them in a note above the type for capabilities, classic hooks, components and view sites, so your editor shows the
+status:
 
 | Kind | Experimental entries |
 | --- | --- |
@@ -44,7 +50,7 @@ The registry marks these entries experimental in Mod API `1.0.0`:
 | View fields | `background`, `footer`, `foreground`, `header`, `key_contexts`, `panels`, `placeholder`, `surface_styles`, `underlay` |
 | View sites | `header` |
 | Classic hooks | `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `Elicitation`, `ElicitationResult`, `FileChanged`, `InstructionsLoaded`, `MessageDisplay`, `Notification`, `PermissionDenied`, `PermissionRequest`, `PostCompact`, `PostModelSwitch`, `PostToolBatch`, `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `PreModelSwitch`, `PreToolUse`, `SessionEnd`, `SessionStart`, `Setup`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `UserPromptExpansion`, `UserPromptSubmit`, `WorktreeCreate`, `WorktreeRemove` |
-| Author commands | `cost` |
+| Author commands | `cost`, `dev` |
 
 ### Experimental features without a registry entry
 
@@ -64,6 +70,7 @@ These experimental features have no registry entry of their own:
 | `terminal_pty_v2` | The terminal pane extension: keys, mouse, cursor, OSC signals, session directories, binary pins and `autofocus` |
 | Plugin components | [The `.codex-plugin/omd.json` mod component descriptor and `omd COMMAND` shell dispatch](plugin-components.md) |
 | `package_contributes_v1` | The manifest's [`contributes`](packaging.md#contributes) declaration |
+| `host_call_batch_v1` | [`api.host.tryCallAll`](managed-processes.md#several-host-calls-in-one-exchange-experimental) |
 
 ### Frozen entries with experimental fields
 
@@ -103,6 +110,31 @@ OMD doesn't provide closure-based client modules, vendor kill switches, raw secr
 clients, rich children inside buttons (a button uses its typed `text`), audio, telemetry and floating panes.
 
 ## Migration notes
+
+These type changes ship in the release after OMD 1.5.5. Mod behavior doesn't change.
+
+- An `api.tool` handler (frozen in Mod API `1.0.0`) may declare its argument type:
+  `api.tool(spec, ({ path }: { path: string }) => …)`. The change is additive: a handler typed `(input: Json)` and a
+  wrapper declared as `ModAPI['tool']` still compile.
+- A command handler's `input` (frozen in Mod API `1.0.0`) is typed `string | null` instead of `Json`, so a handler
+  typed `(input: Json)` still compiles. A command typed in the TUI or bound to a key gets its argument text or null.
+  Author tools (`omd-mod command`, `cost` ARGS_JSON and scenario `invoke` payloads) pass their payload as-is, so
+  give scenarios string payloads. The new `CommandOutcome` type
+  checks a result's keys: annotate a handler's result with it, and TypeScript rejects a misspelled key or `insert`
+  together with `submit`. `CommandResult` is unchanged, so a command can still return any JSON value to
+  `commands.invoke`.
+
+The author commands change in the same release:
+
+- `test` (frozen) gains `--summary`, which prints one line (`test: N passed, 0 failed (...)`) instead of the JSON
+  trace. Without it, `test` prints the trace as before, and the exit code is unchanged.
+- `check` (frozen) also loads the mod once. A mod that throws in `activate` or misses a capability gets a warning on
+  standard error with the same detail, and `check` still prints `check: ok` and exits 0. The new `--strict` flag
+  fails on those warnings; errors `check` raised before stay errors.
+- A scenario key OMD doesn't know, such as `expct`, still doesn't fail the run. The trace gains a `warnings` list that
+  names the key and the closest known one, and `test`, `run` and `debug` print each warning to standard error.
+- Manifest and source-use errors keep their leading code and add the field, the value, a suggestion and `FILE:LINE`.
+  Match on the code, not the whole message.
 
 These changes ship in OMD 1.5.4.
 

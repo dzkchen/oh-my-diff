@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "as_of": "2026-11-28",
+  "as_of": "2026-12-05",
   "host": {
     "codex": "0.172.0",
-    "omd": "1.5.5",
+    "omd": "1.6.0",
     "release_status": "stable",
-    "latest_stable": "1.5.5",
+    "latest_stable": "1.6.0",
     "stability": "stable",
     "current_api": "1.0.0",
     "package_schemas": [
@@ -92,6 +92,7 @@
       "binary_evidence_v1",
       "package_controls_v1",
       "package_index_paging_v1",
+      "host_call_batch_v1",
       "tool_batch_success_v1",
       "code_mode_values_v1",
       "workspace_watch_key_v1",

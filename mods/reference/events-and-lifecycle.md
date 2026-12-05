@@ -68,7 +68,7 @@ experimental may change in any release
 | `thread_settings` | `{cwd, roots, model, effort, provider}` | nothing | `api.on` | frozen | [Lifecycle events](#lifecycle-events) |
 | `worktree` | `{phase, path, owner}` | nothing | `api.on` | experimental | [Lifecycle events](#lifecycle-events) |
 | `mods_changed` | `{active}` | nothing | `api.on` | experimental | [Lifecycle events](#lifecycle-events) |
-| `peer_message` | `{id, from, to, correlation, untrusted, data, sent_at_ms}` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer-message-authentication-and-delivery) |
+| `peer_message` | `{id, from, to, correlation, untrusted, data, sent_at_ms}` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer-message-delivery) |
 | `peer_receipt` | `PeerReceipt` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#peer_receipt-events) |
 | `turn_queue` | `{key, status, reason?, turn_id?}` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](sessions-and-turns.md#turnsqueued-turnsdequeue-and-turn_queue-events) |
 

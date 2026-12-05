@@ -31,7 +31,8 @@ omd install 'git+https://github.com/author/repo#v1.2.3:mod' # Git tag and folder
 omd install ./my-mod                                        # local folder
 ```
 
-Each install shows the source, license and permissions and asks first. Installing doesn't turn the mod on.
+Each install shows the source, license and permissions, asks once, then installs the mod and turns it on. Add
+`--off` to install it without turning it on.
 
 OMD refuses a mod built for another API version (`incompatible_api`), and checks a curated download against its
 pinned hash (see [how trust is bound](trust-and-permissions.md#installing-doesnt-turn-a-mod-on)).
@@ -65,7 +66,7 @@ omd mods rollback burn_meter   # the previous version
 omd mods remove burn_meter     # uninstall; cache, state and local sources are kept
 ```
 
-A mod installed from a folder runs from that folder, and an edit to the folder stops it until you review it again
+A mod installed from a folder runs from that folder. User-scope mods reload source edits automatically, while project-scope mods and mods kept inside the repository you run OMD in require renewed trust
 (see [how trust is bound](trust-and-permissions.md#installing-doesnt-turn-a-mod-on)). To freeze a version, install a
 Git tag or a package instead.
 
@@ -87,11 +88,9 @@ Each previews the changes and asks for approval:
 
 `/omd` offers the same two actions. If you change a setting defined in a mod's settings file, OMD updates that line
 and preserves the file's comments. In `/mods` and `/omd`, you can change the settings of a mod the installer keeps
-on, but you can't turn it off. You can't change administrator-managed mods.
+on, but you can't turn it off.
 
 ## Next steps
 
 - If a mod breaks `codex`, see [troubleshooting](troubleshooting.md).
 - For every subcommand, see [commands](commands.md).
-- For organizations, the [administrator policy](../mods/reference/administrator-policy.md)
-  controls which mods may run.

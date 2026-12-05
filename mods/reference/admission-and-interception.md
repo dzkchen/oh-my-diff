@@ -41,7 +41,7 @@ handler cannot undo a required one.
   `admission_policy_unavailable`. Disabling or reloading the policy mod in `/omd` (or with `omd-mod
   disable`) restores the refused packages. An expired or revoked `policy` grant stops judging.
 - The `policy` grant gives a policy mod no authority of its own. It cannot add capabilities, issue or widen grants,
-  change broker or managed policy, or reach authority operations, which are not host operations.
+  or reach authority operations, which are not host operations.
 - Approving a command that the user's own execpolicy rules forbid needs the `approve.override` grant (see
   [forbidden commands](app-bridge-and-approvals.md#forbidden-commands-and-non-delegable-requests)). Managed rules are
   never overridable.

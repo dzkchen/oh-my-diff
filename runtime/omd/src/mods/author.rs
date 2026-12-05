@@ -20,6 +20,70 @@ struct OfflineHost {
     owner: String,
 }
 
+const SCENARIO_KEYS: &[&str] = &[
+    "schema",
+    "virtual_time_ms",
+    "environment",
+    "settings",
+    "packages",
+    "tiers",
+    "host_operations",
+    "steps",
+];
+
+const STEP_KEYS: &[&str] = &[
+    "type",
+    "expect",
+    "expect_error",
+    "cancelled",
+    "thread_id",
+    "payload",
+];
+
+fn step_keys(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "invoke" => &["mod", "event", "name"],
+        "event" => &["event"],
+        "tool_outcome" | "agent" | "reload" | "status" | "tool_exposure" => &[],
+        "advance_time" => &["ms"],
+        "wait_until" => &["check", "until", "every_ms", "max_ms"],
+        "state" => &["mod", "value"],
+        "terminal_mount" => &["mod"],
+        "terminal_interact" => &["mod", "client", "key", "component", "value", "pointer"],
+        "component" => &[
+            "mod", "module", "instance", "props", "columns", "rows", "events",
+        ],
+        "client_attach" => &["name", "renderer", "viewport", "focused"],
+        "client_detach" => &["id"],
+        "intercept" => &["surface", "core", "origin"],
+        _ => return None,
+    })
+}
+
+fn unknown_keys(value: &Value, path: &str, known: &[&str], warnings: &mut Vec<String>) {
+    for key in value
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.keys())
+        .filter(|key| !known.contains(&key.as_str()))
+    {
+        warnings.push(format!(
+            "{path}{key}: unknown key{}",
+            did_you_mean(key, known)
+        ));
+    }
+}
+
+fn unknown_step_keys(step: &Value, path: &str, warnings: &mut Vec<String>) {
+    let Some(own) = step_keys(step["type"].as_str().unwrap_or_default()) else {
+        return;
+    };
+    unknown_keys(step, path, &[STEP_KEYS, own].concat(), warnings);
+    if let Some(check) = step.get("check") {
+        unknown_step_keys(check, &format!("{path}check."), warnings);
+    }
+}
+
 const POINTER_ACTIONS: [&str; 8] = [
     "down",
     "up",
@@ -313,6 +377,16 @@ impl ModHost {
         if scenario.get("schema").and_then(Value::as_u64) != Some(1) {
             return Err(failure("offline_scenario_schema_1_required"));
         }
+        let mut warnings = Vec::new();
+        unknown_keys(&scenario, "", SCENARIO_KEYS, &mut warnings);
+        for (index, step) in scenario["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            unknown_step_keys(step, &format!("steps[{index}]."), &mut warnings);
+        }
         let mut now_ms = scenario
             .get("virtual_time_ms")
             .and_then(Value::as_u64)
@@ -325,44 +399,8 @@ impl ModHost {
         if steps.len() > 256 {
             return Err(failure("offline_step_limit"));
         }
-        let mut tiers = BTreeMap::new();
-        for (id, tier) in scenario
-            .get("tiers")
-            .map(|tiers| {
-                tiers
-                    .as_object()
-                    .ok_or_else(|| failure("offline_tiers_must_be_an_object"))
-            })
-            .transpose()?
-            .into_iter()
-            .flatten()
-        {
-            let tier: ManagedTier = serde_json::from_value(tier.clone())
-                .map_err(|_| failure(format!("offline_tier_invalid: {id}")))?;
-            let loaded = self
-                .loaded
-                .get(id)
-                .ok_or_else(|| failure(format!("offline_tier_unknown_mod: {id}")))?;
-            tiers.insert(id.clone(), (tier, (*loaded.selection).clone()));
-        }
-        self.tier_selections = tiers
-            .iter()
-            .map(|(id, (_, selection))| (id.clone(), selection.clone()))
-            .collect();
-        let result = self.offline_steps(steps, &tiers, &mut host, &mut now_ms);
-        self.tier_selections.clear();
+        let result = self.offline_steps(steps, &mut host, &mut now_ms);
         process::detach(&host.owner);
-        for (id, (_, selection)) in tiers {
-            if let Some(loaded) = self
-                .loaded
-                .get_mut(&id)
-                .filter(|loaded| loaded.selection.scope == MANAGED_SCOPE)
-            {
-                let current = Arc::make_mut(&mut loaded.selection);
-                current.scope = selection.scope;
-                current.tier = selection.tier;
-            }
-        }
         self.virtual_time_ms = None;
         let outputs = result?;
         host.finish()?;
@@ -375,26 +413,18 @@ impl ModHost {
         Ok(
             json!({"schema":1,"offline":true,"paid_requests":0,"virtual_time_ms":now_ms,
             "steps":outputs,"host_calls":host.calls,"unused_mock_replies":remaining,
-            "status":self.status()}),
+            "status":self.status(),"warnings":warnings}),
         )
     }
 
     fn offline_steps(
         &mut self,
         steps: &[Value],
-        tiers: &BTreeMap<String, (ManagedTier, ModSelection)>,
         host: &mut OfflineHost,
         now_ms: &mut u64,
     ) -> Result<Vec<Value>> {
         let mut outputs = Vec::new();
         for (index, step) in steps.iter().enumerate() {
-            for (id, (tier, _)) in tiers {
-                if let Some(loaded) = self.loaded.get_mut(id) {
-                    let selection = Arc::make_mut(&mut loaded.selection);
-                    selection.scope = MANAGED_SCOPE.to_owned();
-                    selection.tier = Some(*tier);
-                }
-            }
             let kind = step
                 .get("type")
                 .and_then(Value::as_str)
@@ -1096,11 +1126,6 @@ const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Install it with omd install REFERENCE, or trust a folder with omd-mod trust STORE PACKAGE SHA256 CAPABILITIES_CSV.",
     ),
     (
-        "managed_by_policy",
-        "Administrator policy requires this mod, so it cannot be turned off locally.",
-        "Run omd-mod policy explain STORE to see the policy, then ask your administrator to change it.",
-    ),
-    (
         "explicit_repository_required",
         "The command works on one repository's data or runs a mod's shell command, and no repository was given.",
         "Pass --repo PATH. For `omd store` data that isn't tied to a repository, pass --scope user.",
@@ -1132,6 +1157,32 @@ mod explanation_tests {
             unknown["cause"],
             "OMD has no explanation for nonsense_code; its cause is unknown."
         );
+    }
+
+    #[test]
+    fn author_errors_name_the_field_value_and_location() {
+        let scenario = json!({"schema": 1, "steps": [{"type": "advance_time", "ms": 1},
+            {"type": "wait_until", "check": {"type": "status", "expct": 1}, "until": 1, "max_ms": 1}]});
+        let mut warnings = Vec::new();
+        unknown_step_keys(&scenario["steps"][1], "steps[1].", &mut warnings);
+        assert_eq!(
+            warnings,
+            ["steps[1].check.expct: unknown key (did you mean \"expect\"?)"]
+        );
+        let manifest = format!(
+            "{{\n  \"schema\": {MOD_PACKAGE_SCHEMA_VERSION},\n  \"id\": \"m\",\n  \"version\": \"1.0.0\",\n  \"api\": \"{MOD_API_VERSION}\",\n  \"state_version\": 1,\n  \"capabilities\": [\"tools\", \"comands\"]\n}}"
+        );
+        let error = ModPackage::parse(manifest.as_bytes())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "unsupported_or_duplicate_capability: capabilities[1] \"comands\" (did you mean \"commands\"?) at mod.json:7"
+        );
+        let explained = ModHost::capability_explanation(
+            "undeclared_operation_use: exec.run at index.ts:3 (declare \"exec\")",
+        );
+        assert_eq!(explained["known"], true);
     }
 }
 

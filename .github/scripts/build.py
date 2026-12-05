@@ -464,9 +464,7 @@ def artifacts(args):
         shutil.copy2(built / artifact.name, output / artifact.name)
     if build_provenance.hashes(output) != unsigned["unsigned"]:
         raise SystemExit("release artifacts changed during copying")
-    for artifact in release_artifacts.ARTIFACTS:
-        if artifact.hardened:
-            release_lock.sign(output / artifact.name)
+    release_lock.seal(output)
     build_provenance.record_signing(output, unsigned)
     pack_sdk(output)
     print(output)

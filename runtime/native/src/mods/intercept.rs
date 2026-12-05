@@ -12,7 +12,7 @@ pub(super) async fn chain(
     required: bool,
     input: Value,
     origin: Value,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     executor: impl FnMut(Value) -> std::io::Result<Value> + Send + 'static,
 ) -> Result<codex_omd::ModChain, String> {
     let secondary = !Arc::ptr_eq(&runtime, &core.runtime);
@@ -27,7 +27,7 @@ pub(super) async fn chain(
         .flatten();
     let handle = tokio::task::spawn_blocking(move || {
         let _thread = codex_omd::StateThread::enter(Some(thread));
-        let active = || !flag.load(Ordering::Acquire);
+        let active = || !flag.is_cancelled();
         codex_omd::intercept_shared(
             &runtime,
             surface,
@@ -63,7 +63,7 @@ pub(super) async fn chain(
                     .lock()
                     .map_err(|_| "mod_runtime_poisoned".to_owned())?;
                 runtime
-                    .refresh(&|| !flag.load(Ordering::Acquire))
+                    .refresh(&|| !flag.is_cancelled())
                     .map_err(|error| error.to_string())?;
                 let grants = runtime.grants(&caller).ok_or("host_caller_inactive")?;
                 if grants.source_sha256 != source || Some(grants.capabilities) != capabilities {
@@ -163,6 +163,57 @@ pub(super) fn install_notifier(core: &Arc<Core>) {
     ));
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+
+static IDLE_WORKERS: Mutex<Vec<(u64, std::sync::mpsc::Sender<Job>)>> = Mutex::new(Vec::new());
+static NEXT_WORKER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const WORKER_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+// Host operation futures need a Tokio worker's stack, so they run on reused threads that have one.
+fn run_on_worker(job: Job) -> std::io::Result<()> {
+    let idle = IDLE_WORKERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .pop();
+    let job = match idle {
+        Some((_, worker)) => match worker.send(job) {
+            Ok(()) => return Ok(()),
+            Err(std::sync::mpsc::SendError(job)) => job,
+        },
+        None => job,
+    };
+    let (worker, jobs) = std::sync::mpsc::channel::<Job>();
+    let _ = worker.send(job);
+    let id = NEXT_WORKER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::thread::Builder::new()
+        .name("omd-host-call".into())
+        .stack_size(codex_async_utils::THREAD_STACK_SIZE_BYTES)
+        .spawn(move || {
+            loop {
+                match jobs.recv_timeout(WORKER_IDLE) {
+                    Ok(job) => {
+                        job();
+                        IDLE_WORKERS
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push((id, worker.clone()));
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let mut idle = IDLE_WORKERS
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if let Some(index) = idle.iter().position(|(idle, _)| *idle == id) {
+                            idle.swap_remove(index);
+                            return;
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        })?;
+    Ok(())
+}
+
 pub(super) fn dispatcher(core: &Arc<Core>) -> codex_omd::host::SessionDispatcher {
     let weak = Arc::downgrade(core);
     let session = tokio::runtime::Handle::try_current().ok();
@@ -234,27 +285,28 @@ pub(super) fn dispatcher(core: &Arc<Core>) -> codex_omd::host::SessionDispatcher
                     .lock()
                     .map_err(|_| std::io::Error::other("mod_runtime_poisoned"))?;
                 runtime.refresh(active)?;
-                (
-                    facts(&runtime).remove(caller).unwrap_or_default(),
-                    runtime.generation(),
-                )
+                (fact(&runtime, caller), runtime.generation())
             };
-            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancelled = CancellationToken::new();
             if expected_source.is_some_and(|expected| expected != source) {
                 return Err(std::io::Error::other("host_caller_source_changed"));
             }
             let policy: Option<codex_protocol::models::PermissionProfile> =
                 policy.cloned().map(serde_json::from_value).transpose()?;
-            let _cancellation = Cancellation(cancelled.clone());
-            let stopped = AtomicBool::new(false);
-            let operation = || {
-                handle.block_on(async {
-                    tokio::select! {
+            let _cancellation = cancelled.clone().drop_guard();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let stopped = CancellationToken::new();
+            let (caller, flag, stop) = (caller.to_owned(), cancelled, stopped.clone());
+            let job = move || {
+                handle.block_on(async move {
+                    let value = tokio::select! {
+                        biased;
+                        () = stop.cancelled() => Err(std::io::Error::other("callback_cancelled")),
                         value = operations::dispatch_with_policy(
                             &core,
                             &lead,
                             Caller {
-                                id: caller,
+                                id: &caller,
                                 source: &source,
                                 grants,
                                 generation,
@@ -263,41 +315,26 @@ pub(super) fn dispatcher(core: &Arc<Core>) -> codex_omd::host::SessionDispatcher
                             },
                             None,
                             request,
-                            &cancelled,
+                            &flag,
                             policy.as_ref(),
                         ) => value.map_err(std::io::Error::other),
-                        () = async {
-                            while !stopped.load(Ordering::Acquire) {
-                                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                            }
-                        } => Err(std::io::Error::other("callback_cancelled")),
-                    }
+                    };
+                    let _ = tx.send(value);
                 })
             };
-            // Callers include small-stack callback threads; the future is built and polled on a thread with a Tokio worker's stack.
-            let wait = || {
-                std::thread::scope(|scope| {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::Builder::new()
-                        .name("omd-host-call".into())
-                        .stack_size(codex_async_utils::THREAD_STACK_SIZE_BYTES)
-                        .spawn_scoped(scope, move || {
-                            let _ = tx.send(operation());
-                        })?;
-                    loop {
-                        match rx.recv_timeout(std::time::Duration::from_millis(20)) {
-                            Ok(result) => return result,
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                                if !active() {
-                                    stopped.store(true, Ordering::Release);
-                                }
-                            }
-                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                return Err(unavailable("host operation thread failed"));
-                            }
+            run_on_worker(Box::new(job))?;
+            let wait = || loop {
+                match rx.recv_timeout(std::time::Duration::from_millis(20)) {
+                    Ok(result) => return result,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if !active() {
+                            stopped.cancel();
                         }
                     }
-                })
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err(unavailable("host operation task failed"));
+                    }
+                }
             };
             if worker {
                 tokio::task::block_in_place(wait)

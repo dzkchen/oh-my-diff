@@ -21,6 +21,61 @@ pub fn pinned(store: &Path, owner: &str, program: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn agent_writable(
+    program: &Path,
+    target: &Path,
+    repository: &Path,
+    writable: &dyn Fn(&Path) -> bool,
+) -> bool {
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let temporary = [
+        "/tmp",
+        "/private/tmp",
+        "/var/folders",
+        "/private/var/folders",
+    ]
+    .map(PathBuf::from)
+    .into_iter()
+    .chain(std::env::var_os("TMPDIR").map(PathBuf::from))
+    .collect::<Vec<_>>();
+    [program, target].into_iter().any(|program| {
+        program.starts_with(repository)
+            || program.starts_with(canonical(repository))
+            || temporary.iter().any(|root| {
+                !root.as_os_str().is_empty()
+                    && (program.starts_with(&root) || program.starts_with(canonical(root)))
+            })
+            || writable(program)
+                && ![
+                    "/bin",
+                    "/sbin",
+                    "/usr/bin",
+                    "/usr/sbin",
+                    "/System",
+                    "/usr/local",
+                    "/opt/homebrew",
+                    "/home/linuxbrew/.linuxbrew",
+                ]
+                .iter()
+                .any(|root| program.starts_with(root))
+    })
+}
+
+pub fn trusted(
+    store: &Path,
+    owner: &str,
+    program: &Path,
+    hash: &str,
+    repository: &Path,
+    writable: &dyn Fn(&Path) -> bool,
+) -> bool {
+    let target = program
+        .canonicalize()
+        .unwrap_or_else(|_| program.to_owned());
+    !agent_writable(program, &target, repository, writable)
+        || pinned(store, owner, program).as_deref() == Some(hash)
+}
+
 pub fn pin(store: &Path, owner: &str, program: &Path, hash: &str) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("program_pin_failed: {error}");
     let lock = std::fs::OpenOptions::new()
@@ -94,12 +149,14 @@ pub fn ensure(
     owner: &str,
     program: &Path,
     hash: &str,
+    repository: &Path,
+    writable: &dyn Fn(&Path) -> bool,
     active: &dyn Fn() -> bool,
 ) -> Result<bool, String> {
-    let previous = pinned(store, owner, program);
-    if previous.as_deref() == Some(hash) {
+    if trusted(store, owner, program, hash, repository, writable) {
         return Ok(true);
     }
+    let previous = pinned(store, owner, program);
     let answer = crate::client_surface::trust(
         owner,
         json!({"program": program, "sha256": hash, "previous": previous}),
@@ -148,6 +205,66 @@ mod tests {
         assert_eq!(title, "Run lazygit for mod m?");
         let (_, changed) = prompt("m", program, &"b".repeat(64), Some("é".repeat(10).as_str()));
         assert!(changed.contains("It changed since you allowed sha256 éééééé,"));
+    }
+
+    #[test]
+    fn only_agent_writable_programs_need_a_pin() {
+        let store = tempfile::tempdir().unwrap();
+        let repository = Path::new("/Users/me/work/repo");
+        let trusted = |program: &str| {
+            trusted(
+                store.path(),
+                "m",
+                Path::new(program),
+                "aa",
+                repository,
+                &|path| path.starts_with("/Users/me/tools"),
+            )
+        };
+        assert!(trusted("/opt/homebrew/bin/lazygit"));
+        assert!(trusted("/usr/bin/git"));
+        assert!(agent_writable(
+            Path::new("/usr/local/bin/tool"),
+            &repository.join("bin/tool"),
+            repository,
+            &|_| false
+        ));
+        assert!(agent_writable(
+            Path::new("/usr/local/bin/tool"),
+            Path::new("/Users/me/tools/tool"),
+            repository,
+            &|path| path.starts_with("/Users/me/tools")
+        ));
+        assert!(!agent_writable(
+            Path::new("/opt/homebrew/bin/tool"),
+            Path::new("/opt/homebrew/Cellar/tool/bin/tool"),
+            repository,
+            &|_| true
+        ));
+        assert!(!trusted("/Users/me/work/repo/bin/tool"));
+        assert!(!trusted("/private/tmp/tool"));
+        assert!(!trusted("/Users/me/tools/tool"));
+        assert!(trusted("/Users/me/read-only/tool"));
+        assert!(super::trusted(
+            store.path(),
+            "m",
+            Path::new("/opt/homebrew/bin/lazygit"),
+            "aa",
+            repository,
+            &|_| true
+        ));
+        pin(store.path(), "m", Path::new("/Users/me/tools/tool"), "aa").unwrap();
+        assert!(trusted("/Users/me/tools/tool"));
+        assert!(!super::trusted(
+            store.path(),
+            "m",
+            Path::new("/Users/me/tools/tool"),
+            "bb",
+            repository,
+            &|_| true
+        ));
+        pin(store.path(), "m", Path::new("/private/tmp/tool"), "aa").unwrap();
+        assert!(trusted("/private/tmp/tool"));
     }
 
     #[test]

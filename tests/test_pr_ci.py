@@ -199,7 +199,7 @@ class HostedJobs(unittest.TestCase):
             self.assertNotIn("--bins", args)
 
     def test_release_artifacts_are_built_copied_and_signed(self):
-        expected = ("codex", "codex-code-mode-host", "omd-mod", "omd", "omd-contract", "omd-broker", "omd-runner")
+        expected = ("codex", "codex-code-mode-host", "omd-mod", "omd", "omd-contract", "omd-runner")
         with TemporaryDirectory() as temporary:
             work = Path(temporary)
             built = work / "target/release"
@@ -214,6 +214,7 @@ class HostedJobs(unittest.TestCase):
                     mock.patch.object(build_provenance, "record_build"), \
                     mock.patch.object(build_provenance, "verify", return_value=unsigned), \
                     mock.patch.object(build_provenance, "record_signing"), \
+                    mock.patch.object(release_lock, "strip") as stripped, \
                     mock.patch.object(release_lock, "sign") as sign, \
                     mock.patch.object(build, "pack_sdk") as packed, contextlib.redirect_stdout(io.StringIO()):
                 build.artifacts(argparse.Namespace(name="release"))
@@ -226,7 +227,8 @@ class HostedJobs(unittest.TestCase):
             self.assertEqual({path.name: path.read_text() for path in (work / "artifacts").iterdir()},
                              {name: name for name in expected})
             self.assertEqual([call.args[0].name for call in sign.call_args_list],
-                             ["codex", "omd-mod", "omd", "omd-contract", "omd-broker"])
+                             ["codex", "omd-mod", "omd", "omd-contract"])
+            self.assertCountEqual([call.args[0].name for call in stripped.call_args_list], expected)
             packed.assert_called_once_with(work / "artifacts")
 
     def test_runner_is_built_with_the_packages_of_the_test_run(self):

@@ -24,7 +24,7 @@ It runs only from [user contexts](host-model.md#callback-contexts). Without `id`
 With `id` or `scope` it needs `packages`. Experimental `scope: "user" | "project"` selects that trusted copy explicitly,
 including a user copy overridden by a project copy. Omit `scope` to use the currently selected copy. The selected
 copy supplies its own schema, file settings and authority checks. Settings of a mod the installer keeps on can be
-written; an administrator-managed mod's settings can't. `/omd` stays the native recovery path for settings.
+written. `/omd` stays the native recovery path for settings.
 
 Callbacks read the effective settings as `api.settings` (`Readonly<Record<string, Json>>`); see
 [Settings defaults](#settings-defaults) and the [settings file](#settings-file-settings_file_v1).
@@ -54,7 +54,6 @@ the directory that contains `mods.json`.
 - Its keys override the saved settings (and the schema `default` values) in every callback, render and chain
   digest, before terminal overrides. The file is validated like `settings.write`: a key outside a schema with `additionalProperties: false`,
   a wrongly typed value and a missing `required` setting are invalid.
-- Administrator-managed selections ignore the file (status `ignored`).
 - The saved settings must be valid on their own. Save a `required` setting without a `default` through
   `settings.write` or `/omd`. The file can then override it.
 - An unreadable, oversize, unparsable or invalid file is skipped whole: the saved settings apply, the mod stays on and

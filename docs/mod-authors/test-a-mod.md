@@ -23,15 +23,35 @@ pnpm test
 `pnpm test` runs, in order:
 
 1. The `mod.test.json` scenario.
-2. The type check, when TypeScript is in the project. A type error fails the run here, before the trace prints.
-3. The scenario's trace, printed as JSON.
-4. Every `*.test.ts` and `*.test.mjs` file next to `mod.test.json`, under `node --test`.
+2. The type check, when TypeScript is in the project. A type error fails the run here.
+3. Every `*.test.ts` and `*.test.mjs` file next to `mod.test.json`, under `node --test`.
+
+When everything passes, it prints the scenario's full trace as JSON, followed by `node --test`'s own output. Add
+`--summary` (`pnpm test --summary`) to print one line instead, for example:
+
+```text
+test: 3 passed, 0 failed (1 scenario step, 1 test file)
+```
+
+Each scenario step and each test counts once.
+
+A scenario key OMD doesn't know, such as a misspelled `expect`, doesn't fail the run. `pnpm test` prints a warning on
+standard error with the closest known key, such as
+`warning: mod.test.json: steps[1].expct: unknown key (did you mean "expect"?)`, and the trace lists it under
+`warnings`.
 
 The type check runs only when the project has a `mod.test.json`. With only `*.test.ts` files, run `pnpm check` as
 well.
 
-Exit status 0 means everything passed. A failing step prints its error with the line in `index.ts`. The scaffold's
-`run` script (`pnpm run run`) runs the same scenario and prints the full trace.
+Exit status 0 means everything passed. A failing step prints its error with the line in `index.ts`. A failing test
+file prints the test runner's report and a line such as `test: 1 failed, 2 passed in greeting.test.ts`. The
+scaffold's `run` script (`pnpm run run`) runs the same scenario and prints the full trace.
+
+`pnpm check` also loads the mod in a throwaway store. When the code calls host operations whose capabilities
+`mod.json` doesn't declare, it prints a `missing_capabilities` warning that lists every missing capability with the
+line that calls it, and still exits 0. `pnpm check --strict` fails on that warning instead, which suits CI.
+`pnpm check --fix` adds them to `capabilities` in `mod.json`; review the new permissions before you
+publish.
 
 In CI, run `pnpm test`, or `omd-mod-author test DIR` without pnpm scripts. It needs no store, and it fails with
 `no_tests` when the project has neither `mod.test.json` nor a test file.

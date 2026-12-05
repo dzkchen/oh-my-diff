@@ -15,21 +15,6 @@ impl ClientSurface for Echo {
     }
 }
 
-struct Password;
-
-impl ClientSurface for Password {
-    fn submit(&self, call: SurfaceCall) -> Result<(), String> {
-        let host_prompt = call.caller == crate::broker::HOST_CALLER
-            && call.operation == "terminal.prompt"
-            && call.arguments["masked"] == true;
-        call.reply
-            .send(Ok(
-                json!({"status": "accepted", "value": if host_prompt { "pw" } else { "" }}),
-            ))
-            .map_err(|error| error.to_string())
-    }
-}
-
 struct Silent;
 
 #[derive(Default)]
@@ -61,11 +46,14 @@ fn hub_test() -> std::sync::MutexGuard<'static, ()> {
 fn program_trust_without_a_client_names_the_pre_approval() {
     let _serial = hub_test();
     let store = tempfile::tempdir().unwrap();
+    let repository = tempfile::tempdir().unwrap();
     let error = crate::program_trust::ensure(
         store.path(),
         "m",
-        std::path::Path::new("/bin/sh"),
+        &repository.path().join("tool"),
         "aa",
+        repository.path(),
+        &|_| true,
         &|| true,
     )
     .unwrap_err();
@@ -207,9 +195,6 @@ fn surface_routes_enforces_user_context_cancels_and_unregisters() {
     .unwrap();
     assert_eq!(value["operation"], "app.request");
     assert_eq!(value["confirm"], "Allow m to list threads?");
-    let password = register(Arc::new(Password));
-    assert_eq!(crate::broker::password().unwrap().as_deref(), Some("pw"));
-    drop(password);
     assert_eq!(
         call(
             "m",

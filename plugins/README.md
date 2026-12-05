@@ -24,8 +24,8 @@ marketplace with `codex plugin marketplace add PATH/plugins/experimental/oh-my-d
 
 ## Add a plugin
 
-1. Register the plugin marketplace with Codex. `omd-package` manages your install profile and the mods it came with.
-   Run this once per OMD install:
+1. Register the plugin marketplace with Codex using [`omd-package`](../docs/glossary.md#commands). Run this once per
+   OMD install:
 
    ```sh
    omd-package plugins
@@ -47,7 +47,14 @@ the capabilities it asks for, and turn it on in your mod store, like any other m
 lists its component's capabilities.
 
 In a session, open `/mods`: an added plugin's component is listed there, and turning it on reviews, trusts and
-enables it under one confirmation. From a shell, run instead:
+enables it under one confirmation.
+
+A component you trust can do what its capabilities allow. See
+[Trust and permissions](../docs/trust-and-permissions.md) before you grant them.
+
+### Advanced: turn on a component from a shell
+
+Run:
 
 ```sh
 omd-package plugin-mod enable omd-anchored-edit
@@ -59,9 +66,6 @@ and capabilities and asks before making changes. If you answer no, nothing is tr
 command refuses to proceed. For an experimental plugin, name its marketplace:
 `omd-package plugin-mod enable omd-artifact-reading@oh-my-diff-experimental`. A changed component, for example after
 a plugin update, must be reviewed again with the same command. The component runs from your next message.
-
-A component you trust can do what its capabilities allow. See
-[Trust and permissions](../docs/trust-and-permissions.md) before you grant them.
 
 ## Use a plugin
 

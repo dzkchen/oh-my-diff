@@ -148,6 +148,23 @@ fn host(temp: &TempDir) -> ModHost {
 }
 
 #[test]
+fn active_refresh_restores_commands_after_cancelled_refresh() {
+    let (temp, _, _) = fixture(
+        "export default api => api.command('list', () => null);",
+        &["commands"],
+    );
+    let mut runtime = host(&temp);
+    assert_eq!(runtime.commands().len(), 1);
+    runtime.turn_boundary(&|| false);
+    assert!(runtime.commands().is_empty());
+    assert_eq!(runtime.status()["reload_error"], "callback_cancelled");
+    runtime.turn_boundary(&|| true);
+    assert_eq!(runtime.commands().len(), 1);
+    assert_eq!(runtime.commands()[0].1.name, "list");
+    assert!(runtime.status()["reload_error"].is_null());
+}
+
+#[test]
 fn terminal_shared_releases_host_and_rechecks_cached_state() {
     for state in ["state", "uiState"] {
         for cached in [false, true] {
@@ -884,37 +901,21 @@ fn mod_reload_is_transactional_and_stale_calls_are_rejected() {
     )
     .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2100));
-    assert!(
-        runtime
-            .invoke(
-                "fixture",
-                generation,
-                "command",
-                "count",
-                Value::Null,
-                ModInvokeOptions::default()
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("source_changed")
-    );
+    let invoke = |runtime: &mut ModHost| {
+        runtime.invoke(
+            "fixture",
+            generation,
+            "command",
+            "count",
+            Value::Null,
+            ModInvokeOptions::default(),
+        )
+    };
+    invoke(&mut runtime).unwrap();
     trust(&store, &path, &["commands", "store"]);
     assert!(runtime.reload().is_err());
     assert_eq!(runtime.generation(), generation);
-    assert!(
-        runtime
-            .invoke(
-                "fixture",
-                generation,
-                "command",
-                "count",
-                Value::Null,
-                ModInvokeOptions::default()
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("callback_authority_changed")
-    );
+    invoke(&mut runtime).unwrap();
     store.enable(&path, false).unwrap();
     runtime.reload().unwrap();
     assert!(
@@ -1001,7 +1002,11 @@ fn mod_capabilities_source_tamper_and_symlinks_are_rejected() {
             .to_string()
             .contains("capability_denied")
     );
-    std::fs::write(path.join("index.ts"), COUNTER).unwrap();
+    let manifest_path = path.join("mod.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["capabilities"] = json!(["commands", "store"]);
+    std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     assert!(store.enable(&path, true).is_err());
     std::fs::remove_file(path.join("index.ts")).unwrap();
     std::os::unix::fs::symlink("mod.json", path.join("index.ts")).unwrap();
@@ -1348,6 +1353,7 @@ fn migration_is_explicit_bounded_and_preserves_previous_state() {
     let mut manifest: Value =
         serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
     manifest["state_version"] = json!(2);
+    manifest["capabilities"] = json!(["store"]);
     manifest["assets"] = json!(["helper.ts"]);
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(
@@ -1356,18 +1362,6 @@ fn migration_is_explicit_bounded_and_preserves_previous_state() {
     )
     .unwrap();
     std::fs::write(path.join("index.ts"), "import {migrate} from './helper.ts'; export default api => api.on('migrate', ({from,to}) => { api.state.set(migrate(api.state.get(),from,to)); })").unwrap();
-    let sha = ModStore::inspect_package(&path).unwrap()["sha256"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    store
-        .trust(
-            path.clone(),
-            &sha,
-            vec!["commands".into(), "store".into()],
-            "user",
-        )
-        .unwrap();
     let receipt = store.migrate(Path::new("fixture")).unwrap();
     let backup: Value =
         serde_json::from_slice(&std::fs::read(receipt["backup"].as_str().unwrap()).unwrap())
@@ -1540,6 +1534,12 @@ fn interrupted_migration_and_explicit_rollback_preserve_source_settings_and_stat
     let state_v2 = std::fs::read(&state_path).unwrap();
     assert_ne!(state_v2, state_v1);
     let backup_path = std::path::Path::new(migrated["backup"].as_str().unwrap());
+    manifest["capabilities"] = json!(["store"]);
+    std::fs::write(
+        path.join("mod.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
     let backup_bytes = std::fs::read(backup_path).unwrap();
     std::fs::write(backup_path, b"{\"schema\":1,\"version\":1,\"value\":99}").unwrap();
     assert!(
@@ -2064,6 +2064,51 @@ fn ui_state_invalidates_render_hooks_without_durable_reads() {
             .starts_with("changed:")
     );
     assert_eq!(render(), changed);
+}
+
+#[test]
+fn render_runner_keys_separate_numeric_state_and_ui_state() {
+    let (temp, _, _) = fixture(
+        "export default api => { api.command('set', pair => { api.state.set(pair[0]); api.uiState.set(pair[1]); }); api.intercept('render', {match:{component:'notice'}}, () => ({tree:[{type:'text',id:'value',label:'Value',text:String(api.uiState.get())}]})); };",
+        &["commands", "store", "terminal"],
+    );
+    let open = |owner: &str| {
+        std::sync::Mutex::new(
+            ModHost::open(
+                temp.path().canonicalize().unwrap().join("store"),
+                ModOpenOptions {
+                    configuration_overrides: codex_omd::terminal_configuration_owner(owner),
+                    ..ModOpenOptions::default()
+                },
+            )
+            .unwrap(),
+        )
+    };
+    let first = open("numeric-a");
+    let second = open("numeric-b");
+    let set = |host: &std::sync::Mutex<ModHost>, value| {
+        let mut host = host.lock().unwrap();
+        let generation = host.generation();
+        host.invoke(
+            "fixture",
+            generation,
+            "command",
+            "set",
+            value,
+            ModInvokeOptions::default(),
+        )
+        .unwrap();
+    };
+    let render = |host: &std::sync::Mutex<ModHost>, id: &str| {
+        codex_omd::render_shared(host,
+        json!({"component":"notice","id":id,"surface":"fullscreen","viewport":{"columns":80,"rows":24},"lifecycle":"final","owner":null,"props":{"text":id}}),
+        || true).unwrap().result
+    };
+    set(&first, json!([1, 23]));
+    assert_eq!(render(&first, "first")["tree"][0]["text"], "23");
+    assert_eq!(render(&first, "first")["tree"][0]["text"], "23");
+    set(&second, json!([12, 3]));
+    assert_eq!(render(&second, "second")["tree"][0]["text"], "3");
 }
 
 #[test]
@@ -5449,13 +5494,8 @@ fn continuation_order_cancellation_and_reload_are_explicit() {
     .unwrap_err();
     assert!(error.to_string().contains("callback_cancelled"), "{error}");
     let root = temp.path().canonicalize().unwrap();
-    std::fs::write(
-        root.join("y/index.ts"),
-        "export default api => api.intercept('tool', async (e, next) => { const r = await next(e); return {...r, output: r.output + ' y2'}; })",
-    )
-    .unwrap();
     let store = ModStore::open(root.join("store")).unwrap();
-    trust(&store, &root.join("y"), &["interception"]);
+    store.enable(&root.join("y"), false).unwrap();
     let drained = dispatch(&|| true, &mut |_| {
         runtime.lock().unwrap().reload().unwrap();
         Ok(json!({"output":"ran","success":true}))
@@ -5477,7 +5517,7 @@ fn continuation_order_cancellation_and_reload_are_explicit() {
     runtime.lock().unwrap().reload().unwrap();
     assert_eq!(
         dispatch(&|| true, &mut { ran }).unwrap().result["output"],
-        "ran x y2"
+        "ran x"
     );
 }
 
@@ -6515,16 +6555,9 @@ fn configuration_owner_source_changes_discard_disabled_overrides() {
             std::fs::write(&file, serde_json::to_vec(&manifest).unwrap()).unwrap();
         }
         assert!(runtime.refresh_due(), "{name}");
-        assert!(
-            runtime
-                .refresh(&|| true)
-                .unwrap_err()
-                .to_string()
-                .contains("source_changed"),
-            "{name}"
-        );
+        runtime.refresh(&|| true).unwrap();
         assert!(owner.lock().unwrap().enabled(&selection), "{name}");
-        assert!(runtime.status()["mods"].as_array().unwrap().is_empty());
+        assert_eq!(runtime.status()["mods"][0]["id"], "fixture", "{name}");
         std::fs::write(&file, original).unwrap();
         runtime.reload().unwrap();
         assert_eq!(runtime.status()["mods"][0]["id"], "fixture", "{name}");
@@ -6604,6 +6637,87 @@ fn terminal_configuration_controls_are_atomic_and_reset_to_current_defaults() {
 }
 
 #[test]
+fn owned_package_listing_keeps_independent_settings_for_the_same_path_at_two_scopes() {
+    let (temp, store, _) = schema_fixture(mode_schema(), &[]);
+    let root = temp.path().canonicalize().unwrap();
+    let config_path = store.root().join("mods.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+    let entries = config["mods"].as_array_mut().unwrap();
+    entries[0]["settings"] = json!({"mode":"user"});
+    let mut project = entries[0].clone();
+    project["scope"] = json!("project");
+    project["settings"] = json!({"mode":"project"});
+    entries.push(project);
+    std::fs::write(config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let runtime = host(&temp);
+    let rows = runtime.owned_package_listing(&root, None).unwrap();
+    let packages = rows["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 2);
+    for row in packages {
+        assert_eq!(row["settings"]["mode"], row["scope"]);
+        assert_eq!(row["inherited_settings"], row["settings"]);
+    }
+}
+
+#[test]
+fn owned_package_list_observes_epoch_and_settings_file_changes() {
+    let (temp, store, path) = schema_fixture(mode_schema(), &[]);
+    let root = temp.path().canonicalize().unwrap();
+    let mut runtime = host(&temp);
+    let rows = |runtime: &ModHost| {
+        let actual = runtime.owned_package_listing(&root, None).unwrap();
+        let base = codex_omd::package_controls::list_fields(
+            &store,
+            Some(&runtime.status()),
+            Value::Null,
+            Some(&root),
+            None,
+        )
+        .unwrap();
+        assert_eq!(actual, runtime.configuration_listing(base).unwrap());
+        actual["packages"].as_array().unwrap().clone()
+    };
+    assert_eq!(rows(&runtime)[0]["settings"]["mode"], "schema");
+    let directory = store.root().join("settings");
+    std::fs::create_dir_all(&directory).unwrap();
+    let settings = directory.join("fixture.json");
+    std::fs::write(&settings, br#"{"mode":"preexisting"}"#).unwrap();
+    store.require(&path).unwrap();
+    assert_eq!(rows(&runtime)[0]["settings"]["mode"], "preexisting");
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::remove_dir(&directory).unwrap();
+    assert_eq!(rows(&runtime)[0]["settings"]["mode"], "schema");
+    std::fs::create_dir_all(&directory).unwrap();
+    for value in ["first", "second"] {
+        std::fs::write(
+            &settings,
+            serde_json::to_vec(&json!({"mode":value})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rows(&runtime)[0]["settings"]["mode"], value);
+    }
+    runtime
+        .write_configuration("fixture", &json!({"mode":"local"}), "terminal", &[])
+        .unwrap();
+    assert_eq!(rows(&runtime)[0]["settings"]["mode"], "local");
+    let sidecar = store.root().join("configuration-epochs.json");
+    let mut epochs: Value = serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+    let epoch = &mut epochs["epochs"][0][2];
+    *epoch = json!(epoch.as_u64().unwrap() + 1);
+    std::fs::write(sidecar, serde_json::to_vec(&epochs).unwrap()).unwrap();
+    assert_eq!(rows(&runtime)[0]["settings"]["mode"], "second");
+    store.require(&path).unwrap();
+    assert_eq!(rows(&runtime)[0]["required"], true);
+    std::fs::write(path.join("mod.json"), "broken").unwrap();
+    assert!(rows(&runtime).iter().any(|row| row["failed"].is_string()));
+    let config_file = store.root().join("mods.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&config_file).unwrap()).unwrap();
+    config["mods"] = json!([]);
+    std::fs::write(config_file, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(rows(&runtime).iter().any(|row| row["installed"] == false));
+}
+
+#[test]
 fn terminal_configuration_same_id_listing_keeps_project_and_user_authority_separate() {
     let (temp, store, user) = fixture("export default api => {}", &[]);
     let root = temp.path().canonicalize().unwrap();
@@ -6625,11 +6739,7 @@ fn terminal_configuration_same_id_listing_keeps_project_and_user_authority_separ
         )
         .unwrap();
     runtime.apply_configuration(&preview.control).unwrap();
-    let listed = runtime
-        .configuration_listing(
-            codex_omd::package_controls::list(&store, Some(&runtime.status())).unwrap(),
-        )
-        .unwrap();
+    let listed = runtime.owned_package_listing(&root, None).unwrap();
     let rows = listed["packages"].as_array().unwrap();
     let project_row = rows
         .iter()
@@ -6821,9 +6931,7 @@ fn terminal_configuration_save_defaults_updates_settings_files_and_recovers_them
         assert_eq!(listed["packages"][0]["settings"]["mode"], "local");
         assert_eq!(listed["packages"][0]["overrides"]["settings"], json!({}));
         let fresh = host(&temp);
-        let listed = fresh
-            .configuration_listing(codex_omd::package_controls::list(&store, None).unwrap())
-            .unwrap();
+        let listed = fresh.owned_package_listing(&path, None).unwrap();
         assert_eq!(listed["packages"][0]["settings"]["mode"], "local");
         let committed_config = std::fs::read(store.root().join("mods.json")).unwrap();
         let committed_lock = std::fs::read(store.root().join("packages.lock.json")).unwrap();
@@ -6851,7 +6959,7 @@ fn terminal_configuration_save_defaults_updates_settings_files_and_recovers_them
         std::fs::write(store.root().join("package-transaction.json"), serde_json::to_vec(&json!({
             "old_config":old_config,"old_lock":old_lock,"old_settings":{"name":name,"bytes":original.as_bytes()}
         })).unwrap()).unwrap();
-        store.authorize_runner().unwrap();
+        store.package_lock().unwrap();
         assert_eq!(std::fs::read(&settings_path).unwrap(), original.as_bytes());
         assert_eq!(
             serde_json::to_value(store.configuration().unwrap()).unwrap(),
@@ -7598,10 +7706,6 @@ fn denial_explanations_name_the_fix_and_admit_unknown_codes() {
             "omd mods update ID",
         ),
         ("package_not_trusted", "omd install REFERENCE"),
-        (
-            "managed_by_policy: administrator policy requires this mod",
-            "omd-mod policy explain STORE",
-        ),
     ] {
         let explained = ModHost::capability_explanation(code);
         assert!(

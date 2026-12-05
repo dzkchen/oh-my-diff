@@ -76,7 +76,7 @@ A `terminal_mount` step shows the components the JSX produced. Save this as `mod
 }
 ```
 
-In the `pnpm test` output, the `line` element is a plain component, with its children turned into `spans`:
+In the output, the `line` element is a plain component, with its children turned into `spans`:
 
 ```json
 {

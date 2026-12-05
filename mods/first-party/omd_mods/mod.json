@@ -25,6 +25,7 @@
       "package_needs_approval_v1",
       "plugin_components_v1",
       "package_index_paging_v1",
+      "host_call_batch_v1",
       "routes_add_model_v1",
       "terminal_panel_v1",
       "terminal_panel_navigation_v1",

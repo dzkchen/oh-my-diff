@@ -11,8 +11,10 @@ The `exec` capability grants `process.which`, `process.start`, `process.exchange
 `process.stop`. The host resolves an installed executable and its hash, verifies that identity at launch, and runs
 it in a read-only repository sandbox with restricted network access and a private scratch directory.
 
-- A process session is the named handle that `process.start` creates. Each one belongs to one mod and generation.
-  The host cleans it up when the mod is disabled or reloaded, the call is cancelled or the thread stops.
+- A process session is the named handle that `process.start` creates. Each one belongs to one mod. The host cleans
+  it up when that mod is disabled or its source changes, the call is cancelled or the thread stops; an unsandboxed
+  process also stops when the mod's `os` grant lapses. Reloading another mod, or changing a setting, leaves it
+  running.
 - A process cannot write the repository through this API.
 
 ## Process operations
@@ -178,3 +180,20 @@ starts; with no entries the tool reports that no kernel is configured.
 unavailable, such as a language server that isn't installed. A mod can then report a fallback without the missing
 server counting as a callback failure. `call` and `tryCall` go through the same declared capability and host
 permission checks.
+
+## Several host calls in one exchange (experimental)
+
+With `host_call_batch_v1`, `api.host.tryCallAll` sends 1-16 `[operation, arguments]` pairs to the host in one
+exchange instead of one round trip each. The host runs them in order and returns one `tryCall` result per pair, in
+the same order. An error the host answers, such as a language server that isn't installed, fails only its own call.
+A failure that ends the callback (a denied capability or permission, an expired grant, the `host_call_limit` or
+`host_receipt_limit` budget, or cancellation) ends it with the earlier calls in the batch already run, as the same
+`tryCall`s in sequence would. Only batch calls that don't depend on each other.
+
+```ts
+const [listed, commands] = api.host.tryCallAll([['packages.list', null], ['commands.list', null]]);
+```
+
+- Each call goes through the same capability and permission checks as `tryCall`, and counts toward the 512-call and
+  transport budgets.
+- An empty or longer list, or one that contains `continuation.next`, throws `invalid_host_call_batch`.

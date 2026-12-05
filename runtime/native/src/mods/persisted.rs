@@ -17,12 +17,10 @@ pub(super) async fn rewrite(
         })
         .collect::<Vec<_>>();
     let count = entries.len();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let _cancellation = Cancellation(cancelled.clone());
+    let cancelled = CancellationToken::new();
+    let _cancellation = cancelled.clone().drop_guard();
     let rewritten = tokio::task::spawn_blocking(move || {
-        codex_omd::persist_texts(&runtime, &thread, &entries, || {
-            !cancelled.load(Ordering::Acquire)
-        })
+        codex_omd::persist_texts(&runtime, &thread, &entries, || !cancelled.is_cancelled())
     })
     .await;
     match rewritten {

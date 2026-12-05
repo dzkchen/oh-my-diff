@@ -55,8 +55,8 @@ linked.
 | `api.assets.read(name)` | Returns `{text, sha256}`; see [`api.assets.read`](packaging.md#package-assets) |
 | `api.services.call(name, method, input?)` | Returns the service's JSON result; the host transport is the internal `mods.service` operation (capability `services`) |
 | `api.provide(contract, handlers)` | Registers handlers for a `ServiceContract` |
-| `api.tool(spec, handler)` | Registers a tool (capability `tools`) |
-| `api.command(name, handler, options?)` | Registers a command; `options` is `{description?, cli?, args_hint?, immediate?}` (capability `commands`) |
+| `api.tool(spec, handler)` | Registers a tool (capability `tools`); the handler may declare its argument type, as in `({ path }: { path: string })` |
+| `api.command(name, handler, options?)` | Registers a command; the handler gets the text typed after the command, or null, and a result annotated `CommandOutcome` has its keys checked; `options` is `{description?, cli?, args_hint?, immediate?}` (capability `commands`) |
 | `api.virtualRead(definition, handler)` | Registers a virtual read for `{scheme, version}` (capability `virtual_reads`) |
 | `api.progress(text)` | Returns nothing; reports a progress update while the mod's tool runs, and only from a `tool` callback |
 | `api.unsupported(operation)` | Never returns; throws `unsupported_operation: OPERATION` |

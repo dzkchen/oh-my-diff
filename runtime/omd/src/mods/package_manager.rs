@@ -471,78 +471,35 @@ impl ModStore {
             ));
         }
         let _guard = self.transaction()?;
-        self.package_plan_locked(request, false, None)
+        self.package_plan_locked(request, false)
     }
 
     pub fn package_requirements(&self, request: ModInstallRequest) -> Result<ModPackagePlan> {
         let _guard = self.transaction()?;
-        self.package_plan_locked(request, true, None)
+        self.package_plan_locked(request, true)
     }
 
-    /// A `deployment` plan resolves administrator packages: the user's blocks and policy refusals do not apply.
     fn package_plan_locked(
         &self,
         request: ModInstallRequest,
         inspect: bool,
-        deployment: Option<&policy::ManagedPackage>,
     ) -> Result<ModPackagePlan> {
         if !MOD_SCOPES.contains(&request.scope.as_str()) {
             return Err(failure("unsupported_scope: user or project"));
         }
-        let (existing, config) = if deployment.is_some() {
-            (
-                ModPackageLock::default(),
-                ModConfiguration {
-                    schema: 1,
-                    revision: 0,
-                    node: None,
-                    mods: Vec::new(),
-                },
-            )
-        } else {
-            (self.read_package_lock()?, self.configuration()?)
-        };
-        let managed = match deployment.is_some() || inspect {
-            true => None,
-            false => self.managed()?,
-        };
+        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
         let mut resolved = BTreeMap::new();
         let mut visiting = Vec::new();
         let mut handlers = BTreeSet::new();
-        let cached = deployment.map(|entry| {
-            self.root
-                .join("package-cache")
-                .join(&entry.id)
-                .join(&entry.sha256)
-        });
-        let root = match (deployment, cached) {
-            (Some(entry), Some(path))
-                if store::package(&path).is_ok_and(|(manifest, _, hash)| {
-                    manifest.id == entry.id && hash == entry.sha256
-                }) =>
-            {
-                self.resolve_materialized(
-                    path,
-                    request.source.clone(),
-                    Some(entry.sha256.clone()),
-                    None,
-                    &request,
-                    &existing,
-                    &mut resolved,
-                    &mut visiting,
-                    inspect,
-                )
-            }
-            _ => self.resolve_requested(
-                &request.source,
-                None,
-                &request,
-                &existing,
-                &mut resolved,
-                &mut visiting,
-                inspect,
-            ),
-        }?;
+        let root = self.resolve_requested(
+            &request.source,
+            None,
+            &request,
+            &existing,
+            &mut resolved,
+            &mut visiting,
+            inspect,
+        )?;
         let root_id = root.package.id.clone();
         resolved.insert(root_id.clone(), root);
         let mut packages = resolved
@@ -552,8 +509,7 @@ impl ModStore {
                     &resolved.locked.id,
                     &resolved.locked.version,
                     &resolved.locked.integrity,
-                ) && deployment.is_none()
-                {
+                ) {
                     return Err(failure(format!(
                         "package_blocked: {} {}: {reason}",
                         resolved.locked.id, resolved.locked.version
@@ -567,17 +523,6 @@ impl ModStore {
                         "package_scope_conflict: {} is installed in {} scope",
                         locked.id, locked.scope
                     )));
-                }
-                if let Some(reason) = managed.as_ref().and_then(|managed| {
-                    managed.policy.install_refusal(
-                        &resolved.locked.id,
-                        &resolved.locked.capabilities,
-                        &policy::source_reference(&resolved.locked.source),
-                        previous
-                            .is_some_and(|locked| locked.integrity != resolved.locked.integrity),
-                    )
-                }) {
-                    return Err(failure(reason));
                 }
                 let settings = request
                     .settings
@@ -663,15 +608,13 @@ impl ModStore {
         request: ModInstallRequest,
         confirmation: &str,
     ) -> Result<ModPackageLock> {
-        let online = !request.offline;
         let scope = request.scope.clone();
-        let plan = self.package_plan_locked(request, false, None)?;
+        let plan = self.package_plan_locked(request, false)?;
         if plan.confirmation != confirmation {
             return Err(failure("package_plan_changed: preview again"));
         }
         let mut lock = self.read_package_lock()?;
         let mut config = self.configuration()?;
-        self.verified_runner()?;
         require_migration_handlers(&plan, &scope)?;
         let mut selection_ids = config
             .mods
@@ -727,7 +670,6 @@ impl ModStore {
                 scope: package.scope.clone(),
                 secret_environment: package.trust.secret_environment.clone(),
                 expires_at: None,
-                tier: None,
                 required: selection.is_some_and(|selection| config.mods[selection].required),
             };
             if let Some(selection) = selection {
@@ -742,14 +684,8 @@ impl ModStore {
         store::next_revision(&mut lock.revision)?;
         let event =
             json!({"packages": plan.packages.iter().map(package_event).collect::<Vec<_>>()});
-        let lock = self.commit_package_transaction(
-            lock,
-            config,
-            &lifecycle,
-            &plan.action,
-            event,
-            if online { &plan.packages } else { &[] },
-        )?;
+        let lock =
+            self.commit_package_transaction(lock, config, &lifecycle, &plan.action, event)?;
         self.prune_evicted_local_snapshots(&lock, &evicted);
         Ok(lock)
     }
@@ -758,31 +694,20 @@ impl ModStore {
         if evicted.is_empty() {
             return;
         }
-        let (Ok(config), Ok(managed)) = (self.configuration(), self.managed_deployment()) else {
+        let Ok(config) = self.configuration() else {
             return;
         };
-        let mut deployed = Vec::new();
-        let mut integrities = config
+        let integrities = config
             .mods
             .iter()
             .map(|selection| &selection.sha256)
             .collect::<BTreeSet<_>>();
-        let mut generation = Some(&managed);
-        while let Some(deployment) = generation {
-            for package in &deployment.packages {
-                deployed.push(&package.path);
-                integrities.insert(&package.sha256);
-                integrities.extend(&package.dependencies);
-            }
-            generation = deployment.previous.as_deref();
-        }
         let paths = lock
             .packages
             .values()
             .chain(lock.history.values().flatten())
             .flat_map(|package| [&package.path, &package.cache_path])
             .chain(config.mods.iter().map(|selection| &selection.path))
-            .chain(deployed)
             .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
             .collect::<Vec<_>>();
         for package in evicted {
@@ -878,7 +803,7 @@ impl ModStore {
         }
         store::next_revision(&mut lock.revision)?;
         let config = self.configuration()?;
-        self.commit_package_transaction(lock, config, &[], "unblock", json!({"mod": id}), &[])
+        self.commit_package_transaction(lock, config, &[], "unblock", json!({"mod": id}))
     }
 
     fn package_disable_blocking(&self, id: &str, block: Option<&str>) -> Result<ModPackageLock> {
@@ -927,7 +852,6 @@ impl ModStore {
                 &[],
                 "quarantine",
                 json!({"package": event, "reason": reason}),
-                &[],
             ),
             None => self.commit_package_transaction(
                 lock,
@@ -935,7 +859,6 @@ impl ModStore {
                 &[],
                 "disable",
                 json!({"package": event}),
-                &[],
             ),
         }
     }
@@ -955,7 +878,7 @@ impl ModStore {
             .get_mut(id)
             .ok_or_else(|| failure("package_not_installed"))?;
         let (manifest, _, integrity) = store::package(&package.path)?;
-        if integrity != package.integrity || manifest.id != package.id {
+        if manifest.id != package.id {
             return Err(failure(format!(
                 "source_changed: {id}: review it again with omd mods update {id}"
             )));
@@ -978,20 +901,18 @@ impl ModStore {
             .iter_mut()
             .find(|selection| selection.path == path && selection.scope == scope)
             .ok_or_else(|| failure("package_selection_missing"))?;
-        if selection.sha256 != integrity {
-            return Err(failure(format!(
-                "source_changed: {id}: review it again with omd mods update {id}"
-            )));
-        }
-        if manifest
-            .capabilities
-            .iter()
-            .any(|capability| !selection.capabilities.contains(capability))
-        {
-            return Err(failure(format!(
-                "capability_denied: {id}: approve it again with omd mods update {id}"
-            )));
-        }
+        super::selection_verdict(selection, &manifest, &integrity).map_err(|error| {
+            let reason = error.to_string();
+            if reason.starts_with("capability_denied")
+                || reason.starts_with("secret_environment_requires_explicit_trust")
+            {
+                failure(format!(
+                    "{reason}: approve it again with omd mods update {id}"
+                ))
+            } else {
+                error
+            }
+        })?;
         if !selection.authority_current() {
             return Err(failure(format!(
                 "grant_expired: {id}: approve it again with omd mods update {id}"
@@ -1004,7 +925,7 @@ impl ModStore {
         })?;
         store::next_revision(&mut config.revision)?;
         let event = json!({"package": package_event(&lock.packages[id])});
-        self.commit_package_transaction(lock, config, &[], "enable", event, &[])
+        self.commit_package_transaction(lock, config, &[], "enable", event)
     }
 
     pub fn package_uninstall(&self, id: &str, confirmation: &str) -> Result<ModPackageLock> {
@@ -1040,7 +961,7 @@ impl ModStore {
         });
         store::next_revision(&mut config.revision)?;
         let event = json!({"package": package_event(&package)});
-        self.commit_package_transaction(lock, config, &[], "uninstall", event, &[])
+        self.commit_package_transaction(lock, config, &[], "uninstall", event)
     }
 
     pub fn package_rollback_plan(&self, id: &str) -> Result<ModPackagePlan> {
@@ -1049,14 +970,6 @@ impl ModStore {
     }
 
     fn package_rollback_plan_locked(&self, id: &str) -> Result<ModPackagePlan> {
-        if self
-            .managed()?
-            .is_some_and(|managed| managed.policy.updates == policy::ManagedUpdates::Managed)
-        {
-            return Err(failure(format!(
-                "managed_updates_denied: administrator policy manages package versions; {id} stays as installed"
-            )));
-        }
         let lock = self.read_package_lock()?;
         let current = lock
             .packages
@@ -1149,12 +1062,11 @@ impl ModStore {
             scope: previous.scope,
             secret_environment: previous.trust.secret_environment,
             expires_at: None,
-            tier: None,
             required: selection.required,
         };
         store::next_revision(&mut config.revision)?;
         let event = json!({"package": package_event(&plan.packages[0])});
-        self.commit_package_transaction(lock, config, &[], "rollback", event, &[])
+        self.commit_package_transaction(lock, config, &[], "rollback", event)
     }
 
     pub(super) fn commit_package_transaction(
@@ -1164,11 +1076,8 @@ impl ModStore {
         lifecycle: &[(ModLockedPackage, &str)],
         event: &str,
         detail: Value,
-        provenance: &[ModLockedPackage],
     ) -> Result<ModPackageLock> {
-        self.commit_configuration_transaction(
-            lock, config, lifecycle, event, detail, provenance, None,
-        )
+        self.commit_configuration_transaction(lock, config, lifecycle, event, detail, None)
     }
 
     #[expect(
@@ -1182,7 +1091,6 @@ impl ModStore {
         lifecycle: &[(ModLockedPackage, &str)],
         event: &str,
         detail: Value,
-        provenance: &[ModLockedPackage],
         settings: Option<(&str, &[u8])>,
     ) -> Result<ModPackageLock> {
         let old_lock = serde_json::to_value(self.read_package_lock()?)?;
@@ -1210,31 +1118,7 @@ impl ModStore {
             for (package, event) in lifecycle {
                 self.run_lifecycle(package, event)?;
             }
-            let previous = old_config["mods"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(store::grant)
-                .collect::<BTreeSet<_>>();
-            let mut approved: BTreeSet<String> = config
-                .mods
-                .iter()
-                .map(|selection| store::grant(&json!(selection)))
-                .filter(|grant| !previous.contains(grant))
-                .collect();
-            approved.extend(provenance.iter().map(store::package_provenance));
-            approved.extend(
-                config
-                    .mods
-                    .iter()
-                    .filter(|selection| {
-                        provenance.iter().any(|package| {
-                            package.path == selection.path && package.integrity == selection.sha256
-                        })
-                    })
-                    .map(|selection| store::grant(&json!(selection))),
-            );
-            self.write_granting("mods.json", &serde_json::to_value(&config)?, &approved)?;
+            self.write("mods.json", &serde_json::to_value(&config)?)?;
             self.write("packages.lock.json", &serde_json::to_value(&lock)?)?;
             if let Some((name, bytes)) = settings {
                 self.write_staged(name, bytes, || Ok(()))?;
@@ -1289,255 +1173,10 @@ impl ModStore {
                 selection["configuration_epoch"] = epoch[2].clone();
             }
         }
-        let restored = config["mods"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(store::grant)
-            .collect();
-        self.write_granting("mods.json", &config, &restored)?;
+        self.write("mods.json", &config)?;
         self.write("packages.lock.json", &transaction["old_lock"])?;
         std::fs::remove_file(path)?;
         std::fs::File::open(&self.root)?.sync_all()
-    }
-
-    /// Installs every package administrator policy assigns to this account and records a new deployment generation only when all verify; otherwise the active generation stays.
-    pub fn package_sync(&self, offline: bool) -> Result<Value> {
-        let managed = self
-            .managed()?
-            .ok_or_else(|| failure("managed_policy_absent: no administrator policy applies"))?;
-        let user = self.managed_user();
-        let _guard = self.lock()?;
-        let current = self.managed_deployment()?;
-        let index = managed
-            .policy
-            .index
-            .as_ref()
-            .map(policy::ManagedIndex::location)
-            .transpose()
-            .map_err(|error| error.to_string());
-        let mut deployed: Vec<policy::DeployedPackage> = Vec::new();
-        let mut failures = BTreeMap::new();
-        for entry in managed.deployable(&user) {
-            match self.deploy(entry, &managed, &index, offline) {
-                Ok(packages) => {
-                    for package in packages {
-                        if !deployed.contains(&package) {
-                            deployed.push(package);
-                        }
-                    }
-                }
-                Err(error) => {
-                    failures.insert(format!("{} {}", entry.id, entry.sha256), error.to_string());
-                }
-            }
-        }
-        if !failures.is_empty() {
-            let _ =
-                self.record_security_event("managed_sync_refused", json!({"failures": failures}));
-            return Err(failure(format!(
-                "managed_sync_incomplete: generation {} stays active: {}",
-                current.generation,
-                serde_json::to_string(&failures)?
-            )));
-        }
-        deployed.sort_by(|a, b| (&a.id, &a.sha256).cmp(&(&b.id, &b.sha256)));
-        if deployed == current.packages && managed.sha256 == current.policy_sha256 {
-            return Ok(
-                json!({"generation": current.generation, "changed": false, "packages": deployed}),
-            );
-        }
-        self.deploy_generation(current, managed.sha256, deployed)
-    }
-
-    pub fn package_sync_rollback(&self) -> Result<Value> {
-        let _guard = self.lock()?;
-        let current = self.managed_deployment()?;
-        let previous = current
-            .previous
-            .clone()
-            .ok_or_else(|| failure("managed_rollback_unavailable: no previous generation"))?;
-        self.deploy_generation(current, previous.policy_sha256, previous.packages)
-    }
-
-    fn deploy_generation(
-        &self,
-        current: policy::ManagedDeployment,
-        policy_sha256: String,
-        packages: Vec<policy::DeployedPackage>,
-    ) -> Result<Value> {
-        let next = policy::ManagedDeployment {
-            generation: current.generation + 1,
-            policy_sha256,
-            packages,
-            previous: Some(Box::new(policy::ManagedDeployment {
-                previous: None,
-                ..current
-            })),
-        };
-        self.write("managed.json", &serde_json::to_value(&next)?)?;
-        let packages = next
-            .packages
-            .iter()
-            .map(|package| json!({"id": package.id, "version": package.version, "sha256": package.sha256}))
-            .collect::<Vec<_>>();
-        let _ = self.record_security_event(
-            "managed_deploy",
-            json!({"generation": next.generation, "packages": packages}),
-        );
-        Ok(json!({"generation": next.generation, "changed": true, "packages": next.packages}))
-    }
-
-    fn deploy(
-        &self,
-        entry: &policy::ManagedPackage,
-        managed: &policy::Managed,
-        index: &std::result::Result<Option<PathBuf>, String>,
-        offline: bool,
-    ) -> Result<Vec<policy::DeployedPackage>> {
-        let cached = self
-            .root
-            .join("package-cache")
-            .join(&entry.id)
-            .join(&entry.sha256);
-        if let Ok(path) = cached.canonicalize()
-            && let Ok((package, _, sha256)) = store::package(&path)
-            && sha256 == entry.sha256
-            && package.dependencies.is_empty()
-        {
-            if !package.lifecycle.is_empty() {
-                return Err(lifecycle_refused(&entry.id));
-            }
-            return Ok(vec![policy::DeployedPackage {
-                id: package.id,
-                version: package.version,
-                sha256,
-                path,
-                dependencies: Vec::new(),
-            }]);
-        }
-        let mut errors = Vec::new();
-        for reference in std::iter::once(&entry.source).chain(&entry.mirrors) {
-            let indexed = !(reference.starts_with('/')
-                || reference.starts_with("npm:")
-                || reference.starts_with("git+"));
-            let attempt = match index {
-                Err(error) if indexed => Err(failure(error)),
-                index => self.deploy_from(
-                    reference,
-                    entry,
-                    managed,
-                    index.clone().ok().flatten(),
-                    offline,
-                ),
-            };
-            match attempt {
-                Ok(packages) => return Ok(packages),
-                Err(error) => errors.push(format!("{reference}: {error}")),
-            }
-        }
-        Err(failure(errors.join("; ")))
-    }
-
-    fn deploy_from(
-        &self,
-        reference: &str,
-        entry: &policy::ManagedPackage,
-        managed: &policy::Managed,
-        index: Option<PathBuf>,
-        offline: bool,
-    ) -> Result<Vec<policy::DeployedPackage>> {
-        let mut source = ModPackageSource::parse(reference, index.clone())?;
-        if !entry.version.is_empty()
-            && matches!(
-                source,
-                ModPackageSource::Package { .. } | ModPackageSource::Npm { .. }
-            )
-        {
-            source = source.with_version(&entry.version)?;
-        }
-        if let (ModPackageSource::Npm { registry, .. }, Some(admin)) =
-            (&mut source, &managed.policy.registry)
-            && registry.is_empty()
-        {
-            registry.clone_from(admin);
-        }
-        let grant = |package: &policy::ManagedPackage| ModPackageGrant {
-            capabilities: package.capabilities.clone(),
-            dependencies: package.dependencies,
-            lifecycle: Vec::new(),
-            secret_environment: package.secret_environment.clone(),
-        };
-        let mut packages: BTreeMap<String, ModPackageGrant> = managed
-            .policy
-            .packages
-            .iter()
-            .rev()
-            .map(|package| (package.id.clone(), grant(package)))
-            .collect();
-        packages.insert(entry.id.clone(), grant(entry));
-        let request = ModInstallRequest {
-            action: None,
-            source,
-            index,
-            scope: "user".to_owned(),
-            offline,
-            trust: ModPackageTrust { packages },
-            settings: BTreeMap::from([(entry.id.clone(), entry.settings.clone())]),
-        };
-        let plan = self
-            .package_plan_locked(request, false, Some(entry))
-            .map_err(|error| {
-                match error
-                    .to_string()
-                    .strip_prefix("explicit_exact_lifecycle_trust_required: ")
-                {
-                    Some(id) => lifecycle_refused(id),
-                    None => error,
-                }
-            })?;
-        if !plan
-            .packages
-            .iter()
-            .any(|locked| locked.id == entry.id && locked.integrity == entry.sha256)
-        {
-            return Err(failure(format!(
-                "managed_integrity_mismatch: {reference} does not hold the {} content administrator policy pins",
-                entry.id
-            )));
-        }
-        plan.packages
-            .iter()
-            .map(|locked| {
-                if !managed
-                    .policy
-                    .packages
-                    .iter()
-                    .any(|listed| listed.id == locked.id && listed.sha256 == locked.integrity)
-                {
-                    return Err(failure(format!(
-                        "managed_integrity_mismatch: dependency {} {} is not pinned by administrator policy",
-                        locked.id, locked.integrity
-                    )));
-                }
-                Ok(policy::DeployedPackage {
-                    id: locked.id.clone(),
-                    version: locked.version.clone(),
-                    sha256: locked.integrity.clone(),
-                    path: locked.cache_path.clone(),
-                    dependencies: locked
-                        .dependencies
-                        .iter()
-                        .filter_map(|dependency| {
-                            plan.packages
-                                .iter()
-                                .find(|resolved| resolved.id == dependency.id)
-                                .map(|resolved| resolved.integrity.clone())
-                        })
-                        .collect(),
-                })
-            })
-            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1824,8 +1463,7 @@ impl ModStore {
                         8192,
                     )?;
                     std::fs::write(staging.join("mod.json"), &manifest)?;
-                    let package: ModPackage = serde_json::from_slice(&manifest)?;
-                    package.validate()?;
+                    let package = ModPackage::parse(&manifest)?;
                     for path in std::iter::once(&package.entrypoint)
                         .chain(package.lifecycle.values())
                         .chain(package.assets.iter())
@@ -2060,8 +1698,7 @@ impl ModStore {
             let mod_manifest = files.get("mod.json").ok_or_else(|| {
                 failure("npm_mod_manifest_missing: publish mod.json in the package")
             })?;
-            let mod_package: ModPackage = serde_json::from_slice(mod_manifest)?;
-            mod_package.validate()?;
+            let mod_package = ModPackage::parse(mod_manifest)?;
             if mod_package.version != exact {
                 return Err(failure(
                     "npm_mod_version_mismatch: mod.json and package.json versions differ",
@@ -2177,7 +1814,6 @@ impl ModStore {
             .ok_or_else(|| failure("lifecycle_script_missing"))?;
         let source = String::from_utf8(source.ok_or_else(|| failure("lifecycle_script_missing"))?)
             .map_err(failure)?;
-        self.verified_runner()?;
         let request = json!({"source":source,"filename":script,"adapter":null,"event":"inspect",
             "name":event,"payload":null,"state":null,"settings":{"event":event,"package":package.id,
                 "version":package.version,"integrity":package.integrity},"capabilities":[],"environment":[],
@@ -2195,12 +1831,6 @@ impl ModStore {
         );
         Ok(())
     }
-}
-
-fn lifecycle_refused(id: &str) -> std::io::Error {
-    failure(format!(
-        "managed_lifecycle_requires_approval: {id} runs install scripts; install it interactively"
-    ))
 }
 
 /// A uniquely named `.{prefix}*.tmp` directory in `parent`, kept until the caller renames it or `sweep_staging` does.
@@ -2840,7 +2470,6 @@ fn require_migration_handlers(plan: &ModPackagePlan, scope: &str) -> Result<()> 
             scope: scope.to_owned(),
             secret_environment: Vec::new(),
             expires_at: None,
-            tier: None,
             required: false,
         };
         let loaded = packages::detached(package, source, assets, selection, Value::Null);

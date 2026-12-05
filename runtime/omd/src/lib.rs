@@ -1,7 +1,6 @@
 mod admission;
 pub mod app_routes;
 mod blob_store;
-pub mod broker;
 mod builtins;
 pub mod client_surface;
 pub mod consents;
@@ -39,6 +38,30 @@ pub mod workspace_lease;
 pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
     use sha2::Digest;
     format!("{:x}", sha2::Sha256::digest(bytes))
+}
+
+fn sorted_json(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries = map.iter().collect::<Vec<_>>();
+            entries.sort_by_key(|(key, _)| *key);
+            serde_json::Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key.clone(), sorted_json(value)))
+                    .collect(),
+            )
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(sorted_json).collect())
+        }
+        _ => value.clone(),
+    }
+}
+
+// Key order otherwise follows serde_json's per-build preserve_order feature.
+pub fn canonical_json(value: &serde_json::Value) -> String {
+    sorted_json(value).to_string()
 }
 
 pub fn is_sha256_hex(value: &str) -> bool {
@@ -114,10 +137,8 @@ pub use mods::CODEX_CONFIG_TOOL_OUTPUT_RAISE;
 pub use mods::CODEX_CONFIG_UPDATE_PLAN;
 pub use mods::CODEX_HOST_RELEASE;
 pub use mods::ConfigurationOverrides;
+pub use mods::ConfigurationStamp;
 pub use mods::FileStamp;
-pub use mods::MANAGED_POLICY_FILE;
-pub use mods::MANAGED_POLICY_KEY;
-pub use mods::MANAGED_SCOPE;
 pub use mods::MOD_API_VERSION;
 pub use mods::MOD_CALLBACK_TOTAL_BUDGET_MS;
 pub use mods::MOD_HOST_FEATURES;
@@ -126,8 +147,6 @@ pub use mods::MOD_PACKAGE_SCHEMA_VERSION;
 pub use mods::MOD_RENDER_COMPONENTS;
 pub use mods::MOD_STATE_STORAGE_SCHEMA_VERSION;
 pub use mods::MOD_TEXT_BYTES;
-pub use mods::Managed;
-pub use mods::ManagedPolicy;
 pub use mods::ModActivity;
 pub use mods::ModAgentDefinition;
 pub use mods::ModAnchor;
@@ -214,15 +233,15 @@ pub use mods::component_ids_of;
 pub use mods::component_shared;
 pub use mods::component_unmount;
 pub use mods::compose_rows;
+pub use mods::configuration_stamps;
 pub use mods::continue_operation;
 pub use mods::effective_settings;
 pub use mods::event_shared;
 pub use mods::file_stamp;
 pub use mods::install_profile;
 pub use mods::intercept_shared;
+pub use mods::interceptor_may_match;
 pub use mods::invoke_shared;
-pub use mods::load_managed;
-pub use mods::managed;
 pub use mods::mod_command_reference;
 pub(crate) use mods::mod_component_id;
 pub use mods::mod_counts;
@@ -235,6 +254,7 @@ pub use mods::render_shared;
 pub use mods::take_turned_off;
 pub use mods::terminal_configuration_owner;
 pub use mods::terminal_shared;
+pub use mods::unintercepted_configuration;
 pub use mods::write_settings;
 pub use mods::write_settings_shared;
 

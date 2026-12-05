@@ -6,13 +6,12 @@ The shell commands OMD installs in `~/.local/bin`, what each is for, and which o
 | Command | For | Use it when |
 | --- | --- | --- |
 | `omd` | Everyone | You install, turn on or off, or remove mods, or update or uninstall OMD |
-| `omd-package` | Everyone | You switch install profile, turn a mod that came with your profile on or off, set up accounts, or deploy the broker or a policy |
+| `omd-package` | Everyone | You switch install profile, turn a mod that came with your profile on or off, or set up accounts |
 | `omd-mod` | Repair and administration | You need to change the mod store without running mods |
 | `omd-mod-author` | Mod authors | You create, test, run or package your own mod |
 
 Use `omd mods enable` and `omd mods disable` to turn installed mods on or off, including those from your install
-profile. Administrator-managed mods are controlled by policy. `omd-package mod` does the same for profile mods
-without showing the review prompt.
+profile. `omd-package mod` does the same for profile mods without showing the review prompt.
 
 The installer also adds `omd-contract` to select workflow contracts, which specify the checks `omd_workflow` requires
 before a task can finish.
@@ -27,7 +26,7 @@ Run `omd` with no arguments for a short summary, `omd help --all` for every comm
 
 | Command | What it does |
 | --- | --- |
-| `omd install REFERENCE` | Install a mod. `REFERENCE` is `ID[@VERSION]` from the curated directory, `npm:NAME[@VERSION]`, `git+URL[#REF[:DIRECTORY]]` or a folder (`./PATH` or `/PATH`) |
+| `omd install REFERENCE` | Install a mod and turn it on, after one confirmation; `--off` installs it without turning it on. `REFERENCE` is `ID[@VERSION]` from the curated directory, `npm:NAME[@VERSION]`, `git+URL[#REF[:DIRECTORY]]` or a folder (`./PATH` or `/PATH`) |
 | `omd mods list` | Installed mods and whether each is on |
 | `omd mods catalog [QUERY]` | Search the curated directory |
 | `omd mods inspect REFERENCE` | Preview a mod without installing it |
@@ -39,7 +38,6 @@ Run `omd` with no arguments for a short summary, `omd help --all` for every comm
 | `omd mods unblock ID` | Lift a quarantine |
 | `omd mods revoke ID` | Turn a mod off and drop its grants; `omd mods update ID` approves it again |
 | `omd mods events` | The store's security events |
-| `omd mods sync [--offline\|--rollback]` | Apply, or roll back, the managed deployment from an administrator policy |
 | `omd mods reset-lock` | Move the package lock aside; installed mods keep running as trusted selections |
 
 `omd install` and the `omd mods` actions that change a mod take these flags:
@@ -80,8 +78,8 @@ set.
 | `omd update channel stable\|prerelease\|nightly` | Which releases to follow |
 | `omd update pin VERSION\|none` | Stay on one version, or stop pinning |
 | `omd uninstall [--purge]` | Remove OMD; `--purge` also removes OMD mod data and saved sign-ins; Codex data stays |
-| `omd doctor [--json]` | Run `codex doctor`, then check OMD: which `codex` runs first on `PATH`, the launcher and profile, the mod store, the folder, the mod runner, the authority broker and updates. Each problem names its fix |
-| `omd mini` | Start Codex in the [scrollback-first interface](../mods/first-party/omd_mini/README.md) (experimental: `omd install omd_mini`, then turn it on) |
+| `omd doctor [--json]` | Run `codex doctor`, then check OMD: which `codex` runs first on `PATH`, the launcher and profile, the mod store, the folder, the mod runner and updates. Each problem names its fix |
+| `omd mini` | Start Codex in the [scrollback-first interface](../mods/first-party/omd_mini/README.md) (experimental: `omd install omd_mini`) |
 
 ### Shell commands from mods
 
@@ -105,12 +103,10 @@ you pass `--json`; `plugin-mod` uses the same output format as `omd`.
 | `omd-package contract list\|status\|plan\|select\|clear [ID@VERSION]` | List, show or select the workflow contract for this repository |
 | `omd-package plugins` | Register the OMD+ plugin marketplace with Codex ([plugins](../plugins/README.md)) |
 | `omd-package plugin-mod enable\|disable PLUGIN[@MARKETPLACE]` | Review and turn on, or turn off, the mod component of a plugin you added; enabling shows its digest and capabilities and asks first ([plugins](../plugins/README.md#turn-on-a-component)) |
-| `omd-package broker install\|pin\|status\|reset\|uninstall` | Deploy or manage the authority broker (needs `sudo`) |
-| `omd-package broker uninstall --purge` | Remove the broker, its protected credentials, the administrator policy and its rollback copy (needs `sudo`) |
-| `omd-package policy install\|rollback\|remove\|explain [FILE]` | Manage the administrator policy file (needs `sudo`) |
-| `omd-package uninstall [--keep-broker] [--purge]` | Remove this installation; `--purge` also removes its mod store (use `omd uninstall --purge` for managed installs) |
+| `omd-package uninstall [--purge]` | Remove this installation; `--purge` also removes its mod store (use `omd uninstall --purge` for managed installs) |
 
-The installer uses `omd-package install` and `omd-package reconcile`; you don't run them yourself. After
+The installer uses `omd-package install`, `omd-package store-sync` and `omd-package reconcile`; you don't run them
+yourself. `store-sync` applies the first-party mod changes of a release that was installed while other sessions were open. After
 `/omd` resets `mods.json`, the next `codex` start runs `reconcile`, which restores your mod choices from
 `mods.json.corrupt` or, if that can't be read, turns on the profile's default mods.
 
@@ -126,13 +122,11 @@ to print its full usage.
 | Turn on and off | `package-enable`, `package-disable`, `package-unblock STORE ID`; `package-quarantine STORE ID REASON`; `enable`, `disable STORE PACKAGE` for a mod trusted by its folder |
 | Trust | `inspect PACKAGE`, `trust STORE PACKAGE SHA256 CAPABILITIES_CSV [user\|project] [--allow-secret-env NAME]... [--expires SECONDS]`, `revoke STORE MOD_ID_OR_PACKAGE` |
 | Plugins | `plugin-component PLUGIN_ROOT`, `plugin-preview CODEX_BIN CODEX_HOME NAME@MARKETPLACE CANDIDATE` |
-| State | `migrate STORE MOD_ID_OR_PACKAGE`, `rollback STORE MOD_ID_OR_PACKAGE BACKUP`, `reset STORE host.json\|mods.json\|packages.lock.json\|managed.json` |
+| State | `migrate STORE MOD_ID_OR_PACKAGE`, `rollback STORE MOD_ID_OR_PACKAGE BACKUP`, `reset STORE host.json\|mods.json\|packages.lock.json` |
 | Credentials | `credentials STORE`, `credentials STORE add-secret MOD_ID LABEL ORIGIN` |
-| Policy | `policy show\|clear\|rollback`, `policy check\|set FILE`, `policy explain STORE [PROJECT_DIR]`, `package-sync STORE` |
 | Debug | `reload STORE`, `diagnostics STORE OUTPUT_JSON`, `explain DENIAL`, `test STORE SCENARIO_JSON` |
 
-The [packaging reference](../mods/reference/packaging.md) and the
-[administrator policy reference](../mods/reference/administrator-policy.md) describe these commands in full.
+The [packaging reference](../mods/reference/packaging.md) describes these commands in full.
 
 ## `omd-mod-author`
 
@@ -142,17 +136,19 @@ Creates, tests and packages your own mods. It needs Node on your `PATH`; [suppor
 | --- | --- |
 | `omd-mod-author create DIR [ID]` | Start a new mod |
 | `omd-mod-author example DIR NAME`, `examples DIR` | Copy one or every public example |
-| `omd-mod-author check DIR`, `test DIR` | Type-check, or run the mod's tests |
+| `omd-mod-author check DIR [--fix] [--strict]` | Type-check and load the mod; warn about every missing capability, add them with `--fix`, or fail on the warnings with `--strict` |
+| `omd-mod-author test DIR [--summary]` | Run the mod's tests and print the full trace, or one line with `--summary` |
 | `omd-mod-author run DIR`, `debug DIR` | Run `mod.test.json` or `debug.test.json` |
 | `omd-mod-author package DIR` | Build a release copy |
 | `omd-mod-author cost DIR [COMMAND [ARGS_JSON]] [--runs N]` | Activation, first render and callback time, runner count and footprint of one package |
+| `omd-mod-author dev DIR [STORE]` | Create a scratch store, print the `codex` command for it and reload the mod on every change |
 | `omd-mod-author watch DIR STORE [--once]` | Reload the mod into a store on every change |
 | `omd-mod-author report STORE` | Declared versus used capabilities, services, operations and environment |
 | `omd-mod-author events STORE` | Composition order, scope precedence, events, replacements and conflicts |
 | `omd-mod-author diagnostics STORE [OUTPUT]` | Write a diagnostics file |
 | `omd-mod-author explain DENIAL` | Explain a denial code and its safe remedy |
 
-A new mod's `package.json` wraps these as `pnpm test`, `pnpm check`, `pnpm watch STORE` and others. The
+A new mod's `package.json` wraps these as `pnpm test`, `pnpm check`, `pnpm dev`, `pnpm watch STORE` and others. The
 [authoring reference](../mods/reference/authoring.md) has every author command, and
 [write your first mod](mod-authors/first-mod.md) walks through them.
 
@@ -166,17 +162,23 @@ The install command in [Install Oh My Diff](install.md#install) runs `install.sh
 | `--channel stable\|prerelease\|nightly` | `stable` | Which release to install |
 | `--root DIR` | `~/.local/share/oh-my-diff` | Where OMD keeps releases and mod stores |
 | `--bin-dir DIR` | `~/.local/bin` | Where the `codex`, `omd` and other commands go |
-| `--upstream PATH` | `codex` on your `PATH` | The upstream Codex executable OMD builds on: Codex 0.172.x, from `npm install -g @openai/codex@0.172` or Homebrew |
+| `--upstream PATH` | `codex` on your `PATH`, else the one in the bin folder | The upstream Codex executable OMD builds on: Codex 0.172.x, from `npm install -g @openai/codex@0.172` or Homebrew |
+| `--yes` | asks in a terminal | Answer yes to the installer's prompts: update despite incompatible mods, replace a damaged installation (install) or remove one (uninstall) |
+| `--json` | text | Print the result as JSON instead of a sentence |
 | `uninstall --purge` | mod data stays without `--purge` | Remove OMD's mod stores and saved sign-ins too; Codex data stays |
 
-An existing command in the bin folder is renamed to `NAME.before-omd` and comes back on uninstall.
+An existing command in the bin folder is renamed to `NAME.before-omd` and comes back on uninstall. That includes a
+Codex there when none is on your `PATH`: the installer uses it as the upstream Codex and keeps a link to it in
+`upstream/` under the root folder.
 
 ### Where OMD keeps files
 
 Under the root folder:
 
-- `releases/` contains the current and the previous release.
+- `releases/` contains the current and the previous release, plus any older one an open session still runs.
 - `stores/` contains your mod choices and mod data, one store per install profile (`stores/full`, `stores/platform`).
 - `objects/` contains one copy of each package source and management file, hard-linked into `catalog/` and every
   release.
-- `sessions/` contains one marker per open `codex`, cleared at the next launch after that session exits.
+- `upstream/` holds the link to a stock Codex that was in the bin folder.
+- `sessions/` contains one marker per open `codex`, naming the release it runs, cleared at the next launch after that
+  session exits.
