@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 3d3808c3c9b2c38c01c4ceaffcaf49257b02d0c9..1a9aeab4496c2bc4916788dcf53e8af50ae96f06 100644
+index 3d3808c3c9b2c38c01c4ceaffcaf49257b02d0c9..a2753d98ee7f361844489b7d5c7478b7d37f3dc6 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -479,6 +479,17 @@ version = "1.5.0"
@@ -138,7 +138,7 @@ index 3d3808c3c9b2c38c01c4ceaffcaf49257b02d0c9..1a9aeab4496c2bc4916788dcf53e8af5
 
 +[[package]]
 +name = "codex-omd"
-+version = "1.6.0"
++version = "1.7.0"
 +dependencies = [
 + "base64 0.22.1",
 + "codex-core-plugin-common",
@@ -207,7 +207,7 @@ index 3d3808c3c9b2c38c01c4ceaffcaf49257b02d0c9..1a9aeab4496c2bc4916788dcf53e8af5
 +
 +[[package]]
 +name = "codex-omd-runner"
-+version = "1.6.0"
++version = "1.7.0"
 +dependencies = [
 + "aws-lc-rs",
 + "base64 0.22.1",
@@ -116019,13 +116019,13 @@ index 0000000000000000000000000000000000000000..dd496cdda94c4f63dd7cf24839b7e01c
 +)
 diff --git a/codex-rs/omd/Cargo.toml b/codex-rs/omd/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2581f30071cfdb1798c578343f7daed6adeedc1
+index 0000000000000000000000000000000000000000..82d3bb9a616842fbee8e4411d602866739119fb3
 --- /dev/null
 +++ b/codex-rs/omd/Cargo.toml
 @@ -0,0 +1,29 @@
 +[package]
 +name = "codex-omd"
-+version = "1.6.0"
++version = "1.7.0"
 +edition = "2024"
 +rust-version = "1.95"
 +license = "Apache-2.0"
@@ -116097,13 +116097,13 @@ index 0000000000000000000000000000000000000000..e60353e4c93c79280f009f9d5728cd61
 +)
 diff --git a/codex-rs/omd/runner/Cargo.toml b/codex-rs/omd/runner/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..2444f1d6e542ed43a0d160bc336f2b7373bfc1fd
+index 0000000000000000000000000000000000000000..071b3068538c9d16f25e6b7d7e79ba66d77769ed
 --- /dev/null
 +++ b/codex-rs/omd/runner/Cargo.toml
 @@ -0,0 +1,25 @@
 +[package]
 +name = "codex-omd-runner"
-+version = "1.6.0"
++version = "1.7.0"
 +edition = "2024"
 +rust-version = "1.95"
 +license = "Apache-2.0"

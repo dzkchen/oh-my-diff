@@ -2,12 +2,12 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.174.0.patch",
-    "sha256": "98973c1d8ee1252c93da56acf1efdecc41dac5590e9f70908bf47d91f6b949f7"
+    "sha256": "517e1d03c8945ea274946d4cd3b6f189dc0fcb48cfcefbea1b45518ef608e7a2"
   },
   "files": {
     "codex-rs/Cargo.lock": {
       "before": "159847a9a6d4ab06688dde5111aba7bc3f10b8fa8e678b5e2ef56d690148d366",
-      "after": "5d1a433330c7c1860dfc7f000a79ec42b785bd6f212e5a8f386debd11abbe04d"
+      "after": "ebc757ecda6b25806268a7cc33b72f07676328e78c2563c7a2b16497c95388d3"
     },
     "codex-rs/Cargo.toml": {
       "before": "e7cf39b239b314ace4024f54c67049a1b9a6e86815f84f84a812d606a57dbb9c",
@@ -1583,7 +1583,7 @@
     },
     "codex-rs/omd/Cargo.toml": {
       "before": null,
-      "after": "0864ba3008c5293ed2795a2e2bec7634120fe03d6c8047b7cca13414f6a86416"
+      "after": "a50ebdca499f703dcd9806302d8567b6f613e39ad9c7470392970a82e8b49671"
     },
     "codex-rs/omd/README.md": {
       "before": null,
@@ -1595,7 +1595,7 @@
     },
     "codex-rs/omd/runner/Cargo.toml": {
       "before": null,
-      "after": "255531a43f4a6747fa1455ddacf40e0bc3e25edfaad24d2d84df72b480c53e5c"
+      "after": "8bd28a49309dbbbe836c250be8b258bb525feb8d8083b0ea1a4d0df397bc94bf"
     },
     "codex-rs/omd/runner/build.rs": {
       "before": null,

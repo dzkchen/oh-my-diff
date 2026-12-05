@@ -6,6 +6,22 @@ Generated from [`release/changelog.json`](release/changelog.json) by `mise run r
 
 Oh My Diff now runs on Codex 0.174.0, and mod render hooks also draw folded tool rows.
 
+### Changed
+
+- Codex: Oh My Diff now patches Codex 0.174.0 (from 0.172.0, including 0.173.0).
+- Mod render hooks also draw folded tool rows: with `tui.collapse_turn_details` on (the new Codex default), a live "Ran" row or a folded tool group shows what the hook draws, so `omd_tool_lines` stays visible.
+- `omd_preview` 1.2.0: `--inline` no longer previews files, because the Codex sidebar now previews Markdown, code, images and diffs. Inline responses, browser pages, `--watch`, diagrams and `server` stay.
+- Rate limits follow Codex 0.174's account-quota check. A provider that sets `requires_openai_auth` and brings its own key or auth no longer counts as the OpenAI account.
+- A mod that rewrites a tool call's input makes Guardian review the rewritten call instead of reusing the original risk score.
+- The provider-scoped `/model` list includes mod-registered providers.
+
+### Fixed
+
+- Guardian review evidence, realtime handoff input and evicted subagent results are saved through mod history rewriting, in order.
+- A mod "ask" on a call that needed no approval keeps Codex's command approval item.
+- A parent's message that answers a subagent's question is no longer recorded as the user's verified answer.
+- A failed trusted `send_message` interception marks the worker's self-stop as failed.
+
 ## [1.6.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.6.0) — 2026-12-05
 
 Mod authors get clearer diagnostics, a typed API and the SDK on npm; the installer repairs itself and mods stop only their own processes.
