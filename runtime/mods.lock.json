@@ -420,11 +420,11 @@
         "client.ts": "66a5241721b2e95315e2c342b5fa9665ed0bba7eb7a9079d21cd46768f3746fa",
         "index.ts": "bdb66d8fbf3b2ac4325729016a08be6086e487bc86033c3d502dedfcc4a5eb28",
         "mod.json": "23521da9ac7570a36e4d56cbdf40e63c143c8372d8df8aecb5e559a72d6ae009",
-        "protocol.ts": "e9d4ce904f6778a53055ed4d03607952716fb574b89202bd2718f01e5c13696a",
+        "protocol.ts": "eb2982ed974ea733c49bfe45ad68b4f8c7b26a0a4563a8091ad667d0c32ec4a1",
         "semantic.ts": "5b98bb9323fa252010eb812b21cb49e74bc34f582090da7196bbdcc605ac54be"
       },
       "id": "omd_lsp_sync",
-      "package_sha256": "bd73a13dcf4e942c1a83710543ca558e9f2ea961b3eb1e2b0d1f3e684d732332",
+      "package_sha256": "c5f3159a6960eb12665f9f3fd470276dbc2658d52a5d167d127e55e075a9e234",
       "source": "mods/first-party/omd_lsp_sync",
       "version": "1.0.1"
     },
