@@ -2,6 +2,10 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.7.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.7.0) — 2026-12-05
+
+Oh My Diff now runs on Codex 0.174.0, and mod render hooks also draw folded tool rows.
+
 ## [1.6.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.6.0) — 2026-12-05
 
 Mod authors get clearer diagnostics, a typed API and the SDK on npm; the installer repairs itself and mods stop only their own processes.

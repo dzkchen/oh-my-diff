@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.7.0",
+    "date": "2026-12-05",
+    "title": "Oh My Diff 1.7.0",
+    "summary": "Oh My Diff now runs on Codex 0.174.0, and mod render hooks also draw folded tool rows.",
+    "sections": [],
+    "commits": [
+      "f62c0a9",
+      "225163d"
+    ]
+  },
+  {
     "version": "1.6.0",
     "date": "2026-12-05",
     "title": "Oh My Diff 1.6.0",
