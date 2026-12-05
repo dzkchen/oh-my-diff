@@ -4,27 +4,19 @@ import { SOURCE_BYTES, DRAWN_BYTES, diagram, fences, chunks, presentation, kindO
 
 const DIR = '.omd/preview';
 const TEXT_BYTES = 4_000;
-const DIFF_BYTES = 48_000;
-// Bounds one inline view's payload: lines, and bytes once JSON-escaped (quotes and backslashes can double a diff).
 const VIEW_LINES = 2_000;
-const VIEW_ENCODED_BYTES = 60_000;
 const MAX_WATCHES = 8;
 const RETRY_MS = 2_000;
 const RETRY_MAX_MS = 60_000;
-const USAGE = 'usage: /preview [N | list | PATH] [--inline] [--watch] | /preview diagrams [N] | /preview server [PORT] | /preview unwatch | /preview close';
+const USAGE = 'usage: /preview [N] [--inline] | /preview list | /preview PATH [--watch] | /preview diagrams [N] | /preview server [PORT] | /preview unwatch | /preview close';
 
-type Inline = { title: string; kind: string; text: string; source?: string };
+type Inline = { title: string; kind: 'markdown' | 'diagram'; text: string; source?: string };
 type State = { inline: Inline | null; revision: number; retry?: number };
 type Watches = { watch: string[]; hashes: Record<string, string> };
 type Turn = { items?: { type?: string; text?: string }[] };
 type Rendered = { path: string } | { error: string };
 
 const outputFor = (source: string) => `${DIR}/files/${source}.html`;
-const inlineKind = (path: string) => {
-  const extension = path.split('.').pop()?.toLowerCase() ?? '';
-  if (['md', 'markdown', 'mdx'].includes(extension)) return 'markdown';
-  return ['diff', 'patch'].includes(extension) ? 'diff' : extension;
-};
 export default function activate(api: ModAPI) {
   const diagrams = ['ascii', 'off'].includes(String(api.settings.diagrams)) ? String(api.settings.diagrams) : 'unicode';
   const load = (): State => ({ inline: null, revision: 0, ...(api.state.get() as Partial<State> | null) });
@@ -53,11 +45,10 @@ export default function activate(api: ModAPI) {
     return { display: `Wrote ${label} to ${rendered.path}${opened.ok ? '' : ` (${opened.error})`}` };
   };
 
-  const show = (title: string, kind: string, text: string, more = false): CommandResult => {
-    const limit = kind === 'diff' ? DIFF_BYTES : TEXT_BYTES;
-    const shown = fitView(clean(text), limit, VIEW_LINES, VIEW_ENCODED_BYTES);
-    save({ inline: { title: clamp(clean(title), 120).text, kind, text: shown.text }, revision: load().revision + 1 });
-    return shown.cut || more ? { display: `Showing only the start inline (at most ${limit / 1000} KB and ${VIEW_LINES} lines); /preview without --inline opens all of it in the browser` } : null;
+  const show = (title: string, text: string): CommandResult => {
+    const shown = fitView(clean(text), TEXT_BYTES, VIEW_LINES);
+    save({ inline: { title, kind: 'markdown', text: shown.text }, revision: load().revision + 1 });
+    return shown.cut ? { display: `Showing only the start inline (at most ${TEXT_BYTES / 1000} KB and ${VIEW_LINES} lines); /preview without --inline opens all of it in the browser` } : null;
   };
 
   const responses = (limit: number): string[] => {
@@ -76,7 +67,8 @@ export default function activate(api: ModAPI) {
     const inline = words.includes('--inline');
     const target = raw.replace(/(?:^|\s+)--\S+/g, '').trim();
     if (words.some(word => word.startsWith('--') && word !== '--inline' && word !== '--watch')) return { display: USAGE };
-    if (target.startsWith('./')) return previewFile(target.slice(2), inline, words.includes('--watch'));
+    const file = (path: string) => inline ? { display: '/preview: --inline shows responses only; /preview PATH opens a file in the browser' } : previewFile(path, words.includes('--watch'));
+    if (target.startsWith('./')) return file(target.slice(2));
     if (target === 'close') {
       save({ inline: null });
       return null;
@@ -113,24 +105,14 @@ export default function activate(api: ModAPI) {
       const index = Math.max(1, Number(target || 1));
       const text = responses(Math.min(index, 20))[index - 1];
       if (text === undefined) return { display: `No response ${index} in this session` };
-      return inline ? show(`Response ${index}`, 'markdown', text) : open(render(`${DIR}/response.html`, `Response ${index}`, undefined, text), `response ${index}`);
+      return inline ? show(`Response ${index}`, text) : open(render(`${DIR}/response.html`, `Response ${index}`, undefined, text), `response ${index}`);
     }
-    return previewFile(target, inline, words.includes('--watch'));
+    return file(target);
   };
 
-  const previewFile = (path: string, inline: boolean, watched: boolean): CommandResult => {
-    if (inline && watched) return { display: '/preview: --watch re-renders the browser page; drop --inline to watch it' };
+  const previewFile = (path: string, watched: boolean): CommandResult => {
     const file = api.host.call('workspace.stat', { paths: [path], hash: watched }).files[path];
     if (file?.kind !== 'file') return { display: `No file ${path} in the workspace` };
-    if (inline) {
-      const kind = inlineKind(path), bytes = (kind === 'diff' ? DIFF_BYTES : TEXT_BYTES) + 4, more = file.size > bytes;
-      const refuse = (reason: string) => ({ display: `Cannot show ${path} inline (${reason}); /preview ${path} opens it in the browser` });
-      const read = api.host.tryCall('exec.run', { program: 'head', argv: ['-c', String(bytes), '--', path], timeout_ms: 5_000 });
-      if (!read.ok || read.value.exit_code !== 0) return refuse(read.ok ? read.value.stderr.trim() || 'read failed' : read.error.split(':')[0]);
-      const text = more ? read.value.stdout.replace(/\uFFFD$/, '') : read.value.stdout;
-      if (text.includes('\uFFFD')) return refuse('not UTF-8 text');
-      return text && !clean(text).trim() ? refuse('no printable text') : show(path, kind, text, more);
-    }
     const stored = watches(api.host.call('store.get', { key: 'watch' }));
     const listed = watched ? [...new Set([...stored.watch, path])] : stored.watch;
     const present = listed.length > MAX_WATCHES ? api.host.call('workspace.stat', { paths: stored.watch }).files : {};
@@ -194,7 +176,7 @@ export default function activate(api: ModAPI) {
       if (!(error instanceof Error)) throw error;
       return { display: `/preview: ${error.message}` };
     }
-  }, { description: 'Render a response or file as HTML (--inline shows it here), or inspect Mermaid diagrams' });
+  }, { description: 'Render a response or file as HTML (--inline shows a response here), or inspect Mermaid diagrams' });
 
   api.on('channel', event => { if (event.channel === 'omd_preview/watch') poll(true); });
   api.on('timer', () => poll(true, false));
@@ -238,11 +220,8 @@ export default function activate(api: ModAPI) {
         ...chunks((inline.text || drawing(inline.source ?? '', columns)).split('\n')).map((text, index): TerminalComponent => ({ type: 'text', id: `omd_preview_drawn_${index}`, label: 'Drawn diagram', text })),
         { type: 'code', id: 'omd_preview_source', label: 'Mermaid source', text: inline.source ?? '', language: 'mermaid' }] },
       { type: 'button', id: 'omd_preview_copy', label: 'Copy the Mermaid source', text: 'Copy source', action: { copy: inline.source || ' ', label: 'Mermaid source' } }, close];
-    const id = `omd_preview_body_${revision}`;
-    const body: TerminalComponent = inline.kind === 'markdown' ? { type: 'markdown', id, label: inline.title, text: inline.text }
-      : inline.kind === 'diff' ? { type: 'diff', id, label: inline.title, unified: inline.text }
-        : { type: 'code', id, label: inline.title, text: inline.text, language: inline.kind };
-    return [{ type: 'pane', id: `omd_preview_pane_${revision}`, label: 'Preview content, scroll with arrows or the mouse wheel', children: [body] }, close];
+    return [{ type: 'pane', id: `omd_preview_pane_${revision}`, label: 'Preview content, scroll with arrows or the mouse wheel', children: [
+      { type: 'markdown', id: `omd_preview_body_${revision}`, label: inline.title, text: inline.text }] }, close];
   };
 
   api.on('terminal', event => {

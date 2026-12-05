@@ -105,7 +105,7 @@ function invoke(repository, state, event, payload, name, settings = {}, modSourc
   return { value: output.value, state: output.state, calls, registrations: output.registrations };
 }
 
-test('preview renders sanitized HTML for responses and files, keeps watched files fresh and shows inline dialogs', () => {
+test('preview renders sanitized HTML for responses and files, keeps watched files fresh and shows responses inline', () => {
   const repository = realpathSync(mkdtempSync(join(tmpdir(), 'omd-preview-')));
   try {
     mkdirSync(join(repository, 'docs'));
@@ -129,9 +129,10 @@ test('preview renders sanitized HTML for responses and files, keeps watched file
     unborn = null;
     assert.match(command('list').value.display, /Latest \*\*answer\*\*.*\n2\. Earlier answer/);
     assert.match(command('missing.md').value.display, /^No file missing\.md/);
-    assert.equal(command('--inline docs/my  report.md').value.display, 'No file docs/my  report.md in the workspace');
+    assert.equal(command('docs/my  report.md --watch').value.display, 'No file docs/my  report.md in the workspace');
     writeFileSync(join(repository, 'docs/my  report.md'), 'spaced');
-    assert.equal(command('docs/my  report.md --inline').state.inline.text, 'spaced');
+    assert.equal(command('docs/my  report.md').calls.find(call => call.operation === 'terminal.open').arguments.path, join(repository, '.omd/preview/files/docs/my  report.md.html'));
+    assert.match(command('docs/a.md --inline').value.display, /--inline shows responses only/);
 
     const watched = command('docs/a.md --watch');
     assert.deepEqual(watching(repository).watch, ['docs/a.md']);
@@ -164,12 +165,17 @@ test('preview renders sanitized HTML for responses and files, keeps watched file
     assert.deepEqual(stopped.calls.find(call => call.operation === 'workspace.unwatch').arguments, { key: 'files' });
     assert.ok(invoke(repository, null, 'timer', { key: 'poll' }).calls.some(call => call.operation === 'workspace.unwatch'));
 
-    const inline = command('docs/a.md --inline');
+    const inline = command('2 --inline');
     const view = invoke(repository, inline.state, 'terminal', { event: 'redraw', ledger: null }).value;
     const dialog = view.sites.dialog.components[0];
-    assert.equal(dialog.children[0].children[0].text, '# Changed [[Other note|see]]\n');
+    assert.deepEqual([dialog.title, dialog.children[0].children[0].type, dialog.children[0].children[0].text], ['Response 2', 'markdown', 'Earlier answer']);
+    responses = ['\n'.repeat(3_000), ...responses];
+    const cut = command('--inline');
+    responses = responses.slice(1);
+    assert.equal(cut.state.inline.text, '\n'.repeat(1_999));
+    assert.match(cut.value.display, /^Showing only the start inline/);
     writeFileSync(join(repository, 'server'), 'not a server');
-    assert.equal(command('./server --inline').state.inline.text, 'not a server', './ names a file that shadows a subcommand');
+    assert.match(readFileSync(command('./server').calls.find(call => call.operation === 'terminal.open').arguments.path, 'utf8'), /not a server/, './ names a file that shadows a subcommand');
     assert.equal(command('close', inline.state).state.inline, null);
     assert.equal(invoke(repository, { ...inline.state, inline: null }, 'terminal', { event: 'redraw', ledger: null }).value, null);
   } finally {
@@ -295,36 +301,6 @@ test('preview replaces a planted page link and refuses a linked output directory
     symlinkSync('../../elsewhere', join(repository, '.omd/preview/files'));
     assert.doesNotMatch(command(), /^Opened/);
     assert.deepEqual(readdirSync(join(repository, 'elsewhere')), []);
-  } finally {
-    rmSync(repository, { recursive: true, force: true });
-  }
-});
-
-test('inline file previews read a bounded prefix and refuse a file with no printable text', () => {
-  const repository = realpathSync(mkdtempSync(join(tmpdir(), 'omd-preview-inline-')));
-  try {
-    writeFileSync(join(repository, 'big.txt'), 'x'.repeat(200_000));
-    writeFileSync(join(repository, 'quotes.diff'), '"'.repeat(60_000));
-    writeFileSync(join(repository, 'control.diff'), '\u0001'.repeat(60_000));
-    const command = text => invoke(repository, null, 'command', text, 'preview');
-    const big = command('big.txt --inline');
-    assert.equal(big.state.inline.text, 'x'.repeat(4_000));
-    const quotes = command('quotes.diff --inline');
-    assert.equal(quotes.state.inline.text.length, 29_999);
-    assert.match(quotes.value.display, /^Showing only the start inline/);
-    writeFileSync(join(repository, 'lock.diff'), Array.from({ length: 12_000 }, (_, index) => `+${index}`).join('\n'));
-    const lock = command('lock.diff --inline');
-    assert.equal(lock.state.inline.text.split('\n').length, 2_000);
-    assert.match(lock.value.display, /^Showing only the start inline/);
-    const control = command('control.diff --inline');
-    assert.match(control.value.display, /no printable text/);
-    assert.equal(control.state, null);
-    writeFileSync(join(repository, 'snow.md'), '雪'.repeat(2_000));
-    assert.equal(command('snow.md --inline').state.inline.text, '雪'.repeat(1_333));
-    writeFileSync(join(repository, 'image.md'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00, 0x41]));
-    const binary = command('image.md --inline');
-    assert.match(binary.value.display, /not UTF-8/);
-    assert.equal(binary.state, null);
   } finally {
     rmSync(repository, { recursive: true, force: true });
   }

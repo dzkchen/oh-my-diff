@@ -27719,7 +27719,7 @@ index fc355451947901812ee3f42dff34fd71ae0b355a..5c45ac8effd1895a05ce8024f0d099f7
 +    );
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e60274ff27a39 100644
+index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512e07cf247 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -178,6 +178,7 @@ use codex_protocol::request_permissions::PermissionGrantScope;
@@ -28270,7 +28270,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          self.maybe_mirror_event_text_to_realtime(&legacy_source)
              .await;
          self.maybe_clear_realtime_handoff_for_event(&legacy_source)
-@@ -2904,10 +3239,152 @@ impl Session {
+@@ -2904,10 +3239,153 @@ impl Session {
                  id: turn_context.sub_id.clone(),
                  msg: legacy,
              };
@@ -28395,6 +28395,9 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
 +        else {
 +            return;
 +        };
++        if pending.tx_response.is_closed() {
++            return;
++        }
 +        let answer = "Your parent replied; its message follows.".to_string();
 +        let response = RequestUserInputResponse {
 +            answers: question_ids
@@ -28410,21 +28413,19 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
 +                .collect(),
 +        };
 +        let acceptance_order = self.reserve_user_input_order().await;
-+        let mut accepted = AcceptedUserInputResponse {
++        let accepted = AcceptedUserInputResponse {
 +            response,
 +            acceptance_order,
 +            recording: None,
++            from_user: false,
 +        };
-+        if let Some(event) = accepted.verified_answer(pending.verify_on_accept) {
-+            accepted.recording = self.start_retained_context(event).await;
-+        }
 +        pending.tx_response.send(accepted).ok();
 +    }
 +
      /// Classifies terminal results for native parent delivery and opted-in hosts.
      async fn maybe_publish_terminal_agent_result(
          &self,
-@@ -3062,11 +3539,9 @@ impl Session {
+@@ -3062,11 +3540,9 @@ impl Session {
 
      pub(crate) async fn send_event_raw(&self, event: Event) {
          // Keep event persistence out of callers' stack frames.
@@ -28439,7 +28440,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          .await;
      }
 
-@@ -3080,12 +3555,13 @@ impl Session {
+@@ -3080,12 +3556,13 @@ impl Session {
                  true
              }
          };
@@ -28454,7 +28455,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          event: Event,
          persist: bool,
          metadata: Option<RolloutEventMetadata>,
-@@ -3115,7 +3591,9 @@ impl Session {
+@@ -3115,7 +3592,9 @@ impl Session {
              None => (None, None),
          };
          if let Some(effects) = before_event
@@ -28465,7 +28466,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3125,13 +3603,16 @@ impl Session {
+@@ -3125,13 +3604,16 @@ impl Session {
                  event: event.msg.clone(),
                  metadata,
              }];
@@ -28484,7 +28485,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3743,7 +4224,7 @@ impl Session {
+@@ -3743,7 +4225,7 @@ impl Session {
          let sandbox_context = environment.sandbox_context(/*additional_permissions*/ None);
          let context = sandbox_context.policy_context();
          {
@@ -28493,7 +28494,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
                  exec_requirement: None,
                  review_context: crate::guardian::GuardianReviewContext::from(step_context),
                  cancellation_token: Some(cancellation_token.clone()),
-@@ -3754,6 +4235,30 @@ impl Session {
+@@ -3754,6 +4236,30 @@ impl Session {
                  retry_reason: None,
                  network_approval_context: None,
              };
@@ -28524,7 +28525,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              let decision = tokio::select! {
                  biased;
                  _ = cancellation_token.cancelled() => return None,
-@@ -3906,6 +4411,7 @@ impl Session {
+@@ -3906,6 +4412,7 @@ impl Session {
                              tx_response,
                              verify_on_accept,
                          },
@@ -28532,7 +28533,15 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
                      )
                  }
                  None => None,
-@@ -4329,6 +4835,10 @@ impl Session {
+@@ -3966,6 +4473,7 @@ impl Session {
+                     response,
+                     acceptance_order,
+                     recording: None,
++                    from_user: true,
+                 };
+                 // Publish the answer before waking the cancellable tool waiter.
+                 if let Some(event) = accepted.verified_answer(pending.verify_on_accept) {
+@@ -4329,6 +4837,10 @@ impl Session {
          let policy: codex_utils_output_truncation::TruncationPolicy =
              model_info.truncation_policy.into();
          for envelope in &mut items {
@@ -28543,7 +28552,70 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              if matches!(
                  envelope.item,
                  ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
-@@ -4494,13 +5004,17 @@ impl Session {
+@@ -4367,6 +4879,38 @@ impl Session {
+             .map(|envelope| envelope.item.clone())
+             .collect::<Vec<_>>();
+         let mut review_write = None;
++        let realtime_store = realtime
++            .is_some()
++            .then(|| turn_context.extension_data.clone());
++        if let Some(store) = &realtime_store
++            && let Some(event) = early_settings.take()
++        {
++            early_settings = self
++                .rewrite_rollout_items(Some(Arc::clone(store)), vec![RolloutItem::EventMsg(event)])
++                .await
++                .into_iter()
++                .find_map(|item| match item {
++                    RolloutItem::EventMsg { event, .. } => Some(event),
++                    _ => None,
++                });
++        }
++        let realtime_envelope = match &realtime {
++            Some(RealtimeRecord::Handoff(prepared)) => {
++                prepared.cached_envelope.as_ref().or(items.first())
++            }
++            Some(RealtimeRecord::Chunk) => items.first(),
++            None => None,
++        };
++        let mut realtime_rewrite = match realtime_envelope {
++            Some(envelope) => {
++                self.persisted_text_rewrite(
++                    realtime_store,
++                    &[RolloutItem::ResponseItem(envelope.clone())],
++                )
++                .await
++            }
++            None => None,
++        };
+         {
+             let mut state = self.state.lock().await;
+             let pending_orders = turn_context
+@@ -4419,7 +4963,10 @@ impl Session {
+                         &turn_context.sub_id,
+                         envelope,
+                         prepared,
+-                        early_settings.take(),
++                        realtime_handoff::RealtimePersistence {
++                            settings_event: early_settings.take(),
++                            rewrite: realtime_rewrite.take(),
++                        },
+                         policy,
+                     )
+                     .await?;
+@@ -4435,7 +4982,10 @@ impl Session {
+                     .record_realtime_chunk_input(
+                         &mut state,
+                         envelope.clone(),
+-                        early_settings.take(),
++                        realtime_handoff::RealtimePersistence {
++                            settings_event: early_settings.take(),
++                            rewrite: realtime_rewrite.take(),
++                        },
+                         policy,
+                     )
+                     .await?;
+@@ -4494,13 +5044,17 @@ impl Session {
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
              if let Some(write) = review_write {
@@ -28565,7 +28637,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              }
              drop(settings_guard);
          }
-@@ -4539,13 +5053,14 @@ impl Session {
+@@ -4539,13 +5093,14 @@ impl Session {
                  .await;
          }
 
@@ -28581,7 +28653,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          world_state_snapshot: WorldStateSnapshot,
          world_state_item: Option<WorldStateItem>,
      ) {
-@@ -4556,8 +5071,11 @@ impl Session {
+@@ -4556,8 +5111,11 @@ impl Session {
              .set_world_state_baseline(world_state_snapshot);
          // Record the patch after the context it describes is present in model history.
          if let Some(world_state_item) = world_state_item {
@@ -28595,7 +28667,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          }
      }
 
-@@ -4716,6 +5234,7 @@ impl Session {
+@@ -4716,6 +5274,7 @@ impl Session {
          let inherited_environments = inherited_environments.unwrap_or_else(|| environments.clone());
          // Keep both preparation futures off caller stacks while they are live together.
          let load_agents_md = Box::pin(async {
@@ -28603,7 +28675,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              let (loaded_agents_md, warnings) = self
                  .services
                  .agents_md_manager
-@@ -4723,6 +5242,27 @@ impl Session {
+@@ -4723,6 +5282,27 @@ impl Session {
                  .or_cancel(cancellation_token)
                  .await?;
              self.emit_instruction_warnings(warnings).await;
@@ -28631,7 +28703,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              loaded_agents_md
          });
          let prepare_tools = Box::pin(async {
-@@ -5072,12 +5612,15 @@ impl Session {
+@@ -5072,12 +5652,15 @@ impl Session {
              result_write = delivery.consumed(self.thread_id);
          }
          let saved = self
@@ -28653,7 +28725,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              .await;
          if saved
              && self.live_thread().is_some()
-@@ -5167,6 +5710,7 @@ impl Session {
+@@ -5167,6 +5750,7 @@ impl Session {
 
      pub(crate) async fn replace_compacted_history<'a>(
          &self,
@@ -28661,7 +28733,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          mut items: Vec<ResponseItemEnvelope>,
          reference_context_item: TurnContextItem,
          world_state_baseline: WorldStateSnapshot,
-@@ -5186,10 +5730,19 @@ impl Session {
+@@ -5186,10 +5770,19 @@ impl Session {
                  ResponseItem::Compaction { .. } | ResponseItem::ContextCompaction { .. }
              )
          }) {
@@ -28685,7 +28757,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          }
          // Wait for accepted updates to finish persisting, then keep later updates from
          // overtaking the current settings snapshot while its checkpoint is written.
-@@ -5335,7 +5888,8 @@ impl Session {
+@@ -5335,7 +5928,8 @@ impl Session {
              // The frozen turn context must not override current settings in persisted metadata.
              RolloutItem::EventMsg(thread_settings::applied_event(self).await),
          ];
@@ -28695,7 +28767,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          {
              let mut state = self.state.lock().await;
              state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-@@ -5417,6 +5971,10 @@ impl Session {
+@@ -5417,6 +6011,10 @@ impl Session {
          let mut developer_sections = Vec::new();
          let context_contributors = self.services.extensions.context_contributors().to_vec();
 
@@ -28706,7 +28778,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5426,6 +5984,7 @@ impl Session {
+@@ -5426,6 +6024,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -28714,7 +28786,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
                  })
                  .await
              {
-@@ -5523,6 +6082,10 @@ impl Session {
+@@ -5523,6 +6122,10 @@ impl Session {
                  }
              }
          }
@@ -28725,7 +28797,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5532,6 +6095,7 @@ impl Session {
+@@ -5532,6 +6135,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -28733,7 +28805,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
                  })
                  .await
              {
-@@ -5724,26 +6288,31 @@ impl Session {
+@@ -5724,26 +6328,31 @@ impl Session {
          (updates, snapshot)
      }
 
@@ -28780,7 +28852,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              error!("failed to record rollout items: {e:#}");
              if runtime.suspension_root().is_some() {
                  runtime.record_shutdown_failure(
-@@ -5762,7 +6331,12 @@ impl Session {
+@@ -5762,7 +6371,12 @@ impl Session {
 
      pub(crate) async fn clone_history(&self) -> ContextManager {
          let state = self.state.lock().await;
@@ -28794,7 +28866,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
      }
 
      /// Captures the history lifetime without exposing mutable session state.
-@@ -5847,6 +6421,7 @@ impl Session {
+@@ -5847,6 +6461,7 @@ impl Session {
                  .collect();
          let turn_context_item = step_context.to_turn_context_item();
          self.replace_compacted_history(
@@ -28802,7 +28874,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
              context_items,
              turn_context_item,
              world_state_snapshot,
-@@ -5992,8 +6567,11 @@ impl Session {
+@@ -5992,8 +6607,11 @@ impl Session {
          }
          // Persist state only after any model-visible context generated from it.
          if let Some(world_state_item) = world_state_item {
@@ -28816,7 +28888,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
          }
          // A snapshot-only change does not require a duplicate TurnContext record.
          if only_world_state_changed {
-@@ -6015,7 +6593,8 @@ impl Session {
+@@ -6015,7 +6633,8 @@ impl Session {
                  thread_settings::applied_event(self).await,
              ));
          }
@@ -28826,7 +28898,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..432c7cd32bfaaabc3e0afe06a23e6027
 
          // Advance the persisted-settings baseline even when this turn emitted no model-visible
          // context items.
-@@ -6114,7 +6693,7 @@ impl Session {
+@@ -6114,7 +6733,7 @@ impl Session {
              sampling_settings.map(|settings| settings.model_info.slug.as_str()),
              usage,
          );
@@ -28854,6 +28926,80 @@ index bf60e3991faa0f8ffeebcf6d9c3c3c023b2e1ff1..3fe3cb6f0934b739c51e35926161db6e
          .await
      else {
          return;
+diff --git a/codex-rs/core/src/session/realtime_handoff.rs b/codex-rs/core/src/session/realtime_handoff.rs
+index a1998541d283225a0a6e3dde7c82c7304c0dc1d1..4cd12be17bdecba8dce3c336dfe6df3512f2c03f 100644
+--- a/codex-rs/core/src/session/realtime_handoff.rs
++++ b/codex-rs/core/src/session/realtime_handoff.rs
+@@ -58,13 +58,18 @@ impl Drop for RealtimeSealGuard {
+     }
+ }
+
++pub(super) struct RealtimePersistence {
++    pub(super) settings_event: Option<EventMsg>,
++    pub(super) rewrite: Option<super::persisted_text::PersistedRewrite>,
++}
++
+ impl Session {
+     /// Persist and flush the projected chunk before publishing its sole model input.
+     pub(super) async fn record_realtime_chunk_input(
+         &self,
+         state: &mut SessionState,
+         mut envelope: ResponseItemEnvelope,
+-        settings_event: Option<EventMsg>,
++        persistence: RealtimePersistence,
+         policy: TruncationPolicy,
+     ) -> std::io::Result<ResponseItemEnvelope> {
+         let is_chunk = envelope
+@@ -76,10 +81,12 @@ impl Session {
+         }
+         state.history.prepare_item_sampling(&mut envelope);
+         let staged = state.history.stage_realtime_input(&mut envelope);
+-        let items = settings_event
++        let persisted = self.persisted_envelope(&envelope, persistence.rewrite)?;
++        let items = persistence
++            .settings_event
+             .into_iter()
+             .map(RolloutItem::EventMsg)
+-            .chain(std::iter::once(RolloutItem::ResponseItem(envelope.clone())))
++            .chain(std::iter::once(RolloutItem::ResponseItem(persisted)))
+             .collect::<Vec<_>>();
+         let live = self
+             .live_thread_for_persistence("record realtime transcript chunk")
+@@ -107,7 +114,7 @@ impl Session {
+         turn_id: &str,
+         mut envelope: ResponseItemEnvelope,
+         prepared: &PreparedRealtimeInput,
+-        settings_event: Option<EventMsg>,
++        persistence: RealtimePersistence,
+         policy: TruncationPolicy,
+     ) -> std::io::Result<ResponseItemEnvelope> {
+         if self.conversation.history_recovery_required() {
+@@ -128,10 +135,11 @@ impl Session {
+         // seal may leave a gap, but siblings cannot reuse an uncertain input's ID.
+         state.history.prepare_item_sampling(&mut envelope);
+         let staged_retained_context = state.history.stage_realtime_input(&mut envelope);
++        let sealed = self.persisted_envelope(&envelope, persistence.rewrite)?;
+         let live = self
+             .live_thread_for_persistence("accept realtime handoff")
+             .map_err(std::io::Error::other)?;
+-        if let Some(event) = settings_event {
++        if let Some(event) = persistence.settings_event {
+             live.append_items(&[RolloutItem::EventMsg(event)])
+                 .await
+                 .map_err(std::io::Error::other)?;
+@@ -143,10 +151,10 @@ impl Session {
+         // Confirm an uncertain write before another input can advance history. The store
+         // contract makes this retry idempotent even when the first write actually landed.
+         if let Err(first_error) = live
+-            .seal_realtime_input(prepared.new_items.clone(), envelope.clone())
++            .seal_realtime_input(prepared.new_items.clone(), sealed.clone())
+             .await
+             && let Err(error) = live
+-                .seal_realtime_input(prepared.new_items.clone(), envelope.clone())
++                .seal_realtime_input(prepared.new_items.clone(), sealed)
+                 .await
+         {
+             tracing::warn!(%first_error, %error, "could not confirm realtime input seal");
 diff --git a/codex-rs/core/src/session/realtime_history.rs b/codex-rs/core/src/session/realtime_history.rs
 index 8dbd2bcfcd65b44205fdd369f58a4fec0850fe15..7937d811764284ee468ceeb22f3eacfc897d2c72 100644
 --- a/codex-rs/core/src/session/realtime_history.rs
@@ -28890,10 +29036,10 @@ index 8dbd2bcfcd65b44205fdd369f58a4fec0850fe15..7937d811764284ee468ceeb22f3eacfc
          for item in items {
              if !matches!(
 diff --git a/codex-rs/core/src/session/retained_context.rs b/codex-rs/core/src/session/retained_context.rs
-index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..b10c1b5fd059362dbf81a668c1602c68a544f344 100644
+index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..8009c0ee6b136577585a46dde2eb463ba102fde5 100644
 --- a/codex-rs/core/src/session/retained_context.rs
 +++ b/codex-rs/core/src/session/retained_context.rs
-@@ -39,11 +39,11 @@ use super::TurnContext;
+@@ -39,16 +39,17 @@ use super::TurnContext;
  use super::thread_settings;
 
  pub(crate) struct PendingUserInput {
@@ -28908,7 +29054,22 @@ index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..b10c1b5fd059362dbf81a668c1602c68
      pub(super) response: RequestUserInputResponse,
      /// Order reserved when the host accepts this response.
      pub(super) acceptance_order: u64,
-@@ -170,11 +170,11 @@ impl Session {
+     /// Dropping the waiter detaches the session's history append.
+     pub(super) recording: Option<JoinHandle<()>>,
++    pub(super) from_user: bool,
+ }
+
+ impl AcceptedUserInputResponse {
+@@ -56,7 +57,7 @@ impl AcceptedUserInputResponse {
+         &self,
+         prompt: Option<RequestUserInputEvent>,
+     ) -> Option<RetainedContextEvent> {
+-        let prompt = prompt?;
++        let prompt = prompt.filter(|_| self.from_user)?;
+         let questions = prompt
+             .questions
+             .into_iter()
+@@ -170,11 +171,11 @@ impl Session {
          if let Some(live_thread) = self.live_thread() {
              // Capture settings under the same permit as the instruction, including when a
              // goal creates the rollout. No fallible settings catch-up runs after publication.
@@ -28925,7 +29086,7 @@ index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..b10c1b5fd059362dbf81a668c1602c68
                  .await
                  .map_err(std::io::Error::other)?;
          }
-@@ -247,9 +247,9 @@ impl Session {
+@@ -247,9 +248,9 @@ impl Session {
          };
          let item = RolloutItem::RetainedContext(event);
          if let Some(write) = write {
@@ -28937,7 +29098,7 @@ index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..b10c1b5fd059362dbf81a668c1602c68
          None
      }
 
-@@ -280,14 +280,20 @@ impl Session {
+@@ -280,14 +281,20 @@ impl Session {
          items: Vec<RolloutItem>,
          token: TaskTrackerToken,
          settings: Option<OwnedSemaphorePermit>,
@@ -28960,7 +29121,7 @@ index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..b10c1b5fd059362dbf81a668c1602c68
          });
          // Reserve the writer's queue position even if this poll exhausted its Tokio budget.
          tokio::task::unconstrained(append.as_mut())
-@@ -380,7 +386,7 @@ impl Session {
+@@ -380,7 +387,7 @@ impl Session {
                  let _guard = thread_settings::acquire_persistence_lock(&persistence_session).await;
                  // A distinct delivery still belongs in the rollout when the live window is full.
                  persistence_session
@@ -29387,7 +29548,7 @@ index 5e83a2dc57f36e065cf7f269b7ce136ed22f0536..f5358b44816b06b8dd3cb1d93f295668
          assert_eq!(resolved, legacy);
          assert_eq!(
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 2732f74d34264049df164aed566fc672cd3e16c2..5122c311e8deb3cc67c2da7b61f3a8c3a6adadb7 100644
+index 2732f74d34264049df164aed566fc672cd3e16c2..79f615089f339f5de7b3b48f3daeaa695e112ad4 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -21,6 +21,8 @@ mod notification_tests;
@@ -29942,13 +30103,86 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..5122c311e8deb3cc67c2da7b61f3a8c3
  #[tokio::test]
  async fn stale_defer_mailbox_delivery_does_not_override_steered_input() {
      let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-@@ -13553,3 +13866,55 @@ impl TurnContext {
+@@ -13553,3 +13866,122 @@ impl TurnContext {
          )
      }
  }
 +
++#[test_case(false; "answer verified by the waiter")]
++#[test_case(true; "answer verified on accept")]
 +#[tokio::test]
-+async fn a_parent_message_answers_its_childs_pending_question() {
++async fn a_parent_message_answers_its_childs_pending_question(preserve_review_writes: bool) {
++    let (mut session, turn_context, rx) = make_session_and_context_with_rx().await;
++    Arc::get_mut(&mut session)
++        .expect("unshared session")
++        .preserve_review_writes = preserve_review_writes;
++    session
++        .state
++        .lock()
++        .await
++        .session_configuration
++        .session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
++        parent_thread_id: ThreadId::new(),
++        depth: 1,
++        agent_path: Some(AgentPath::try_from("/root/worker").expect("valid agent path")),
++        agent_nickname: None,
++        agent_role: None,
++    });
++    *session.active_turn.lock().await = Some(ActiveTurn::default());
++    let args: codex_protocol::request_user_input::RequestUserInputArgs =
++        serde_json::from_value(serde_json::json!({
++            "questions": [{"id": "port", "header": "Port", "question": "Which port?"}],
++            "isBlocking": false,
++        }))
++        .expect("valid request_user_input args");
++    let pending = tokio::spawn({
++        let session = Arc::clone(&session);
++        let turn_context = Arc::clone(&turn_context);
++        async move {
++            session
++                .prompt_user(
++                    turn_context.as_ref(),
++                    "call-1".to_string(),
++                    args,
++                    /*verify*/ true,
++                )
++                .await
++        }
++    });
++    while !matches!(
++        rx.recv().await.map(|event| event.msg),
++        Ok(EventMsg::RequestUserInput(_))
++    ) {}
++    let author = |path: &str| AgentPath::try_from(path).expect("valid agent path");
++
++    session
++        .answer_forwarded_question(&author("/root/other"))
++        .await;
++    assert!(!pending.is_finished());
++    session.answer_forwarded_question(&author("/root")).await;
++    let answered = pending
++        .await
++        .expect("request task")
++        .expect("question answered");
++    assert_eq!(
++        answered.answers["port"].answers,
++        vec!["Your parent replied; its message follows.".to_string()]
++    );
++    assert!(
++        !session
++            .clone_history()
++            .await
++            .retained_context()
++            .ordered_entries()
++            .any(|(_, entry)| matches!(
++                entry,
++                codex_history::RetainedContextEntry::VerifiedAnswer(_)
++            ))
++    );
++}
++
++#[tokio::test]
++async fn a_parent_message_skips_a_question_whose_waiter_is_gone() {
 +    let (session, turn_context, rx) = make_session_and_context_with_rx().await;
 +    session
 +        .state
@@ -29982,21 +30216,15 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..5122c311e8deb3cc67c2da7b61f3a8c3
 +        rx.recv().await.map(|event| event.msg),
 +        Ok(EventMsg::RequestUserInput(_))
 +    ) {}
-+    let author = |path: &str| AgentPath::try_from(path).expect("valid agent path");
++    pending.abort();
++    assert!(pending.await.expect_err("waiter aborted").is_cancelled());
++    let order = session.reserve_user_input_order().await;
 +
 +    session
-+        .answer_forwarded_question(&author("/root/other"))
++        .answer_forwarded_question(&AgentPath::try_from("/root").expect("valid agent path"))
 +        .await;
-+    assert!(!pending.is_finished());
-+    session.answer_forwarded_question(&author("/root")).await;
-+    let answered = pending
-+        .await
-+        .expect("request task")
-+        .expect("question answered");
-+    assert_eq!(
-+        answered.answers["port"].answers,
-+        vec!["Your parent replied; its message follows.".to_string()]
-+    );
++
++    assert_eq!(session.reserve_user_input_order().await, order + 1);
 +}
 diff --git a/codex-rs/core/src/session/thread_settings.rs b/codex-rs/core/src/session/thread_settings.rs
 index 79e03da38a5a224f4971d0983629c5609604c181..ac1aa5c9d83a26c220751262568fcac9fef63215 100644
@@ -32128,8 +32356,25 @@ index f688002c4eda844b1132ac25c98c845d9561635b..25c8f66abff8a80b1f57f82ad77a97e7
  #[cfg(test)]
  #[path = "thread_manager_tests.rs"]
  mod tests;
+diff --git a/codex-rs/core/src/thread_manager/shutdown.rs b/codex-rs/core/src/thread_manager/shutdown.rs
+index 147583e650f7869d1cce06230dbbe0a4db6e96f5..56a95a304cf0bb892dc373e59e2c07e5f5ae8417 100644
+--- a/codex-rs/core/src/thread_manager/shutdown.rs
++++ b/codex-rs/core/src/thread_manager/shutdown.rs
+@@ -297,6 +297,12 @@ impl ThreadManagerState {
+                 ]
+             })
+             .collect::<Vec<_>>();
++        let items = crate::session::session::Session::rewrite_for_persistence(
++            self.extensions.turn_lifecycle_contributors(),
++            &parent.to_string(),
++            items,
++        )
++        .await;
+         let saved = writer.append_items(&items).await;
+         // Shutdown flushes pending items and always releases the acquired writer.
+         saved.and(writer.shutdown().await)?;
 diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
-index 83ed5ac764ba8262534bcf13857df565b4409789..30919c09c85b9badacb0574b6e265334468ae248 100644
+index 83ed5ac764ba8262534bcf13857df565b4409789..7ebacb203f25cefaba08ed05fc4826170c2addaf 100644
 --- a/codex-rs/core/src/thread_manager_tests.rs
 +++ b/codex-rs/core/src/thread_manager_tests.rs
 @@ -97,6 +97,47 @@ impl codex_extension_api::ThreadInstructionsProvider for ParentInstructionsProvi
@@ -32180,7 +32425,7 @@ index 83ed5ac764ba8262534bcf13857df565b4409789..30919c09c85b9badacb0574b6e265334
  #[tokio::test]
  async fn live_fork_keeps_instructions_when_source_is_unloaded_during_setup() {
      let temp_dir = tempdir().expect("tempdir");
-@@ -4237,3 +4278,219 @@ async fn interrupted_fork_snapshot_uses_persisted_mid_turn_history_without_live_
+@@ -4237,3 +4278,314 @@ async fn interrupted_fork_snapshot_uses_persisted_mid_turn_history_without_live_
          1,
      );
  }
@@ -32399,6 +32644,101 @@ index 83ed5ac764ba8262534bcf13857df565b4409789..30919c09c85b9badacb0574b6e265334
 +    );
 +    turn.insert(supplied);
 +    assert!(admit_terminal_owner(&mut thread, &mut turn).is_err());
++}
++
++#[tokio::test]
++async fn evicted_parent_results_are_rewritten_before_they_are_saved() {
++    struct Redactor;
++
++    impl codex_extension_api::TurnLifecycleContributor for Redactor {
++        fn rewrites_persisted_text(
++            &self,
++            _turn_store: Option<&codex_extension_api::ExtensionData>,
++        ) -> bool {
++            true
++        }
++
++        fn rewrite_persisted_text<'a>(
++            &'a self,
++            input: codex_extension_api::PersistedTextInput<'a>,
++        ) -> codex_extension_api::ExtensionFuture<
++            'a,
++            Option<codex_extension_api::PersistedTextRewrite>,
++        > {
++            Box::pin(async move {
++                Some(codex_extension_api::PersistedTextRewrite {
++                    texts: input
++                        .entries
++                        .iter()
++                        .map(|entry| entry.text.replace("secret-sentinel", "[redacted]"))
++                        .collect(),
++                    by: "mod:redactor".to_owned(),
++                })
++            })
++        }
++    }
++
++    let temp_dir = tempdir().expect("tempdir");
++    let mut config = test_config().await;
++    config.codex_home = temp_dir.path().join("codex-home").abs();
++    config.cwd = config.codex_home.abs();
++    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
++    let mut builder = codex_extension_api::ExtensionRegistryBuilder::<Config>::new();
++    builder.turn_lifecycle_contributor(Arc::new(Redactor));
++    let manager = ThreadManager::with_models_provider_and_home_for_tests(
++        CodexAuth::from_api_key("dummy"),
++        config.model_provider.clone(),
++        config.codex_home.to_path_buf(),
++        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
++    )
++    .with_extensions_for_tests(Arc::new(builder.build()));
++    let parent = manager
++        .start_thread(StartThreadOptions {
++            environments: Some(Vec::new()),
++            history_mode: Some(ThreadHistoryMode::Legacy),
++            ..StartThreadOptions::new(config.clone())
++        })
++        .await
++        .expect("start parent thread");
++    parent.thread.ensure_rollout_materialized().await;
++    parent
++        .thread
++        .flush_rollout()
++        .await
++        .expect("flush parent rollout");
++    let rollout_path = parent
++        .thread
++        .rollout_path()
++        .expect("parent rollout path should exist");
++    parent
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shut down parent thread");
++    manager.remove_thread(&parent.thread_id).await;
++
++    let result =
++        crate::PendingAgentMessage::from(codex_protocol::protocol::InterAgentCommunication::new(
++            codex_protocol::AgentPath::try_from("/root/worker_1").expect("worker path"),
++            codex_protocol::AgentPath::root(),
++            Vec::new(),
++            "token secret-sentinel".to_owned(),
++            /*trigger_turn*/ false,
++        ));
++    manager
++        .state
++        .save_evicted_parent_results(
++            parent.thread_id,
++            &config,
++            ThreadHistoryMode::Legacy,
++            &[result],
++        )
++        .await
++        .expect("save evicted parent results");
++
++    let stored = std::fs::read_to_string(rollout_path).expect("read parent rollout");
++    assert!(!stored.contains("secret-sentinel"), "{stored}");
++    assert!(stored.contains("token [redacted]"), "{stored}");
 +}
 diff --git a/codex-rs/core/src/thread_spawn.rs b/codex-rs/core/src/thread_spawn.rs
 index 2a4d4a75f9aae3a9562b1fc96b114ea46c78195f..e28f325552a023f1af2fad35760595b560d92c34 100644
@@ -43058,7 +43398,7 @@ index 31cdd4d41601b7f74ae6459483a0309fa1ebfbfb..706e3be42eae06785969c15f2f822038
 +    }
 +}
 diff --git a/codex-rs/tui/src/app/owned_transcript.rs b/codex-rs/tui/src/app/owned_transcript.rs
-index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18ffc3facd0 100644
+index 88453e3d134170d57bafc34751400119b04caa83..2a7cf33a4d2e15192e926cf1134ed375e5e79f3c 100644
 --- a/codex-rs/tui/src/app/owned_transcript.rs
 +++ b/codex-rs/tui/src/app/owned_transcript.rs
 @@ -52,6 +52,7 @@ pub(super) struct ConversationFrame {
@@ -43091,7 +43431,15 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
              && self.area.contains(position.into())
          {
              frame.set_cursor_style(bottom.cursor_style(bottom_area));
-@@ -265,8 +271,9 @@ impl App {
+@@ -247,6 +253,7 @@ impl App {
+             &self.transcript_cells,
+             self.local_settings.tui.collapse_turn_details,
+             active,
++            transcript_width,
+         );
+         let active_key = chat_widget.active_cell_transcript_key();
+         let detailed = view.is_detailed();
+@@ -265,8 +272,9 @@ impl App {
                  Some(row.layout(width, expanded, lines))
              })
          } else {
@@ -43102,7 +43450,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
              })
          };
          changed || search_changed
-@@ -286,6 +293,8 @@ impl App {
+@@ -286,6 +294,8 @@ impl App {
          screen_size: Size,
          preserve_pet: bool,
      ) -> Result<Rect> {
@@ -43111,7 +43459,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          self.transcript_view.image_protocol = self.prepare_frame_images(tui);
          let frames = tui.frame_requester();
          if self.conversation_frame.command_center.is_some()
-@@ -472,7 +481,7 @@ impl App {
+@@ -472,7 +482,7 @@ impl App {
                          }),
                  );
                  for (pos, cell) in backdrop.area.positions().zip(backdrop.content) {
@@ -43120,7 +43468,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
                          frame.buffer[pos] = cell;
                      }
                  }
-@@ -823,6 +832,7 @@ impl App {
+@@ -823,6 +833,7 @@ impl App {
          if hover_mouse != self.hover_pointer(tui, tui.link_hover.mouse) {
              frames.schedule_frame();
          }
@@ -43128,7 +43476,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          self.finish_conversation(tui, painted)
      }
 
-@@ -836,7 +846,17 @@ impl App {
+@@ -836,7 +847,17 @@ impl App {
          self.conversation_frame.sidebar = None;
          self.conversation_frame.chat_strip = None;
          self.conversation_frame.restore_header = None;
@@ -43147,7 +43495,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          if let Some((previous, reflowed)) = self.chat_widget.resize_owned_conversation(area.width) {
              self.transcript_view
                  .rebind_observed_live_revision(previous, reflowed);
-@@ -882,7 +902,11 @@ impl App {
+@@ -882,7 +903,11 @@ impl App {
          PreparedConversation {
              hint_focus: HintFocus::Active,
              floating_shortcuts: false,
@@ -43159,7 +43507,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
              transcript_width,
              composer,
              composer_hint,
-@@ -907,7 +931,9 @@ impl App {
+@@ -907,7 +932,9 @@ impl App {
              return self.paint_agent_reader(frame, prepared);
          }
          let PreparedConversation {
@@ -43169,7 +43517,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
              transcript_width,
              composer,
              latest_navigation,
-@@ -1034,19 +1060,46 @@ impl App {
+@@ -1034,19 +1061,46 @@ impl App {
              needs_redraw = false;
          }
          view.finish_collapse_layout(&self.transcript_cells);
@@ -43229,7 +43577,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          bottom.render(bottom_area, frame.buffer);
          if let (Some(tip), Some(area)) = (completion_tip, completion_tip_area) {
              tip.render(area, frame.buffer);
-@@ -1073,8 +1126,39 @@ impl App {
+@@ -1073,8 +1127,39 @@ impl App {
              frame.buffer,
              now,
          );
@@ -43269,7 +43617,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          let animating =
              view.is_following() && active_key.is_some_and(|key| key.animation_tick.is_some());
          let loading = view.is_loading_history() && motion == MotionMode::Animated;
-@@ -1171,6 +1255,20 @@ impl App {
+@@ -1171,6 +1256,20 @@ impl App {
              &self.transcript_cells,
              /*tip*/ None,
          );
@@ -43290,7 +43638,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          view.finish_collapse_layout(&self.transcript_cells);
          // Escape returns to the agent list, so the transcript's Escape hint would be misleading.
          let show_follow_control = std::mem::replace(&mut view.show_follow_control, false);
-@@ -1178,6 +1276,15 @@ impl App {
+@@ -1178,6 +1277,15 @@ impl App {
              view.render_composer_gap(gap, /*hint*/ None, frame.buffer, prepared.now);
          view.show_follow_control = show_follow_control;
          Paragraph::new(text).render(bottom_area, frame.buffer);
@@ -43306,7 +43654,7 @@ index 88453e3d134170d57bafc34751400119b04caa83..8202a4f5a69bc9c47b6da117b749a18f
          if footer_height > 0
              && let Some(column) = footer.and_then(|footer| footer.cursor_column)
          {
-@@ -1247,7 +1354,10 @@ impl App {
+@@ -1247,7 +1355,10 @@ impl App {
          let Some(dialog) = self.chat_widget.centered_dialog() else {
              return;
          };
@@ -51101,7 +51449,7 @@ index 4cbba8b0066b7101ae5edcc62a19536213aae05e..d6be17554162090513444dff915d8635
          let origin = &self.mouse_selection.as_ref()?.origin;
          let range = origin.start.min(self.cursor_pos)..origin.end.max(self.cursor_pos);
 diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
-index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61ab8049c3 100644
+index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..5cc7c79dddb5ef04ce61756e66605844f8c59b68 100644
 --- a/codex-rs/tui/src/chatwidget.rs
 +++ b/codex-rs/tui/src/chatwidget.rs
 @@ -53,7 +53,6 @@ use crate::bottom_pane::StatusLineSetupView;
@@ -51133,16 +51481,15 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
  pub(crate) mod quick_dials;
  mod session_model_selection;
  use self::notifications::Notification;
-@@ -559,6 +561,8 @@ pub(crate) struct ChatWidget {
+@@ -559,6 +561,7 @@ pub(crate) struct ChatWidget {
      active_collaboration_mask: Option<CollaborationModeMask>,
      has_chatgpt_account: bool,
      pub(crate) requires_openai_auth: bool,
 +    startup_model_provider_id: String,
-+    startup_requires_openai_auth: bool,
      has_codex_backend_auth: bool,
      model_catalog: Arc<ModelCatalog>,
      model_popup_request_id: Option<uuid::Uuid>,
-@@ -603,12 +607,13 @@ pub(crate) struct ChatWidget {
+@@ -603,12 +606,13 @@ pub(crate) struct ChatWidget {
      // Only StatusView owns a report. Finishing a read after dismissal can still update the cache.
      active_status: std::sync::Weak<StatusReport>,
      pending_status_quota: HashMap<uuid::Uuid, std::sync::Weak<StatusReport>>,
@@ -51157,7 +51504,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
      available_rate_limit_reset_credits: Option<i64>,
      next_rate_limit_reset_request_id: u64,
      pub(crate) account_plan: Option<PlanType>,
-@@ -666,6 +671,8 @@ pub(crate) struct ChatWidget {
+@@ -666,6 +670,8 @@ pub(crate) struct ChatWidget {
      mcp_startup_status: Option<HashMap<(String, Option<String>), McpStartupStatus>>,
      /// Last diagnostic per server, so replayed terminal updates are only reported once.
      mcp_startup_last_diagnostics: HashMap<(String, Option<String>), McpStartupStatus>,
@@ -51166,7 +51513,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
      connectors: ConnectorsState,
      ide_context: IdeContextState,
      plugins_cache: PluginsCacheState,
-@@ -719,6 +726,11 @@ pub(crate) struct ChatWidget {
+@@ -719,6 +725,11 @@ pub(crate) struct ChatWidget {
      forked_from: Option<ThreadId>,
      interrupted_turn_notice_mode: InterruptedTurnNoticeMode,
      frame_requester: FrameRequester,
@@ -51178,7 +51525,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
      // Whether to include the initial welcome banner on session configured
      show_welcome_banner: bool,
      // One-shot tooltip override for the primary startup session.
-@@ -1235,6 +1247,17 @@ impl ChatWidget {
+@@ -1235,6 +1246,17 @@ impl ChatWidget {
      }
 
      pub(crate) fn pre_draw_tick(&mut self) {
@@ -51196,7 +51543,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          self.update_due_hook_visibility();
          self.schedule_hook_timer_if_needed();
          self.tick_rate_limit_recovery_prompt(Instant::now());
-@@ -1243,9 +1266,7 @@ impl ChatWidget {
+@@ -1243,9 +1265,7 @@ impl ChatWidget {
          self.refresh_realtime_microphone_level();
          self.tick_ambient_pet();
          self.refresh_goal_status_indicator_for_time_tick();
@@ -51207,7 +51554,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          if self.should_animate_terminal_title_spinner()
              || self.should_animate_terminal_title_action_required()
          {
-@@ -1253,6 +1274,13 @@ impl ChatWidget {
+@@ -1253,6 +1273,13 @@ impl ChatWidget {
          }
          self.refresh_status_line_if_workspace_headline_due();
          self.refresh_thread_usage_if_settlement_due();
@@ -51221,7 +51568,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          self.refresh_terminal_program_status();
      }
 
-@@ -1282,6 +1310,10 @@ impl ChatWidget {
+@@ -1282,6 +1309,10 @@ impl ChatWidget {
                      .as_any()
                      .downcast_ref::<history_cell::ComputerActivityCell>()
                      .is_some_and(|cell| !cell.is_active())
@@ -51232,7 +51579,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          })
      }
 
-@@ -1299,6 +1331,9 @@ impl ChatWidget {
+@@ -1299,6 +1330,9 @@ impl ChatWidget {
          let Err(cell) = self.absorb_activity_detail(cell) else {
              return;
          };
@@ -51242,7 +51589,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          if let Some(active) = self.take_history_insertion_prefix(cell.as_ref()) {
              self.app_event_tx.send(AppEvent::InsertHistoryCell(active));
              self.request_pending_usage_output_insertion();
-@@ -1306,6 +1341,43 @@ impl ChatWidget {
+@@ -1306,6 +1340,43 @@ impl ChatWidget {
          self.app_event_tx.send(AppEvent::InsertHistoryCell(cell));
      }
 
@@ -51286,7 +51633,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
      fn take_history_insertion_prefix(
          &mut self,
          cell: &dyn HistoryCell,
-@@ -1376,6 +1448,11 @@ impl ChatWidget {
+@@ -1376,6 +1447,11 @@ impl ChatWidget {
          from_replay: bool,
          turn_id: &str,
      ) {
@@ -51298,7 +51645,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          if let Some(input) = realtime::realtime_delegation_input(items) {
              if !from_replay && self.should_hide_realtime_delegation(turn_id) {
                  return;
-@@ -1512,8 +1589,7 @@ impl ChatWidget {
+@@ -1512,8 +1588,7 @@ impl ChatWidget {
 
      /// Mark the active cell as failed (✗) and flush it into history.
      fn finalize_active_cell_as_failed(&mut self) {
@@ -51308,7 +51655,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
              if let Some(exec) = cell.as_any_mut().downcast_mut::<ExecCell>() {
                  exec.mark_failed();
              } else if let Some(tool) = cell.as_any_mut().downcast_mut::<McpToolCallCell>() {
-@@ -1523,7 +1599,16 @@ impl ChatWidget {
+@@ -1523,7 +1598,16 @@ impl ChatWidget {
                  .downcast_mut::<history_cell::ComputerActivityCell>()
              {
                  computer.mark_failed();
@@ -51325,7 +51672,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
              self.add_boxed_history(cell);
              self.request_pending_usage_output_insertion();
          }
-@@ -1596,6 +1681,10 @@ impl ChatWidget {
+@@ -1596,6 +1680,10 @@ impl ChatWidget {
 
      /// Merge the real session info cell with any placeholder header to avoid double boxes.
      fn apply_session_info_cell(&mut self, cell: history_cell::SessionInfoCell) {
@@ -51336,7 +51683,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
          let mut session_info_cell = Some(Box::new(cell) as Box<dyn HistoryCell>);
          let merged_header = if let Some(active) = self.transcript.take_active_cell() {
              if active
-@@ -1948,6 +2037,56 @@ impl ChatWidget {
+@@ -1948,6 +2036,56 @@ impl ChatWidget {
              .send(AppEvent::AppendMessageHistoryEntry { thread_id, text });
      }
 
@@ -51393,7 +51740,7 @@ index 25c1c5092e48624b3da2cb47ccd9fabf34e87277..90f179a0bd41252b49b10cc939f2ef61
      pub(crate) fn prepare_local_op_submission(&mut self, op: &AppCommand) {
          if matches!(
              op,
-@@ -1956,6 +2095,8 @@ impl ChatWidget {
+@@ -1956,6 +2094,8 @@ impl ChatWidget {
                  | AppCommand::RunUserShellCommand { .. }
          ) {
              self.input_queue.user_turn_pending_start = true;
@@ -51577,9 +51924,18 @@ index e64064a3d8d41004c9fa00380cd8c6bc287ae7e8..ab02a9af1bc9d7a7fa5fc5803ec36e8e
      }
      pub(crate) fn active_auxiliary_lines(&self, width: u16) -> Vec<HyperlinkLine> {
 diff --git a/codex-rs/tui/src/chatwidget/backend_banners.rs b/codex-rs/tui/src/chatwidget/backend_banners.rs
-index 1bff1eaf562b61abfe886c89c2fd94f06c5bbbe1..e394107a762f82af27f968b04c38098920cac2e1 100644
+index 1bff1eaf562b61abfe886c89c2fd94f06c5bbbe1..982b984bc7d74059c31654ba0d79825de68da491 100644
 --- a/codex-rs/tui/src/chatwidget/backend_banners.rs
 +++ b/codex-rs/tui/src/chatwidget/backend_banners.rs
+@@ -80,7 +80,7 @@ impl ChatWidget {
+     }
+
+     pub(crate) fn backend_banner_fallback(&mut self) -> Option<AutomaticModelSwitch> {
+-        if !self.has_chatgpt_account || !self.requires_openai_auth {
++        if !self.has_chatgpt_account || !self.uses_openai_account() {
+             return None;
+         }
+         if self.current_model() == LUNA_RESERVE_MODEL
 @@ -300,6 +300,7 @@ impl ChatWidget {
          self.backend_banner_state.dismissed |= self.reserve_notice_already_shown();
          // The task list can use a different local provider from the chat whose quota it inherits.
@@ -51807,7 +52163,7 @@ index 09c4245a68490d7a4da3dd805029e573f378d2b1..b3d273309fda7a4297e5c6b76b2e71cc
                          self.request_redraw();
                      }
 diff --git a/codex-rs/tui/src/chatwidget/constructor.rs b/codex-rs/tui/src/chatwidget/constructor.rs
-index a1e571a2549045fb03589fefe28341fc401290eb..4b3bbce6bcf4337e4c2bd2e3cab6abe4a9f67058 100644
+index a1e571a2549045fb03589fefe28341fc401290eb..df88af7b7127290383fc70617d075cf632af0715 100644
 --- a/codex-rs/tui/src/chatwidget/constructor.rs
 +++ b/codex-rs/tui/src/chatwidget/constructor.rs
 @@ -41,7 +41,11 @@ impl ChatWidget {
@@ -51852,16 +52208,15 @@ index a1e571a2549045fb03589fefe28341fc401290eb..4b3bbce6bcf4337e4c2bd2e3cab6abe4
              codex_op_target,
              bottom_pane: BottomPane::new(BottomPaneParams {
                  frame_requester,
-@@ -139,6 +147,8 @@ impl ChatWidget {
+@@ -139,6 +147,7 @@ impl ChatWidget {
              active_collaboration_mask,
              has_chatgpt_account,
              requires_openai_auth,
 +            startup_model_provider_id,
-+            startup_requires_openai_auth: requires_openai_auth,
              has_codex_backend_auth,
              model_catalog,
              model_popup_request_id: None,
-@@ -175,6 +185,7 @@ impl ChatWidget {
+@@ -175,6 +184,7 @@ impl ChatWidget {
              inherited_quota_provider: None,
              active_status: std::sync::Weak::new(),
              pending_status_quota: HashMap::new(),
@@ -51869,7 +52224,7 @@ index a1e571a2549045fb03589fefe28341fc401290eb..4b3bbce6bcf4337e4c2bd2e3cab6abe4
              pending_rate_limit_reset_request_id: None,
              pending_rate_limit_reset_idempotency_key: None,
              rate_limit_reset_picker_request_id: None,
-@@ -225,6 +236,7 @@ impl ChatWidget {
+@@ -225,6 +235,7 @@ impl ChatWidget {
              task_complete_pending: false,
              unified_exec_processes: Vec::new(),
              pending_terminal_restore: None,
@@ -52623,7 +52978,7 @@ index bae49e848a0a563f7497b322f2f090d002b95ace..fa861bc093e32c77a3681ed8aae92b20
              | ServerRequest::ApplyPatchApproval { .. }
              | ServerRequest::ExecCommandApproval { .. } => {
 diff --git a/codex-rs/tui/src/chatwidget/rate_limits.rs b/codex-rs/tui/src/chatwidget/rate_limits.rs
-index 3b431f95f379dd5e26f494ddb593af6ddb4d8be9..79bd02b42485523d2401efd0ebc45a5d673583ff 100644
+index 3b431f95f379dd5e26f494ddb593af6ddb4d8be9..fc828f69d226b0217ec0d5dc118955483b07e09c 100644
 --- a/codex-rs/tui/src/chatwidget/rate_limits.rs
 +++ b/codex-rs/tui/src/chatwidget/rate_limits.rs
 @@ -418,6 +418,7 @@ impl ChatWidget {
@@ -52643,7 +52998,7 @@ index 3b431f95f379dd5e26f494ddb593af6ddb4d8be9..79bd02b42485523d2401efd0ebc45a5d
 +            let provider_reported = matches!(
 +                source,
 +                RateLimitSnapshotSource::RollingUpdate | RateLimitSnapshotSource::ProviderTurn
-+            ) && !self.requires_openai_auth
++            ) && !self.uses_openai_account()
 +                && (!is_codex_limit
 +                    || snapshot.provider_note.is_some()
 +                    || self.provider_rate_limit_ids.contains(&limit_id));
@@ -52654,7 +53009,7 @@ index 3b431f95f379dd5e26f494ddb593af6ddb4d8be9..79bd02b42485523d2401efd0ebc45a5d
                  let limit_label = snapshot
                      .limit_name
                      .clone()
-@@ -480,6 +492,12 @@ impl ChatWidget {
+@@ -480,8 +492,18 @@ impl ChatWidget {
              .is_some_and(codex_model_provider::provider_uses_first_party_auth_path)
      }
 
@@ -52664,10 +53019,17 @@ index 3b431f95f379dd5e26f494ddb593af6ddb4d8be9..79bd02b42485523d2401efd0ebc45a5d
 +        }
 +    }
 +
++    pub(crate) fn uses_openai_account(&self) -> bool {
++        self.requires_openai_auth && self.uses_account_quota()
++    }
++
      pub(crate) fn should_prefetch_rate_limits(&self) -> bool {
-         self.requires_openai_auth && self.has_chatgpt_account && self.uses_account_quota()
+-        self.requires_openai_auth && self.has_chatgpt_account && self.uses_account_quota()
++        self.has_chatgpt_account && self.uses_openai_account()
      }
-@@ -492,6 +510,10 @@ impl ChatWidget {
+
+     fn lower_cost_preset(&self) -> Option<ModelPreset> {
+@@ -492,6 +514,10 @@ impl ChatWidget {
              .cloned()
      }
 
@@ -52678,7 +53040,7 @@ index 3b431f95f379dd5e26f494ddb593af6ddb4d8be9..79bd02b42485523d2401efd0ebc45a5d
      fn rate_limit_switch_prompt_hidden(&self) -> bool {
          self.local_settings
              .notices
-@@ -510,6 +532,7 @@ impl ChatWidget {
+@@ -510,6 +536,7 @@ impl ChatWidget {
          }
          if self.rate_limit_switch_prompt_hidden()
              || matches!(self.current_model(), NUDGE_MODEL_SLUG | LUNA_RESERVE_MODEL)
@@ -53179,26 +53541,20 @@ index 4b7d512f4954853f42f610a0dac44989d1b85edf..b457c6913b7bd4a5d81ce4212882a093
              agent_message_started: false,
          });
 diff --git a/codex-rs/tui/src/chatwidget/session_flow.rs b/codex-rs/tui/src/chatwidget/session_flow.rs
-index d1303d83cd1672a549144c24f142d740f9b52c15..38013828d6fc54c814bd1d68156026fa59d9850e 100644
+index d1303d83cd1672a549144c24f142d740f9b52c15..b09492097cc9b3fe0b5eae1edee179492f526696 100644
 --- a/codex-rs/tui/src/chatwidget/session_flow.rs
 +++ b/codex-rs/tui/src/chatwidget/session_flow.rs
-@@ -123,7 +123,13 @@ impl ChatWidget {
+@@ -123,7 +123,7 @@ impl ChatWidget {
              .set_voice_command_enabled(self.realtime_conversation_available_for_thread);
          self.bottom_pane
              .set_queue_submissions(/*queue_submissions*/ false);
 -        self.set_model_provider(&session.model_provider_id);
-+        if self.config.model_provider_id != self.startup_model_provider_id
-+            || codex_model_provider_info::runtime_provider(&session.model_provider_id).is_some()
-+        {
-+            self.set_model_provider_id(session.model_provider_id.clone());
-+        } else {
-+            self.set_model_provider(&session.model_provider_id);
-+        }
++        self.set_model_provider_id(session.model_provider_id.clone());
          if previous_thread_id != self.thread_id {
              if self.model_popup_request_id.is_none()
                  && (previous_thread_id.is_some() || cwd_changed)
 diff --git a/codex-rs/tui/src/chatwidget/settings.rs b/codex-rs/tui/src/chatwidget/settings.rs
-index 5cced2c4d9a57cd7b904668675b5ddde992c083e..5cda284f70db56bf5007f8a937dc10c247659110 100644
+index 5cced2c4d9a57cd7b904668675b5ddde992c083e..71b79540dff9ac44dc2ad9dcbb29283b4b6702d3 100644
 --- a/codex-rs/tui/src/chatwidget/settings.rs
 +++ b/codex-rs/tui/src/chatwidget/settings.rs
 @@ -162,6 +162,12 @@ impl ChatWidget {
@@ -53214,21 +53570,13 @@ index 5cced2c4d9a57cd7b904668675b5ddde992c083e..5cda284f70db56bf5007f8a937dc10c2
      pub(crate) fn set_approvals_reviewer(&mut self, policy: ApprovalsReviewer) {
          self.config.approvals_reviewer = policy;
          self.refresh_status_surfaces();
-@@ -311,10 +317,26 @@ impl ChatWidget {
+@@ -311,10 +317,18 @@ impl ChatWidget {
          self.local_settings.tui.theme = theme;
      }
 
 +    pub(super) fn set_model_provider_id(&mut self, provider_id: String) {
 +        if self.config.model_provider_id != provider_id {
 +            self.clear_provider_rate_limits();
-+            self.requires_openai_auth = if provider_id == self.startup_model_provider_id {
-+                self.startup_requires_openai_auth
-+            } else {
-+                self.config
-+                    .model_providers
-+                    .get(&provider_id)
-+                    .is_some_and(|provider| provider.requires_openai_auth)
-+            };
 +        }
 +        self.set_model_provider(&provider_id);
 +    }
@@ -53241,7 +53589,7 @@ index 5cced2c4d9a57cd7b904668675b5ddde992c083e..5cda284f70db56bf5007f8a937dc10c2
              if self.current_model() == crate::model_catalog::LUNA_RESERVE_MODEL {
                  self.clear_reserve_return();
              } else {
-@@ -582,7 +604,7 @@ impl ChatWidget {
+@@ -582,7 +596,7 @@ impl ChatWidget {
              &self.current_workspace_roots,
          );
          self.current_cwd = cwd;
@@ -53644,7 +53992,7 @@ index c467a02b237e250c00e484ccad860026f4755200..f5b5ab1d9d460e60834485c564c1cb10
  "                                                                                "
  "                                                                                "
 diff --git a/codex-rs/tui/src/chatwidget/status_controls.rs b/codex-rs/tui/src/chatwidget/status_controls.rs
-index 0f70403b355e29d43288d170ff79cc8371bf148b..f97b67c544102d8d88875df46c3d4b78b85eb6fd 100644
+index 0f70403b355e29d43288d170ff79cc8371bf148b..52197d63b784d7930c9375b63a3385ec3319f580 100644
 --- a/codex-rs/tui/src/chatwidget/status_controls.rs
 +++ b/codex-rs/tui/src/chatwidget/status_controls.rs
 @@ -10,6 +10,16 @@ use crate::bottom_pane::terminal_title_setup;
@@ -53655,7 +54003,7 @@ index 0f70403b355e29d43288d170ff79cc8371bf148b..f97b67c544102d8d88875df46c3d4b78
 +        self.rate_limit_snapshots_by_limit_id
 +            .iter()
 +            .filter(|(limit_id, _)| {
-+                self.requires_openai_auth || self.provider_rate_limit_ids.contains(*limit_id)
++                self.uses_openai_account() || self.provider_rate_limit_ids.contains(*limit_id)
 +            })
 +            .map(|(_, snapshot)| snapshot.clone())
 +            .collect()
@@ -53664,7 +54012,7 @@ index 0f70403b355e29d43288d170ff79cc8371bf148b..f97b67c544102d8d88875df46c3d4b78
      /// Update the status indicator header and details.
      ///
      /// Passing `None` clears any existing details. Returns whether the visible status indicator
-@@ -242,11 +252,7 @@ impl ChatWidget {
+@@ -242,22 +252,20 @@ impl ChatWidget {
                  .or(configured_reasoning_effort)
                  .or(model_default_reasoning_effort),
          );
@@ -53677,14 +54025,18 @@ index 0f70403b355e29d43288d170ff79cc8371bf148b..f97b67c544102d8d88875df46c3d4b78
          let agents_summary =
              crate::status::compose_agents_summary(&self.config, &self.instruction_source_paths);
          let report = Arc::new(StatusReport::new(
-@@ -257,7 +263,9 @@ impl ChatWidget {
+             &self.config,
+             model,
+             self.confirmed_permissions.as_deref(),
+-            self.requires_openai_auth,
++            self.uses_openai_account(),
              self.thread_id
                  .map(|_| self.config.model_provider_id.as_str()),
              self.remote_connection.as_ref(),
 -            self.status_account_display.as_ref(),
 +            self.status_account_display
 +                .as_ref()
-+                .filter(|_| self.requires_openai_auth),
++                .filter(|_| self.uses_openai_account()),
              token_info,
              total_usage,
              &self.thread_id,
@@ -55562,10 +55914,10 @@ index 0f99fae860493b0bc9d9229cb5d13bf945cb310d..fd2a6644b13a2d8e6e712090fe35bb92
 
      chat.on_plan_item_completed("- Step 1\n".to_string());
 diff --git a/codex-rs/tui/src/chatwidget/tests/popups_and_settings.rs b/codex-rs/tui/src/chatwidget/tests/popups_and_settings.rs
-index 90b30977091b2fae9340a8506e18139d6317e5e7..01181849083d19fe7bc4b67d2eff977557b49b12 100644
+index 90b30977091b2fae9340a8506e18139d6317e5e7..14e17478ccb5ab0cd9a0651d3037fd82f6bcb336 100644
 --- a/codex-rs/tui/src/chatwidget/tests/popups_and_settings.rs
 +++ b/codex-rs/tui/src/chatwidget/tests/popups_and_settings.rs
-@@ -3663,6 +3663,94 @@ async fn model_selection_popup_snapshot() {
+@@ -3663,6 +3663,93 @@ async fn model_selection_popup_snapshot() {
      assert_chatwidget_snapshot!("model_selection_popup", popup);
  }
 
@@ -55614,15 +55966,14 @@ index 90b30977091b2fae9340a8506e18139d6317e5e7..01181849083d19fe7bc4b67d2eff9775
 +}
 +
 +#[tokio::test]
-+async fn provider_change_clears_provider_rate_limits_and_resyncs_openai_auth() {
++async fn runtime_provider_limits_are_provider_reported_and_cleared_on_provider_change() {
 +    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
 +    let startup_provider = chat.config.model_provider_id.clone();
 +    chat.requires_openai_auth = true;
-+    chat.startup_requires_openai_auth = true;
-+    chat.startup_model_provider_id = startup_provider.clone();
++    assert!(chat.uses_account_quota());
 +
 +    chat.set_model_provider_id("omd_claude_cli".to_string());
-+    assert!(!chat.requires_openai_auth);
++    assert!(chat.requires_openai_auth && !chat.uses_openai_account());
 +    chat.on_rolling_rate_limit_snapshot(RateLimitSnapshot {
 +        limit_id: Some("claude".to_string()),
 +        limit_name: Some("Claude".to_string()),
@@ -55647,7 +55998,7 @@ index 90b30977091b2fae9340a8506e18139d6317e5e7..01181849083d19fe7bc4b67d2eff9775
 +    assert_eq!(chat.status_rate_limit_snapshots().len(), 1);
 +
 +    chat.set_model_provider_id(startup_provider);
-+    assert!(chat.requires_openai_auth);
++    assert!(chat.uses_openai_account());
 +    assert_eq!(
 +        chat.rate_limit_snapshots_by_limit_id
 +            .keys()
@@ -55660,7 +56011,7 @@ index 90b30977091b2fae9340a8506e18139d6317e5e7..01181849083d19fe7bc4b67d2eff9775
  fn apply_model_list_response(chat: &mut ChatWidget, presets: Vec<ModelPreset>) {
      let request_id = chat.model_popup_request_id.expect("pending model request");
      assert!(chat.on_models_loaded(request_id, Ok(presets)));
-@@ -3983,6 +4071,8 @@ async fn model_picker_hides_show_in_picker_false_models_from_cache() {
+@@ -3983,6 +4070,8 @@ async fn model_picker_hides_show_in_picker_false_models_from_cache() {
          availability_nux: None,
          supported_in_api: true,
          input_modalities: default_input_modalities(),
@@ -55669,7 +56020,7 @@ index 90b30977091b2fae9340a8506e18139d6317e5e7..01181849083d19fe7bc4b67d2eff9775
      };
 
      chat.open_model_popup_with_presets(vec![
-@@ -4537,6 +4627,8 @@ async fn single_reasoning_option_skips_selection() {
+@@ -4537,6 +4626,8 @@ async fn single_reasoning_option_skips_selection() {
          availability_nux: None,
          supported_in_api: true,
          input_modalities: default_input_modalities(),
@@ -55678,7 +56029,7 @@ index 90b30977091b2fae9340a8506e18139d6317e5e7..01181849083d19fe7bc4b67d2eff9775
      };
      chat.open_reasoning_popup(preset);
 
-@@ -4742,3 +4834,17 @@ async fn account_change_dismisses_the_previous_app_directory_snapshot() {
+@@ -4742,3 +4833,17 @@ async fn account_change_dismisses_the_previous_app_directory_snapshot() {
          format!("Before account change:\n{before}\n\nAfter account change:\n{after}")
      );
  }
@@ -62051,7 +62402,7 @@ index 83491b27d75d850a4a346e915e1b0891a5634ed4..bda0b90885d1cdaceb9841efddaf9202
 
  /// Substitute `{key:context.action}` with the current primary shortcut in a Markdown code span.
 diff --git a/codex-rs/tui/src/transcript_view.rs b/codex-rs/tui/src/transcript_view.rs
-index fb65a76fff7382666483d60a6e4ff3da22236c69..b08d2ddd65537ec0cf6c1f66a9725a7d39b97dd7 100644
+index fb65a76fff7382666483d60a6e4ff3da22236c69..02184eefdb09cc41ca6d48fb2a5f92b7151b4b84 100644
 --- a/codex-rs/tui/src/transcript_view.rs
 +++ b/codex-rs/tui/src/transcript_view.rs
 @@ -122,6 +122,7 @@ pub(crate) struct TranscriptView {
@@ -62080,7 +62431,17 @@ index fb65a76fff7382666483d60a6e4ff3da22236c69..b08d2ddd65537ec0cf6c1f66a9725a7d
              let row_area = Rect::new(area.x, y, area.width, /*height*/ 1);
              layout.render(row_area, buf, row);
              if self.agent_links.is_some() {
-@@ -589,11 +594,13 @@ impl TranscriptView {
+@@ -550,7 +555,8 @@ impl TranscriptView {
+     ) {
+         let width = area.width;
+         let unseen_activity = self.unseen_activity;
+-        let (summary, expanded) = self.sync_live_tool_summary(cells, collapse_turn_details, active);
++        let (summary, expanded) =
++            self.sync_live_tool_summary(cells, collapse_turn_details, active, width);
+         let disclose = !self.disclosure.live_ids.is_empty() && self.mode == HistoryRenderMode::Rich;
+         let mode = self.mode;
+         let lines = |width| {
+@@ -589,11 +595,13 @@ impl TranscriptView {
                      auxiliary.insert(0, "".into());
                  }
                  Some(ActivityTranscriptLines {
@@ -62094,7 +62455,7 @@ index fb65a76fff7382666483d60a6e4ff3da22236c69..b08d2ddd65537ec0cf6c1f66a9725a7d
                  })
              });
          }
-@@ -645,12 +652,15 @@ impl TranscriptView {
+@@ -645,12 +653,15 @@ impl TranscriptView {
          layout: impl FnOnce(u16) -> Option<TextLayout>,
      ) -> bool {
          let next = key.map(|key| (width, key));
@@ -62565,7 +62926,7 @@ index 3638d37c566c83ac19a4e86654851bc4fe254b77..1a819cefe471ab9152c776c952fe05ef
      .expect("agent activity");
      let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(cell)];
 diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
-index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c901da6697 100644
+index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..1534e2432f5a71bbfedca63264455757bfe07f6d 100644
 --- a/codex-rs/tui/src/transcript_view/layout.rs
 +++ b/codex-rs/tui/src/transcript_view/layout.rs
 @@ -17,9 +17,12 @@ const MAX_CACHED_LAYOUT_BYTES: usize = 8 * 1024 * 1024;
@@ -62707,7 +63068,28 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
          let mut turn_header = None;
          if !full_content && let Some(row) = self.turn_row(cells, index) {
              let ids = row.ids();
-@@ -307,7 +347,7 @@ impl TranscriptView {
+@@ -275,13 +315,17 @@ impl TranscriptView {
+                     let arrow = if presentation.expanded { "▾" } else { "▸" };
+                     turn_header = Some(format!("{arrow} {label}"));
+                 }
+-                turn_details::TurnRow::Tools(_) => {
++                turn_details::TurnRow::Tools(group) => {
+                     if presentation.expanded {
+                         self.disclosure.expanded.extend(ids.iter().cloned());
+                     }
+-                    return Some(self.cache.get(cell, width, presentation, || {
++                    let mut drawn = Vec::new();
++                    let layout = self.cache.get(cell, width, presentation, || {
++                        drawn = Self::hook_drawn_members(cells, group, width);
+                         row.layout(width, presentation.expanded, Vec::new())
+-                    }));
++                    });
++                    self.defer_to_hooks(cells, &drawn);
++                    return Some(layout);
+                 }
+                 _ => return Some(Arc::new(TextLayout::new(Vec::new(), width))),
+             }
+@@ -307,7 +351,7 @@ impl TranscriptView {
                          return !row.ids().is_empty();
                      }
                      let previous_presentation =
@@ -62716,7 +63098,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
                      self.cache
                          .has_visible_content(previous, width, previous_presentation, || {
                              cell_content_layout(
-@@ -316,6 +356,7 @@ impl TranscriptView {
+@@ -316,6 +360,7 @@ impl TranscriptView {
                                  mode,
                                  previous_presentation,
                                  shortcut,
@@ -62724,7 +63106,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
                              )
                          })
                  })
-@@ -325,7 +366,14 @@ impl TranscriptView {
+@@ -325,7 +370,14 @@ impl TranscriptView {
          presentation.shares_prompt_background = shares_prompt_background;
          presentation.turn_tip_space = self.turn_tip_key == Some(EntryKey::cell(cell));
          Some(self.cache.get(cell, width, presentation, || {
@@ -62740,7 +63122,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
              if shares_prompt_background {
                  layout = layout.without_leading_blank_row();
              }
-@@ -366,6 +414,7 @@ impl LayoutCache {
+@@ -366,6 +418,7 @@ impl LayoutCache {
          let state = RenderState {
              theme: crate::render::highlight::syntax_theme_revision(),
              document_links: crate::markdown_render::preferences::document_links_enabled(),
@@ -62748,7 +63130,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
              foreground: crate::terminal_palette::default_fg(),
              background: crate::terminal_palette::default_bg(),
              color_level: crate::terminal_palette::stdout_color_level(),
-@@ -400,7 +449,8 @@ impl LayoutCache {
+@@ -400,7 +453,8 @@ impl LayoutCache {
                  && entry.source.ptr_eq(&source)
                  && (entry.rendered_frame == self.frame
                      || (cell.has_stable_transcript_height()
@@ -62758,7 +63140,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
          }) {
              let entry = &mut self.entries[index];
              if entry.width != width {
-@@ -415,7 +465,7 @@ impl LayoutCache {
+@@ -415,7 +469,7 @@ impl LayoutCache {
              }
              return layout;
          }
@@ -62767,7 +63149,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
          if let Some(protocol) = presentation.image_protocol
              && cell.as_any().is::<crate::history_cell::AgentMarkdownCell>()
          {
-@@ -440,6 +490,7 @@ impl LayoutCache {
+@@ -440,6 +494,7 @@ impl LayoutCache {
              layout: Arc::clone(&layout),
              rendered_frame: self.frame,
              animation_tick,
@@ -62775,7 +63157,7 @@ index 51ef0b2096ab17d364aecd9704a4bfc075c9bf55..bdec4936ef21d7a9c127bba4f5eba0c9
          });
          self.evict();
          layout
-@@ -463,7 +514,8 @@ impl LayoutCache {
+@@ -463,7 +518,8 @@ impl LayoutCache {
                  && entry.source.ptr_eq(&source)
                  && (entry.rendered_frame == self.frame
                      || (cell.has_stable_transcript_height()
@@ -62990,8 +63372,136 @@ index 8ad75671721cddcd440a77c6f71a1a1eb8c77078..b5ad1b2f6c6779e82a3cb94c864e8e76
  #[test]
  fn copying_wrapped_text_preserves_only_hard_newlines() {
      let layout = TextLayout::new(
+diff --git a/codex-rs/tui/src/transcript_view/turn_details.rs b/codex-rs/tui/src/transcript_view/turn_details.rs
+index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67cd1f85e13 100644
+--- a/codex-rs/tui/src/transcript_view/turn_details.rs
++++ b/codex-rs/tui/src/transcript_view/turn_details.rs
+@@ -73,6 +73,8 @@ pub(super) struct TurnDetails {
+     live: (Vec<String>, Vec<String>),
+     pending: Vec<(usize, DynamicToolCallCell)>,
+     indexed_snapshot: bool,
++    hooked: std::collections::HashSet<EntryKey>,
++    hooks: bool,
+     // Counts before the mutable tail, which is rebuilt whenever live activity changes.
+     prior_activity_counts: std::collections::HashMap<String, usize>,
+ }
+@@ -86,12 +88,24 @@ struct Entry {
+ #[derive(Clone, Default)]
+ pub(crate) struct ToolGroup {
+     anchor: Option<usize>,
++    members: Vec<usize>,
+     ids: Vec<String>,
+     calls: Vec<String>,
+     explored: usize,
+     ran: usize,
+ }
+
++fn hook_draws_row(cell: &dyn HistoryCell, width: u16) -> bool {
++    crate::mod_render::enabled()
++        && crate::history_cell::hooked_lines(
++            cell,
++            width,
++            crate::history_cell::Presentation::Row,
++            |_, _| Vec::new(),
++        )
++        .1
++}
++
+ fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
+     if let Some(search) = cell.as_any().downcast_ref::<WebSearchCell>() {
+         vec![format!("web:{}", search.call_id())]
+@@ -259,7 +273,10 @@ impl TurnDetails {
+                 self.pending.push((start + index, tool.clone()));
+             }
+             // Keep the patch's inline diff disclosure available for approval.
+-            if calls.is_empty() || any.is::<crate::history_cell::PatchHistoryCell>() {
++            if calls.is_empty()
++                || any.is::<crate::history_cell::PatchHistoryCell>()
++                || (self.hooks && self.hooked.contains(&rows[index].key))
++            {
+                 group.finish(rows, cells);
+             } else {
+                 if let Some(exec) = any.downcast_ref::<crate::exec_cell::ExecCell>()
+@@ -277,6 +294,7 @@ impl TurnDetails {
+                     }
+                 }
+                 group.push(rows, index, summary_ids(cell.as_ref()), calls);
++                group.members.push(start + index);
+             }
+         }
+         group.finish(rows, cells);
+@@ -329,8 +347,14 @@ impl TranscriptView {
+         cells: &[Arc<dyn HistoryCell>],
+         enabled: bool,
+         active: Option<&dyn HistoryCell>,
++        width: u16,
+     ) -> (Option<TurnRow>, bool) {
+-        self.sync_turn_details(cells, enabled, active);
++        let summarized = enabled && !self.detailed && self.mode == HistoryRenderMode::Rich;
++        self.sync_turn_details(
++            cells,
++            enabled,
++            active.filter(|cell| !(summarized && hook_draws_row(*cell, width))),
++        );
+         let summary = self.turn_row(cells, cells.len());
+         let ids = summary.as_ref().map_or_else(
+             || active.map_or_else(Vec::new, HistoryCell::activity_ids),
+@@ -340,6 +364,39 @@ impl TranscriptView {
+         (summary, expanded)
+     }
+
++    pub(super) fn hook_drawn_members(
++        cells: &[Arc<dyn HistoryCell>],
++        group: &ToolGroup,
++        width: u16,
++    ) -> Vec<usize> {
++        group
++            .members
++            .iter()
++            .copied()
++            .filter(|&index| {
++                cells
++                    .get(index)
++                    .is_some_and(|cell| hook_draws_row(cell.as_ref(), width))
++            })
++            .collect()
++    }
++
++    pub(super) fn defer_to_hooks(&mut self, cells: &[Arc<dyn HistoryCell>], members: &[usize]) {
++        let Some(details) = &mut self.turn_details else {
++            return;
++        };
++        let mut changed = false;
++        for cell in members.iter().filter_map(|&index| cells.get(index)) {
++            changed |= details.hooked.insert(EntryKey::cell(cell));
++        }
++        if let Some(&first) = members.iter().min()
++            && changed
++        {
++            self.invalidate_turn_details_from(first);
++            crate::mod_render::schedule_frame(std::time::Duration::ZERO);
++        }
++    }
++
+     pub(crate) fn invalidate_turn_details_from(&mut self, index: usize) {
+         if let Some(details) = &mut self.turn_details {
+             details.source = None;
+@@ -373,6 +430,13 @@ impl TranscriptView {
+         let Some(details) = &mut self.turn_details else {
+             return;
+         };
++        let hooks = crate::mod_render::enabled();
++        if details.hooks != hooks {
++            details.hooks = hooks;
++            details.hooked.clear();
++            details.start = 0;
++            details.source = None;
++        }
+         let held = snapshot.map(|snapshot| snapshot.cells.as_ref());
+         // Appended calls keep their canonical ids while the snapshot paints its pinned rows.
+         let replaced_history = held.filter(|held| {
 diff --git a/codex-rs/tui/src/transcript_view_tests.rs b/codex-rs/tui/src/transcript_view_tests.rs
-index 01bb9d7dda29a841dbe7c5c6f90b60f5c67e9960..5a7216b831fd073dae3dda246d1bf97a78a7013a 100644
+index 01bb9d7dda29a841dbe7c5c6f90b60f5c67e9960..3903d8fac811a6ac22392d9a71bd6816ac66a896 100644
 --- a/codex-rs/tui/src/transcript_view_tests.rs
 +++ b/codex-rs/tui/src/transcript_view_tests.rs
 @@ -330,9 +330,11 @@ fn terminal_output_disclosure_follows_live_history_and_keymap() {
@@ -63006,6 +63516,82 @@ index 01bb9d7dda29a841dbe7c5c6f90b60f5c67e9960..5a7216b831fd073dae3dda246d1bf97a
              })
          },
      );
+@@ -1896,8 +1898,12 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
+         CommandExecutionSource::Agent,
+         /*interaction_input*/ None
+     ));
+-    let (summary, expanded) =
+-        view.sync_live_tool_summary(&[], /*enabled*/ true, Some(&command));
++    let (summary, expanded) = view.sync_live_tool_summary(
++        &[],
++        /*enabled*/ true,
++        Some(&command),
++        /*width*/ 40,
++    );
+     view.sync_live_layout(/*width*/ 40, /*key*/ None, |width| {
+         Some(summary.unwrap().layout(width, expanded, Vec::new()))
+     });
+@@ -1934,3 +1940,60 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
+           Searching for FIXME in src
+     ");
+ }
++
++#[test]
++fn fold_rows_show_what_a_render_hook_draws() {
++    use crate::exec_cell::CommandOutput;
++    use crate::exec_cell::new_active_exec_command;
++    use codex_app_server_protocol::CommandExecutionSource;
++    let _hook = crate::mod_render::test_hook(|target| {
++        (target.component == "tool_call" && target.props["expanded"] != true).then(|| {
++            serde_json::json!([{"type": "text", "id": "row", "label": "Row", "text": "hooked row"}])
++        })
++    });
++    let mut command = new_active_exec_command(
++        "ls".into(),
++        vec!["ls".into()],
++        Vec::new(),
++        CommandExecutionSource::Agent,
++        /*interaction_input*/ None,
++        /*animations_enabled*/ false,
++    );
++    let live = parked_screen(&mut TranscriptView::default(), &[], Some(&command));
++    assert!(live.contains("hooked row") && !live.contains('▸'), "{live}");
++
++    command.complete_call(
++        "ls",
++        CommandOutput::new(/*exit_code*/ 0, String::new()),
++        std::time::Duration::ZERO,
++    );
++    let cells: Vec<Arc<dyn HistoryCell>> = vec![
++        prompt("List the files"),
++        Arc::new(command),
++        assistant_message(
++            "Done.",
++            Some(codex_protocol::models::MessagePhase::FinalAnswer),
++        ),
++        Arc::new(crate::history_cell::FinalMessageSeparator::new(
++            /*elapsed_seconds*/ None, /*runtime_metrics*/ None,
++        )),
++    ];
++    let screen = |view: &mut TranscriptView| {
++        view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
++        turn_screen(view, &cells)
++    };
++    let mut view = TranscriptView::default();
++    let folded = screen(&mut view);
++    assert!(
++        folded.contains("▸ 1 previous message") && !folded.contains("hooked row"),
++        "{folded}"
++    );
++    view.handle_key(KeyCode::F(4).into(), &cells);
++    view.handle_key(KeyCode::Enter.into(), &cells);
++    screen(&mut view);
++    let opened = screen(&mut view);
++    assert!(
++        opened.contains("hooked row") && !opened.contains("Ran ls"),
++        "{opened}"
++    );
++}
 diff --git a/codex-rs/tui/src/tui.rs b/codex-rs/tui/src/tui.rs
 index 3ca78bb4d0730b5da8ee8f8f11c6e0804641a5fe..3dab20a1a1df2e123bd21a8ac292bcd30e6d761b 100644
 --- a/codex-rs/tui/src/tui.rs
@@ -69740,10 +70326,10 @@ index 0000000000000000000000000000000000000000..1017d5a1a1eb562526eab2a5262c0584
 +}
 diff --git a/codex-rs/core/src/session/persisted_text.rs b/codex-rs/core/src/session/persisted_text.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135fe40c4d5e
+index 0000000000000000000000000000000000000000..2697666ef5076c172a73fea3d18ee69c1aa13591
 --- /dev/null
 +++ b/codex-rs/core/src/session/persisted_text.rs
-@@ -0,0 +1,653 @@
+@@ -0,0 +1,743 @@
 +use std::collections::HashMap;
 +use std::path::PathBuf;
 +use std::sync::Arc;
@@ -69812,13 +70398,67 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +        &self,
 +        turn_store: Option<&codex_extension_api::ExtensionData>,
 +    ) -> Vec<Arc<dyn TurnLifecycleContributor>> {
-+        self.services
-+            .extensions
-+            .turn_lifecycle_contributors()
-+            .iter()
-+            .filter(|contributor| contributor.rewrites_persisted_text(turn_store))
-+            .cloned()
-+            .collect()
++        rewriters(
++            self.services.extensions.turn_lifecycle_contributors(),
++            turn_store,
++        )
++    }
++
++    pub(super) async fn persisted_text_rewrite(
++        &self,
++        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
++        items: &[RolloutItem],
++    ) -> Option<PersistedRewrite> {
++        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
++        let thread_id = self.thread_id().to_string();
++        rewrite(&rewriters, &thread_id, &mut items.to_vec(), turn_store).await
++    }
++
++    pub(super) fn apply_persisted_rewrite(
++        &self,
++        items: &mut [RolloutItem],
++        rewrite: Option<PersistedRewrite>,
++    ) -> std::io::Result<()> {
++        let Some(rewrite) = rewrite else {
++            return Ok(());
++        };
++        if entries(items).len() != rewrite.texts.len() {
++            return Err(std::io::Error::other(
++                "persisted text changed before its rewrite applied",
++            ));
++        }
++        apply(items, &self.thread_id().to_string(), rewrite);
++        Ok(())
++    }
++
++    pub(super) fn persisted_envelope(
++        &self,
++        envelope: &codex_history::ResponseItemEnvelope,
++        rewrite: Option<PersistedRewrite>,
++    ) -> std::io::Result<codex_history::ResponseItemEnvelope> {
++        let mut items = [RolloutItem::ResponseItem(envelope.clone())];
++        self.apply_persisted_rewrite(&mut items, rewrite)?;
++        let [RolloutItem::ResponseItem(envelope)] = items else {
++            return Err(std::io::Error::other("persisted envelope changed kind"));
++        };
++        Ok(envelope)
++    }
++
++    pub(super) async fn rewrite_rollout_items(
++        &self,
++        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
++        items: Vec<RolloutItem>,
++    ) -> Vec<RolloutItem> {
++        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
++        persisted(&rewriters, &self.thread_id().to_string(), items, turn_store).await
++    }
++
++    pub(crate) async fn rewrite_for_persistence(
++        contributors: &[Arc<dyn TurnLifecycleContributor>],
++        thread_id: &str,
++        items: Vec<RolloutItem>,
++    ) -> Vec<RolloutItem> {
++        persisted(&rewriters(contributors, None), thread_id, items, None).await
 +    }
 +
 +    /// Takes its place in the rollout order before returning.
@@ -69846,15 +70486,35 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +    }
 +}
 +
++fn rewriters(
++    contributors: &[Arc<dyn TurnLifecycleContributor>],
++    turn_store: Option<&codex_extension_api::ExtensionData>,
++) -> Vec<Arc<dyn TurnLifecycleContributor>> {
++    contributors
++        .iter()
++        .filter(|contributor| contributor.rewrites_persisted_text(turn_store))
++        .cloned()
++        .collect()
++}
++
++pub(crate) struct PersistedRewrite {
++    texts: Vec<String>,
++    by: String,
++}
++
 +async fn persisted(
 +    rewriters: &[Arc<dyn TurnLifecycleContributor>],
 +    thread_id: &str,
 +    mut items: Vec<RolloutItem>,
 +    turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
 +) -> Vec<RolloutItem> {
-+    if rewriters.is_empty() {
-+        return items;
++    if let Some(rewrite) = rewrite(rewriters, thread_id, &mut items, turn_store).await {
++        apply(&mut items, thread_id, rewrite);
 +    }
++    items
++}
++
++fn entries(items: &mut [RolloutItem]) -> Vec<PersistedText> {
 +    let mut entries = Vec::new();
 +    let unchanged = HistoryRewriteProvenance {
 +        revision: String::new(),
@@ -69862,7 +70522,7 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +        source: None,
 +        by: String::new(),
 +    };
-+    for item in &mut items {
++    for item in items {
 +        rollout_item(item, &unchanged, &mut |kind, role, call_id, text| {
 +            entries.push(PersistedText {
 +                kind,
@@ -69873,8 +70533,21 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +            false
 +        });
 +    }
++    entries
++}
++
++async fn rewrite(
++    rewriters: &[Arc<dyn TurnLifecycleContributor>],
++    thread_id: &str,
++    items: &mut [RolloutItem],
++    turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
++) -> Option<PersistedRewrite> {
++    if rewriters.is_empty() {
++        return None;
++    }
++    let mut entries = entries(items);
 +    if entries.is_empty() {
-+        return items;
++        return None;
 +    }
 +    let mut by = Vec::new();
 +    for rewriter in rewriters {
@@ -69895,17 +70568,21 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +            by.push(rewrite.by);
 +        }
 +    }
-+    if by.is_empty() {
-+        return items;
-+    }
++    (!by.is_empty()).then(|| PersistedRewrite {
++        texts: entries.into_iter().map(|entry| entry.text).collect(),
++        by: by.join(", "),
++    })
++}
++
++fn apply(items: &mut [RolloutItem], thread_id: &str, rewrite: PersistedRewrite) {
 +    let provenance = HistoryRewriteProvenance {
 +        revision: thread_id.to_owned(),
 +        op: "redact".to_owned(),
 +        source: None,
-+        by: by.join(", "),
++        by: rewrite.by,
 +    };
-+    let mut texts = entries.into_iter().map(|entry| entry.text);
-+    for item in &mut items {
++    let mut texts = rewrite.texts.into_iter();
++    for item in items {
 +        rollout_item(item, &provenance, &mut |_, _, _, text| {
 +            let Some(replacement) = texts.next() else {
 +                return false;
@@ -69915,7 +70592,6 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +            changed
 +        });
 +    }
-+    items
 +}
 +
 +fn rollout_item(
@@ -70399,10 +71075,10 @@ index 0000000000000000000000000000000000000000..6475c7a2e542e93787fae610e1db135f
 +}
 diff --git a/codex-rs/core/src/session/persisted_text_tests.rs b/codex-rs/core/src/session/persisted_text_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8f4faaee367d56654908116471f248663143706
+index 0000000000000000000000000000000000000000..6601cce76f1e75a077f2b3b1665f77e29e26da35
 --- /dev/null
 +++ b/codex-rs/core/src/session/persisted_text_tests.rs
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,450 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +use test_case::test_case;
@@ -70685,6 +71361,173 @@ index 0000000000000000000000000000000000000000..c8f4faaee367d56654908116471f2486
 +                .find("second ordinary append")
 +                .expect("second stored")
 +    );
++}
++
++#[derive(Default)]
++struct StateLockingRedactor {
++    session: std::sync::OnceLock<std::sync::Weak<Session>>,
++    calls: std::sync::atomic::AtomicUsize,
++}
++
++impl codex_extension_api::TurnLifecycleContributor for StateLockingRedactor {
++    fn rewrites_persisted_text(
++        &self,
++        _turn_store: Option<&codex_extension_api::ExtensionData>,
++    ) -> bool {
++        true
++    }
++
++    fn rewrite_persisted_text<'a>(
++        &'a self,
++        input: codex_extension_api::PersistedTextInput<'a>,
++    ) -> codex_extension_api::ExtensionFuture<'a, Option<codex_extension_api::PersistedTextRewrite>>
++    {
++        Box::pin(async move {
++            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++            if let Some(session) = self.session.get().and_then(std::sync::Weak::upgrade) {
++                drop(session.state.lock().await);
++            }
++            Some(codex_extension_api::PersistedTextRewrite {
++                texts: input
++                    .entries
++                    .iter()
++                    .map(|entry| entry.text.replace("secret-sentinel", "[redacted]"))
++                    .collect(),
++                by: "mod:redactor".to_owned(),
++            })
++        })
++    }
++}
++
++async fn state_locking_session(
++    realtime_history: Option<crate::realtime_history::RealtimeHistoryState>,
++) -> (
++    Arc<Session>,
++    Arc<TurnContext>,
++    PathBuf,
++    Arc<StateLockingRedactor>,
++) {
++    let (mut session, turn_context) = make_session_and_context().await;
++    session.realtime_history = realtime_history.map(tokio::sync::Mutex::new);
++    let redactor = Arc::new(StateLockingRedactor::default());
++    let mut builder = codex_extension_api::ExtensionRegistryBuilder::<crate::config::Config>::new();
++    builder.turn_lifecycle_contributor(redactor.clone());
++    session.services.extensions = Arc::new(builder.build());
++    let rollout_path = attach_thread_persistence(&mut session).await;
++    let session = Arc::new(session);
++    redactor
++        .session
++        .set(Arc::downgrade(&session))
++        .expect("session is set once");
++    (session, Arc::new(turn_context), rollout_path, redactor)
++}
++
++fn realtime_user_message(id: Option<ResponseItemId>, text: &str) -> ResponseItem {
++    ResponseItem::Message {
++        id,
++        role: "user".to_owned(),
++        content: vec![ContentItem::InputText {
++            text: text.to_owned(),
++        }],
++        phase: None,
++        internal_chat_message_metadata_passthrough: None,
++        encrypted_content: None,
++        status: None,
++    }
++}
++
++#[tokio::test]
++async fn realtime_transcript_chunks_are_rewritten_at_rest_outside_the_state_lock() {
++    let (session, turn_context, rollout_path, redactor) =
++        state_locking_session(/*realtime_history*/ None).await;
++    let mut envelope = codex_history::ResponseItemEnvelope::new(realtime_user_message(
++        /*id*/ None,
++        "token secret-sentinel",
++    ));
++    envelope
++        .metadata
++        .get_or_insert_default()
++        .realtime_session_input = Some(Box::new(codex_history::RealtimeSessionInputMetadata {
++        event_id: "event-1".to_owned(),
++        realtime_session_id: "realtime-1".to_owned(),
++        observed_at_ms: 0,
++        source_event_ids: Vec::new(),
++    }));
++
++    tokio::time::timeout(
++        std::time::Duration::from_secs(10),
++        session.record_realtime_session_chunk(&turn_context, envelope),
++    )
++    .await
++    .expect("the rewrite must not wait on the session state lock")
++    .expect("record realtime chunk");
++    session.flush_rollout().await.expect("rollout should flush");
++
++    assert!(redactor.calls.load(std::sync::atomic::Ordering::SeqCst) > 0);
++    let stored = std::fs::read_to_string(&rollout_path).expect("read rollout");
++    assert!(!stored.contains("secret-sentinel"), "{stored}");
++    assert!(stored.contains("token [redacted]"), "{stored}");
++    assert!(session.clone_history().await.raw_items().any(|item| {
++        serde_json::to_string(item).is_ok_and(|text| text.contains("secret-sentinel"))
++    }));
++}
++
++#[tokio::test]
++async fn realtime_handoff_input_is_rewritten_at_rest_outside_the_state_lock() {
++    let mut history = crate::realtime_history::RealtimeHistoryState::default();
++    history.frame_enrollment = Some(true);
++    history.observe(&EventMsg::RealtimeConversationStarted(
++        codex_protocol::protocol::RealtimeConversationStartedEvent {
++            realtime_session_id: Some("call".to_owned()),
++            version: codex_protocol::protocol::RealtimeConversationVersion::V2,
++        },
++    ));
++    let handoff = history
++        .prepare_handoff(&codex_protocol::protocol::RealtimeHandoffRequested {
++            handoff_id: "handoff".to_owned(),
++            item_id: "item".to_owned(),
++            input_transcript: "voice secret-sentinel".to_owned(),
++            active_transcript: Vec::new(),
++        })
++        .expect("prepare handoff");
++    assert!(history.reserve_handoff(handoff.id));
++    let (session, turn_context, rollout_path, redactor) =
++        state_locking_session(Some(history)).await;
++    let mut item = realtime_user_message(
++        Some(ResponseItemId::for_admitted_user_input(handoff.id)),
++        &handoff.input,
++    );
++    if let ResponseItem::Message {
++        internal_chat_message_metadata_passthrough,
++        ..
++    } = &mut item
++    {
++        *internal_chat_message_metadata_passthrough = Some(Default::default());
++    }
++    item.set_turn_id_if_missing(&turn_context.sub_id);
++
++    tokio::time::timeout(
++        std::time::Duration::from_secs(10),
++        session.record_prepared_items(
++            &turn_context,
++            turn_context.model_info(),
++            vec![codex_history::ResponseItemEnvelope::new(item)],
++            Vec::new(),
++            Some(RealtimeRecord::Handoff(&handoff)),
++        ),
++    )
++    .await
++    .expect("the rewrite must not wait on the session state lock")
++    .expect("record realtime handoff");
++
++    session.flush_rollout().await.expect("rollout should flush");
++
++    assert!(redactor.calls.load(std::sync::atomic::Ordering::SeqCst) > 0);
++    let stored = std::fs::read_to_string(&rollout_path).expect("read rollout");
++    assert!(stored.contains("voice [redacted]"), "{stored}");
++    assert!(session.clone_history().await.raw_items().any(|item| {
++        serde_json::to_string(item).is_ok_and(|text| text.contains("voice secret-sentinel"))
++    }));
 +}
 diff --git a/codex-rs/core/src/session/prompt_expansion_tests.rs b/codex-rs/core/src/session/prompt_expansion_tests.rs
 new file mode 100644
@@ -188856,7 +189699,7 @@ index 0000000000000000000000000000000000000000..36b2df54333740e710b8c5c20a25b51b
 +}
 diff --git a/codex-rs/tui/src/app/mod_surface.rs b/codex-rs/tui/src/app/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..25fea04cde29328ab723a6334b1040ac23f955fc
+index 0000000000000000000000000000000000000000..759f5fea6a556cc337f2954442f48073d93318b1
 --- /dev/null
 +++ b/codex-rs/tui/src/app/mod_surface.rs
 @@ -0,0 +1,3259 @@
@@ -190210,7 +191053,7 @@ index 0000000000000000000000000000000000000000..25fea04cde29328ab723a6334b1040ac
 +        if !arguments["effort"].is_null() {
 +            return Err("routes_add_effort_needs_model".into());
 +        }
-+        if !self.chat_widget.has_chatgpt_account() || !self.chat_widget.requires_openai_auth {
++        if !self.chat_widget.has_chatgpt_account() || !self.chat_widget.uses_openai_account() {
 +            return Err(
 +                "routes_add_needs_chatgpt: sign in to Codex with ChatGPT and chat with a model on your plan".into(),
 +            );

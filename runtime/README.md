@@ -12,7 +12,6 @@ OMD is one patch on Codex `rust-v0.174.0` (pinned in `upstream.lock.json`): [`pa
 | [`patches/`](patches) | The patch and `manifest.json`, which records every patched file's hash before and after |
 | [`omd/`](omd) | A copy of the `codex-rs/omd` crate (`codex-omd`, the mod host) and `omd/runner` (`codex-omd-runner`) |
 | [`native/`](native) | A copy of the `codex-rs/ext/omd` crate (`codex-omd-extension`) |
-| `native/src/request_observer.rs` | A copy of the patched `codex-rs/codex-api/src/request_observer.rs` |
 | `crate-notices.txt` | Licenses of the crates the build uses |
 | `*.lock.json` | The release lock and the generated source locks |
 

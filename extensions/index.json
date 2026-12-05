@@ -366,7 +366,7 @@
       "id": "omd_preview",
       "version": "1.1.0",
       "extension_type": "mod",
-      "capability": "Preview a response or file as HTML or inline with /preview, and see Mermaid diagrams drawn in responses",
+      "capability": "Preview a response inline or as HTML and a file as HTML with /preview, and see Mermaid diagrams drawn in responses",
       "source": "mods/first-party/omd_preview",
       "license": "MIT",
       "maintainer": "Oh My Diff",

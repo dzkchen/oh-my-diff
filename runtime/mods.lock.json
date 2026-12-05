@@ -626,16 +626,16 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "1b9d2f3067c89abe86316f99e75b6255a8b18d05aa4f70b76d9f0c053a85008e",
+        "index.ts": "b2c98dd46dd675ac897577039775503a4507c6d8f8dbac27571c86550450b04d",
         "mermaid.ts": "9bb9c854b9f442bf653aaf4c611921180627b69e14623661bcd2f03d35563436",
-        "mod.json": "a898f095fc90b0f254d9ba75244095bc1627c3a2ac3923a76de0895d408033df",
+        "mod.json": "d3416cb87e6690ade686f09f921cb93918ca6cf39126d6dc87aa5e1e6b6265c9",
         "render.mjs": "9dd37da4aebb6299f4a684f92b4ca20e4d0f1619e044123245e9ef4727bc5810",
-        "text.ts": "a017c054e28b0cd4665fee3e7eaaaeb18f3bb70c9af547b7b554d2a859e77689"
+        "text.ts": "11fc51451e6c04965b37d5072092074729f73fffbaa86f0e74501fb007d096a9"
       },
       "id": "omd_preview",
-      "package_sha256": "4c6014cf847c3b59e4ed05c58f92f82830d1c50d42da3e8be3b485cfdc56eaa6",
+      "package_sha256": "a6668bd738f274cb8edb43fee9ae2996a3d08c32a84b3ee388209f54b5fdf7c9",
       "source": "mods/first-party/omd_preview",
-      "version": "1.1.2"
+      "version": "1.2.0"
     },
     "omd_privacy": {
       "api": "1.0.0",

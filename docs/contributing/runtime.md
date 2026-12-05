@@ -16,7 +16,6 @@ OMD is one patch on upstream Codex. These files are generated, so never edit the
 
 - `runtime/patches/omd-0.174.0.patch` and `runtime/patches/manifest.json`
 - `runtime/omd` and `runtime/native`, copies of the `codex-rs/omd` and `codex-rs/ext/omd` crates the patch adds
-- `runtime/native/src/request_observer.rs`, a copy of the patched `codex-rs/codex-api/src/request_observer.rs`
 - `runtime/crate-notices.txt`
 
 Edit Rust in a scratch tree, a copy of upstream Codex at the pinned version with the patch applied, then write the
@@ -44,8 +43,8 @@ to the upstream pin, use a new name. Keep each tree and target exclusive to one 
   `/private/tmp`.
 - The tree's `mods/` is a link to your checkout, so edits to mods there are ordinary edits.
 - The tree's `normalized<version>` tag is the pinned upstream source without the patch. On Codex `0.174.0` it is
-  `normalized1720`. List it with `git -C TREE tag -l 'normalized*'` and compare a path with
-  `git -C TREE diff normalized1720 -- codex-rs/PATH`.
+  `normalized1740`. List it with `git -C TREE tag -l 'normalized*'` and compare a path with
+  `git -C TREE diff normalized1740 -- codex-rs/PATH`.
 
 The [runtime README](../../runtime/README.md#crates) lists the crates the patch adds. Rust tests are beside the code
 in `*_tests.rs` files.
