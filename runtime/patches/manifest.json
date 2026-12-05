@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.172.0.patch",
-    "sha256": "46d09a8d6024216ddca4a9571ad765bb04b6c4396782e6b9e2c498ff922f625d"
+    "sha256": "8f7414b6e21e60c95ee01ade04df4721abd1f6d0d3ec0d1562bc475a5094ee1a"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -3011,7 +3011,7 @@
     },
     "codex-rs/tui/src/mod_render_tests.rs": {
       "before": null,
-      "after": "4594e67a503315a86b43f517845836d1752bc6a5e5d9bdd2af6d19bcdaf3afc8"
+      "after": "0e94cb13bd8985345c82ffdc76d4804b5f8689b67945cb2b0379d6640c1bc161"
     },
     "codex-rs/tui/src/mod_runtime.rs": {
       "before": null,
@@ -3019,7 +3019,7 @@
     },
     "codex-rs/tui/src/mod_runtime_tests.rs": {
       "before": null,
-      "after": "50e96aa79ba11d8a144a68e5c85ba8ae041166bb2666b63ca60dcc22dae7d571"
+      "after": "d1c415fa72b9a7b7f4db6505dff9ec8b3b350e18806e6bf27bbbdb3a494e3143"
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,

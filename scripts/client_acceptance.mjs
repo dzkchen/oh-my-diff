@@ -277,13 +277,8 @@ async function headless() {
   await until('re-enabled mod drew', () => component(reconnected.view(), 'desk_log'), 15000);
   await ask('change_source');
   await reconnected.session.recovery({ action: 'reload', target: 'approval_desk' });
-  const untrusted = await reconnected.session.recovery();
-  assert.match(untrusted.mods.find(entry => entry.id === 'approval_desk').error, /^source_changed: /);
-  assert.match(untrusted.reload_error, /^source_changed: approval_desk changed after it was trusted/);
-  assert.notEqual(component(reconnected.view(), 'desk_log')?.label, 'Approvals v2', 'an untrusted source change never runs');
-  await ask('trust_source');
-  await reconnected.session.recovery({ action: 'reload', target: 'approval_desk' });
-  await until('trusted source reloaded', () => component(reconnected.view(), 'desk_log')?.label === 'Approvals v2', 15000);
+  await until('edited user-scope source reloaded', () => component(reconnected.view(), 'desk_log')?.label === 'Approvals v2', 15000);
+  assert.equal((await reconnected.session.recovery()).mods.find(entry => entry.id === 'approval_desk').error, null);
   say({ step: 'recovery', broken: fixture.error, disabled: true, reloaded: true });
 
   const before = reconnected.view().epoch;

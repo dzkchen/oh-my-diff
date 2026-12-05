@@ -204639,10 +204639,10 @@ index 0000000000000000000000000000000000000000..f784a9008f3cd606cb27b03526f5f183
 +}
 diff --git a/codex-rs/tui/src/mod_render_tests.rs b/codex-rs/tui/src/mod_render_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f82802ce0416966ef2ad4195018fc2b2f155bfc
+index 0000000000000000000000000000000000000000..e37cc9865cfa4f89cf7e618c9c1fff903d214c52
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_render_tests.rs
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,585 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +use ratatui::style::Modifier;
@@ -205061,8 +205061,10 @@ index 0000000000000000000000000000000000000000..4f82802ce0416966ef2ad4195018fc2b
 +    let _reset = Reset;
 +    let _engine = test_engine(crate::tui::FrameRequester::test_dummy());
 +    crate::mod_runtime::activate_configuration(false, Some("first"), None);
-+    let mut snapshot = codex_omd::ModViewSnapshot::default();
-+    snapshot.input = json!({"render_hooks":{"available":true,"generation":1}});
++    let snapshot = codex_omd::ModViewSnapshot {
++        input: json!({"render_hooks":{"available":true,"generation":1}}),
++        ..Default::default()
++    };
 +    crate::mod_ui::preview(snapshot.clone());
 +    crate::mod_ui::refresh();
 +    engine(|engine| engine.running = true);
@@ -205175,8 +205177,10 @@ index 0000000000000000000000000000000000000000..4f82802ce0416966ef2ad4195018fc2b
 +    let _reset = Reset;
 +    let _engine = test_engine(crate::tui::FrameRequester::test_dummy());
 +    crate::mod_runtime::activate_configuration(false, Some("filtered-owner"), None);
-+    let mut snapshot = codex_omd::ModViewSnapshot::default();
-+    snapshot.input = json!({"render_hooks":{"available":true,"generation":1,"matchers":[{"component":"tool_call","props":{"kind":"exec"},"lifecycle":"live"}]}});
++    let mut snapshot = codex_omd::ModViewSnapshot {
++        input: json!({"render_hooks":{"available":true,"generation":1,"matchers":[{"component":"tool_call","props":{"kind":"exec"},"lifecycle":"live"}]}}),
++        ..Default::default()
++    };
 +    crate::mod_ui::preview(snapshot.clone());
 +    crate::mod_ui::refresh();
 +    engine(|engine| engine.running = true);
@@ -208130,10 +208134,10 @@ index 0000000000000000000000000000000000000000..29ae19a9e1b96f5fc5aca6803c0ccc85
 +}
 diff --git a/codex-rs/tui/src/mod_runtime_tests.rs b/codex-rs/tui/src/mod_runtime_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a16ddb3872d173c9a45dd3cfeb053dfbba7e0159
+index 0000000000000000000000000000000000000000..a17163f590ebe20482725988fcbafef0be507f49
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime_tests.rs
-@@ -0,0 +1,2119 @@
+@@ -0,0 +1,2121 @@
 +use super::*;
 +use codex_omd::ModOpenOptions;
 +use pretty_assertions::assert_eq;
@@ -210176,9 +210180,11 @@ index 0000000000000000000000000000000000000000..a16ddb3872d173c9a45dd3cfeb053dfb
 +    let _reset = Reset;
 +    activate_configuration(false, Some("render-owner"), None);
 +    assert!(HOST.locked().is_none());
-+    let mut snapshot = ModViewSnapshot::default();
-+    snapshot.input = serde_json::json!({"render_hooks":{"available":true,"generation":7}});
-+    snapshot.revision = 1;
++    let mut snapshot = ModViewSnapshot {
++        input: serde_json::json!({"render_hooks":{"available":true,"generation":7}}),
++        revision: 1,
++        ..Default::default()
++    };
 +    let active = ACTIVE_CONTEXT.capture();
 +    {
 +        let _context = active.locked();
