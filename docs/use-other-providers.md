@@ -59,8 +59,7 @@ covers billing, several accounts and limits.
 
 Alt+s needs Option-as-Alt in Kitty and Ghostty; `/profile next` works in every terminal.
 
-To start a session on an account profile from a shell, use `omd-package`, the tool that manages your install profile
-and its mods. Run `omd-package profiles --setup` or `omd-package profiles --model NAME`. `omd-package profiles --help`
+To start a session on an account profile from a shell, use [`omd-package`](glossary.md#commands). Run `omd-package profiles --setup` or `omd-package profiles --model NAME`. `omd-package profiles --help`
 lists the other flags. The [`omd_profiles` README](../mods/first-party/omd_profiles/README.md) lists every command and
 limit.
 

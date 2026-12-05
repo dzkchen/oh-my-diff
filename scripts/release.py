@@ -48,9 +48,16 @@ def sections(entry):
 def render(entries):
     lines = ["# Changelog", "",
              "Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and "
-             "GitHub Releases use the same entries. Entries before the first release are daily development notes.", ""]
-    for entry in entries:
+             "GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed "
+             "at the end.", ""]
+    daily = [entry for entry in entries if "version" not in entry]
+    for entry in [entry for entry in entries if "version" in entry]:
         lines += [heading(entry), "", entry["summary"], "", *sections(entry)]
+    if daily:
+        lines += ["<details>", f"<summary>Development notes before the first release ({daily[-1]['date']} to {daily[0]['date']})</summary>", ""]
+        for entry in daily:
+            lines += [heading(entry), "", entry["summary"], "", *sections(entry)]
+        lines += ["</details>", ""]
     return "\n".join(lines).rstrip() + "\n"
 
 

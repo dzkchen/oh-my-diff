@@ -40,7 +40,7 @@ These `omd-mod` commands manage a package store.
 | Command | Result |
 | --- | --- |
 | `omd-mod selection-status STORE` | Show project and user selections, precedence, source errors, and each setting's origin without running mod code |
-| `omd-mod package-enable STORE ID` | Re-enable an unchanged trusted package at the next turn boundary, retaining settings and state |
+| `omd-mod package-enable STORE ID` | Re-enable an unchanged trusted package at once while no turn runs (otherwise when the turn ends), retaining settings and state |
 | `omd-mod package-disable STORE ID` | Disable an installed package without deleting source, state, or cache |
 | `omd-mod package-quarantine STORE ID REASON` | Disable the package and block its installed version and integrity; enable, reinstall and rollback of it are refused while data, cache and sources stay |
 | `omd-mod package-unblock STORE ID` | Lift the blocks; the package stays disabled |
@@ -281,7 +281,7 @@ starts, resumes or forks while the package is active: `{"codex_config": {"tools.
 - The package must list `codex_config_v1` in `required_features`.
 - Anything else fails inspection with `invalid_codex_config`.
 
-The host recomputes the keys whenever it reloads the active packages (at the next turn boundary after a change), so
+The host recomputes the keys whenever it reloads the active packages (at once while no turn runs after a change, otherwise when the turn ends), so
 a package enabled mid-session applies to lead threads started after that reload. Threads that already exist keep
 their configuration. For the threads it applies to, `codex_config` overrides an explicit `false` in the user's
 config, and the host writes nothing to `config.toml`.

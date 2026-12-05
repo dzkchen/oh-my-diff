@@ -2158,6 +2158,7 @@ impl TurnLifecycleContributor for Mods {
                 let thread = lead.thread.to_string();
                 settled.retain(|(owner, _), _| *owner != thread);
             }
+            let starting = this.expansion.turn_start();
             let runtime = this.runtime.clone();
             let session = lead.session.clone();
             let host = lead.host.clone();
@@ -2180,6 +2181,7 @@ impl TurnLifecycleContributor for Mods {
                 );
             }
             expansion::turn_started(&this.core, &lead, input.turn_id).await;
+            drop(starting);
             this.event("turn_start", json!({"turn_id":input.turn_id}), Some(&*lead))
                 .await;
         })
