@@ -1,4 +1,5 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+/** Experimental in Mod API 1.0.0: `approve.override`, `autonomous`, `fs.external`, `history_write`, `mcp`, `peers`, `power`, `unix_sockets`. */
 export type Capability =
   | 'context' | 'tools' | 'commands' | 'lifecycle' | 'input' | 'interception' | 'compaction' | 'middleware' | 'services' | 'virtual_reads' | 'terminal'
   | 'exec' | 'fs.read' | 'fs.write' | 'network' | 'unix_sockets' | 'model' | 'agents' | 'store' | 'sessions' | 'sessions_tools' | 'contracts' | 'builtins'
@@ -175,6 +176,7 @@ export type TerminalBoxStyle = {
 export type TerminalFrameStyle = Omit<TerminalBoxStyle, 'hover' | 'focus'>;
 /** `flex` (1–12) weights a child's share of a row; in a row `max_width` caps its width, elsewhere both bounds hide it outside them. */
 export type TerminalBoxProps = { style?: TerminalBoxStyle; flex?: number; min_width?: number; max_width?: number; pointer?: boolean };
+/** Experimental in Mod API 1.0.0: `raster`. */
 export type TerminalComponent =
   | ({ type: 'box'; id: string; label: string; title?: string; children?: TerminalComponent[] } & TerminalBoxProps)
   | { type: 'line'; id: string; label: string; spans: TerminalSpan[] }
@@ -200,6 +202,7 @@ export type TerminalComponent =
   /** The native drawing of the component a `render` hook draws; at most once per tree. */
   | { type: 'native'; style?: TerminalStyle };
 export type TerminalRange = { start: number; end: number };
+/** Experimental in Mod API 1.0.0: `header`. */
 export type TerminalSiteName = 'sidebar' | 'header' | 'above_composer' | 'below_composer' | 'dialog' | 'welcome' | `${string}/${string}`;
 export type LayoutNode =
   | { content: 'transcript'; title?: string }
@@ -246,12 +249,27 @@ export type TerminalCell = string | [glyph: string, fg: ThemeColor | null, bg: T
 export type TerminalIdentity = { codex_version: string; omd_version: string; install_profile: 'full' | 'platform_only' | 'private' | 'unknown' | 'unreported'; mode: 'omd'; mods: { installed: number; enabled: number; active: number; failed?: number } };
 export interface TerminalView {
   welcome?: TerminalWelcome; session_title_suffix?: string; greeting?: string;
-  title?: string; foreground?: number; background?: number; sidebar_width?: number; sidebar_side?: 'left' | 'right'; sidebar_style?: TerminalFrameStyle; panels?: Panel[]; header?: Panel; footer?: Panel;
-  sites?: Partial<Record<TerminalSiteName, TerminalRenderSite>>; status?: string[]; keybindings?: Partial<Record<KeyName, KeyAction>>; key_contexts?: KeyContext[]; theme?: TerminalTheme;
+  title?: string; sidebar_width?: number; sidebar_side?: 'left' | 'right'; sidebar_style?: TerminalFrameStyle;
+  /** @experimental */
+  foreground?: number;
+  /** @experimental */
+  background?: number;
+  /** @experimental */
+  panels?: Panel[];
+  /** @experimental */
+  header?: Panel;
+  /** @experimental */
+  footer?: Panel;
+  sites?: Partial<Record<TerminalSiteName, TerminalRenderSite>>; status?: string[]; keybindings?: Partial<Record<KeyName, KeyAction>>; theme?: TerminalTheme;
+  /** @experimental */
+  key_contexts?: KeyContext[];
+  /** @experimental */
   placeholder?: string;
-  layout?: LayoutNode; surface_styles?: { composer?: TerminalSurfacePaint; approval?: TerminalSurfacePaint };
+  layout?: LayoutNode;
+  /** @experimental */
+  surface_styles?: { composer?: TerminalSurfacePaint; approval?: TerminalSurfacePaint };
   inline_sites?: 'hidden';
-  /** `terminal_underlay_v1`: one exclusive cell raster under the fullscreen grid; cached edge backgrounds cover resizes and raised surfaces stay opaque. */
+  /** `terminal_underlay_v1`: one exclusive cell raster under the fullscreen grid; cached edge backgrounds cover resizes and raised surfaces stay opaque. @experimental */
   underlay?: { raster: string };
 }
 /** One mod's contribution to the composed view; exclusive fields go to the first mod in composition order. */
@@ -278,14 +296,20 @@ export type RenderToolCall = { expanded: boolean; presentation: RenderToolPresen
   | { call_id: string; kind: 'run'; status: RenderToolStatus; duration_ms: number | null; /** Every step, including those `calls` leaves out. */ call_count: number; calls: Exclude<RenderToolStep, { kind: 'explore' }>[] });
 export type RenderQuestion = { id: string; header: string; question: string; secret: boolean; options: string[] };
 export interface RenderProps {
+  /** @experimental */
   user_message: { text: string; images: number; spoken: boolean };
   assistant_message: { text: string; first: boolean; truncated: boolean; message_id?: string | null };
   tool_call: RenderToolCall;
+  /** @experimental */
   tool_result: { call_id: string; tool: string; success: boolean | null; text: string };
   spinner: { header: string; elapsed_seconds: number; details: string | null; message: string | null; interrupt_hint: boolean };
+  /** @experimental */
   turn_duration: { seconds: number | null; completed_at_ms: number | null };
+  /** @experimental */
   notice: { kind: 'info' | 'warning' | 'error'; text: string; hint: string | null } | { kind: 'warning'; text: string };
+  /** @experimental */
   session_mode: { mode: 'plan'; label: string; cycle_hint: boolean };
+  /** @experimental */
   composer_hint: { slot: 'placeholder'; placeholder: string; input_enabled: boolean }
     | { slot: 'footer'; mode: 'history_search' | 'quit_reminder' | 'shortcut_overlay' | 'esc_hint' | 'composer_empty' | 'composer_draft'; text: string; task_running: boolean };
   question: { questions: RenderQuestion[]; current: number; queued: number } | { questions: RenderQuestion[]; answered: number; interrupted: boolean };
@@ -317,6 +341,12 @@ export type Widen<T extends Json> = T extends string ? string : T extends number
 export type Atom<T extends Json = Json> = { readonly key: string; get(): T; set(value: T): void; update(change: (value: T) => T): void };
 export type Derived<T extends Json = Json> = { readonly key: null; get(): T };
 export type CommandResult = Json | { display?: string; insert?: string; submit?: string; terminal?: TerminalPatch | null };
+/** A command result whose keys are checked: `insert` and `submit` exclude each other, and a misspelled key is a type error. A string is shown as `display`; null shows nothing. */
+export type CommandOutcome = string | null
+  | { display?: string; insert: string; submit?: never; terminal?: TerminalPatch | null }
+  | { display?: string; insert?: never; submit: string; terminal?: TerminalPatch | null }
+  | { display: string; insert?: never; submit?: never; terminal?: TerminalPatch | null }
+  | { display?: string; insert?: never; submit?: never; terminal: TerminalPatch | null };
 export type CompactionDecision = number | { threshold?: number; prompt?: string } | null;
 
 export type ExecResult = { exit_code: number | null; signal: string | null; stdout: string; stdout_sha256: string; stdout_bytes: number; output_artifact: ResourceRef | null; stderr: string; stdout_truncated: boolean; stdout_preview_truncated: boolean; stderr_truncated: boolean; stderr_preview_truncated: boolean; timed_out: boolean; duration_ms: number; program: { path: string; sha256: string }; guards_verified: number };
@@ -350,6 +380,7 @@ export type ComposerDraft = { text: string; cursor: number; selection: { start: 
   /** `label` is the text placeholder; image resources keep mod/source/repository binding across config changes and forks; unsupported media is null. */
   attachments: { id: string; kind: 'image'; label: string; owner: string; resource: ResourceRef | null; width?: number; height?: number }[];
   suggestion: { owner: string; id: string } | null };
+/** Experimental in Mod API 1.0.0: `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `Elicitation`, `ElicitationResult`, `FileChanged`, `InstructionsLoaded`, `MessageDisplay`, `Notification`, `PermissionDenied`, `PermissionRequest`, `PostCompact`, `PostModelSwitch`, `PostToolBatch`, `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `PreModelSwitch`, `PreToolUse`, `SessionEnd`, `SessionStart`, `Setup`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `UserPromptExpansion`, `UserPromptSubmit`, `WorktreeCreate`, `WorktreeRemove`. */
 export type ClassicHook = 'PreToolUse' | 'PostToolUse' | 'PostToolUseFailure' | 'PostToolBatch' | 'PermissionRequest' | 'PermissionDenied'
   | 'UserPromptSubmit' | 'UserPromptExpansion' | 'SessionStart' | 'SessionEnd' | 'Setup' | 'Stop' | 'StopFailure' | 'SubagentStart' | 'SubagentStop'
   | 'TaskCreated' | 'TaskCompleted' | 'TeammateIdle' | 'PreCompact' | 'PostCompact' | 'PreModelSwitch' | 'PostModelSwitch' | 'CwdChanged'
@@ -382,21 +413,28 @@ export type Declined = { status: 'declined' };
 export type ProviderModel = { slug: string; display: string; context_window: number; efforts: string[]; default_effort?: string };
 export interface HostOperations {
   'exec.run': { arguments: { program: string; sha256?: string; argv?: string[]; cwd?: string; env?: Record<string, string>; stdin?: string; timeout_ms?: number; max_output_bytes?: number; output_artifact?: boolean; write?: boolean; network?: 'none' | 'loopback'; unix_sockets?: string[]; snapshot?: ResourceRef; guards?: ExecGuard[]; required_access?: { write: string[] }; exclusive_workspace?: string; sandbox?: 'none' }; result: ExecResult & { candidate_sha256?: string; evidence?: ResourceRef } };
+  /** @experimental */
   'exec.output_page': { arguments: { artifact: ResourceRef; cursor?: number; max_bytes?: number }; result: { text: string; cursor: number | null; bytes: number; sha256: string } };
   'workspace.read': { arguments: { paths: string[]; root?: string }; result: { files: Record<string, { text: string; sha256: string } | null> } };
   'workspace.list': { arguments: { path?: string; recursive?: boolean; include_ignored?: boolean; max_entries?: number; root?: string }; result: { entries: ({ path: string } & FileStat)[]; truncated: boolean } };
   'workspace.stat': { arguments: { paths: string[]; hash?: boolean; root?: string }; result: { files: Record<string, FileStat | null> } };
+  /** @experimental */
   'workspace.check_access': { arguments: { paths: string[]; write?: boolean }; result: { paths: string[]; write: boolean } };
   'workspace.snapshot': { arguments: { agent?: string; expected?: string }; result: { snapshot: ResourceRef; candidate_sha256: string } };
   'workspace.fingerprint': { arguments: { agent?: string; expected?: string }; result: { candidate_sha256: string } };
   'workspace.transaction': { arguments: { expected: Record<string, Fingerprint>; writes?: Record<string, string>; deletes?: string[]; renames?: { old: string; new: string }[]; backup?: boolean; root?: string }; result: { files: Record<string, string | null>; backup: ResourceRef | null } };
   'http.request': { arguments: HttpRequest & { max_bytes?: number }; result: HttpResponse & { truncated: boolean; bytes: number; body?: string; body_base64?: string } };
+  /** @experimental */
   'http.open': { arguments: HttpRequest; result: HttpResponse & { handle: number } };
-  /** Dropping an in-flight read closes the stream and releases its quota slot. */
+  /** Dropping an in-flight read closes the stream and releases its quota slot. @experimental */
   'http.read': { arguments: { handle: number; max_bytes?: number; wait_ms?: number }; result: { done: boolean; bytes: number; data?: string; data_base64?: string } };
+  /** @experimental */
   'http.close': { arguments: { handle: number }; result: { closed: true } };
+  /** @experimental */
   'mcp.connect': { arguments: { server: string }; result: { server: string; connected: true; tool_prefix: string } };
+  /** @experimental */
   'mcp.disconnect': { arguments: { server: string }; result: { server: string; connected: false; tool_prefix: string } };
+  /** @experimental */
   'environment.read': { arguments: { names: string[] }; result: { values: Record<string, { set: boolean; value?: string | null }> } };
   /** Requires environment_overrides_v1; null restores inheritance and releases the override slot. */
   'environment.set': { arguments: { name: string; value: string | null }; result: { name: string; set: boolean } };
@@ -407,8 +445,11 @@ export interface HostOperations {
   'store.get': { arguments: { key: string; scope?: StoreScope }; result: { value: Json; revision: number; provenance: StoreProvenance } | null };
   'store.put': { arguments: { key: string; value: Exclude<Json, null>; expected_revision: number | null; scope?: StoreScope }; result: { revision: number } };
   'store.delete': { arguments: { key: string; expected_revision: number; scope?: StoreScope }; result: { deleted: boolean } };
+  /** @experimental */
   'store.list': { arguments: { prefix?: string; cursor?: string; limit?: number; scope?: StoreScope }; result: { keys: { key: string; revision: number; bytes: number; provenance: StoreProvenance }[]; cursor: string | null; generation: number } };
+  /** @experimental */
   'store.export': { arguments: { scope?: StoreScope; cursor?: string }; result: { schema: 1; owner: string; scope: StoreScope; generation: number; entries: Record<string, { value: Json; revision: number; provenance: StoreProvenance }>; cursor: string | null } };
+  /** @experimental */
   'store.reset': { arguments: { expected_generation: number; scope?: StoreScope }; result: { generation: number } };
   /** Evidence is bound to the current thread, repository, mod source and configuration generation under the effective selection. */
   'evidence.write': { arguments: { media_type: 'application/json' | 'text/plain'; content: Json; label?: string } | { media_type: 'image/png' | 'image/jpeg' | 'image/svg+xml' | 'application/octet-stream'; base64: string; label?: string }; result: ResourceRef };
@@ -419,9 +460,9 @@ export interface HostOperations {
   'routes.list': { arguments: null; result: RouteInfo[] };
   /** Without `mod` (routes_add_self_v1): a plan route for the caller, needing only `agents`. With `model` (routes_add_model_v1): that ChatGPT catalog model and `effort` (default: the model's) instead of the conversation's. */
   'routes.add': { arguments: { mod?: string; model?: string; effort?: string }; result: { route: string } | Declined };
-  /** Requires routes_add_model_v1: the signed-in ChatGPT catalog `routes.add` accepts, with each model's usable context window. */
+  /** Requires routes_add_model_v1: the signed-in ChatGPT catalog `routes.add` accepts, with each model's usable context window. @experimental */
   'routes.models': { arguments: { mod?: string }; result: RouteModel[] };
-  /** Requires route_write_v1: replaces the caller's lead routes and service grants in `host.json` after the user confirms. */
+  /** Requires route_write_v1: replaces the caller's lead routes and service grants in `host.json` after the user confirms. @experimental */
   'routes.write': { arguments: { routes: HostRoute[]; services?: ServiceGrantUpdate[] }; result: { routes: string[]; services: string[]; unchanged?: true } | Declined };
   'task.status': { arguments: null; result: { ledger: Ledger; limits: Json; worker_limits: Json } };
   'task.complete': { arguments: { candidate_sha256: string; acceptance_sha256?: string }; result: { status: 'completed'; receipts: Receipt[] } | { status: 'refused'; missing: ContractRequirement[] } | { status: 'refused'; reason: 'unresolved_blocking_findings'; outstanding_findings: string[] } };
@@ -430,19 +471,27 @@ export interface HostOperations {
   'contract.restrict': { arguments: { operations?: string[]; scoped?: ContractRestriction[]; reason: string }; result: { restrictions: string[]; scoped_restrictions: ContractRestriction[] } };
   'contract.select': { arguments: { contract: string }; result: { selected: Json; applies: 'next_session' } | Declined };
   'agents.spawn': { arguments: { role?: string; route?: string; prompt: string; definition?: string; workspace?: 'read_only' | 'isolated_worktree'; tools?: string[]; evidence?: ResourceRef; snapshot?: ResourceRef; parent_history?: boolean; resolution_context?: { acceptance_sha256: string; findings: string[] }; model?: string; hold_failure?: boolean }; result: Agent };
+  /** @experimental */
   'agents.message': { arguments: { handle: string; message: string }; result: { delivered: boolean } };
   'agents.cancel': { arguments: { handle: string; deliver?: boolean }; result: { cancelled: boolean; delivered: boolean | 'pending' } };
   'agents.result': { arguments: { handle: string; consume?: boolean; claim?: boolean }; result: AgentResult };
   'agents.wait': { arguments: { handle: string; consume?: boolean }; result: AgentResult };
+  /** @experimental */
   'agents.list': { arguments: null; result: { handle: string; finished: boolean; consumed: boolean }[] };
   'agents.inventory': { arguments: null; result: { agents: AgentRecord[] } };
+  /** @experimental */
   'peers.list': { arguments: { package?: string } | null; result: { session: string; peers: { session: string; package: string; repository: string; same_project: boolean }[] } };
+  /** @experimental */
   'peers.send': { arguments: { to: string; package?: string; data: Json; correlation?: string; ttl_ms?: number }; result: PeerReceipt };
-  /** Requires power_hold_v1 and the `power` grant: holds idle sleep until released, expired, the mod changes or OMD exits. `lid_closed: true` is accepted but the result is always `lid_closed: false`. */
+  /** Requires power_hold_v1 and the `power` grant: holds idle sleep until released, expired, the mod changes or OMD exits. `lid_closed: true` is accepted but the result is always `lid_closed: false`. @experimental */
   'power.hold': { arguments: { reason: string; lid_closed?: boolean; max_duration_ms: number; lease?: string }; result: { lease: string; lid_closed: boolean } };
+  /** @experimental */
   'power.release': { arguments: { lease: string }; result: { released: boolean } };
+  /** @experimental */
   'turns.queue': { arguments: { prompt: string; key: string; priority?: 'high' | 'normal' | 'low'; deadline_ms?: number }; result: { key: string; status: 'queued' | 'duplicate'; paused?: boolean } };
+  /** @experimental */
   'turns.queued': { arguments: null; result: { paused: boolean; started: number; spent_microusd: number; entries: TurnQueueEntry[] } };
+  /** @experimental */
   'turns.dequeue': { arguments: { key: string }; result: { removed: boolean } };
   'process.which': { arguments: { names: string[]; sandbox?: 'none' }; result: { found: { name: string; path: string; sha256: string }[] } };
   /** Raster input is thread-scoped, bounded to 128 messages/256 KiB, and stops the process on overflow or a two-second blocked write. `pixels` needs `raster` and the `raster_pixels_v1` feature. */
@@ -458,10 +507,12 @@ export interface HostOperations {
   'sidecars.invoke': { arguments: { id: string; input: Json }; result: { provider: string; program_sha256: string; source_hashes: Record<string, string>; result: Json; untrusted: true } };
   'sidecars.start': { arguments: { id: string; secrets?: string[] }; result: Json };
   'sidecars.status': { arguments: { id: string }; result: { id: string; running: boolean; started_at_ms: number } };
+  /** @experimental */
   'sidecars.stop': { arguments: { id: string }; result: Json };
   'app.request': { arguments: { method: string; params: Json }; result: Json | Declined };
   /** Requires app_respond_v1: answers a pending server request this mod subscribes to; approvals and elicitations only decline or cancel, permissions grant nothing. */
   'app.respond': { arguments: { request_id: Json; result: Json }; result: { resolved: true } };
+  /** @experimental */
   'app.routes': { arguments: null; result: AppRoute[] };
   /** A `key` (1-64 bytes, needs `workspace_watch_key_v1`) keeps or replaces the mod's watch with that key in this OMD process. `git: true` (needs `workspace_watch_git_v1`) also reports `.git/HEAD`, `.git/index`, `.git/packed-refs` and `.git/refs/…` changes. */
   'workspace.watch': { arguments: { paths: string[]; recursive?: boolean; debounce_ms?: number; include_ignored?: boolean; key?: string; git?: boolean }; result: { watch_id: string } };
@@ -472,17 +523,20 @@ export interface HostOperations {
   'events.schedule': { arguments: { key: string; delay_ms: number; data?: Json }; result: { key: string; delay_ms: number } };
   'events.cancel': { arguments: { key: string }; result: { cancelled: boolean } };
   'tools.define': { arguments: { name: string; description: string; parameters: Json; label?: string }; result: { name: string; effective_at: 'next_request' } };
+  /** @experimental */
   'tools.undefine': { arguments: { name: string }; result: { removed: boolean } };
+  /** @experimental */
   'tools.list': { arguments: null; result: ToolInventory };
+  /** @experimental */
   'tools.invoke': { arguments: ToolCall; result: { call_id: string; output: string; success: boolean; truncated: boolean } };
   'tools.check': { arguments: ToolCall; result: { decision: 'allow' | 'ask' | 'deny'; reason: string | null; authority: 'host' | 'mod' } };
-  /** Requires tool_original_v1: stores the complete original output of a call in a `tool` interceptor chain as the mod's evidence; call it after `await next(e)` (`tool_original_unavailable` otherwise). */
+  /** Requires tool_original_v1: stores the complete original output of a call in a `tool` interceptor chain as the mod's evidence; call it after `await next(e)` (`tool_original_unavailable` otherwise). @experimental */
   'tools.original': { arguments: { call_id: string }; result: { reference: ResourceRef; sha256: string; bytes: number } };
   'credentials.list': { arguments: null; result: CredentialProfile[] };
   'credentials.request': { arguments: { action: 'enroll'; kind: 'chatgpt' | 'api_key'; label: string; provider?: string } | { action: 'enroll'; kind: 'provider'; label: string; provider?: string; origin: string } | { action: 'enroll'; kind: 'secret'; label: string; origin: string } | { action: 'remove' | 'refresh'; profile: string }; result: { status: 'completed' | 'declined'; profile: CredentialProfile | null } };
-  /** Requires model_context_window_v1: sets (tokens), clears (null) or reads a model's context window from each thread's next turn (other sessions: the turn after), capped at its maximum. */
+  /** Requires model_context_window_v1: sets (tokens), clears (null) or reads a model's context window from each thread's next turn (other sessions: the turn after), capped at its maximum. @experimental */
   'models.context_window': { arguments: { model: string; tokens?: number | null }; result: { model: string; tokens: number | null; max: number | null } };
-  /** Requires route_status_v1: publishes a route's status; only a mod with a host-approved provider grant for the route's provider may call it. */
+  /** Requires route_status_v1: publishes a route's status; only a mod with a host-approved provider grant for the route's provider may call it. @experimental */
   'routes.status': { arguments: { route: string; installed: boolean; signed_in: boolean; version?: string; models?: string[]; usage?: RouteUsageWindow[]; detail?: string }; result: { route: string; checked_at: number } };
   'routes.select': { arguments: { route: string; scope: 'next_request' | 'thread' | 'new_threads' }; result: { route: RouteInfo; effective_at: 'next_request' | 'new_thread' } };
   'turns.activity': { arguments: { thread_id?: string; turn_id?: string; last?: number } | null; result: { turns: TurnActivity[]; recording: boolean } };
@@ -495,29 +549,38 @@ export interface HostOperations {
   'terminal.notify': { arguments: { title: string; body?: string }; result: { delivered: boolean; method: 'osc9' | 'osc99' | 'osc777' | 'bel' | 'none'; reason?: string } };
   'terminal.show_thread': { arguments: { thread_id: string }; result: { shown: boolean } };
   'commands.list': { arguments: null; result: { commands: CommandRow[] } };
+  /** @experimental */
   'commands.describe': { arguments: { command: string }; result: CommandRow };
   'commands.invoke': { arguments: { command: string; args?: string }; result: { command: string; result: Json } | Declined };
+  /** @experimental */
   'config.describe': { arguments: null; result: { rows: ConfigRow[] } };
+  /** @experimental */
   'config.set': { arguments: { key: string; value: Json; expected?: Json }; result: { key: string; effective: Json } | Declined };
   'sessions.ports': { arguments: null; result: { ports: { port: number; pid: number; address: string }[] } };
   'terminal.import_file': { arguments: { path: string; max_bytes?: number; lifetime?: 'thread' | 'package' }; result: ResourceRef | Declined };
+  /** @experimental */
   'terminal.image_sample': { arguments: { resource: ResourceRef; columns: number; rows: number }; result: { width: number; height: number; rgba: number[] } };
   'composer.read': { arguments: null; result: ComposerDraft };
   'composer.write': { arguments: { revision: number; edit?: ComposerEdit; cursor?: number; selection?: { start: number; end: number }; attach?: { image: ResourceRef }[]; detach?: string[] };
     result: { text: string; cursor: number; revision: number } };
   'composer.suggest': { arguments: { revision: number; id: string; text: string } | { clear: true }; result: { shown: true } | { cleared: true } };
+  /** @experimental */
   'prompts.consent': { arguments: { text: string; attachments?: ResourceRef[] }; result: { consent: string; sha256: string } };
+  /** @experimental */
   'prompts.submit': { arguments: { consent: string; text: string; attachments?: ResourceRef[]; mode: 'turn' | 'steer'; client_id?: string };
     result: { status: 'started' | 'steered'; client_id: string } | { status: 'not_submitted'; reason: string } };
+  /** @experimental */
   'prompts.status': { arguments: { consent: string }; result: { state: 'pending' | 'missing' } | { state: 'delivered'; client_id: string; turn_id: string } | { state: 'unconfirmed'; client_id: string } };
+  /** @experimental */
   'prompts.revoke': { arguments: { consent: string }; result: { revoked: number } };
+  /** @experimental */
   'builtins.invoke': { arguments: { action: KeymapAction }; result: { invoked: boolean } };
   /** `fields` keeps only those keys of each package. */
   'packages.list': { arguments: { fields: (keyof PackageState)[] } | null; result: { packages: PackageState[]; generation: number; reload_error: string | null } };
   'packages.index': { arguments: { index?: string; query?: string; cursor?: string; limit?: number }; result: { index: string; packages: PackageCatalogEntry[]; total: number; cursor: string | null } };
   'packages.preview': { arguments: PackageRequest & { expected_generation?: number }; result: { action: string; id: string; /** `ConfigurationChanges` for this terminal's `enable`, `disable`, `reset` and `save-defaults`. */ changes: Json; grants_added: string[]; /** `grants_added` in plain words, `risky` ones (authority capabilities) first. */ phrases?: { capability: string; phrase: string; risky: boolean }[]; identity_warning?: string | null } };
   'packages.apply': { arguments: PackageRequest & { expected_generation: number }; result: { status: 'applied'; generation: number; enabled?: boolean; reason?: string } | Declined };
-  /** Requires plugin_components_v1: the mod components of the Codex plugins installed for this user. */
+  /** Requires plugin_components_v1: the mod components of the Codex plugins installed for this user. @experimental */
   'plugins.components': { arguments: null; result: { components: PluginComponent[] } };
   'packages.reload': { arguments: null; result: { generation: number; failed: string[]; applies: 'next_boundary' } };
   'settings.write': { arguments: { id?: string; scope?: 'user' | 'project'; values: { [key: string]: Json }; /** Defaults to `shared` (saved for every terminal); `terminal` changes only this terminal, where `reset` drops this terminal's change to a setting. */ target?: 'terminal' | 'shared'; reset?: string[] }; result: { settings: { [key: string]: Json } } };
@@ -526,27 +589,32 @@ export interface HostOperations {
     | { kind: 'choice'; title: string; message: string; options: { value: string; label: string }[]; multiple?: boolean; other?: boolean };
     result: { status: 'accepted'; value?: string; values?: string[]; other?: boolean } | Declined };
   'terminal.pane': { arguments: { action: 'open' | 'close' | 'focus' | 'reveal'; id: string } | { action: 'scroll'; id: string; offset: number }; result: { applied: true } };
+  /** @experimental */
   'terminal.panes': { arguments: Record<string, never>; result: { panes: { id: string; visible: boolean; collapsed: boolean; focused: boolean; scroll: number }[] } };
   'terminal.panel': { arguments: TerminalPanel; result: { shown: true } };
   'terminal.notice': { arguments: { text: string; kind?: 'info' | 'warning' | 'error'; placement?: 'toast' | 'status'; ttl_ms?: number; id?: string; clear?: false } | { id: string; placement?: 'toast' | 'status'; clear: true } | { text: string; kind?: 'info' | 'warning' | 'error'; placement: 'transcript'; audience?: 'user' | 'model'; tool_call_id?: string };
     result: { shown: true; model?: boolean } | { cleared: boolean } };
-  /** The `pixels` form needs the `raster_pixels_v1` feature and `packed` the `terminal_raster_packed_v1` feature: base64 of little-endian u32 `[codePoint, fg, bg]` per cell, colors `0x00RRGGBB`, `0x01000000` (theme default) or `0x02000000 | index`. */
+  /** The `pixels` form needs the `raster_pixels_v1` feature and `packed` the `terminal_raster_packed_v1` feature: base64 of little-endian u32 `[codePoint, fg, bg]` per cell, colors `0x00RRGGBB`, `0x01000000` (theme default) or `0x02000000 | index`. @experimental */
   'terminal.blit': { arguments: { key: string; rect: { x: number; y: number; width: number; height: number }; cells: TerminalCell[] } | { key: string; rect: { x: number; y: number; width: number; height: number }; packed: string } | { key: string; image: { media_type: 'image/png' | 'image/jpeg'; base64: string } } | { key: string; pixels: { source: string; format: 'rgb' | 'rgba'; width: number; height: number; sequence: number } };
     result: { frame: number; queued: number; frame_ms: number } | { status: 'backpressure'; retry_after_ms: number } };
   'terminal.pty': { arguments: PtyRequest; result: { session: string; running: true } | { written: number } | { text: string; running: boolean; exit_code: number | null; files?: Record<string, string> } | { stopped: true } | Declined };
   /** `route` names a configured worker route the mod may use, or `lead` for the thread's lead route when it lists the mod in `mods`. */
   'model.complete': { arguments: ModelCallOptions & { route: string }; result: ModelCallResult };
-  /** Requires agents, sessions and sessions_tools because the snapshot includes tool payloads. */
+  /** Requires agents, sessions and sessions_tools because the snapshot includes tool payloads. @experimental */
   'model.fork': { arguments: ModelCallOptions & { route?: string; tools?: string[] }; result: ModelCallResult };
   'session.info': { arguments: null; result: SessionInfo };
+  /** @experimental */
   'ledger.settle': { arguments: { request_id: string; microusd: number; source: string }; result: Json };
+  /** @experimental */
   'time.sleep': { arguments: { ms: number }; result: { slept_ms: number; cancelled: boolean } };
 }
 export interface Events {
   context: { input: Context; output: ContextResult | null };
+  /** @experimental */
   migrate: { input: { from: number; to: number }; output: void };
   routing: { input: { routes: RouteInfo[]; model: string | null; provider: string; reasoning: string | null }; output: { route: string } | null };
   compaction: { input: { token_limit: number | null; context_window: number | null }; output: CompactionDecision };
+  /** @experimental */
   tool_exposure: { input: { thread_id: string | null; ledger: Ledger | null; available: string[] }; output: { enable: string[] } };
   terminal: { input: { event: string; ledger: Ledger | null; identity?: TerminalIdentity; presentation?: TerminalPresentation | null; client?: TerminalClient | null; clients?: ClientEntry[] }; output: TerminalPatch | null };
   start: { input: Json; output: void };
@@ -557,18 +625,23 @@ export interface Events {
   workspace_change: { input: { repository: string; source: 'tool' | 'transaction' | 'exec' | 'rescan' | 'external'; call_id: string | null; watch_id?: string; changes: { path: string; before: string | null; after: string | null }[]; status: 'observed' | 'unavailable'; reason?: string | null }; output: void };
   workspace_pre_rename: { input: { repository: string; old: string; new: string; expected: Record<string, string | null>; thread_id: string }; output: { status: 'ready'; expected: Record<string, string | null>; writes: Record<string, string> } | { status: 'fallback'; reason: string } | void };
   turn_start: { input: { turn_id: string }; output: void };
+  /** @experimental */
   assistant_message: { input: { thread_id: string; turn_id: string; message_id: string; text: string; truncated: boolean }; output: void };
   turn_end: { input: { turn_id: string; outcome: 'completed' | 'aborted' | 'error'; reason?: string; error?: AgentFailure; evidence?: ResourceRef }; output: void };
   compaction_start: { input: { turn_id: string; trigger: 'manual' | 'auto' }; output: void };
   compaction_end: { input: { turn_id: string; trigger: 'manual' | 'auto'; outcome: 'compacted' | 'replaced' | 'skipped' | 'stopped' | 'deferred' | 'failed'; by: string | null; provider_call: boolean }; output: void };
   agent_end: { input: { handle: string; role: string; status: 'completed' | 'failed'; error?: string; failure?: AgentFailure | null; text?: string; sha256?: string }; output: void };
+  /** @experimental */
   contract: { input: { gate: 'complete' | 'integrate'; outcome: 'passed' | 'refused'; missing: ContractRequirement[]; candidate_sha256: string }
     | { gate: 'complete'; outcome: 'refused'; reason: 'unresolved_blocking_findings'; outstanding_findings: string[]; candidate_sha256: string }; output: void };
   model_response: { input: ModelResponse; output: void };
+  /** @experimental */
   prompt: { input: { thread_id: string; turn_id: string; original: string; effective: string; provenance: Json[] }; output: void };
+  /** @experimental */
   session: { input: { phase: 'start' | 'resume' | 'idle' | 'stop'; thread_id: string; cause?: string }; output: void };
   agent: { input: { phase: 'start' | 'turn' | 'end'; agent: AgentRecord }; output: void };
   tool_call: { input: { call_id: string; agent_id: string | null; tool: string; arguments: Json }; output: void };
+  /** @experimental */
   host_operation: { input: { phase: 'before' | 'after'; caller: string; operation: keyof HostOperations; arguments?: Json; result?: Json; error?: string }; output: void };
   app_notification: { input: { method: string; params: Json; thread_id: string | null; coalesced: number; dropped: number }; output: void };
   app_server_request: { input: { method: string; request_id: Json; phase: 'requested' | 'resolved'; params: Json; resolution: Json }; output: void };
@@ -591,20 +664,32 @@ export interface Events {
     content?: string; target?: string; edge?: 'left' | 'right' | 'top' | 'bottom' | 'center'; columns?: number; rows?: number }; output: void };
   /** The latest value a component module posted this frame. */
   component_post: { input: { component: string; module: string; client?: string; data: Json }; output: void };
+  /** @experimental */
   view: { input: { phase: 'opened' | 'closed'; view: 'bottom_pane' | 'overlay' | 'thread'; view_id: string | null; dropped?: number }; output: void };
+  /** @experimental */
   focus: { input: { focused: boolean; idle?: boolean; dropped?: number }; output: void };
+  /** @experimental */
   config_change: { input: { key: string; original: Json; effective: Json; source: string; scope: 'codex' | 'mod'; caller: string }; output: void };
+  /** @experimental */
   peer_message: { input: { id: string; from: PeerSender; to: PeerAddress; correlation: string | null; untrusted: true; data: Json; sent_at_ms: number }; output: void };
+  /** @experimental */
   peer_receipt: { input: PeerReceipt; output: void };
+  /** @experimental */
   turn_queue: { input: { key: string; status: 'started' | 'expired' | 'dropped' | 'denied' | 'failed'; reason?: string; turn_id?: string }; output: void };
+  /** @experimental */
   tool_batch_end: { input: { turn_id: string; calls: { call_id: string; tool: string; outcome: string }[] }; output: void };
+  /** @experimental */
   instructions_loaded: { input: { kind: 'instructions' | 'skill' | 'attachment'; source: string; sha256: string | null; bytes: number; reason: 'session_start' | 'refresh' | 'explicit' | 'implicit' }; output: void };
   thread_settings: { input: { cwd: { before: string; after: string }; roots: { added: string[]; removed: string[] }; model: { before: string | null; after: string | null };
     effort: { before: ReasoningEffort | null; after: ReasoningEffort | null }; provider: { before: string; after: string } }; output: void };
+  /** @experimental */
   worktree: { input: { phase: 'created' | 'removed'; path: string; owner: 'agent' | 'tui' }; output: void };
+  /** @experimental */
   mods_changed: { input: { active: string[] }; output: void };
+  /** @experimental */
   elicitation_result: { input: { server: string; request_id: string; action: 'accept' | 'decline' | 'cancel'; content: Json; by: string | null }; output: void };
   composer: { input: { kind: 'change'; revision: number; attachments_revision: number; origin: string } | { kind: 'suggestion'; id: string; status: 'accepted' | 'dismissed' | 'cleared'; reason?: string }; output: void };
+  /** @experimental */
   prompt_expanded: { input: { turn_id: string; items: ({ kind: 'skill'; name: string; source: string; sha256: string } | { kind: 'mention'; name: string; source: string }
     | { kind: 'image'; source?: string; start?: number; end?: number; bytes?: number; sha256?: string } | { kind: 'paste'; start: number; end: number; bytes: number; sha256: string })[] }; output: void };
 }
@@ -632,18 +717,28 @@ export interface InterceptSurfaces {
   model_send: { input: FinalRequestPage; result: { edits: FinalRequestEdit[]; cache?: false }; answer: { edits: FinalRequestEdit[]; cache?: false } | { deny: string } };
   response_stream: { input: StreamChunk; result: { chunks: (StreamChunk | InjectedChunk)[] }; answer: { chunks: (StreamChunk | InjectedChunk)[] } | StreamStop };
   render: { input: RenderEvent; result: RenderTree; answer: RenderTree };
+  /** @experimental */
   agent_offers: { input: { thread_id: string; offers: { name: string; description: string; owner: string }[] }; result: { offers: { name: string; description: string; owner: string }[] }; answer: never };
+  /** @experimental */
   agent_spawn: { input: AgentSpawnRequest; result: { agent_id: string | null; output: string; success: boolean }; answer: { deny: string } };
+  /** @experimental */
   peer_send: { input: { to: PeerAddress; correlation: string | null; data: Json }; result: { receipt: PeerReceipt }; answer: { deny: string } };
+  /** @experimental */
   peer_receive: { input: { id: string; from: PeerSender; to: PeerAddress; correlation: string | null; untrusted: true; data: Json }; result: { data: Json }; answer: { deny: string } };
+  /** @experimental */
   turn_stop: { input: { thread_id: string; turn_id: string; outcome: 'completed' | 'error'; error: string | null; message: string | null; continued: number; limit: number; provenance: { kind: 'mod'; package: string } | null }; result: { stop: true }; answer: { continue: string } };
   composer_edit: { input: { source: 'mod' | 'paste' | 'history' | 'completion'; caller: string; revision: number; edit: ComposerEdit }; result: { edit: ComposerEdit }; answer: { deny: string } };
+  /** @experimental */
   composer_key: { input: { key: string; text: string | null; revision: number; cursor: number }; result: { key: string }; answer: { deny: string } };
+  /** @experimental */
   mention: { input: { thread_id: string; path: string }; result: { path: string }; answer: { deny: string } };
+  /** @experimental */
   component_change: { input: { kind: 'focus'; id: string; from: string | null; to: string | null; origin: 'user' } | { kind: 'scroll'; id: string; from: number | null; to: number; origin: 'user' };
     result: { focus: string | null } | { scroll: number }; answer: { deny: string } };
+  /** @experimental */
   elicitation: { input: { thread_id: string; turn_id: string; server: string; request_id: string; mode: 'form' | 'openai/form' | 'openaiForm'; message: string; schema: Json };
     result: { action: 'ask' }; answer: { accept: Record<string, Json> } | { decline: string } | { cancel: string } };
+  /** @experimental */
   compaction: { input: CompactionOccurrence; result: CompactionResult; answer: { skip: string } | { defer: string } | { summary: string } | { history: CompactionHistory } };
   history_persist: { input: { thread_id: string; entries: PersistedEntry[] }; result: { entries: PersistedEntry[] }; answer: { entries: PersistedEntry[] } };
 }
@@ -697,13 +792,15 @@ export interface ModAPI {
   contract(document: ContractDocument): void;
   builtins(controls: BuiltinControls): void;
   provide(contract: ServiceContract, handlers: Record<string, (input: Json) => Json | Promise<Json>>): void;
-  tool(spec: ToolSpec, handler: (arguments_: Json) => Json | Promise<Json>): void;
+  /** The host has already checked the arguments against `spec.parameters`, so the handler may declare their type: `({ path }: { path: string }) => …`. */
+  tool(spec: ToolSpec, handler: { bivarianceHack(arguments_: Json): Json | Promise<Json> }['bivarianceHack']): void;
   /** Registers an agent definition named `<mod>/<name>` (capability `agents`); `offer` lists it to models. */
   agent(definition: AgentDefinition): void;
   dynamicTools(handler: (call: { name: string; arguments: Json }) => Json | Promise<Json>): void;
   virtualRead(definition: { scheme: string; version: string }, handler: (request: VirtualReadRequest) => VirtualReadResponse | Promise<VirtualReadResponse>): void;
   background<T extends Json, R extends Json>(key: string, handler: (input: T) => R | Promise<R>): BackgroundJob<T, R>;
-  command(name: string, handler: (arguments_: Json) => CommandResult | Promise<CommandResult>, options?: { description?: string; cli?: string; args_hint?: string; immediate?: boolean }): void;
+  /** A command typed in the TUI or bound to a key gets its argument text or null; author tools (`omd-mod command`, `cost` ARGS_JSON, scenario `invoke` payloads) pass their payload as-is, so give scenarios string payloads. Annotate the handler's result as `CommandOutcome` to check its keys. */
+  command(name: string, handler: (input: string | null) => CommandResult | Promise<CommandResult>, options?: { description?: string; cli?: string; args_hint?: string; immediate?: boolean }): void;
   /** Experimental: completion_tokens_v1. */
   completion(options: { trigger: string }, handler: (input: { kind: 'token'; trigger: string; query: string; line: string }) => { items: { insert: string }[] } | null | Promise<{ items: { insert: string }[] } | null>): void;
   progress(text: string): void;

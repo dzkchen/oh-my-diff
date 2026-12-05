@@ -71,8 +71,8 @@
     {
       "path": "mods/examples/counter",
       "extension_type": "mod",
-      "role": "conformance_fixture",
-      "why_mod": "Exercises tool, command, progress, and durable-state conformance only; a user-facing counter would be a plugin tool."
+      "role": "author_example",
+      "why_mod": "Shows authors the smallest mod with a tool, commands, progress and durable state; a user-facing counter would be a plugin tool."
     },
     {
       "path": "mods/examples/guard",

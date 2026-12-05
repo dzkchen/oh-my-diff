@@ -1,6 +1,6 @@
 # Changelog
 
-Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes.
+Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
 ## [1.5.5](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.5.5) — 2026-11-28
 
@@ -437,6 +437,9 @@ Release candidate for Oh My Diff 1.0.0, the first public beta: Codex 0.163.0 wit
 - Mod runtime: workspace folders that don't exist take no lease.
 - Terminal UI: `/config` in the surface list, rendered selections cleared each frame, Alt-key fallbacks; advisor route setup.
 
+<details>
+<summary>Development notes before the first release (2026-09-11 to 2026-10-08)</summary>
+
 ## 2026-10-08 — Launch scope and upstream pin
 
 A smaller launch collection, a planned API freeze and refreshed Codex.
@@ -846,3 +849,5 @@ Started as CAI (“Cheaper AI”), a patch set for Codex.
 ### New
 
 - Repository and product plan
+
+</details>

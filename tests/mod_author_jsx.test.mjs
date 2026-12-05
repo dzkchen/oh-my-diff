@@ -25,7 +25,7 @@ function project(source, { typescript = true, typecheck = false } = {}) {
   }
   writeFileSync(join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
   writeFileSync(join(directory, 'mod.json'), JSON.stringify({ schema: 1, id: 'jsx_fixture', api: '1.0.0', state_version: 1, version: '0.1.0', description: 'JSX fixture', capabilities: ['terminal'] }));
-  writeFileSync(join(directory, 'index.tsx'), source);
+  writeFileSync(join(directory, 'index.tsx'), `${source}\nexport default () => {};\n`);
   return directory;
 }
 
@@ -51,10 +51,12 @@ async function withProject(source, options, body) {
 
 test('index.tsx compiles to a self-contained index.ts that builds the component tree', () => withProject(`
 const Row = ({ name }: { name: string }) => <line id={name} label={name}>{name}: {{ text: 'ok', bold: true }}</line>;
+const Pair = () => <><text id="p1" label="p1">one</text><text id="p2" label="p2">two</text></>;
 export const tree = (
   <box id="root" label="Root">
     <text id="t" label="t">Count {3}</text>
     <Row name="a" />
+    <Pair />
     {false && <slot />}
     <button id="b" label="b" action={{ command: 'go' }} text="Go" />
   </box>
@@ -69,6 +71,8 @@ export const tree = (
     children: [
       { type: 'text', id: 't', label: 't', text: 'Count 3' },
       { type: 'line', id: 'a', label: 'a', spans: [{ text: 'a' }, { text: ': ' }, { text: 'ok', bold: true }] },
+      { type: 'text', id: 'p1', label: 'p1', text: 'one' },
+      { type: 'text', id: 'p2', label: 'p2', text: 'two' },
       { type: 'button', id: 'b', label: 'b', action: { command: 'go' }, text: 'Go' },
     ],
   });
@@ -83,13 +87,34 @@ test('a hand-written index.ts is never overwritten by index.tsx', async () => {
   });
 });
 
-test('type checking a JSX project leaves an author-owned tsconfig.omd-jsx.json alone', () => withProject('export const tree = <slot />;', { typecheck: true }, directory => {
+test('type checking a JSX project leaves an author-owned tsconfig.omd-jsx.json alone', () => withProject('export const tree = <box id="r" label="r"><><slot /><text>derived</text></></box>;', { typecheck: true }, directory => {
   const owned = '{"extends": "./tsconfig.json"}\n';
   writeFileSync(join(directory, 'tsconfig.omd-jsx.json'), owned);
   const result = check(directory);
   assert.equal(result.status, 0, result.output);
   assert.equal(readFileSync(join(directory, 'tsconfig.omd-jsx.json'), 'utf8'), owned);
   assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('tsconfig.omd-jsx')), ['tsconfig.omd-jsx.json']);
+}));
+
+test('text elements without id or label get valid derived ones, unique within the tree', () => import(join(mods, 'author/jsx-runtime.mjs')).then(({ jsx, Fragment }) => {
+  const text = 'Hello, World!';
+  const tree = jsx('box', { id: 'root', label: 'Root', children: [
+    jsx('text', { children: text }),
+    jsx('text', { children: text }),
+    jsx('pane', { id: 'p', label: 'p', children: jsx('text', { children: text }) }),
+    jsx('text', { id: 'own', children: 'x'.repeat(300) }),
+  ] });
+  const [first, second, pane, own] = tree.children;
+  assert.match(first.id, /^hello_world_[0-9a-f]{8}$/);
+  assert.equal(first.label, text);
+  assert.equal(second.id, `${first.id}_2`);
+  assert.equal(pane.children[0].id, `${first.id}_3`);
+  assert.equal(jsx('text', { children: text }).id, first.id);
+  assert.equal(own.id, 'own');
+  assert.equal(own.label, 'x'.repeat(128));
+  assert.match(jsx('text', { children: '' }).id, /^text_[0-9a-f]{8}$/);
+  const [lone, repeat] = Fragment({ children: [jsx('text', { children: text }), jsx('text', { children: text })] });
+  assert.equal(repeat.id, `${lone.id}_2`);
 }));
 
 test('the runtime accepts every component kind declared by the API', () => {

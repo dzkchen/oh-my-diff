@@ -99,6 +99,7 @@ pub(super) struct State {
     threads: Mutex<std::collections::HashMap<ThreadId, LeadHandle>>,
     commands: Mutex<std::collections::HashSet<String>>,
     running: Mutex<BTreeMap<String, String>>,
+    starting: AtomicU64,
     pub(super) turns: Mutex<BTreeMap<String, u64>>,
     restarted: Mutex<BTreeMap<String, bool>>,
     watches: Mutex<Option<Arc<crate::workspace_watch::WorkspaceWatches>>>,
@@ -123,6 +124,14 @@ pub(super) struct State {
     pub(super) agent_spawn: Mutex<Option<bool>>,
     pub(super) turn_stop: Mutex<Option<bool>>,
     pub(super) peers: AtomicBool,
+}
+
+pub(super) struct TurnStart<'a>(&'a AtomicU64);
+
+impl Drop for TurnStart<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -239,6 +248,15 @@ impl State {
             displayed: pinned || displayed,
         });
         Some(update(changed))
+    }
+
+    pub(super) fn turn_start(&self) -> TurnStart<'_> {
+        self.starting.fetch_add(1, Ordering::SeqCst);
+        TurnStart(&self.starting)
+    }
+
+    pub(super) fn turn_starting(&self) -> bool {
+        self.starting.load(Ordering::SeqCst) > 0
     }
 
     pub(super) fn turn_running(&self, thread: ThreadId) -> bool {

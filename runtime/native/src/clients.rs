@@ -596,6 +596,7 @@ pub(super) fn install(
             }
             _ => {}
         }));
+    apply_idle_reloads(Arc::downgrade(&owner));
     *installed = Some(Installed {
         owner: owner.clone(),
         core: Arc::downgrade(core),
@@ -628,6 +629,47 @@ fn republish(core: &Core) {
             || true,
         );
     }
+}
+
+const IDLE_RELOAD_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn apply_idle_reloads(owner: std::sync::Weak<()>) {
+    std::thread::spawn(move || {
+        let mut seen = BTreeMap::<usize, Option<codex_omd::ConfigurationStamp>>::new();
+        while owner.strong_count() > 0 {
+            std::thread::sleep(IDLE_RELOAD_POLL);
+            let cores = all_cores();
+            seen.retain(|key, _| cores.iter().any(|core| Arc::as_ptr(core) as usize == *key));
+            for core in cores {
+                let stamp = codex_omd::configuration_stamps(&core.host.root);
+                let key = Arc::as_ptr(&core) as usize;
+                match seen.get(&key) {
+                    None => {
+                        seen.insert(key, stamp);
+                        continue;
+                    }
+                    Some(previous) if *previous == stamp => continue,
+                    Some(_) => {}
+                }
+                if idle(&core).is_err() {
+                    continue;
+                }
+                let Ok(mut runtime) = core.runtime.try_lock() else {
+                    continue;
+                };
+                if idle(&core).is_err() {
+                    continue;
+                }
+                seen.insert(key, stamp);
+                if runtime.refresh_due() {
+                    runtime.turn_boundary(&|| true);
+                    drop(runtime);
+                    reloaded(&core);
+                    codex_omd::client_surface::redraw();
+                }
+            }
+        }
+    });
 }
 
 pub(super) fn shared_native_tasks() -> Option<(SharedTurns, SharedProviderSwitches)> {
@@ -1436,6 +1478,9 @@ pub fn recovery_apply(client: Option<&str>, action: &str, target: &str) -> Resul
 
 pub(super) fn idle(core: &Core) -> Result<(), String> {
     match core.expansion.current() {
+        _ if core.expansion.turn_starting() => {
+            Err("recovery_unavailable_during_turn: reload after the turn ends".into())
+        }
         Some(lead) if core.expansion.turn_running(lead.thread) => {
             Err("recovery_unavailable_during_turn: reload after the turn ends".into())
         }

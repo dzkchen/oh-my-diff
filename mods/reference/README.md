@@ -36,6 +36,7 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 
 | Page | Covers |
 | --- | --- |
+| [The common path](common-path.md) | The five members most mods need (`command`, `tool`, `state`, `settings`, `on`) in one mod, the alternatives, and option naming |
 | [Authoring](authoring.md) | Author commands, generated declarations, TypeScript tests, `mod.test.json`, watch, JSX, diagnostics, the cost report |
 | [Packaging](packaging.md) | Package commands, requests, sources, npm, indexes, manifests and `codex_config`, `packages.*` controls, package assets (`api.assets.read`), enablement, rollback, the security log |
 | [Settings](settings.md) | `settings.write`, settings schema defaults, the settings file, manifest `environment` |

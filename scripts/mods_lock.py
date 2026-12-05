@@ -42,7 +42,7 @@ def build():
             "package_sha256": support.package_digest(base),
         }
     return {"schema": support.MODS_SCHEMA, "product": support.MODS_PRODUCT, "node": NODE,
-            "mod_api": json.loads((ROOT / "mods/package.json").read_text())["version"], "packages": packages}
+            "mod_api": json.loads((ROOT / "mods/package.json").read_text())["omd"]["api"], "packages": packages}
 
 
 def published_digest(revision, subdirectory):

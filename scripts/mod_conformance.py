@@ -128,7 +128,7 @@ def check_surfaces(contract, sets):
 
 def check(contract, version, sets):
     problems = []
-    declared = json.loads((ROOT / "mods/package.json").read_text())["version"]
+    declared = json.loads((ROOT / "mods/package.json").read_text())["omd"]["api"]
     types = re.search(r"readonly version: '([^']+)'", (ROOT / "mods/api.d.ts").read_text()).group(1)
     if not contract["api"] == version == declared == types:
         problems.append(f"api version disagreement: contract={contract['api']} host={version} package={declared} types={types}")

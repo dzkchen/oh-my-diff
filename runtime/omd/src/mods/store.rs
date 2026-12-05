@@ -221,8 +221,7 @@ fn inspect_package(
         files.push((path.join(relative), identity));
         Ok::<_, std::io::Error>(bytes)
     };
-    let package: ModPackage = serde_json::from_slice(&manifest)?;
-    package.validate()?;
+    let package = ModPackage::parse(&manifest)?;
     let source = read_file(&package.entrypoint)?;
     let mut hash = Sha256::new();
     let mut record = |bytes: &[u8]| {

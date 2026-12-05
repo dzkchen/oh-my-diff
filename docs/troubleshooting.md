@@ -49,7 +49,7 @@ broken, use the controls in `/omd`.
    omd mods quarantine ID "reason"
    ```
 
-3. Switch to `direct`, the recovery state with no mods at all:
+3. Switch to [`direct`](glossary.md#oh-my-diff-and-its-install-profiles), which runs no mods at all:
 
    ```sh
    omd-package activate direct
@@ -62,7 +62,7 @@ OMD also turns a mod off by itself when five calls into its code (callbacks) fai
 
 ### Repair the mod store directly
 
-`omd-mod` is the low-level tool that works on the mod store directly, without running any mod. Replace `STORE` with
+[`omd-mod`](glossary.md#commands) works on the mod store without running any mod. Replace `STORE` with
 your install profile's store path, listed under [`omd-mod` in Commands](commands.md#omd-mod). Use `package-disable`
 with the id of a mod you installed with `omd install`. Use `disable` with the folder of a mod that came with your
 install profile, `STORE/sources/ID`.

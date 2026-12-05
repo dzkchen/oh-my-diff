@@ -20,6 +20,70 @@ struct OfflineHost {
     owner: String,
 }
 
+const SCENARIO_KEYS: &[&str] = &[
+    "schema",
+    "virtual_time_ms",
+    "environment",
+    "settings",
+    "packages",
+    "tiers",
+    "host_operations",
+    "steps",
+];
+
+const STEP_KEYS: &[&str] = &[
+    "type",
+    "expect",
+    "expect_error",
+    "cancelled",
+    "thread_id",
+    "payload",
+];
+
+fn step_keys(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "invoke" => &["mod", "event", "name"],
+        "event" => &["event"],
+        "tool_outcome" | "agent" | "reload" | "status" | "tool_exposure" => &[],
+        "advance_time" => &["ms"],
+        "wait_until" => &["check", "until", "every_ms", "max_ms"],
+        "state" => &["mod", "value"],
+        "terminal_mount" => &["mod"],
+        "terminal_interact" => &["mod", "client", "key", "component", "value", "pointer"],
+        "component" => &[
+            "mod", "module", "instance", "props", "columns", "rows", "events",
+        ],
+        "client_attach" => &["name", "renderer", "viewport", "focused"],
+        "client_detach" => &["id"],
+        "intercept" => &["surface", "core", "origin"],
+        _ => return None,
+    })
+}
+
+fn unknown_keys(value: &Value, path: &str, known: &[&str], warnings: &mut Vec<String>) {
+    for key in value
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.keys())
+        .filter(|key| !known.contains(&key.as_str()))
+    {
+        warnings.push(format!(
+            "{path}{key}: unknown key{}",
+            did_you_mean(key, known)
+        ));
+    }
+}
+
+fn unknown_step_keys(step: &Value, path: &str, warnings: &mut Vec<String>) {
+    let Some(own) = step_keys(step["type"].as_str().unwrap_or_default()) else {
+        return;
+    };
+    unknown_keys(step, path, &[STEP_KEYS, own].concat(), warnings);
+    if let Some(check) = step.get("check") {
+        unknown_step_keys(check, &format!("{path}check."), warnings);
+    }
+}
+
 const POINTER_ACTIONS: [&str; 8] = [
     "down",
     "up",
@@ -313,6 +377,16 @@ impl ModHost {
         if scenario.get("schema").and_then(Value::as_u64) != Some(1) {
             return Err(failure("offline_scenario_schema_1_required"));
         }
+        let mut warnings = Vec::new();
+        unknown_keys(&scenario, "", SCENARIO_KEYS, &mut warnings);
+        for (index, step) in scenario["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            unknown_step_keys(step, &format!("steps[{index}]."), &mut warnings);
+        }
         let mut now_ms = scenario
             .get("virtual_time_ms")
             .and_then(Value::as_u64)
@@ -339,7 +413,7 @@ impl ModHost {
         Ok(
             json!({"schema":1,"offline":true,"paid_requests":0,"virtual_time_ms":now_ms,
             "steps":outputs,"host_calls":host.calls,"unused_mock_replies":remaining,
-            "status":self.status()}),
+            "status":self.status(),"warnings":warnings}),
         )
     }
 
@@ -1083,6 +1157,32 @@ mod explanation_tests {
             unknown["cause"],
             "OMD has no explanation for nonsense_code; its cause is unknown."
         );
+    }
+
+    #[test]
+    fn author_errors_name_the_field_value_and_location() {
+        let scenario = json!({"schema": 1, "steps": [{"type": "advance_time", "ms": 1},
+            {"type": "wait_until", "check": {"type": "status", "expct": 1}, "until": 1, "max_ms": 1}]});
+        let mut warnings = Vec::new();
+        unknown_step_keys(&scenario["steps"][1], "steps[1].", &mut warnings);
+        assert_eq!(
+            warnings,
+            ["steps[1].check.expct: unknown key (did you mean \"expect\"?)"]
+        );
+        let manifest = format!(
+            "{{\n  \"schema\": {MOD_PACKAGE_SCHEMA_VERSION},\n  \"id\": \"m\",\n  \"version\": \"1.0.0\",\n  \"api\": \"{MOD_API_VERSION}\",\n  \"state_version\": 1,\n  \"capabilities\": [\"tools\", \"comands\"]\n}}"
+        );
+        let error = ModPackage::parse(manifest.as_bytes())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "unsupported_or_duplicate_capability: capabilities[1] \"comands\" (did you mean \"commands\"?) at mod.json:7"
+        );
+        let explained = ModHost::capability_explanation(
+            "undeclared_operation_use: exec.run at index.ts:3 (declare \"exec\")",
+        );
+        assert_eq!(explained["known"], true);
     }
 }
 

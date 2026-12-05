@@ -623,7 +623,8 @@ Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 
 ### Stability
 
-API `1.0.0` is stable.
+API `1.0.0` is stable. The `@oh-my-diff/mod-api` package has its own version: `omd.api` in its `package.json` names
+the Mod API it describes, and SDK fixes that leave the API unchanged ship as `1.0.1`, `1.0.2` and so on.
 
 Terminal configuration targeting (`target`, `reset`, settings `scope`, package `reset` and `save-defaults` actions) and package
 inheritance metadata are experimental additions. Settings and enablement changes are saved for every terminal by default;
@@ -637,6 +638,9 @@ frozen or experimental:
 - Frozen entries keep their shape through `2027-10-19`. A breaking change to one needs a major version and a migration
   note.
 - Experimental ones may change in any release.
+- A frozen event or render prop can gain a new value in a minor release, such as `compaction_end`'s
+  `outcome: "stopped"` in OMD 1.5.4. Give every `switch` on such a value a default branch rather than an exhaustive
+  `never` check.
 - A frozen entry's `experimental_fields` (fields added after 1.0.0, such as the `workspace.watch` `key`) are
   experimental too.
 
@@ -645,7 +649,9 @@ Version and support rules are in
 
 #### Experimental entries in the registry
 
-The registry marks these entries experimental in Mod API `1.0.0`:
+The registry marks these entries experimental in Mod API `1.0.0`. `api.d.ts` tags each one `@experimental`, or lists
+them in a note above the type for capabilities, classic hooks, components and view sites, so your editor shows the
+status:
 
 | Kind | Experimental entries |
 | --- | --- |
@@ -658,7 +664,7 @@ The registry marks these entries experimental in Mod API `1.0.0`:
 | View fields | `background`, `footer`, `foreground`, `header`, `key_contexts`, `panels`, `placeholder`, `surface_styles`, `underlay` |
 | View sites | `header` |
 | Classic hooks | `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `Elicitation`, `ElicitationResult`, `FileChanged`, `InstructionsLoaded`, `MessageDisplay`, `Notification`, `PermissionDenied`, `PermissionRequest`, `PostCompact`, `PostModelSwitch`, `PostToolBatch`, `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `PreModelSwitch`, `PreToolUse`, `SessionEnd`, `SessionStart`, `Setup`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `UserPromptExpansion`, `UserPromptSubmit`, `WorktreeCreate`, `WorktreeRemove` |
-| Author commands | `cost` |
+| Author commands | `cost`, `dev` |
 
 #### Experimental features without a registry entry
 
@@ -718,6 +724,31 @@ OMD doesn't provide closure-based client modules, vendor kill switches, raw secr
 clients, rich children inside buttons (a button uses its typed `text`), audio, telemetry and floating panes.
 
 ### Migration notes
+
+These type changes ship in the release after OMD 1.5.5. Mod behavior doesn't change.
+
+- An `api.tool` handler (frozen in Mod API `1.0.0`) may declare its argument type:
+  `api.tool(spec, ({ path }: { path: string }) => …)`. The change is additive: a handler typed `(input: Json)` and a
+  wrapper declared as `ModAPI['tool']` still compile.
+- A command handler's `input` (frozen in Mod API `1.0.0`) is typed `string | null` instead of `Json`, so a handler
+  typed `(input: Json)` still compiles. A command typed in the TUI or bound to a key gets its argument text or null.
+  Author tools (`omd-mod command`, `cost` ARGS_JSON and scenario `invoke` payloads) pass their payload as-is, so
+  give scenarios string payloads. The new `CommandOutcome` type
+  checks a result's keys: annotate a handler's result with it, and TypeScript rejects a misspelled key or `insert`
+  together with `submit`. `CommandResult` is unchanged, so a command can still return any JSON value to
+  `commands.invoke`.
+
+The author commands change in the same release:
+
+- `test` (frozen) gains `--summary`, which prints one line (`test: N passed, 0 failed (...)`) instead of the JSON
+  trace. Without it, `test` prints the trace as before, and the exit code is unchanged.
+- `check` (frozen) also loads the mod once. A mod that throws in `activate` or misses a capability gets a warning on
+  standard error with the same detail, and `check` still prints `check: ok` and exits 0. The new `--strict` flag
+  fails on those warnings; errors `check` raised before stay errors.
+- A scenario key OMD doesn't know, such as `expct`, still doesn't fail the run. The trace gains a `warnings` list that
+  names the key and the closest known one, and `test`, `run` and `debug` print each warning to standard error.
+- Manifest and source-use errors keep their leading code and add the field, the value, a suggestion and `FILE:LINE`.
+  Match on the code, not the whole message.
 
 These changes ship in OMD 1.5.4.
 
@@ -780,6 +811,150 @@ Do not copy old grants to a new digest. Mods with the same ID share storage and 
 credentials owned by that ID. A project copy takes precedence over a user copy. Package previews report
 `identity_warning` when the ID is installed in another scope.
 
+## The common path
+
+Use it when you start a mod. Most mods need only five API members: `api.command`, `api.tool`, `api.state`,
+`api.settings` and `api.on`. This page shows them together in one mod and says when to reach for something else.
+
+Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+
+### One mod with all five
+
+This mod keeps a tally. The user adds to it with `/tally:add`, the model adds to it with a tool, and the count shows
+above the prompt. `mod.json`:
+
+```json
+{
+  "schema": 1,
+  "id": "tally",
+  "version": "0.1.0",
+  "api": "1.0.0",
+  "state_version": 1,
+  "description": "A tally the user and the model add to, shown above the prompt",
+  "license": "MIT",
+  "provenance": {
+    "maintainer": "Your name",
+    "source": "https://github.com/you/tally"
+  },
+  "capabilities": [
+    "commands",
+    "tools",
+    "store",
+    "terminal"
+  ],
+  "settings_schema": {
+    "type": "object",
+    "properties": {
+      "step": {
+        "type": "number",
+        "default": 1
+      }
+    },
+    "additionalProperties": false
+  }
+}
+```
+
+`index.ts`:
+
+```ts
+import type { CommandOutcome, ModAPI, TerminalPatch } from '@oh-my-diff/mod-api';
+
+export default function activate(api: ModAPI) {
+  const count = (): number => Number(api.state.get() ?? 0);
+  const step = (): number => Number(api.settings.step ?? 1);
+
+  api.command('add', (input): CommandOutcome => {
+    api.state.set(count() + (Number(input) || step()));
+    return { display: `Tally ${count()}` };
+  }, { description: 'Add to the tally', args_hint: '[amount]' });
+
+  api.tool({
+    name: 'add', label: 'Add to tally', description: 'Add an amount to the tally.',
+    parameters: { type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'], additionalProperties: false },
+  }, ({ amount }: { amount: number }) => {
+    api.state.set(count() + amount);
+    return { count: count() };
+  });
+
+  api.on('terminal', (): TerminalPatch => ({
+    sites: { above_composer: { mode: 'wrap', components: [
+      { type: 'slot' },
+      { type: 'text', id: 'tally_count', label: 'Tally', text: `Tally ${count()}`, tone: 'muted' },
+    ] } },
+  }));
+}
+```
+
+`mod.test.json` checks both ways to add, and `pnpm test --summary` prints `test: 2 passed, 0 failed`:
+
+```json
+{
+  "schema": 1,
+  "steps": [
+    {
+      "type": "invoke",
+      "mod": "tally",
+      "event": "command",
+      "name": "add",
+      "payload": "",
+      "expect": {
+        "display": "Tally 1"
+      }
+    },
+    {
+      "type": "invoke",
+      "mod": "tally",
+      "event": "tool",
+      "name": "add",
+      "payload": {
+        "amount": 3
+      },
+      "expect": {
+        "count": 4
+      }
+    }
+  ]
+}
+```
+
+### The five members
+
+| Member | What it does | Capability |
+| --- | --- | --- |
+| `api.command(name, handler, options?)` | Adds `/<mod>:<name>`. The handler gets the text typed after the command and returns what to show, insert or submit. | `commands` |
+| `api.tool(spec, handler)` | Adds a tool the model can call. The host checks the arguments against `spec.parameters` before the handler runs. | `tools` |
+| `api.state` | One JSON value per mod: `get()` and `set(value)`. It survives restarts. | `store` |
+| `api.settings` | The user's settings, with each `settings_schema` `default` filled in. Read it inside a callback to see changes. | none |
+| `api.on(event, handler)` | Runs the handler when the event happens. The `terminal` handler returns what the mod draws. | depends on the event |
+
+- Annotate a command handler's result as `CommandOutcome`. TypeScript then rejects a misspelled key, such as
+  `dispaly`, and `insert` together with `submit`.
+- Declare the tool handler's argument type, as in `({ amount }: { amount: number })`, to read the arguments without
+  casts.
+- Return a refusal from a tool as a value, such as `{ error: 'empty note' }`. A thrown error counts toward the
+  [fault limit](reference/host-model.md#fault-limit).
+- [State and storage](reference/state-and-storage.md#apistate) covers `state_scope`, how concurrent writes resolve and
+  `api.atom` for one key of an object state.
+- [Events and lifecycle](reference/events-and-lifecycle.md) lists every event `api.on` accepts.
+
+### When the five aren't enough
+
+| You want to | Use |
+| --- | --- |
+| Change or block what another part of Codex sends or receives (a tool call, a model request, a command) | [`api.intercept`](reference/interceptors.md) |
+| Answer an approval request, or handle a prompt, session, agent, tool call or result, or host operation as a middleware event | `api.middleware` ([Events and lifecycle](reference/events-and-lifecycle.md#event-index)) |
+| Be the one mod that decides context, routing, compaction, tool batches, completion or history | `api.replace` ([Events and lifecycle](reference/events-and-lifecycle.md#event-index)) |
+| Handle a classic hook name such as `PreToolUse` | [`api.hook`](reference/events-and-lifecycle.md#apihook) |
+| Store more than one value, or share data across mods | [`store.*` operations](reference/state-and-storage.md) |
+| Wait in a callback | `await api.time.wait(check)` ([`api.time` helpers](reference/events-and-lifecycle.md#apitime-helpers)) |
+
+### Naming
+
+API members are camelCase: `api.uiState`, `api.host.tryCall`. Option and field keys are snake_case:
+`args_hint`, `timeout_ms`, `state_scope`. New options use snake_case.
+
 ## Authoring
 
 Use it when you look up an author command, the TypeScript test helpers, the `mod.test.json` format, JSX
@@ -787,27 +962,28 @@ compilation, multi-file packages, diagnostics or the cost report. For the step-b
 [Write your first mod](https://github.com/dzkchen/oh-my-diff/blob/main/docs/mod-authors/first-mod.md). For
 packaging and publishing, see [Packaging](reference/packaging.md).
 
-The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report (see the
+The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report and `dev` loop (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They need Node 24 and run on
 Apple Silicon macOS.
 
 ### Author commands
 
-In a package made with `create`, the `pnpm` scripts (`check`, `test`, `run`, `debug`, `package`, `watch`) run the
+In a package made with `create`, the `pnpm` scripts (`check`, `test`, `run`, `debug`, `package`, `watch`, `dev`) run the
 `omd-mod-author` command of the same name on the package directory.
 
 | Command | Result |
 | --- | --- |
 | `omd-mod-author create DIR [ID]` | Minimal typed package with pnpm scripts and offline tests |
 | `omd-mod-author example DIR NAME` | Copy one named author example into a new project |
-| `omd-mod-author examples DIR` | Every public author example |
-| `pnpm check` | Host package inspection and syntax validation, plus strict validation against this exact SDK when TypeScript is installed; prints `check: ok` when it passes |
-| `pnpm test` | Runs the offline scenarios, the type check and the TypeScript tests (see [TypeScript tests](#typescript-tests)) |
+| `omd-mod-author examples DIR` | Every public author example, in a pnpm workspace with its dependencies installed |
+| `pnpm check` | Host package inspection and syntax validation, plus strict validation against this exact SDK when TypeScript is installed; loads the mod once and warns about every missing capability and a failing `activate`; prints `check: ok` when the inspection passes. `check --fix` adds the missing capabilities to `mod.json`, and `check --strict` fails on the warnings |
+| `pnpm test` | Runs the offline scenarios, the type check and the TypeScript tests (see [TypeScript tests](#typescript-tests)), and prints the full trace; `--summary` prints one line instead |
 | `pnpm run run` | Runs the same deterministic scenario and prints the full trace |
 | `pnpm debug` | Runs `debug.test.json`, which expects an error, and exits 0 with the error's mapped source location |
 | `pnpm run package` | Produces a checked package directory, JavaScript debug build, source map, and digest report |
 | `omd-mod-author cost DIR [COMMAND [ARGS_JSON]] [--runs N]` | Activation, first render, callback time, runner count and runner footprint of one package (see [Cost report](#cost-report)) |
 | `pnpm watch STORE` | Re-inspects reviewed local source, approves the edited digest, queues reload, and copies the store's declarations into `.omd/` (see [Watch and reload](#watch-and-reload)) |
+| `omd-mod-author dev DIR [STORE]` | Creates `.omd/dev-store` on first run, prints the `codex` command to start against it, then watches |
 | `omd-mod-author report STORE` | Declared-versus-used capabilities, services, operations, and environment |
 | `omd-mod-author events STORE` | Composition order, scope precedence, events, replacements, and conflicts |
 | `omd-mod-author diagnostics STORE [OUTPUT]` | Reproducible JSON bundle with paths, settings, environment, and credentials removed |
@@ -1108,8 +1284,8 @@ While a mod is written, `omd-mod-author watch DIR STORE` (or `pnpm watch STORE`)
 
 Saving an entry point, asset or lifecycle file reloads again after 100 ms, and reports a half-written file instead of
 stopping. Files named in `mod.json` are watched as soon as it is saved, so a new asset that doesn't exist yet reloads
-once you create it. A running session picks the reload up at its next turn boundary; `/omd` reloads at once while no turn runs,
-and also disables or resets a mod.
+once you create it. A running session applies the reload at once while no turn runs, otherwise when the turn ends. `/omd` also
+reloads, disables or resets a mod.
 
 **Because `watch` approves what it watches, point it only at a scratch store** (`omd-mod init STORE`) that contains
 no other trusted mods, and run it only on code you wrote or reviewed. To try the mod in a real store, review the
@@ -1131,7 +1307,7 @@ its scope, settings, grants and enabled or disabled choice.
 
 - `omd-mod-author watch DIR STORE --once` does one inspect, approve and reload and exits, which suits a build step
   against a scratch store. It exits non-zero when the mod fails to activate.
-- `omd-mod-author test DIR` (or `pnpm test`) is the CI check. It needs no store, since it builds a throwaway store for
+- `omd-mod-author test DIR` (or `pnpm test`) is the CI check and prints the full trace (`--summary` prints one line instead). It needs no store, since it builds a throwaway store for
   every run. It fails (`no_tests`) when the project has neither `mod.test.json` nor a `*.test.ts` or `*.test.mjs`
   file. It also fails (`unsupported_scenario_files`) when the directory has a `*.test.json` other than `mod.test.json`
   and `debug.test.json`, since those would never run.
@@ -1179,10 +1355,18 @@ as props.
 | `line` | `spans` (string and span children) |
 
 - Function components returning a component work.
+- A `<text>` element may omit `id` and `label`. The factory derives the id from the text (a slug plus an eight-digit
+  hash, with `_2`, `_3` and so on for repeats in the same tree) and uses the text, clipped to 128 bytes, as the
+  label. A derived id is unique within one JSX tree only: the same text in two sites, or in two trees a mod returns
+  separately, gets the same id there, so give those elements explicit ids. A derived id also changes when the text
+  changes, so give an element whose id must stay fixed its own. Only the
+  JSX element relaxes this: the `text` component object still needs both.
 - The factory is pure object construction with no Node or DOM authority and grants no capability.
 - Unsupported elements and props fail at compile time through the types. A dynamic unknown tag fails with
   `jsx_unsupported_element`; children on a kind that takes none fail with `jsx_children_unsupported`.
-- Fragments are not supported.
+- A fragment (`<>…</>`) groups elements without a wrapper: its children join the children of the element it sits in,
+  so a function component can return several siblings. A fragment outside any element, such as a `view` result,
+  evaluates to an array of components, which a site's `components` list doesn't accept as one entry.
 
 ### Multi-file packages
 
@@ -1193,8 +1377,7 @@ A package spans several files by importing its declared assets with relative spe
 - Anything else, including value imports of the SDK and any dynamic `import()`, fails with `unsupported_import`.
 - Imported code counts toward the source-use report like the entrypoint; assets that are only read (for example
   scripts passed to `exec.run`) do not.
-- Declare the required features `package_text_assets_v1` for assets and `package_imports_v1` for relative imports;
-  `mod_host_check.py --static` fails a package that omits them.
+- Declare the required features `package_text_assets_v1` for assets and `package_imports_v1` for relative imports.
 
 ### Diagnostics and source maps
 
@@ -1307,7 +1490,7 @@ These `omd-mod` commands manage a package store.
 | Command | Result |
 | --- | --- |
 | `omd-mod selection-status STORE` | Show project and user selections, precedence, source errors, and each setting's origin without running mod code |
-| `omd-mod package-enable STORE ID` | Re-enable an unchanged trusted package at the next turn boundary, retaining settings and state |
+| `omd-mod package-enable STORE ID` | Re-enable an unchanged trusted package at once while no turn runs (otherwise when the turn ends), retaining settings and state |
 | `omd-mod package-disable STORE ID` | Disable an installed package without deleting source, state, or cache |
 | `omd-mod package-quarantine STORE ID REASON` | Disable the package and block its installed version and integrity; enable, reinstall and rollback of it are refused while data, cache and sources stay |
 | `omd-mod package-unblock STORE ID` | Lift the blocks; the package stays disabled |
@@ -1548,7 +1731,7 @@ starts, resumes or forks while the package is active: `{"codex_config": {"tools.
 - The package must list `codex_config_v1` in `required_features`.
 - Anything else fails inspection with `invalid_codex_config`.
 
-The host recomputes the keys whenever it reloads the active packages (at the next turn boundary after a change), so
+The host recomputes the keys whenever it reloads the active packages (at once while no turn runs after a change, otherwise when the turn ends), so
 a package enabled mid-session applies to lead threads started after that reload. Threads that already exist keep
 their configuration. For the threads it applies to, `codex_config` overrides an explicit `false` in the user's
 config, and the host writes nothing to `config.toml`.
@@ -1848,8 +2031,8 @@ linked.
 | `api.assets.read(name)` | Returns `{text, sha256}`; see [`api.assets.read`](reference/packaging.md#package-assets) |
 | `api.services.call(name, method, input?)` | Returns the service's JSON result; the host transport is the internal `mods.service` operation (capability `services`) |
 | `api.provide(contract, handlers)` | Registers handlers for a `ServiceContract` |
-| `api.tool(spec, handler)` | Registers a tool (capability `tools`) |
-| `api.command(name, handler, options?)` | Registers a command; `options` is `{description?, cli?, args_hint?, immediate?}` (capability `commands`) |
+| `api.tool(spec, handler)` | Registers a tool (capability `tools`); the handler may declare its argument type, as in `({ path }: { path: string })` |
+| `api.command(name, handler, options?)` | Registers a command; the handler gets the text typed after the command, or null, and a result annotated `CommandOutcome` has its keys checked; `options` is `{description?, cli?, args_hint?, immediate?}` (capability `commands`) |
 | `api.virtualRead(definition, handler)` | Registers a virtual read for `{scheme, version}` (capability `virtual_reads`) |
 | `api.progress(text)` | Returns nothing; reports a progress update while the mod's tool runs, and only from a `tool` callback |
 | `api.unsupported(operation)` | Never returns; throws `unsupported_operation: OPERATION` |

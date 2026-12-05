@@ -36,9 +36,11 @@ See [Mods, plugins, skills and hooks](how-omd-works.md#mods-plugins-skills-and-h
 1. Check the tools: `command -v omd-mod-author omd-mod omd`, `node --version` (24.18 or a later 24.x, needed only by
    `omd-mod-author`) and `pnpm --version` (11.14 or later). If a command is missing, check that OMD is installed and
    `~/.local/bin` is on `PATH`. If OMD isn't installed, tell the user and link [Install](install.md).
-2. Create the project with `omd-mod-author create ./ID ID`, then `cd ID` and run `pnpm install` (the scaffold includes
-   TypeScript). To start from a bigger mod, copy an example: `omd-mod-author example ./release_check release_check`, or
-   `omd-mod-author examples ./examples` for the ones that ship with the tools.
+2. Create the project with `omd-mod-author create ./ID ID`, then `cd ID`. `create` runs `pnpm install` (the scaffold
+   includes TypeScript); run `pnpm install` yourself only if `create` reported that it failed. To start from a bigger
+   mod, copy an example: `omd-mod-author example ./release_check release_check`, or
+   `omd-mod-author examples ./examples` for the ones that ship with the tools. Both run `pnpm install` too; run it in
+   the copy only if the command reported that installing failed.
 3. In `ID/`, write `index.ts` and list every capability it uses in `mod.json`.
 4. In `ID/`, replace `mod.test.json`, delete `debug.test.json` once `/hello` is gone, then run `pnpm check` and
    `pnpm test`. When a step fails, read that step's error, which names the `index.ts` line. `pnpm debug` only replays
@@ -59,7 +61,7 @@ See [Mods, plugins, skills and hooks](how-omd-works.md#mods-plugins-skills-and-h
 
 ## It is done when
 
-- `pnpm check` prints `check: ok`.
+- `pnpm check --strict` prints `check: ok`.
 - `pnpm test` exits with status 0.
 - `omd-mod status STORE` on the scratch store lists the mod under `mods` with `"error": null`, and its `rejected`
   list doesn't name the mod.
@@ -136,6 +138,8 @@ file.
   keep every scenario in `mod.test.json`.
 - `pnpm watch STORE --once` exits non-zero with `activation_failed` when the mod fails to load, so don't read
   "reloaded" output alone as success.
+- `pnpm check` warns about every capability the code uses but `mod.json` doesn't declare; `pnpm check --fix` adds
+  them, and `pnpm check --strict` fails on them.
 - The scaffold's `debug.test.json` calls `/hello`. Delete it once you replace that command, or `pnpm debug` fails.
 - `expect` in `mod.test.json` is deep equality of the whole value. Test interceptors in a `*.test.ts` file, because
   their results include source line numbers.

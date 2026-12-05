@@ -400,7 +400,8 @@ fn run(args: &[String]) -> io::Result<Value> {
         [command, root] if command == "reload" => {
             open(root)?.reload()?;
             Ok(Value::String(
-                "reload queued for the next turn boundary".into(),
+                "reload requested: an idle session applies it now, a running turn at its end"
+                    .into(),
             ))
         }
         [command, root, name] if command == "reset" => {
