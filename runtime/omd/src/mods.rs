@@ -122,7 +122,7 @@ pub use store::ModStore;
 pub use store::Trust;
 pub(crate) use store::lock as store_lock;
 
-pub const CODEX_HOST_RELEASE: &str = "0.172.0";
+pub const CODEX_HOST_RELEASE: &str = "0.174.0";
 /// The OMD product release: the `codex-omd` crate version is the release version (`release.py check` enforces it).
 pub const OMD_HOST_RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const MOD_API_VERSION: &str = "1.0.0";
@@ -5910,7 +5910,7 @@ impl ModHost {
             self.configuration_stamp = None;
         }
         let mut selections = match configuration {
-            Ok(config) if config.schema == 1 => config.mods.iter().cloned().collect::<Vec<_>>(),
+            Ok(config) if config.schema == 1 => config.mods.to_vec(),
             _ => return Err(failure("callback_authority_changed")),
         };
         for selection in &mut selections {
