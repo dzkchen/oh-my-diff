@@ -2,6 +2,29 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.6.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.6.0) — 2026-12-05
+
+Mod authors get clearer diagnostics, a typed API and the SDK on npm; the installer repairs itself and mods stop only their own processes.
+
+### Changed
+
+- Optimize OMD hot paths and fix correctness regressions
+- Decode shared tool batch results once
+- Cut idle redraws, evidence and workspace hot paths (#586)
+- Reject a prompt consent client_id already held by another consent in the thread (#584)
+- Bump jdx/mise-action to 5.4.0 and pnpm/action-setup to 6.1.1 (#582)
+- Remove a thread's consent files when the thread is deleted (#585)
+- Document consent_client_id_in_use for prompts.submit
+- Lean trust model and faster mod host hot paths (#587)
+- Per-mod process cleanup, self-repairing installer and safer releases (#588)
+- Author tool diagnostics, typed mod API additions, npm-ready SDK and newcomer docs. (#589)
+- Nightly acceptance checks follow the installer and trust-model changes; TUI test clippy lints. (#590)
+
+### Fixed
+
+- Omd_edit_guard reports reliably under macOS tool stubs (#581)
+- Keep terminal themes visible and make mod packaging retryable
+
 ## [1.5.5](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.5.5) — 2026-11-28
 
 OMD now runs Codex 0.172.0 and keeps theme backgrounds visible when native side panes are open.

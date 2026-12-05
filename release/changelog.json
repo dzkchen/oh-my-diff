@@ -1,5 +1,52 @@
 [
   {
+    "version": "1.6.0",
+    "date": "2026-12-05",
+    "title": "Oh My Diff 1.6.0",
+    "summary": "Mod authors get clearer diagnostics, a typed API and the SDK on npm; the installer repairs itself and mods stop only their own processes.",
+    "sections": [
+      {
+        "label": "Changed",
+        "items": [
+          "Optimize OMD hot paths and fix correctness regressions",
+          "Decode shared tool batch results once",
+          "Cut idle redraws, evidence and workspace hot paths (#586)",
+          "Reject a prompt consent client_id already held by another consent in the thread (#584)",
+          "Bump jdx/mise-action to 5.4.0 and pnpm/action-setup to 6.1.1 (#582)",
+          "Remove a thread's consent files when the thread is deleted (#585)",
+          "Document consent_client_id_in_use for prompts.submit",
+          "Lean trust model and faster mod host hot paths (#587)",
+          "Per-mod process cleanup, self-repairing installer and safer releases (#588)",
+          "Author tool diagnostics, typed mod API additions, npm-ready SDK and newcomer docs. (#589)",
+          "Nightly acceptance checks follow the installer and trust-model changes; TUI test clippy lints. (#590)"
+        ]
+      },
+      {
+        "label": "Fixed",
+        "items": [
+          "Omd_edit_guard reports reliably under macOS tool stubs (#581)",
+          "Keep terminal themes visible and make mod packaging retryable"
+        ]
+      }
+    ],
+    "commits": [
+      "b81a45c",
+      "e1f7b56",
+      "40f1f36",
+      "9b47aa9",
+      "3d8117d",
+      "f79270a",
+      "4636a55",
+      "9bbfd43",
+      "5a15187",
+      "8e80099",
+      "e6ca9d8",
+      "f52afef",
+      "96ffcda",
+      "238b0e4"
+    ]
+  },
+  {
     "version": "1.5.5",
     "date": "2026-11-28",
     "title": "Oh My Diff 1.5.5",
