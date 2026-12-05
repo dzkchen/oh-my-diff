@@ -121173,15 +121173,15 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +}
 diff --git a/codex-rs/omd/src/app_routes.json b/codex-rs/omd/src/app_routes.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4c392193fa8eb61f27b799e37154f405cbc59a2
+index 0000000000000000000000000000000000000000..4906a8c3e2ec83a2323cec67e614367d1093ce4d
 --- /dev/null
 +++ b/codex-rs/omd/src/app_routes.json
 @@ -0,0 +1,2163 @@
 +{
 + "schema": 1,
 + "upstream": {
-+  "tag": "rust-v0.172.0",
-+  "commit": "3d86e43b075adeba2193ec5c22ac92f55afd82e6"
++  "tag": "rust-v0.174.0",
++  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 + },
 + "requests": {
 +  "account/bedrock/checkGovCloudRequirements": {
