@@ -403,7 +403,19 @@ fn reloading_during_streamed_work_rejects_changed_sources_and_swaps_the_next_gen
         &["compaction"],
         json!({}),
     );
-    trust(&store, &stream, &["context"]);
+    let trust_stream = || {
+        let inspected = ModStore::inspect_package(&stream).unwrap();
+        store
+            .trust(
+                stream.clone(),
+                inspected["sha256"].as_str().unwrap(),
+                vec!["context".into()],
+                "project",
+            )
+            .unwrap();
+        store.enable(&stream, true).unwrap();
+    };
+    trust_stream();
     trust(&store, &worker, &["tools", "agents"]);
     trust(&store, &ui, &["compaction"]);
 
@@ -432,7 +444,7 @@ fn reloading_during_streamed_work_rejects_changed_sources_and_swaps_the_next_gen
             ModInvokeOptions {
                 host: ModHostCallback::Own(&mut |_| {
                     std::fs::write(stream.join("index.ts"), middleware("hello!"))?;
-                    trust(&store, &stream, &["context"]);
+                    trust_stream();
                     Ok(json!({"task":"running"}))
                 }),
                 progress: Some(&mut |update| updates.push(update)),

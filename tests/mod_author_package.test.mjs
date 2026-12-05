@@ -20,7 +20,7 @@ assert.equal(process.emitWarning, warning);
 
 test('author check enforces the host entrypoint and aggregate package limits without TypeScript', { skip: !process.env.OMD_MOD_BIN && 'needs OMD_MOD_BIN' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-limits-'));
-  const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).version;
+  const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).omd.api;
   const manifest = { schema: 1, id: 'limits', version: '1.0.0', api, state_version: 1, capabilities: ['commands'], assets: ['a.json', 'b.json', 'c.json'] };
   const author = () => spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'check', root], { encoding: 'utf8' });
   try {
@@ -47,7 +47,7 @@ test('author check enforces the host entrypoint and aggregate package limits wit
 test('author packaging preserves custom entrypoints, assets and lifecycle scripts and inspects the output', () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-package-'));
   try {
-    const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).version;
+    const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).omd.api;
     const manifest = { schema: 1, id: 'fixture', version: '1.0.0', api, state_version: 1, capabilities: [], entrypoint: 'src/main.ts', assets: ['assets/data.json'], lifecycle: { install: 'scripts/install.ts' } };
     for (const directory of ['src', 'assets', 'scripts']) mkdirSync(join(root, directory));
     writeFileSync(join(root, 'mod.json'), JSON.stringify(manifest));
@@ -136,7 +136,10 @@ test('scaffold commands and mapped failures work for custom and example-named ID
       assert.equal(created.status, 0, created.stderr);
       const tested = author('test', project);
       assert.equal(tested.status, 0, tested.stderr);
-      assert.match(tested.stdout, /Hello author/);
+      assert.match(JSON.stringify(JSON.parse(tested.stdout)), /Hello author/);
+      const summarized = author('test', project, '--summary');
+      assert.equal(summarized.status, 0, summarized.stderr);
+      assert.equal(summarized.stdout, 'test: 1 passed, 0 failed (1 scenario step)\n');
       const checked = author('check', project);
       assert.equal(checked.status, 0, checked.stderr);
       const scenario = author('run', project);
@@ -147,6 +150,7 @@ test('scaffold commands and mapped failures work for custom and example-named ID
       assert.match(debugged.stdout, /INTENTIONAL_AUTHOR_FAILURE/);
       assert.match(debugged.stdout, /index\.ts:\d+:\d+/);
       assert.match(readFileSync(join(project, 'AGENTS.md'), 'utf8'), /github\.com\/dzkchen\/oh-my-diff\/blob\/main\/docs\/AGENT_MOD_GUIDE\.md/);
+      assert.equal(readFileSync(join(project, '.gitignore'), 'utf8'), '.omd/\n');
     }
     const project = join(root, 'my_mod');
     assert.equal(readFileSync(join(project, '.gitignore'), 'utf8'), 'node_modules/\n.omd/\ndist/\n');
@@ -187,6 +191,49 @@ test('test refuses scenario files it would not run, and watch --once fails when 
     assert.equal(watched.status, 1, watched.stdout);
     assert.match(watched.stderr, /activation_failed: fixture: Error: ACTIVATION_BOOM/);
     assert.doesNotMatch(watched.stdout, /reloaded/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('check warns about every missing capability, --strict fails on them and --fix declares them; test warns on unknown scenario keys and reports failing test files', { skip: !process.env.OMD_MOD_BIN && 'needs the omd-mod engine in OMD_MOD_BIN' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'omd-author-capabilities-'));
+  const project = join(root, 'project');
+  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8' });
+  try {
+    assert.equal(author('create', project, 'fixture').status, 0);
+    writeFileSync(join(project, 'index.ts'), `export default function activate(api: any) {
+  api.command('hello', () => {
+    api.host.call('store.get', { key: 'x' });
+    api.host.call('workspace.read', { paths: ['x'] });
+    return { display: 'hi' };
+  });
+}
+`);
+    const checked = author('check', project);
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stderr, /check: warning: missing_capabilities: add "store", "fs\.read" to capabilities/);
+    assert.match(checked.stderr, /store\.get at index\.ts:3/);
+    assert.match(checked.stderr, /check: ok/);
+    const strict = author('check', project, '--strict');
+    assert.equal(strict.status, 1, strict.stderr);
+    assert.match(strict.stderr, /missing_capabilities: add "store", "fs\.read" to capabilities/);
+    const fixed = author('check', project, '--fix');
+    assert.equal(fixed.status, 0, fixed.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(join(project, 'mod.json'), 'utf8')).capabilities, ['commands', 'store', 'fs.read']);
+    writeFileSync(join(project, 'mod.test.json'), JSON.stringify({ schema: 1, steps: [{ type: 'status', expct: {} }] }));
+    for (const mode of [[], ['--summary']]) {
+      const warned = author('test', project, ...mode);
+      assert.equal(warned.status, 0, warned.stderr);
+      assert.match(warned.stderr, /warning: mod\.test\.json: steps\[0\]\.expct: unknown key \(did you mean "expect"\?\)/);
+    }
+    writeFileSync(join(project, 'a.test.mjs'), "import { test } from 'node:test';\ntest('passes', () => {});\ntest('fails', () => { throw new Error('TEST_BOOM'); });\n");
+    rmSync(join(project, 'mod.test.json'));
+    const traced = author('test', project);
+    assert.equal(traced.status, 1);
+    assert.match(traced.stdout + traced.stderr, /TEST_BOOM/);
+    const tested = author('test', project, '--summary');
+    assert.equal(tested.status, 1);
+    assert.match(tested.stderr, /TEST_BOOM/);
+    assert.match(tested.stderr, /test: 1 failed, 1 passed in a\.test\.mjs/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -354,7 +401,7 @@ process.exit(0);`;
 test('cost measures a package alone in a scratch store', { skip: !process.env.OMD_MOD_BIN && 'needs the omd-mod engine in OMD_MOD_BIN' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-cost-'));
   try {
-    const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).version;
+    const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).omd.api;
     writeFileSync(join(root, 'mod.json'), JSON.stringify({ schema: 1, id: 'fixture', version: '1.0.0', api, state_version: 1, license: 'UNLICENSED',
       provenance: { maintainer: 'test', source: 'test' }, capabilities: ['commands'] }));
     writeFileSync(join(root, 'index.ts'), "export default api => api.command('go', () => 1);");

@@ -9,7 +9,7 @@ version. The host loads only mods for this API version. [`api.d.ts`](api.d.ts) i
 
 ## Glossary
 
-Use it when a reference page uses a term you don't know, or uses a word such as "grant", "store" or "managed" that
+Use it when a reference page uses a term you don't know, or uses a word such as "grant" or "store" that
 means more than one thing. Each entry gives the meaning used in this reference and links to the page that describes
 it.
 
@@ -52,21 +52,17 @@ it.
 | Permission | The user-facing word for a capability. The user docs say permission; the reference says capability. |
 | Authority grant | A capability that gives a mod authority beyond its sandbox, such as `os`, `http` or `approve`. Its scope is declared in the manifest and covered by the trust digest. It can expire and be revoked. See [Authority grants](reference/authority-grants.md). |
 | Sandbox | Two meanings. The session sandbox is the one Codex runs the agent's commands in. `exec.run` uses it too, and an `os` grant runs listed programs outside it (`sandbox: "none"`, see [Running commands](reference/running-commands.md#execrun-with-sandbox-none)). The runner sandbox is the macOS sandbox profile every `omd-runner` process runs under. It denies by default, so a runner can't write files and has no network ([Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md#the-sandbox)). |
-| Grant | Used alone, the set of capabilities and secret environment a user trusted for one selection. Other uses always carry a qualifier: authority grant, service grant, route grant file, runner grant. |
+| Grant | Used alone, the set of capabilities and secret environment a user trusted for one selection. Other uses always carry a qualifier: authority grant, service grant, route grant file. |
 | Service grant | An entry in `host.json` `services` that lets a mod run a sidecar or provider service, with its program, network, credentials and route. See [Routes](reference/routes.md#provider-services). |
 | Route grant file | A JSON file an operator writes and a route's `grant` names by path and SHA-256, binding the route to a repository, provider, model and URL. See [Routes](reference/routes.md#route-grant-files). |
-| Runner grant | The `omd-runner` path and digest the authority broker stores for a store. See [Protected authority](reference/protected-authority.md#what-the-broker-protects). |
 | Credential profile | An enrolled token (ChatGPT sign-in, an API key or a provider key) bound to one origin. See [Credentials](reference/credentials.md#credential-profiles-and-secrets). |
 | Secret | A credential profile of kind `secret` that belongs to one mod. Only that mod sees it in `credentials.list` and can remove it. |
 | Trust | A user's approval of one package's exact content, capabilities and scope. Changed content or a wider scope needs a new trust. |
-| Trust digest | The hash of a package's content and declared authority. A trust applies to this exact hash. |
+| Trust digest | The hash of a package's content and declared authority. Project-scope trust pins this hash, as does user-scope trust for a mod inside the session's repository; other user-scope trust permits source edits under the existing grants. |
 | Native confirmation | A confirmation Codex draws itself, outside every mod's view, such as an approval or the check before a mod writes Codex config. Its decision text, options and keys stay native. Pages use this term, not "native prompt" or "native dialog". See [Render hooks](reference/render-hooks.md). |
-| Selection | One package a store runs, at managed, project or user scope. User and project selections are in `mods.json`; managed ones come from the administrator policy. |
-| Scope | The selection level, `managed`, `project` or `user`; managed overrides project, and project overrides user. Also used for the store scope of data (`thread`) and for the scopes of an authority grant. |
-| Managed | Deployed by an administrator policy. A managed package's grant is the policy itself. See [Administrator policy](reference/administrator-policy.md). |
-| Tier | Where a managed package's interceptors sit: `prepend` outside every other mod, `append` inside. |
-| Authority broker | The macOS system service (LaunchDaemon) that stores credentials and grants outside the user's reach. See [Protected authority](reference/protected-authority.md). |
-| Provenance | Three meanings. Package-source provenance is the broker's record of a verified install's origin ([Administrator policy](reference/administrator-policy.md#package-source-provenance)). Manifest `provenance.source` is the repository a package says it comes from ([Packaging](reference/packaging.md#provenancesource-for-git-installs)). A store record's `provenance` is the host-attested writer of that record. |
+| Selection | One package a store runs, at project or user scope, recorded in `mods.json`. |
+| Scope | The selection level, `project` or `user`; project overrides user. Also used for the store scope of data (`thread`) and for the scopes of an authority grant. |
+| Provenance | Two meanings. Manifest `provenance.source` is the repository a package says it comes from ([Packaging](reference/packaging.md#provenancesource-for-git-installs)). A store record's `provenance` is the host-attested writer of that record. |
 | Receipt | Two meanings. A contract receipt is evidence a mod submits with `receipts.submit` ([Contracts and receipts](reference/contracts.md#receiptssubmit)). An access receipt is the host's record of an HTTP, MCP, external file or environment call ([Authority grants](reference/authority-grants.md#access-receipts)). |
 | Producer | Who made a contract receipt: `any`, `lead`, `host`, `integration` or `separate_agent`. See [Contracts and receipts](reference/contracts.md#registering-a-contract). For rasters, a producer is the process that publishes frames ([Graphics](reference/graphics.md#raster-processes-process_raster_v1)). |
 | Contract | A versioned document specifying which receipts the host must accept before completing a task or integrating workspace changes. See [Contracts and receipts](reference/contracts.md). |
@@ -192,7 +188,8 @@ callback failure state.
 
 The host checks the mod's current source and authority when it admits a callback and again when the callback
 completes. It rejects the completion, and accepts none of the callback's state or results, when the callback was
-cancelled, the mod was disabled or revoked, its source was replaced or the executing generation changed.
+cancelled, the mod was disabled or revoked, its declared grants grew, its pinned source was replaced or the
+executing generation changed. User-scope source-only edits outside the session's repository do not revoke authority.
 
 **Effects already performed by a host call are not rolled back.** Don't rely on a disabled or replaced callback
 committing state after its host call finishes. Restoring the previous mods after a failed reload follows separate
@@ -221,8 +218,9 @@ nothing for it and changes no decision.
 ### Callback budgets and the clock
 
 The host answers each host call, including `next` and `time.sleep`, inside the running callback, so the callback runs
-once. A callback makes at most 512 host calls. Offline runners without an interactive host instead replay the
-callback once per host call.
+once. A callback makes at most 512 host calls, and each call in an
+[`api.host.tryCallAll` batch](reference/managed-processes.md#several-host-calls-in-one-exchange-experimental) counts. Offline
+runners without an interactive host instead replay the callback once per host call.
 
 `Date.now()` and `new Date()` return the callback's start time. Only `time.sleep` advances it, by its `slept_ms`. This
 also applies in a state-conflict retry.
@@ -317,9 +315,8 @@ host-operation provenance.
 
 ### Composition order
 
-Dependencies run before the mods that use them; remaining mods run in lexical id order. For copies with the same mod ID,
-the host uses a managed copy instead of a project copy, and a project copy instead of a user copy. The selected copy inherits no state or
-grants from the copy it overrides. Observers run in the same order. Interceptors follow the [interceptor order](reference/interceptors.md#interceptor-order).
+Dependencies run before consumers, and remaining mods use lexical id order. Project scope shadows user scope. A selection doesn't inherit state or grants from the selection it shadows. Observers compose in
+that order. Interceptors follow the [interceptor order](reference/interceptors.md#interceptor-order).
 
 Exclusive replacements, contract ids, service providers and namespaced tools fail closed when contested. Native
 permissions, credentials, accounting, cancellation, evidence, workflow enforcement and provider authorization stay
@@ -626,13 +623,14 @@ Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 
 ### Stability
 
-API `1.0.0` is stable.
+API `1.0.0` is stable. The `@oh-my-diff/mod-api` package has its own version: `omd.api` in its `package.json` names
+the Mod API it describes, and SDK fixes that leave the API unchanged ship as `1.0.1`, `1.0.2` and so on.
 
 Terminal configuration targeting (`target`, `reset`, settings `scope`, package `reset` and `save-defaults` actions) and package
 inheritance metadata are experimental additions. Settings and enablement changes are saved for every terminal by default;
 `target: "terminal"` opts in to a change for the current terminal only.
-`PackageState.scope` now includes `managed`: `packages.list` already returned administrator-managed mods, and the type
-was corrected to match.
+`PackageState.scope` includes `managed`. It stays in the type for Mod API `1.0.0`, but nothing is administrator-managed
+any more, so `packages.list` returns only `user` and `project`.
 [The conformance registry](https://github.com/dzkchen/oh-my-diff/blob/main/mods/conformance/contract.json) marks each
 public operation, event, capability, interceptor, component, render site, view field, classic hook and author command as
 frozen or experimental:
@@ -640,6 +638,9 @@ frozen or experimental:
 - Frozen entries keep their shape through `2027-10-19`. A breaking change to one needs a major version and a migration
   note.
 - Experimental ones may change in any release.
+- A frozen event or render prop can gain a new value in a minor release, such as `compaction_end`'s
+  `outcome: "stopped"` in OMD 1.5.4. Give every `switch` on such a value a default branch rather than an exhaustive
+  `never` check.
 - A frozen entry's `experimental_fields` (fields added after 1.0.0, such as the `workspace.watch` `key`) are
   experimental too.
 
@@ -648,7 +649,9 @@ Version and support rules are in
 
 #### Experimental entries in the registry
 
-The registry marks these entries experimental in Mod API `1.0.0`:
+The registry marks these entries experimental in Mod API `1.0.0`. `api.d.ts` tags each one `@experimental`, or lists
+them in a note above the type for capabilities, classic hooks, components and view sites, so your editor shows the
+status:
 
 | Kind | Experimental entries |
 | --- | --- |
@@ -661,7 +664,7 @@ The registry marks these entries experimental in Mod API `1.0.0`:
 | View fields | `background`, `footer`, `foreground`, `header`, `key_contexts`, `panels`, `placeholder`, `surface_styles`, `underlay` |
 | View sites | `header` |
 | Classic hooks | `ConfigChange`, `CwdChanged`, `DirectoryAdded`, `Elicitation`, `ElicitationResult`, `FileChanged`, `InstructionsLoaded`, `MessageDisplay`, `Notification`, `PermissionDenied`, `PermissionRequest`, `PostCompact`, `PostModelSwitch`, `PostToolBatch`, `PostToolUse`, `PostToolUseFailure`, `PreCompact`, `PreModelSwitch`, `PreToolUse`, `SessionEnd`, `SessionStart`, `Setup`, `Stop`, `StopFailure`, `SubagentStart`, `SubagentStop`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `UserPromptExpansion`, `UserPromptSubmit`, `WorktreeCreate`, `WorktreeRemove` |
-| Author commands | `cost` |
+| Author commands | `cost`, `dev` |
 
 #### Experimental features without a registry entry
 
@@ -681,6 +684,7 @@ These experimental features have no registry entry of their own:
 | `terminal_pty_v2` | The terminal pane extension: keys, mouse, cursor, OSC signals, session directories, binary pins and `autofocus` |
 | Plugin components | [The `.codex-plugin/omd.json` mod component descriptor and `omd COMMAND` shell dispatch](reference/plugin-components.md) |
 | `package_contributes_v1` | The manifest's [`contributes`](reference/packaging.md#contributes) declaration |
+| `host_call_batch_v1` | [`api.host.tryCallAll`](reference/managed-processes.md#several-host-calls-in-one-exchange-experimental) |
 
 #### Frozen entries with experimental fields
 
@@ -720,6 +724,31 @@ OMD doesn't provide closure-based client modules, vendor kill switches, raw secr
 clients, rich children inside buttons (a button uses its typed `text`), audio, telemetry and floating panes.
 
 ### Migration notes
+
+These type changes ship in the release after OMD 1.5.5. Mod behavior doesn't change.
+
+- An `api.tool` handler (frozen in Mod API `1.0.0`) may declare its argument type:
+  `api.tool(spec, ({ path }: { path: string }) => …)`. The change is additive: a handler typed `(input: Json)` and a
+  wrapper declared as `ModAPI['tool']` still compile.
+- A command handler's `input` (frozen in Mod API `1.0.0`) is typed `string | null` instead of `Json`, so a handler
+  typed `(input: Json)` still compiles. A command typed in the TUI or bound to a key gets its argument text or null.
+  Author tools (`omd-mod command`, `cost` ARGS_JSON and scenario `invoke` payloads) pass their payload as-is, so
+  give scenarios string payloads. The new `CommandOutcome` type
+  checks a result's keys: annotate a handler's result with it, and TypeScript rejects a misspelled key or `insert`
+  together with `submit`. `CommandResult` is unchanged, so a command can still return any JSON value to
+  `commands.invoke`.
+
+The author commands change in the same release:
+
+- `test` (frozen) gains `--summary`, which prints one line (`test: N passed, 0 failed (...)`) instead of the JSON
+  trace. Without it, `test` prints the trace as before, and the exit code is unchanged.
+- `check` (frozen) also loads the mod once. A mod that throws in `activate` or misses a capability gets a warning on
+  standard error with the same detail, and `check` still prints `check: ok` and exits 0. The new `--strict` flag
+  fails on those warnings; errors `check` raised before stay errors.
+- A scenario key OMD doesn't know, such as `expct`, still doesn't fail the run. The trace gains a `warnings` list that
+  names the key and the closest known one, and `test`, `run` and `debug` print each warning to standard error.
+- Manifest and source-use errors keep their leading code and add the field, the value, a suggestion and `FILE:LINE`.
+  Match on the code, not the whole message.
 
 These changes ship in OMD 1.5.4.
 
@@ -782,6 +811,150 @@ Do not copy old grants to a new digest. Mods with the same ID share storage and 
 credentials owned by that ID. A project copy takes precedence over a user copy. Package previews report
 `identity_warning` when the ID is installed in another scope.
 
+## The common path
+
+Use it when you start a mod. Most mods need only five API members: `api.command`, `api.tool`, `api.state`,
+`api.settings` and `api.on`. This page shows them together in one mod and says when to reach for something else.
+
+Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+
+### One mod with all five
+
+This mod keeps a tally. The user adds to it with `/tally:add`, the model adds to it with a tool, and the count shows
+above the prompt. `mod.json`:
+
+```json
+{
+  "schema": 1,
+  "id": "tally",
+  "version": "0.1.0",
+  "api": "1.0.0",
+  "state_version": 1,
+  "description": "A tally the user and the model add to, shown above the prompt",
+  "license": "MIT",
+  "provenance": {
+    "maintainer": "Your name",
+    "source": "https://github.com/you/tally"
+  },
+  "capabilities": [
+    "commands",
+    "tools",
+    "store",
+    "terminal"
+  ],
+  "settings_schema": {
+    "type": "object",
+    "properties": {
+      "step": {
+        "type": "number",
+        "default": 1
+      }
+    },
+    "additionalProperties": false
+  }
+}
+```
+
+`index.ts`:
+
+```ts
+import type { CommandOutcome, ModAPI, TerminalPatch } from '@oh-my-diff/mod-api';
+
+export default function activate(api: ModAPI) {
+  const count = (): number => Number(api.state.get() ?? 0);
+  const step = (): number => Number(api.settings.step ?? 1);
+
+  api.command('add', (input): CommandOutcome => {
+    api.state.set(count() + (Number(input) || step()));
+    return { display: `Tally ${count()}` };
+  }, { description: 'Add to the tally', args_hint: '[amount]' });
+
+  api.tool({
+    name: 'add', label: 'Add to tally', description: 'Add an amount to the tally.',
+    parameters: { type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'], additionalProperties: false },
+  }, ({ amount }: { amount: number }) => {
+    api.state.set(count() + amount);
+    return { count: count() };
+  });
+
+  api.on('terminal', (): TerminalPatch => ({
+    sites: { above_composer: { mode: 'wrap', components: [
+      { type: 'slot' },
+      { type: 'text', id: 'tally_count', label: 'Tally', text: `Tally ${count()}`, tone: 'muted' },
+    ] } },
+  }));
+}
+```
+
+`mod.test.json` checks both ways to add, and `pnpm test --summary` prints `test: 2 passed, 0 failed`:
+
+```json
+{
+  "schema": 1,
+  "steps": [
+    {
+      "type": "invoke",
+      "mod": "tally",
+      "event": "command",
+      "name": "add",
+      "payload": "",
+      "expect": {
+        "display": "Tally 1"
+      }
+    },
+    {
+      "type": "invoke",
+      "mod": "tally",
+      "event": "tool",
+      "name": "add",
+      "payload": {
+        "amount": 3
+      },
+      "expect": {
+        "count": 4
+      }
+    }
+  ]
+}
+```
+
+### The five members
+
+| Member | What it does | Capability |
+| --- | --- | --- |
+| `api.command(name, handler, options?)` | Adds `/<mod>:<name>`. The handler gets the text typed after the command and returns what to show, insert or submit. | `commands` |
+| `api.tool(spec, handler)` | Adds a tool the model can call. The host checks the arguments against `spec.parameters` before the handler runs. | `tools` |
+| `api.state` | One JSON value per mod: `get()` and `set(value)`. It survives restarts. | `store` |
+| `api.settings` | The user's settings, with each `settings_schema` `default` filled in. Read it inside a callback to see changes. | none |
+| `api.on(event, handler)` | Runs the handler when the event happens. The `terminal` handler returns what the mod draws. | depends on the event |
+
+- Annotate a command handler's result as `CommandOutcome`. TypeScript then rejects a misspelled key, such as
+  `dispaly`, and `insert` together with `submit`.
+- Declare the tool handler's argument type, as in `({ amount }: { amount: number })`, to read the arguments without
+  casts.
+- Return a refusal from a tool as a value, such as `{ error: 'empty note' }`. A thrown error counts toward the
+  [fault limit](reference/host-model.md#fault-limit).
+- [State and storage](reference/state-and-storage.md#apistate) covers `state_scope`, how concurrent writes resolve and
+  `api.atom` for one key of an object state.
+- [Events and lifecycle](reference/events-and-lifecycle.md) lists every event `api.on` accepts.
+
+### When the five aren't enough
+
+| You want to | Use |
+| --- | --- |
+| Change or block what another part of Codex sends or receives (a tool call, a model request, a command) | [`api.intercept`](reference/interceptors.md) |
+| Answer an approval request, or handle a prompt, session, agent, tool call or result, or host operation as a middleware event | `api.middleware` ([Events and lifecycle](reference/events-and-lifecycle.md#event-index)) |
+| Be the one mod that decides context, routing, compaction, tool batches, completion or history | `api.replace` ([Events and lifecycle](reference/events-and-lifecycle.md#event-index)) |
+| Handle a classic hook name such as `PreToolUse` | [`api.hook`](reference/events-and-lifecycle.md#apihook) |
+| Store more than one value, or share data across mods | [`store.*` operations](reference/state-and-storage.md) |
+| Wait in a callback | `await api.time.wait(check)` ([`api.time` helpers](reference/events-and-lifecycle.md#apitime-helpers)) |
+
+### Naming
+
+API members are camelCase: `api.uiState`, `api.host.tryCall`. Option and field keys are snake_case:
+`args_hint`, `timeout_ms`, `state_scope`. New options use snake_case.
+
 ## Authoring
 
 Use it when you look up an author command, the TypeScript test helpers, the `mod.test.json` format, JSX
@@ -789,27 +962,28 @@ compilation, multi-file packages, diagnostics or the cost report. For the step-b
 [Write your first mod](https://github.com/dzkchen/oh-my-diff/blob/main/docs/mod-authors/first-mod.md). For
 packaging and publishing, see [Packaging](reference/packaging.md).
 
-The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report (see the
+The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report and `dev` loop (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They need Node 24 and run on
 Apple Silicon macOS.
 
 ### Author commands
 
-In a package made with `create`, the `pnpm` scripts (`check`, `test`, `run`, `debug`, `package`, `watch`) run the
+In a package made with `create`, the `pnpm` scripts (`check`, `test`, `run`, `debug`, `package`, `watch`, `dev`) run the
 `omd-mod-author` command of the same name on the package directory.
 
 | Command | Result |
 | --- | --- |
 | `omd-mod-author create DIR [ID]` | Minimal typed package with pnpm scripts and offline tests |
 | `omd-mod-author example DIR NAME` | Copy one named author example into a new project |
-| `omd-mod-author examples DIR` | Every public author example |
-| `pnpm check` | Host package inspection and syntax validation, plus strict validation against this exact SDK when TypeScript is installed; prints `check: ok` when it passes |
-| `pnpm test` | Runs the offline scenarios, the type check and the TypeScript tests (see [TypeScript tests](#typescript-tests)) |
+| `omd-mod-author examples DIR` | Every public author example, in a pnpm workspace with its dependencies installed |
+| `pnpm check` | Host package inspection and syntax validation, plus strict validation against this exact SDK when TypeScript is installed; loads the mod once and warns about every missing capability and a failing `activate`; prints `check: ok` when the inspection passes. `check --fix` adds the missing capabilities to `mod.json`, and `check --strict` fails on the warnings |
+| `pnpm test` | Runs the offline scenarios, the type check and the TypeScript tests (see [TypeScript tests](#typescript-tests)), and prints the full trace; `--summary` prints one line instead |
 | `pnpm run run` | Runs the same deterministic scenario and prints the full trace |
 | `pnpm debug` | Runs `debug.test.json`, which expects an error, and exits 0 with the error's mapped source location |
 | `pnpm run package` | Produces a checked package directory, JavaScript debug build, source map, and digest report |
 | `omd-mod-author cost DIR [COMMAND [ARGS_JSON]] [--runs N]` | Activation, first render, callback time, runner count and runner footprint of one package (see [Cost report](#cost-report)) |
 | `pnpm watch STORE` | Re-inspects reviewed local source, approves the edited digest, queues reload, and copies the store's declarations into `.omd/` (see [Watch and reload](#watch-and-reload)) |
+| `omd-mod-author dev DIR [STORE]` | Creates `.omd/dev-store` on first run, prints the `codex` command to start against it, then watches |
 | `omd-mod-author report STORE` | Declared-versus-used capabilities, services, operations, and environment |
 | `omd-mod-author events STORE` | Composition order, scope precedence, events, replacements, and conflicts |
 | `omd-mod-author diagnostics STORE [OUTPUT]` | Reproducible JSON bundle with paths, settings, environment, and credentials removed |
@@ -910,7 +1084,7 @@ Each helper sets one part of a scenario. Pass them to `runScenario` or `scenario
 | `hostOperations({op: [{result} \| {error}]})` | Mocked host operation replies |
 | `storeMock({get, put, delete})` | Ordered `store.*` replies, `null` for a missing key |
 | `packages(...paths)` | Extra packages (a policy package, a user package), trusted in that order before the project |
-| `tiers({prepend, append})` | Mod ids to run as [administrator-managed](reference/administrator-policy.md) packages in that tier (see [`tiers`](#scenario-file-fields)) |
+| `tiers({prepend, append})` | Accepted for Mod API `1.0.0` compatibility; no managed tiers exist, so the mods run as ordinary packages (see [`tiers`](#scenario-file-fields)) |
 
 - `scenario(...parts)` merges parts: queues and packages append, settings and tiers merge, and the last value of any
   other field wins.
@@ -1001,15 +1175,14 @@ file.
 | `host_operations` | An ordered result/error queue for each approved host operation |
 | `settings` | A map from mod id to that mod's explicit settings |
 | `packages` | Additional trusted packages |
-| `tiers` | Maps loaded mod ids to `prepend` or `append` |
+| `tiers` | Maps loaded mod ids to `prepend` or `append`; accepted, with no effect |
 | `environment` | Nonsecret names mapped to string values (see [Offline environment](#offline-environment)) |
 
 - The author commands apply `settings` through `omd-mod settings` before the run, so configured behavior is testable
   offline.
 - `packages` allows provider/consumer and conflict fixtures without shared globals or ambient authority.
-- `tiers` runs the named mods as administrator-managed packages in that tier for the scenario only. A test then sees
-  the managed interceptor order, and that its answers can't skip a managed required guard. An `intercept` step's trace
-  shows the order.
+- `tiers` is a frozen Mod API `1.0.0` field. Administrator-managed tiers no longer exist, so the named mods run as
+  ordinary packages.
 
 - Any unmocked call fails before external work, and every result records `paid_requests: 0`.
 - `expect` is deep equality of the step's whole value, not a subset (`offline_expectation_failed`). A render `intercept`
@@ -1119,13 +1292,13 @@ While a mod is written, `omd-mod-author watch DIR STORE` (or `pnpm watch STORE`)
 
 Saving an entry point, asset or lifecycle file reloads again after 100 ms, and reports a half-written file instead of
 stopping. Files named in `mod.json` are watched as soon as it is saved, so a new asset that doesn't exist yet reloads
-once you create it. A running session picks the reload up at its next turn boundary; `/omd` reloads at once while no turn runs,
-and also disables or resets a mod.
+once you create it. A running session applies the reload at once while no turn runs, otherwise when the turn ends. `/omd` also
+reloads, disables or resets a mod.
 
 **Because `watch` approves what it watches, point it only at a scratch store** (`omd-mod init STORE`) that contains
 no other trusted mods, and run it only on code you wrote or reviewed. To try the mod in a real store, review the
-digest and approve it there yourself with `/omd` or `omd-mod trust`. Code an agent wrote is never trusted
-automatically.
+digest and approve it there yourself with `/omd` or `omd-mod trust`. Keep agent-written code in project scope so source edits require renewed trust. User-scope source edits
+reload under the grants you already approved.
 
 #### Watching an installed package
 
@@ -1142,7 +1315,7 @@ its scope, settings, grants and enabled or disabled choice.
 
 - `omd-mod-author watch DIR STORE --once` does one inspect, approve and reload and exits, which suits a build step
   against a scratch store. It exits non-zero when the mod fails to activate.
-- `omd-mod-author test DIR` (or `pnpm test`) is the CI check. It needs no store, since it builds a throwaway store for
+- `omd-mod-author test DIR` (or `pnpm test`) is the CI check and prints the full trace (`--summary` prints one line instead). It needs no store, since it builds a throwaway store for
   every run. It fails (`no_tests`) when the project has neither `mod.test.json` nor a `*.test.ts` or `*.test.mjs`
   file. It also fails (`unsupported_scenario_files`) when the directory has a `*.test.json` other than `mod.test.json`
   and `debug.test.json`, since those would never run.
@@ -1190,10 +1363,18 @@ as props.
 | `line` | `spans` (string and span children) |
 
 - Function components returning a component work.
+- A `<text>` element may omit `id` and `label`. The factory derives the id from the text (a slug plus an eight-digit
+  hash, with `_2`, `_3` and so on for repeats in the same tree) and uses the text, clipped to 128 bytes, as the
+  label. A derived id is unique within one JSX tree only: the same text in two sites, or in two trees a mod returns
+  separately, gets the same id there, so give those elements explicit ids. A derived id also changes when the text
+  changes, so give an element whose id must stay fixed its own. Only the
+  JSX element relaxes this: the `text` component object still needs both.
 - The factory is pure object construction with no Node or DOM authority and grants no capability.
 - Unsupported elements and props fail at compile time through the types. A dynamic unknown tag fails with
   `jsx_unsupported_element`; children on a kind that takes none fail with `jsx_children_unsupported`.
-- Fragments are not supported.
+- A fragment (`<>…</>`) groups elements without a wrapper: its children join the children of the element it sits in,
+  so a function component can return several siblings. A fragment outside any element, such as a `view` result,
+  evaluates to an array of components, which a site's `components` list doesn't accept as one entry.
 
 ### Multi-file packages
 
@@ -1204,8 +1385,7 @@ A package spans several files by importing its declared assets with relative spe
 - Anything else, including value imports of the SDK and any dynamic `import()`, fails with `unsupported_import`.
 - Imported code counts toward the source-use report like the entrypoint; assets that are only read (for example
   scripts passed to `exec.run`) do not.
-- Declare the required features `package_text_assets_v1` for assets and `package_imports_v1` for relative imports;
-  `mod_host_check.py --static` fails a package that omits them.
+- Declare the required features `package_text_assets_v1` for assets and `package_imports_v1` for relative imports.
 
 ### Diagnostics and source maps
 
@@ -1310,27 +1490,15 @@ These `omd-mod` commands manage a package store.
 | --- | --- |
 | [`omd-mod credentials STORE`](reference/credentials.md#omd-mod-credentials) | List credential profiles (id, label, kind, provider, origin, status) without secret material |
 | `omd-mod credentials STORE add-secret MOD_ID LABEL ORIGIN` | Store stdin as a secret owned by `MOD_ID` (replacing that mod's same-label secret) and print the profile |
-| `omd-mod authorize-runner STORE` | With the [authority broker](reference/protected-authority.md) deployed, grant the `omd-runner` beside this `omd-mod` as the store's runner (the installer runs it after each update); without the broker it does nothing |
 | [`omd-mod trust-program STORE MOD_ID PROGRAM`](reference/authority-grants.md#os_access-manifest-field) | Pin an unsandboxed program for a mod ahead of time, for headless runs; MOD_ID must be an active mod whose `os_access` lists the program |
-| `omd-mod trust-all STORE PACKAGES_JSON` | Trust several exact packages (`[{path, sha256, capabilities, scope?}]`) in one configuration write, so a store protected by the authority broker asks once |
-| `omd-mod broker-grants-import STORE [SNAPSHOT_JSON]` | Capture the current configuration, or protect existing selections with that snapshot (see below) |
+| `omd-mod trust-all STORE PACKAGES_JSON` | Trust several exact packages (`[{path, sha256, capabilities, scope?}]`) in one configuration write |
 
-`omd-mod broker-grants-import`:
-
-- Without `SNAPSHOT_JSON`, captures the exact current configuration.
-- With that unchanged snapshot, protects existing valid selections without changing capabilities, secret grants,
-  expiry, settings or activation, and reports stale selections as skipped.
-- Also grants the `omd-runner` beside this `omd-mod` as the runner.
-- Imports no package-source provenance.
-
-#### Selection, policy and protection
+#### Selection and protection
 
 | Command | Result |
 | --- | --- |
-| `omd-mod selection-status STORE` | Show managed, project and user selections, precedence, administrator refusals, source errors, and each setting's origin without running mod code |
-| `omd-mod package-sync STORE [--offline\|--rollback]` | Deploy the [administrator policy](reference/administrator-policy.md)'s packages unattended, or reactivate the previous generation |
-| `omd-mod policy show\|clear\|rollback`, `policy check\|set FILE`, `policy explain STORE [PROJECT_DIR]` | Print, validate, store (administrator) or explain the [administrator policy](reference/administrator-policy.md#inspecting-managed-state) |
-| `omd-mod package-enable STORE ID` | Re-enable an unchanged trusted package at the next turn boundary, retaining settings and state |
+| `omd-mod selection-status STORE` | Show project and user selections, precedence, source errors, and each setting's origin without running mod code |
+| `omd-mod package-enable STORE ID` | Re-enable an unchanged trusted package at once while no turn runs (otherwise when the turn ends), retaining settings and state |
 | `omd-mod package-disable STORE ID` | Disable an installed package without deleting source, state, or cache |
 | `omd-mod package-quarantine STORE ID REASON` | Disable the package and block its installed version and integrity; enable, reinstall and rollback of it are refused while data, cache and sources stay |
 | `omd-mod package-unblock STORE ID` | Lift the blocks; the package stays disabled |
@@ -1571,7 +1739,7 @@ starts, resumes or forks while the package is active: `{"codex_config": {"tools.
 - The package must list `codex_config_v1` in `required_features`.
 - Anything else fails inspection with `invalid_codex_config`.
 
-The host recomputes the keys whenever it reloads the active packages (at the next turn boundary after a change), so
+The host recomputes the keys whenever it reloads the active packages (at once while no turn runs after a change, otherwise when the turn ends), so
 a package enabled mid-session applies to lead threads started after that reload. Threads that already exist keep
 their configuration. For the threads it applies to, `codex_config` overrides an explicit `false` in the user's
 config, and the host writes nothing to `config.toml`.
@@ -1707,8 +1875,7 @@ Rollback selects the previous version from the immutable store cache. To edit th
 source folder again.
 
 Successful local package updates retain eight rollback history entries. After commit, the package manager removes
-local snapshots evicted from that history when no installed package, retained history, selection or managed
-deployment references them.
+local snapshots evicted from that history when no installed package, retained history or selection references them.
 
 - Cleanup leaves editable sources and remote package caches alone; uninstall retains its cache.
 - This is best-effort cleanup of history evictions, not a store-wide size limit: abandoned previews, older orphaned
@@ -1723,7 +1890,7 @@ and sources, so unblocking and enabling restores it.
 lose credentials and query strings. Its events:
 
 - `install`, `update`, `uninstall`, `rollback`, `enable`, `disable`, `quarantine`, `unblock`, `revoke`, `trust`,
-  `lifecycle`, `lifecycle_failed` (an uninstall script failed), `managed_deploy`, `managed_sync_refused`
+  `lifecycle`, `lifecycle_failed` (an uninstall script failed)
 - `package_refused` (with an error code and the stripped source)
 - `load_denied` (a selection rejected at reload)
 
@@ -1759,7 +1926,7 @@ It runs only from [user contexts](reference/host-model.md#callback-contexts). Wi
 With `id` or `scope` it needs `packages`. Experimental `scope: "user" | "project"` selects that trusted copy explicitly,
 including a user copy overridden by a project copy. Omit `scope` to use the currently selected copy. The selected
 copy supplies its own schema, file settings and authority checks. Settings of a mod the installer keeps on can be
-written; an administrator-managed mod's settings can't. `/omd` stays the native recovery path for settings.
+written. `/omd` stays the native recovery path for settings.
 
 Callbacks read the effective settings as `api.settings` (`Readonly<Record<string, Json>>`); see
 [Settings defaults](#settings-defaults) and the [settings file](#settings-file-settings_file_v1).
@@ -1789,7 +1956,6 @@ the directory that contains `mods.json`.
 - Its keys override the saved settings (and the schema `default` values) in every callback, render and chain
   digest, before terminal overrides. The file is validated like `settings.write`: a key outside a schema with `additionalProperties: false`,
   a wrongly typed value and a missing `required` setting are invalid.
-- Administrator-managed selections ignore the file (status `ignored`).
 - The saved settings must be valid on their own. Save a `required` setting without a `default` through
   `settings.write` or `/omd`. The file can then override it.
 - An unreadable, oversize, unparsable or invalid file is skipped whole: the saved settings apply, the mod stays on and
@@ -1873,8 +2039,8 @@ linked.
 | `api.assets.read(name)` | Returns `{text, sha256}`; see [`api.assets.read`](reference/packaging.md#package-assets) |
 | `api.services.call(name, method, input?)` | Returns the service's JSON result; the host transport is the internal `mods.service` operation (capability `services`) |
 | `api.provide(contract, handlers)` | Registers handlers for a `ServiceContract` |
-| `api.tool(spec, handler)` | Registers a tool (capability `tools`) |
-| `api.command(name, handler, options?)` | Registers a command; `options` is `{description?, cli?, args_hint?, immediate?}` (capability `commands`) |
+| `api.tool(spec, handler)` | Registers a tool (capability `tools`); the handler may declare its argument type, as in `({ path }: { path: string })` |
+| `api.command(name, handler, options?)` | Registers a command; the handler gets the text typed after the command, or null, and a result annotated `CommandOutcome` has its keys checked; `options` is `{description?, cli?, args_hint?, immediate?}` (capability `commands`) |
 | `api.virtualRead(definition, handler)` | Registers a virtual read for `{scheme, version}` (capability `virtual_reads`) |
 | `api.progress(text)` | Returns nothing; reports a progress update while the mod's tool runs, and only from a `tool` callback |
 | `api.unsupported(operation)` | Never returns; throws `unsupported_operation: OPERATION` |
@@ -1964,7 +2130,7 @@ and ended.
 | `policy` | `admission` interceptors and namespace withholding inside the manifest's `policy.namespaces` (`admission_api_policy_v1`) |
 | `request_policy` | a declared [final-request policy](reference/final-request-policy.md#declared-policies-request_policy) (needs `middleware`; `final_request_policy_v1`) |
 | `peers` (experimental) | `peers.list`, `peers.send`, `peer_send` and `peer_receive` interceptors, the `peer_message` and `peer_receipt` events, within the manifest's `peer_access` (`peer_sessions_v1`) |
-| `power` (experimental) | `power.hold` and `power.release`; lid-closed holds need the deployed [authority broker](reference/protected-authority.md) (`power_hold_v1`) |
+| `power` (experimental) | `power.hold` and `power.release`; holds idle sleep only, and `lid_closed: true` is accepted but answered `false` (`power_hold_v1`) |
 | `autonomous` (experimental) | `turns.queue`, `turns.queued`, `turns.dequeue`, `turn_stop` interceptors and the `turn_queue` event, within the manifest's `autonomy` limits (`autonomous_turns_v1`) |
 | `history_write` (experimental) | [`app.request thread/rewrite`](reference/history.md#durable-transcript-rewriting-history_rewrite_v1) on the current thread and threads the mod started (`history_rewrite_v1`) |
 | `history_persist` | [`history_persist` interceptors](reference/history.md#store-time-history-rewriting-history_persist_v1), which see and may replace every stored history text (`history_persist_v1`) |
@@ -1975,14 +2141,9 @@ expire.
 
 #### Who can issue or widen a grant
 
-Two parties can issue a grant or widen its capabilities or scope:
-
-- The user, by trusting the package's exact content and scope. The user trusts in the TUI trust dialog, with
-  `omd-mod trust` or `trust-all`, or through the [`trust` entry](reference/packaging.md#package-requests) of an install or
-  update they confirm. With the [authority broker](reference/protected-authority.md#authenticating-changes) deployed, the
-  broker authenticates each change.
-- An administrator, through a [managed `packages` entry](reference/administrator-policy.md#managed-packages-entries): the policy
-  is the grant.
+Only the user can issue a grant or widen its capabilities or scope, by trusting the package's exact content and
+scope. The user trusts in the TUI trust dialog, with `omd-mod trust` or `trust-all`, or through the
+[`trust` entry](reference/packaging.md#package-requests) of an install or update they confirm.
 
 A package's install scripts, rendering, services, dependencies and model text can't issue or widen a grant.
 
@@ -1993,8 +2154,6 @@ A package's install scripts, rendering, services, dependencies and model text ca
 | `capability_denied: NAME` | A call or registration needs a capability the package wasn't trusted with. |
 | `grant_expired: NAME` | An authority grant passed its `--expires` time or was revoked. |
 | `capability_withheld: NAMESPACE` | An [admission policy](reference/admission-and-interception.md#admission-and-api-policy-admission_api_policy_v1) withheld the namespace. |
-| `managed_capability_denied` | An [administrator policy](reference/administrator-policy.md#policy-controls-and-refusals) `capabilities` list withholds the capability. |
-| `grant_not_brokered` | The broker doesn't store the same grant for the selection ([Protected authority](reference/protected-authority.md#what-the-broker-protects)). |
 | `invalid_os_access`, `invalid_approves`, `invalid_http_access`, `invalid_fs_access`, `invalid_mcp_servers` | The manifest declares an authority grant without its scope field or prerequisites ([Authority grants](reference/authority-grants.md)). |
 
 ### Capability by operation
@@ -2149,8 +2308,8 @@ Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 
 ### Which capabilities are authority grants
 
-An authority grant is a capability whose scope the manifest declares and the trust digest binds, so changed content
-or a wider scope needs a new trust. The authority grants are `os`, `approve`, `approve.override`, `http`,
+An authority grant is a capability whose scope the manifest declares. Newly declared capabilities or secret
+environment names need renewed trust; project-scope source edits also need renewed trust. The authority grants are `os`, `approve`, `approve.override`, `http`,
 `fs.external`, `mcp`, `policy`, `peers`, `power`, `autonomous`, `history_write` and `history_persist`. Of these,
 `approve.override`, `fs.external`, `mcp`, `peers`, `power`, `autonomous` and `history_write` are experimental.
 
@@ -2170,11 +2329,11 @@ Requires the `os` and `exec` capabilities. `os` without `os_access`, or the reve
   [repository](reference/state-and-storage.md#session-directory-and-repository), or an absolute path.
 - A program inside the repository runs only when its absolute path is listed.
 - With `network: false`, unsandboxed runs use a profile that denies IP networking only.
-- Every unsandboxed `exec.run`, `process.start` and `terminal.pty` start asks once per mod and binary ("Run NAME for
-  mod ID?") and again when the binary's hash changes, as after an upgrade. A callback outside a command waits for the
-  answer.
+- Unsandboxed `exec.run`, `process.start` and `terminal.pty` ask once per mod and binary for programs in the
+  repository, temporary roots or other agent-writable paths, and again when the binary's hash changes. A callback outside a command waits for
+  the answer. System and Homebrew programs outside those roots need only the mod's `os_access` allow-list.
 - `exec.run`, `process.start` and `terminal.pty` share the pins in `program-pins.json` in the mod store. For headless
-  runs, pin a binary ahead of time with `omd-mod trust-program STORE MOD_ID PROGRAM`. Headless, an unpinned run fails
+  runs, pin a binary ahead of time with `omd-mod trust-program STORE MOD_ID PROGRAM`. Headless, a run requiring a missing pin fails
   with `program_unconfirmed`, and the error names the resolved path to pass as PROGRAM. MOD_ID must be an active mod
   whose `os_access` lists the program.
 - A declined prompt fails `exec_program_declined` or `process_program_declined`, and a terminal start returns
@@ -2227,7 +2386,8 @@ processes and panes at the next reload or call, and turns its approvals into `as
 `http`, `fs.external` and `mcp` give scoped access without an unrestricted child process. They are authority grants
 like `os`:
 
-- The trusted digest includes their manifest scope.
+- Project-scope trust pins their manifest scope with the source digest. User-scope edits may change the scope
+  within an already approved capability.
 - `--expires`, project scope and `omd-mod revoke` end them.
 - Status `mods[].authority` shows the scope.
 - An expired or revoked grant fails calls with `grant_expired`.
@@ -2424,7 +2584,7 @@ handler cannot undo a required one.
   `admission_policy_unavailable`. Disabling or reloading the policy mod in `/omd` (or with `omd-mod
   disable`) restores the refused packages. An expired or revoked `policy` grant stops judging.
 - The `policy` grant gives a policy mod no authority of its own. It cannot add capabilities, issue or widen grants,
-  change broker or managed policy, or reach authority operations, which are not host operations.
+  or reach authority operations, which are not host operations.
 - Approving a command that the user's own execpolicy rules forbid needs the `approve.override` grant (see
   [forbidden commands](reference/app-bridge-and-approvals.md#forbidden-commands-and-non-delegable-requests)). Managed rules are
   never overridable.
@@ -2645,8 +2805,8 @@ A surface marked experimental may change in any release ([Stability and migratio
 | `component_change` | `terminal` | experimental | [Terminal input](reference/terminal-input.md#component_change-interceptor) |
 | `agent_offers` | `agents` | experimental | [Agents](reference/agents.md#agent-definitions) |
 | `agent_spawn` | `agents` | experimental | [Agents](reference/agents.md#agent_spawn-interceptors) |
-| `peer_send` | `peers` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer-message-authentication-and-delivery) |
-| `peer_receive` | `peers` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer-message-authentication-and-delivery) |
+| `peer_send` | `peers` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer-message-delivery) |
+| `peer_receive` | `peers` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer-message-delivery) |
 | `turn_stop` | `autonomous` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#turn_stop-interceptors) |
 | `elicitation` | `approvals` | experimental | [Events and lifecycle](reference/events-and-lifecycle.md#elicitation-interceptor) |
 
@@ -3657,7 +3817,8 @@ may connect to. It needs the `unix_sockets` capability (experimental).
 With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` without the session sandbox.
 
 - `cwd` may be absolute.
-- The first run of a binary asks the user, who can decline (`exec_program_declined`); see [Authority
+- A binary in the repository, a temporary root or another agent-writable path asks on first run and after a hash change; the user can decline
+  (`exec_program_declined`). System and Homebrew paths outside those roots do not prompt; see [Authority
   grants](reference/authority-grants.md#os_access-manifest-field).
 - A program reached through a symlink outside the [repository](reference/state-and-storage.md#session-directory-and-repository) runs as
   the link, so a version-manager shim such as `node` from mise or Volta runs the version it manages.
@@ -3670,9 +3831,7 @@ With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` with
 
 The child runs as the user: it can read every user-readable file (including secret files such as `~/.ssh` or
 `~/.codex/auth.json`), change mod stores and control files and start processes the host does not supervise. The host
-cannot undo its effects; only the OS-separated broker (see
-[Protected authority (macOS)](reference/protected-authority.md#protected-authority-macos)) keeps grants, credentials and evidence
-anchors out of its reach.
+cannot undo its effects. See [Protected authority (macOS)](reference/protected-authority.md#what-a-same-user-process-can-do).
 
 #### `output_artifact` and `exec.output_page`
 
@@ -4037,7 +4196,7 @@ form is binary evidence (`binary_evidence_v1`).
 
 Evidence is bound to the mod, source digest, configuration generation, repository and current thread, including
 original tool output. Parent and child threads have separate bindings even when they share a host session.
-Each operation rechecks the effective managed, project or user selection and its current grants.
+Each operation rechecks the effective project or user selection and its current grants.
 
 | Media type | Size |
 | --- | --- |
@@ -4216,8 +4375,10 @@ The `exec` capability grants `process.which`, `process.start`, `process.exchange
 `process.stop`. The host resolves an installed executable and its hash, verifies that identity at launch, and runs
 it in a read-only repository sandbox with restricted network access and a private scratch directory.
 
-- A process session is the named handle that `process.start` creates. Each one belongs to one mod and generation.
-  The host cleans it up when the mod is disabled or reloaded, the call is cancelled or the thread stops.
+- A process session is the named handle that `process.start` creates. Each one belongs to one mod. The host cleans
+  it up when that mod is disabled or its source changes, the call is cancelled or the thread stops; an unsandboxed
+  process also stops when the mod's `os` grant lapses. Reloading another mod, or changing a setting, leaves it
+  running.
 - A process cannot write the repository through this API.
 
 ### Process operations
@@ -4384,6 +4545,23 @@ unavailable, such as a language server that isn't installed. A mod can then repo
 server counting as a callback failure. `call` and `tryCall` go through the same declared capability and host
 permission checks.
 
+### Several host calls in one exchange (experimental)
+
+With `host_call_batch_v1`, `api.host.tryCallAll` sends 1-16 `[operation, arguments]` pairs to the host in one
+exchange instead of one round trip each. The host runs them in order and returns one `tryCall` result per pair, in
+the same order. An error the host answers, such as a language server that isn't installed, fails only its own call.
+A failure that ends the callback (a denied capability or permission, an expired grant, the `host_call_limit` or
+`host_receipt_limit` budget, or cancellation) ends it with the earlier calls in the batch already run, as the same
+`tryCall`s in sequence would. Only batch calls that don't depend on each other.
+
+```ts
+const [listed, commands] = api.host.tryCallAll([['packages.list', null], ['commands.list', null]]);
+```
+
+- Each call goes through the same capability and permission checks as `tryCall`, and counts toward the 512-call and
+  transport budgets.
+- An empty or longer list, or one that contains `continuation.next`, throws `invalid_host_call_batch`.
+
 ## Events and lifecycle
 
 Use it when a mod reacts to host events: which events exist and what they contain, channels between mods, timers and
@@ -4454,7 +4632,7 @@ experimental may change in any release
 | `thread_settings` | `{cwd, roots, model, effort, provider}` | nothing | `api.on` | frozen | [Lifecycle events](#lifecycle-events) |
 | `worktree` | `{phase, path, owner}` | nothing | `api.on` | experimental | [Lifecycle events](#lifecycle-events) |
 | `mods_changed` | `{active}` | nothing | `api.on` | experimental | [Lifecycle events](#lifecycle-events) |
-| `peer_message` | `{id, from, to, correlation, untrusted, data, sent_at_ms}` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer-message-authentication-and-delivery) |
+| `peer_message` | `{id, from, to, correlation, untrusted, data, sent_at_ms}` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer-message-delivery) |
 | `peer_receipt` | `PeerReceipt` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#peer_receipt-events) |
 | `turn_queue` | `{key, status, reason?, turn_id?}` | nothing | `api.on` | experimental | [Peers, power holds and mod-started turns](reference/sessions-and-turns.md#turnsqueued-turnsdequeue-and-turn_queue-events) |
 
@@ -5222,8 +5400,7 @@ Use it when a mod messages other live sessions, keeps the Mac awake, queues or c
 prompts the user captured. Session on this page means a live session: one running `codex` process. Reading recorded
 sessions, thread-scoped data and `turns.abort` are in [Thread data and recorded sessions](reference/threads-and-sessions-store.md).
 
-Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS; `lid_closed` power holds
-need the [authority broker](reference/protected-authority.md).
+Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS.
 
 ### Peer sessions (`peer_sessions_v1`)
 
@@ -5233,6 +5410,9 @@ Peer sessions are experimental: the `peers` capability, `peers.list`, `peers.sen
 A mod with the `peers` authority grant declares `peer_access: {projects: "same" | "any"}` in its manifest. While at
 least one loaded mod has the grant, each lead thread registers a peer session in the mod store (`peers/`). The
 registration stays live as long as its process has the session lock.
+
+Peers are a same-user mailbox: files in the mod store, unsigned. Any process of the same user can write a message
+or read the mailbox, so a recipient treats every message as untrusted input.
 
 #### `peers.list` and `peers.send`
 
@@ -5253,17 +5433,11 @@ Sessions in other repositories appear only when both packages declare `"any"`. I
 | --- | --- |
 | `peer_closed` | The recipient is closed |
 | `peer_scope_denied` | The scope does not match |
-| `peers_unavailable` | No broker is deployed; every peer operation fails closed |
 
-#### Peer message authentication and delivery
-
-The [authority broker](reference/protected-authority.md) countersigns every message and receipt. The signature covers the
-canonical digest of the sender identity (session, repository, package and source digest), recipient, correlation,
-data and expiry, so only pinned OMD binaries can mint one.
+#### Peer message delivery
 
 The recipient session:
 
-- verifies the broker's countersignature tag;
 - drops replays of a message id it already took;
 - answers expired messages with `expired`;
 - re-checks its own package's scope;
@@ -5295,20 +5469,17 @@ Power holds are experimental: the `power` capability, `power.hold` and `power.re
 A mod with the `power` authority grant can keep the Mac awake.
 
 - `power.hold {reason, lid_closed?, max_duration_ms, lease?}` returns `{lease, lid_closed}`. Passing a `lease` that
-  is still live with the same `lid_closed` returns it unchanged. Otherwise a new lease starts.
+  is still live returns it unchanged. Otherwise a new lease starts. `lid_closed: true` is accepted but the result is
+  always `lid_closed: false`: OMD holds idle sleep only and doesn't keep a closed Mac running.
 - `power.release {lease}` returns `{released}`. It is false when the lease already ended or belongs to another mod.
 - Only event callbacks (lifecycle events, timers, channels) can call `power.hold`. Others fail with
   `host_operation_event_only`.
 
 Every lease creates an idle-sleep assertion, so the Mac doesn't sleep from inactivity while the lid is open; the
-display may still sleep. With `lid_closed: true` the lease also asks the authority broker to set `SleepDisabled`,
-which keeps a closed Mac running on battery. Leases from every mod and OMD process share that setting. The first
-lease records the previous value. When the last lease ends, the host restores that value and sleeps the Mac if the
-lid is closed.
+display may still sleep. Closing the lid sleeps the Mac as usual.
 
 A lease ends at `power.release`, after `max_duration_ms`, when the session stops and when OMD exits or crashes. A
-disabled, failed or changed mod loses its leases at the next host event in the session. If the broker or its helper
-exits, the setting is restored and the lease ends, so holding again with that `lease` starts a new one.
+disabled, failed or changed mod loses its leases at the next host event in the session.
 
 | Limit | Value |
 | --- | --- |
@@ -5318,8 +5489,6 @@ exits, the setting is restored and the lease ends, so holding again with that `l
 
 | Error | When |
 | --- | --- |
-| `power_unavailable` | `lid_closed` without the deployed broker, or a broker installed before power holds (run `omd-package broker install` again); lid-open holds still work |
-| `authority_power_unavailable` | The broker's power helper is not installed or could not change the setting |
 | `power_lease_limit` | The mod already has 4 leases |
 | `host_operation_event_only` | `power.hold` from a tool, CLI or component callback |
 | `power_request_invalid` | `reason` or `max_duration_ms` is out of range |
@@ -5423,7 +5592,8 @@ permissions, route and spending.
 - `mode: 'steer'` steers the running turn.
 
 It returns `{status: 'started' | 'steered', client_id}` or, without spending the consent, `{status:
-'not_submitted', reason}`. A spent, changed or missing consent fails.
+'not_submitted', reason}`. A spent, changed or missing consent fails, and so does a `client_id` another consent in the
+thread already holds (`consent_client_id_in_use`).
 
 The `reason` values are:
 
@@ -5456,7 +5626,11 @@ bound to, how sidecars reach credentials through the gateway, and the `omd-mod c
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon
-macOS; the broker that keeps credentials off disk is described in [Protected authority](reference/protected-authority.md).
+macOS; what protects them is described in [Protected authority](reference/protected-authority.md).
+
+Credentials live in a local file store with mode 0600 inside the mod store, and mods reach them only through the
+credential gateway: a mod never reads a token, and the host attaches it only to requests for the enrolled origin.
+The store is readable by any process of the same user, like `~/.codex/auth.json`.
 
 ### Credential profiles and secrets
 
@@ -5524,9 +5698,8 @@ requests and streams.
 
 `omd-mod credentials STORE add-secret MOD_ID LABEL ORIGIN` reads a value from stdin and stores it as a secret owned by
 `MOD_ID` for `ORIGIN`, the same profile `credentials.request {kind: 'secret'}` creates. If that mod already has a secret
-with the same label and origin, the command replaces its value. It prints the profile. When the
-[authority broker](reference/protected-authority.md) is deployed, it asks for broker authorization. Package setup scripts use it
-to enroll a key without writing it to disk.
+with the same label and origin, the command replaces its value. It prints the profile. Package setup scripts use it
+to enroll a key without putting it in a file of their own.
 
 ## Thread data and recorded sessions
 
@@ -5605,7 +5778,7 @@ const { turns, recording } = api.host.call('turns.activity', { last: 1 });
 
 ### `sessions.list`
 
-Recorded-session access rechecks the effective managed, project or user selection and its current grants on every call.
+Recorded-session access rechecks the effective project or user selection and its current grants on every call.
 
 `sessions.list {since?, until?, cursor?, limit?}` pages this repository's recorded sessions that allow memory (Codex
 memory mode `enabled`). It returns `{sessions, cursor, revision, scan_truncated, unavailable, projection}`; each
@@ -5671,8 +5844,11 @@ commands, mod CLI commands run with `omd COMMAND --repo PATH`, resolve the selec
 - If a repository or system configuration redirects SQLite, a standalone command requires that explicit directory
   rather than guessing.
 - Relative SQLite directories are rejected.
-- The reader opens `state_5.sqlite` read-only before and after a read, and doesn't modify transcripts or memory
-  opt-out state.
+- The reader queries the configured database read-only and caches the policy by database and WAL file stamps.
+  It rechecks the policy after a read and never modifies transcripts or memory opt-out state.
+- Standalone commands use the state database filename of the pinned Codex release. Other versions’ databases
+  can coexist in the same directory. If the selected file is missing and another state database exists,
+  session reads return `session_policy_unavailable`. Homes without a state database use transcript metadata.
 
 ## Routes
 
@@ -6028,7 +6204,7 @@ compacts it.
 
 `providers.unregister {id}` is the counterpart of `providers.register`. It stops the provider service, which drops the
 provider's `providers.models` list, and returns `{stopped: true}`. It fails with `unknown_or_foreign_sidecar` for an id
-this mod didn't start in its current generation.
+this mod didn't start.
 
 #### Streaming providers
 
@@ -6275,8 +6451,7 @@ cached and cache-write rates; a provider that ignores the mark reports no reads.
 ## Final-request policy (`final_request_policy_v1`)
 
 The final-request stage runs `model_send` interceptors on the exact body of each model request, after every other
-edit. Use it when a mod must approve, redact or refuse the exact body of every model request, or when an
-administrator declares a required request policy. The capability is `request_policy` in [Capabilities](reference/capabilities.md).
+edit. Use it when a mod must approve, redact or refuse the exact body of every model request. The capability is `request_policy` in [Capabilities](reference/capabilities.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
@@ -6411,7 +6586,7 @@ failed activation, a fault or a failed reload.
 - While a required `model_send` interceptor or a declared policy exists, realtime calls and their websockets are
   refused (`request_policy_unsupported_transport`, naming the endpoint and the mods whose policy blocks it);
   Responses websockets are always off under OMD.
-- Disable the mod in `/mods` or `/omd` to send again (only the administrator can disable a managed policy).
+- Disable the mod in `/mods` or `/omd` to send again.
 - Status `request_policy_unavailable` names the reason every request except web search is being refused, or is
   `null`.
 - Without `model_send` interceptors or declared policies the stage does not run and the body is untouched.
@@ -6619,11 +6794,8 @@ unchanged.
 `undo: true` restores the transcript the latest rewrite replaced and keeps rows added since; undoing an undo redoes
 it.
 
-The host keeps a per-thread revision log, anchored by the authority broker when it is deployed. Resume fails with:
-
-- `history_anchor_mismatch` or `history_original_mismatch` when the log or an original referenced by the latest
-  committed rewrite changed;
-- `history_anchor_unavailable` when the deployed broker cannot be asked.
+The host keeps a per-thread revision log. Resume fails with `history_original_mismatch` when an original referenced
+by the latest committed rewrite changed.
 
 An interrupted rewrite, including a record torn by a crash, is rolled forward or discarded on the next access.
 
@@ -7849,8 +8021,8 @@ callback admission errors (`terminal_blit_unknown`, `terminal_blit_not_owned`, `
 
 - The host retains the original descriptor, copies a bounded immutable frame, and never reopens a process-supplied
   path. Replacing the pathname cannot redirect the read.
-- Handles are bound to the thread, mod generation, raster and process lifetime; stopping/reloading the process
-  revokes them.
+- Handles are bound to the thread, the mod's source, raster and process lifetime; stopping the process or changing
+  the mod revokes them.
 - Frames are limited to 4,096 pixels per side (64 MiB for RGBA), with one newest pending image per raster.
 - General POSIX shared memory is not granted by the sandbox; the private file works under the existing process
   sandbox.
@@ -8164,10 +8336,11 @@ sixteen). The host allows sixteen sessions in all.
 
 Sessions:
 
-- Are bound to the calling mod, thread and admitted generation.
+- Are bound to the calling mod and thread.
 - Render only in terminal components owned by that mod.
-- Stop when the thread, repository, permission context or admitted generation changes, or the mod unloads. A stop
-  hangs up the program (SIGHUP) and kills it 2 s later if it still runs.
+- Stop when the thread, repository or permission context changes, or when the mod is turned off, its source changes
+  or it loses the grant an unsandboxed session used. Reloading another mod, or changing a setting, leaves them
+  running. A stop hangs up the program (SIGHUP) and kills it 2 s later if it still runs.
 - Queued requests and terminal input retain their original binding and cannot address a replacement session.
 - A focused `terminal` component receives keys; Ctrl+] (or Ctrl+5) leaves it.
 
@@ -8272,341 +8445,51 @@ from `sites` can cause that loop, so the host skips the render.
 
 ## Protected authority (macOS)
 
-Use it when you deploy or reason about the macOS authority broker: what it protects, how changes are
-authenticated, where its trust boundary ends, and how it is pinned, reset and removed. For what a user sees, see
+Use it when you reason about what OMD protects and where that protection ends. For what a user sees, see
 [Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md).
 
-Host behavior outside the mod API. macOS only: the broker is a LaunchDaemon.
+Host behavior outside the mod API.
 
-### The broker
+### The trust model
 
-`omd-package broker install` (sudo) deploys an OS-separated broker as two LaunchDaemons:
+An installed user-scope mod is trusted like an npm package: once you trust it, it runs with the capabilities you
+granted, as your user. OMD doesn't defend against you, an administrator, or an unsandboxed process running as your
+user. It defends against the agent and against accidents.
 
-| Daemon | Runs as | Socket | Answers |
-| --- | --- | --- | --- |
-| The broker | The hidden `_omdbroker` account, which owns `/Library/Application Support/OhMyDiff/broker` (mode 0700) | `/var/run/dev.ohmydiff.broker.sock` | Pinned hardened-runtime binaries (see below) |
-| `omd-broker power` | root | `/var/run/dev.ohmydiff.broker.power.sock` | Only the broker's account |
-
-The broker answers a peer only when its kernel audit token identifies a hardened-runtime binary with a code
-directory hash pinned by root. The broker gets the running peer's signing status and code directory hash from the
-kernel rather than reading its executable. It can therefore verify binaries installed under a private home folder.
-
-`omd-broker power` does one thing: it sets `SleepDisabled` for
-[power holds](reference/sessions-and-turns.md#power-holds-power_hold_v1). It restores the previous value when the last hold
-ends, when the broker exits, or when `omd-broker power` restarts after a crash. It then sleeps the Mac if the lid is
-closed.
-
-### Without the broker
-
-Without the broker, credential profiles, the trusted grant set, the task ledger and contract state are files in the
-mod store. Any process running as the user can read or change them, including an explicitly unsandboxed child, and
-`status.authority` reports `unprotected (same-user)`.
-
-Agent commands that Codex runs in its sandbox can't reach the mod store, workspace leases, `host.json` protected
-paths or secret files. Commands Codex runs without its sandbox (approved escalations, allow rules, full access, an
-external sandbox) can reach them.
-
-### What the broker protects
-
-While the root-owned daemon plist exists, `status.authority` reports `protected (OS-separated broker)` and the host
-protects credentials, the runner, grants and the ledger as below. When the broker can't be reached, the host fails
-closed with `authority_broker_unavailable`: mods stay inactive and the session continues without them.
-
-#### Credentials and secrets
-
-The broker stores credential profiles, secrets and sign-in tokens; enrollment never writes them to the user's disk.
-A mod's own secrets do leave the broker: `sidecars.start` places them in the sidecar's environment
-(`OMD_SECRETS`), so a same-user process can read them as described in
-[Trust boundary and limits of the broker](#trust-boundary-and-limits-of-the-broker).
-
-#### Runner grants
-
-Mod callbacks run only under the `omd-runner` beside the host executable whose path and digest the broker stores as
-a runner grant.
-
-- Only `omd-mod init`, `omd-mod authorize-runner STORE` (the installer runs it after each update) and broker grant
-  import grant a runner; trusting or installing packages never does.
-- A runner that doesn't match fails with `runner_unverified`, and `runner_changed` when the binary changes after
-  verification. A missing runner fails with `runner_unavailable`, with no fallback to another program.
-- The compiled-module cache in `<store>/cache/code` contains only V8 bytecode. While the broker or an administrator
-  policy pins trust, the runner ignores the cache and compiles the trusted package source. Otherwise the runner uses
-  the cache. That adds no authority, because a process that can write the store can already change trust through
-  `mods.json`.
-
-#### Selection grants
-
-The host accepts a mod selection only when the broker has the same grant (path, digest, capabilities, scope and
-secret environment), otherwise `grant_not_brokered`. Enabling, disabling and settings changes don't touch the grant.
-
-- `trust`, `trust-all`, exact broker grant import and package installs or updates add grants, and only for the
-  selections they change, so an entry another process adds to `mods.json` is never granted by an unrelated change.
-- Removing a selection revokes its grant without authorization.
-- A running mod whose grant disappears is unloaded at the next reload, and all mods unload while the broker can't be
-  reached.
-- The host re-reads grants when `mods.json` changes and at most every 2 s otherwise.
-
-#### Ledger and contract anchors
-
-The broker anchors every task-ledger record and contract-state write. The host refuses a ledger or contract state
-that differs from its anchor, including a deleted one (`evidence_anchor_mismatch`,
-`contract_state_anchor_mismatch`).
-
-- State that was never anchored (created before `broker install` or after `broker reset`) is anchored as found when
-  it is next opened.
-- A record is written before it is anchored, and a record whose anchor fails is removed.
-
-### Authenticating changes
-
-Changing grants or enrolled credentials makes the broker ask the logged-in user to authenticate in a system dialog
-(right `dev.ohmydiff.broker.grant`). Without a GUI login session, for example over SSH, OMD asks for the macOS
-login password in the TUI or terminal instead, and the broker checks it against the connecting user's own account.
-
-- Mods can't produce that prompt: their prompts always name the asking mod.
-- Each change includes a single-use broker challenge bound to its digest and a generation check, so a stale writer
-  is refused.
-- Broker policy values need an administrator (`dev.ohmydiff.broker.policy`).
-
-### Trust boundary and limits of the broker
-
-The trust boundary is the OS plus the pinned binaries. Broker install and pin accept only the helper and binaries
-listed in a release manifest signed by the Oh My Diff release key. Later privileged steps run from a root-owned copy
-of the broker tooling. As a result, a locally built or replaced binary can't be pinned.
-
-The broker doesn't protect against an administrator or root. With the broker deployed, a process running as the same
-user can and can't do the following:
-
-| Asset | A same-user process can | It can't |
-| --- | --- | --- |
-| Grants | Edit `mods.json`, and remove a selection, which revokes its grant | Add or widen a grant without the broker's authentication dialog (the host rejects it with `grant_not_brokered`) |
-| Credential tokens | Use enrolled credentials against their enrolled origins, through OMD or a sidecar's gateway path | Read a token, or send it to another origin |
-| Mod secrets (`OMD_SECRETS`) | Read a mod's secrets by editing its service grant in the user-writable `host.json`, because the secrets are placed in the sidecar's environment | Read them through an OMD API; OMD offers no secrets-read API |
-| Ledger and contract state | Edit or delete the files | Make the host accept them: a record that differs from its anchor is refused |
-| The runner | Replace the `omd-runner` binary | Run mod callbacks under it (`runner_changed`) |
-| Files and the TUI | Read every user-readable file (for example `~/.codex/auth.json` or other secret files) and drive OMD interactively | Skip the authentication dialog, which still appears for each change |
-
-### Broker pinning, reset and uninstall
-
-- Installs, upgrades and rollbacks of signed releases pin their binaries (one sudo prompt), and `omd-package broker
-  pin` re-pins by hand.
-- `omd-package broker reset` clears grants and anchors but keeps credentials.
-- `omd-package broker uninstall` removes the daemon, account, rights and all broker state, returning to same-user
-  mode.
-
-## Administrator policy and managed deployment
-
-Use it when an organization restricts which mods run, pins and deploys packages with `package-sync`, or recovers
-from a managed failure. Storing the policy in the broker needs [protected authority](reference/protected-authority.md).
-
-Policy `schema` 1, read by the host on Apple Silicon macOS; it isn't part of the mod API.
-
-An organization restricts and deploys mods through one administrator policy. OMD reads it from the broker (key
-`mods`) when the broker is deployed and has one, otherwise from the root-owned file `/Library/Application
-Support/OhMyDiff/policy.json`.
-
-### Installing and replacing the policy
-
-- With the broker, `omd-mod policy set FILE` stores the policy in the broker and needs an administrator
-  (`dev.ohmydiff.broker.policy`); `policy rollback` swaps it with the value it replaced and `policy clear` removes
-  it.
-- Without the broker, `omd-package policy install FILE` (sudo) checks the policy and writes the file (mode 0644,
-  keeping the replaced one), `policy rollback` swaps them back and `policy remove` deletes it.
-- A policy file or folder that isn't owned by root or is writable by anyone else fails with
-  `managed_policy_untrusted` and no mod loads until it is fixed.
-
-OMD never contacts a vendor for policy and there is no remote disable: restrictions are an organization's own
-decision, made on the machine.
-
-### Policy fields
-
-The policy is one JSON object of at most 64 KiB. Unknown fields fail with `managed_policy_invalid`.
-
-| Field | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `schema` | `1` | required | Policy format version. |
-| `managed_only` | boolean | `false` | Load only the packages the policy lists. |
-| `sideload` | boolean | `true` | Allow user packages without [broker-protected install provenance](#package-source-provenance). |
-| `sources` | string array | none (any source) | Source prefixes installs and loads must match. |
-| `updates` | `"user"` or `"managed"` | `"user"` | Who updates and rolls back installed packages. |
-| `deny` | mod id array | `[]` | Mod ids that never load. |
-| `capabilities` | capability array | none (every capability) | The most any unmanaged mod is granted. |
-| `index` | `{sha256, locations}` | none | A package index, read from the first absolute path in `locations` whose bytes match `sha256`. |
-| `registry` | URL | none | The npm registry for `npm:` sources that name none. |
-| `packages` | entry array | `[]` | Managed packages, described in [Managed `packages` entries](#managed-packages-entries). |
-
-`omd-mod policy check FILE` checks these rules before you install a file.
-
-### Policy file example
-
-Replace each `SHA256` with the 64-character hex digest of the package or index, and `COMMIT` with a commit hash.
-
-```json
-{
-  "schema": 1,
-  "managed_only": false,
-  "sideload": true,
-  "updates": "user",
-  "sources": ["/Library/OhMyDiff/packages/", "npm:https://npm.example.com/@corp/"],
-  "deny": ["old_tool"],
-  "capabilities": ["commands", "interception", "store"],
-  "index": {"sha256": "SHA256", "locations": ["/Volumes/mirror/index.json", "/Library/OhMyDiff/index.json"]},
-  "registry": "https://npm.example.com",
-  "packages": [
-    {
-      "id": "corp_guard",
-      "source": "corp_guard@2.0.0",
-      "sha256": "SHA256",
-      "capabilities": ["interception"],
-      "tier": "append",
-      "settings": {"mode": "strict"},
-      "percent": 20
-    },
-    {
-      "id": "corp_guard",
-      "source": "/Library/OhMyDiff/packages/corp_guard",
-      "sha256": "SHA256",
-      "capabilities": ["interception"],
-      "tier": "append",
-      "mirrors": ["git+https://git.example.com/guard.git#COMMIT"]
-    }
-  ]
-}
-```
-
-The two `corp_guard` entries are a rollout: 20% of accounts get `2.0.0` and the rest keep the folder package.
-
-### Policy controls and refusals
-
-The controls apply to user and project selections; packages the policy lists are never refused by them:
-
-| Field | Refusal |
+| Protection | What it stops |
 | --- | --- |
-| `deny` | `managed_denied`: the mod ids are revoked. |
-| `managed_only` | `managed_only`: only managed packages load. |
-| `capabilities` | `managed_capability_denied`: a capability outside the list, for example `approve.override`, is withheld from every unmanaged mod. |
-| `sideload: false` | `managed_sideload_denied`: user packages need broker-protected install provenance, and `trust` refuses. |
-| `sources` | `managed_source_denied` (rules below) |
-| `updates: "managed"` | `managed_updates_denied`: users can't update or roll back installed packages. |
+| `protected_paths` | Commands the agent runs in its Codex sandbox can't read or write the mod store, workspace leases, `host.json` or secret files |
+| User-only operations and package confirmation | Install, update, trust and credential enrollment need the user in a native confirmation; the agent, a mod's text or a package's scripts can't approve a new capability |
+| Admission budgets | A mod can't flood the host: host-call, runner-time and queue limits ([Limits](reference/limits.md)) |
+| Credential gateway and redaction | Mods and sidecars use credentials only through the host, bound to an origin; tokens and secrets are redacted from output and logs |
+| Seatbelt runner | Each `omd-runner` runs under a deny-by-default macOS sandbox profile, with `eval` and WebAssembly code generation off |
+| Source pins | User-scope source edits reload under the existing declared grants. Project-scope mods, and user-scope mods inside a repository an agent session can write, pin the exact source digest: changed source stays unloaded (`source_changed`) until the user trusts it again |
+| Program pins | Programs in the repository, temporary roots or other agent-writable paths are pinned by hash. System and Homebrew programs outside those roots use the mod's allow-list without a hash prompt |
 
-`sources` rules:
+Commands Codex runs in its sandbox can't reach the protected files. Commands it runs without the sandbox (approved
+escalations, allow rules, full access, an external sandbox) can, because they run as the same user.
 
-- Installs and loads need an allowed source namespace: a folder path, `git+URL`, `index:PATH#ID` or
-  `npm:REGISTRY/NAME`.
-- A match needs an exact reference or a `/` or `#` boundary. Traversal segments are refused.
-- Loads without protected provenance report `managed_source_unverified`.
+### Credentials and secrets
 
-These refusals apply at every reload, so revoking takes effect immediately, and `/omd` lists them.
+Credential profiles, secrets and sign-in tokens are files with mode 0600 in the mod store, behind the credential
+gateway. The host attaches a token only to requests for the enrolled origin and no API reads it back. A mod's own
+secrets are placed in the environment of its sidecar (`OMD_SECRETS`), so that sidecar can read them.
 
-Codex's managed requirements set the approval floor, and `approve.override` never overrides them. To withhold
-approval authority itself, leave `approve` and `approve.override` out of the `capabilities` list.
+### Evidence and contract state
 
-An administrator's required `model_send` policy does not cover web search, which
-[final-request policies](reference/final-request-policy.md) never see.
+The task ledger, contract state and revision logs are plain files in the mod store. They carry no anchors or
+signatures, so they catch accidents (a torn write, a stale writer) but not a same-user process that rewrites them.
 
-### Package-source provenance
+### What a same-user process can do
 
-Package-source provenance is the broker's record of where a user package came from. It binds the package id, path
-and content hash in the broker's protected grants, and the `sources` and `sideload` restrictions check it.
-
-- Only a verified online package install records it; editable locks, offline cache claims and broker grant import
-  cannot establish origin.
-- Under source or sideload restrictions, user packages without this evidence stay unloaded, including file-policy
-  deployments without a broker.
-- Git verification reads fresh fetched objects with isolated configuration; cached URL rewrites, replacement refs
-  and editable cached objects cannot certify origin.
-- Reinstall from a verified source with the broker deployed to establish evidence.
-- Managed packages use the administrator's pins directly.
-
-### Managed `packages` entries
-
-Each `packages` entry pins a package's exact content (`sha256`) and its grant (`capabilities`, `dependencies`,
-`secret_environment`); the policy is the grant, so a managed package needs no broker grant or user prompt. A policy
-can't grant install scripts.
-
-| Entry field | Type | Meaning |
-| --- | --- | --- |
-| `id` | mod id | Required. The package's mod id. |
-| `source` | string | Required. A folder path, `ID@VERSION` from `index`, `git+URL` or `npm:` reference. |
-| `version` | string | Optional version applied to an `ID` or `npm:` source. |
-| `sha256` | hex digest | Required. The exact package content. |
-| `capabilities` | capability array | Required. The capabilities granted. |
-| `dependencies` | boolean | Default `false`. Grants the package's declared dependencies. |
-| `secret_environment` | string array | Secret environment variables granted. |
-| `settings` | object | Setting values; `policy explain` reports their origin as `managed`. |
-| `mirrors` | string array | Sources tried in order after `source`. |
-| `users` | string array | Account names the entry targets. |
-| `percent` | 1–100 | Targets a stable share of accounts per package id. |
-| `projects` | absolute path array | Lists folders the session's repository must be inside, compared after resolving symlinks. |
-| `tier` | `"prepend"` or `"append"` | Places the package's interceptors: `prepend` outside every other mod, `append` inside. |
-
-- For each id the first entry that applies is the target and later entries are fallbacks, so a rollout lists the
-  new content first and the current content after it.
-- Managed selections take precedence over project and user ones (`shadowed_by_managed_scope`), and `/omd` and
-  `omd-mod disable` refuse them (`managed_by_policy`).
-- Only the policy grants the managed scope and tiers: a `mods.json` selection that claims either is refused
-  (`unsupported_scope`).
-- When a managed package's required interceptor is beneath a handler, that handler may answer without `next` only
-  with a deny. Any other such answer is invalid. Other mods can skip optional transforms but never a managed
-  required interceptor.
-
-### Deploying with `omd-mod package-sync`
-
-`omd-mod package-sync STORE` deploys the policy unattended for the account that owns the store, typically from the
-organization's own launch agent or configuration tool after it installs the policy; it takes no confirmation.
-
-For every applicable entry across projects, `package-sync` first looks in the content-addressed package cache.
-If the package is absent, the normal package resolver tries its `source`, then each mirror in order:
-
-- `ID@VERSION` uses the first `index` location whose bytes match its sha256.
-- `npm:` sources without a registry use `registry` and the user's own `.npmrc` tokens (the policy contains no
-  secrets).
-
-These are refused:
-
-- content that differs from the pin (`managed_integrity_mismatch`);
-- dependencies the policy doesn't list;
-- packages with lifecycle scripts (`managed_lifecycle_requires_approval`, installed interactively instead).
-
-Only when every entry verifies does sync record a new generation in `STORE/managed.json`; otherwise it fails with
-`managed_sync_incomplete` and the previous generation stays active. `--offline` uses the cache and local sources
-only, and `--rollback` makes the previous generation active again.
-
-### Managed load behavior
-
-- At load, a target that is deployed runs; otherwise a deployed fallback keeps running and `managed_pending_sync`
-  is reported.
-- Dependencies and their versions are read from hash-verified package manifests, never from editable deployment
-  metadata. The dependencies of a running entry load with it under their own policy entry, even when that entry
-  doesn't target the account or project.
-- Content the policy no longer lists never runs, so removing an entry or changing its pin revokes it at once and an
-  administrator's `policy rollback` with an unchanged cache restores the previous generation offline.
-- A target has no running package if it has not been deployed, `managed.json` was reset or cannot be read, its
-  content is stale, or the host never successfully inspected it. The host then refuses every operation on an
-  interception surface covered by that target's policy `capabilities`, with `intercept_required_failed: ID: REASON`,
-  until `package-sync` deploys it. Tool calls stay blocked between installing a policy and its first sync.
-- In that state, a broken `mods.json` drops only user and project mods.
-- Managed reloads reject broken selections individually so a user mod cannot prevent policy updates.
-- If authority cannot be read or authenticated, interception fails closed until authority recovers.
-- Generated type-file errors appear in `reload_error` and do not prevent host startup or policy enforcement.
-
-### Inspecting managed state
-
-- `omd-mod policy show` prints the effective policy and its origin.
-- `policy check FILE` validates one.
-- `policy explain STORE [PROJECT_DIR]` lists the account, each target and whether it is deployed, the deployment
-  generation, and every selection with its scope, tier, effective state, refusal and the origin of each setting
-  (`managed`, `user` or `default`).
-- `status.managed` and `selection-status` report the same; `status.managed.unserved` lists the targets failing
-  closed and why, and an unreadable deployment record appears as `managed_error` instead of failing the view.
-
-### Recovery
-
-Recovery stays local and offline. `/omd`, `omd mods disable ID` and `omd-mod reset STORE mods.json` recover
-user and project mods; managed packages keep running while the policy lists them. Running the upstream `codex`
-recovers from every customization.
-
-When a managed package fails, its required interceptors fail closed (`intercept_required_failed`) until an
-administrator changes or rolls back the policy. `omd-mod reset STORE managed.json` then `package-sync` repairs an
-unreadable deployment record, and until that sync the policy's targets fail closed as above.
+| Asset | A same-user process can |
+| --- | --- |
+| Grants | Edit `mods.json` and so change what loads |
+| Credential tokens | Read the 0600 store, like `~/.codex/auth.json` and other files the user can read |
+| Mod secrets (`OMD_SECRETS`) | Read them from the store or a sidecar's environment |
+| Ledger and contract state | Edit or delete the files |
+| The runner | Replace the `omd-runner` binary |
+| Peer mailboxes | Write or read them ([peers](reference/sessions-and-turns.md#peer-sessions-peer_sessions_v1)) |
 
 ## Plugin components and shell commands
 
@@ -8925,7 +8808,8 @@ omd/resource/read {reference}
 #### `omd/configuration`
 
 This experimental method targets the authenticated connection's terminal owner. It does not accept an owner
-ID or another client's token in the request. Unknown actions and extra fields fail.
+ID to select another owner or another client's token in the request. Render context tokens only fence the current
+owner; they grant no authority. Unknown actions and extra fields fail.
 
 ```text
 omd/configuration {action: 'read'}
@@ -8938,6 +8822,8 @@ omd/configuration {action: 'catalog'}
 // → {status, view, packages, builtins}
 omd/configuration {action: 'command', command, args}
 // → {status: 'completed', result, snapshot, catalog}
+omd/configuration {action: 'render', context, generation, input}
+// → {input, result, answered_by, trace}
 ```
 
 `read` returns the effective package list, including inherited values and terminal overrides. `write` follows
@@ -8953,6 +8839,14 @@ requires a selected conversation and retains capability, source, policy and turn
 the command outcome, `snapshot` the resulting view, and `catalog` the updated runtime status. It grants no
 additional permissions to tool or event callbacks. Delegated panels and prompts go only to that terminal's
 attached clients. View row actions should continue to use token-bound `omd/action`.
+
+Owner view publications expose `input.render_hooks` with `available`, `matchers`, `generation`, and `context`. The optional matcher array permits conservative filtering against the full render input; absent or null matchers require dispatch. For `render`,
+copy the generation and context from that publication and supply the full render input (component, ID, surface,
+viewport, lifecycle, owner, and props). The host preserves that input and checks the authenticated owner, selected
+conversation, context revision, and runtime generation before and after execution. A changed context returns
+`terminal_context_changed`; discard the answer and wait for the current owner's publication. Clients must also
+bind queued requests and cached results to their local connection and conversation, rejecting answers after either
+changes. Ordinary same-context state refreshes may retain the previous drawing while a new answer arrives.
 
 #### `omd/recovery/read` and `omd/recovery/apply`
 
@@ -8976,9 +8870,10 @@ Attached recovery reads report this terminal’s effective values, inherited def
   `config.set` they need the terminal (`/omd`) or `omd-mod` and fail for a client with
   `client_surface_operation_unavailable`.
 - `resettable` names the files `/omd` and `omd-mod` can reset; a client reads it but cannot reset them.
-- When a mod's source changes after trust, its last trusted code keeps running. The mod and `reload_error` both
-  report `source_changed: ...`. The new source loads after `omd-mod trust` and a reload. Administered content that
-  no longer matches its pin reports `managed_content_stale: ...` instead and loads after `omd-mod package-sync`.
+- A project-scope source edit, or an edit to a user-scope mod inside the session's repository, reports
+  `source_changed: ...` and requires renewed trust before the new source loads. Other user-scope source-only edits
+  reload without renewed trust; newly declared capabilities or secret environment
+  names still require approval.
 
 ### Host notifications and server requests
 

@@ -11,6 +11,7 @@ struct State {
     sequence: u64,
     diagnostics: BTreeMap<String, String>,
     state_fingerprint: u64,
+    render_context: Value,
 }
 
 pub(super) struct Views {
@@ -77,10 +78,33 @@ impl Views {
                     epoch,
                     ..ModViewSnapshot::default()
                 },
+                render_context: json!({"epoch": epoch, "revision": 0, "owner": null, "thread_id": null}),
                 ..State::default()
             }),
             published: Mutex::new(None),
         }
+    }
+
+    pub(super) fn bind_render_context(&self, owner: Option<&str>, thread: Option<&str>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let revision = state.render_context["revision"]
+            .as_u64()
+            .unwrap_or_default()
+            + 1;
+        state.render_context["revision"] = json!(revision);
+        state.render_context["owner"] = json!(owner);
+        state.render_context["thread_id"] = json!(thread);
+    }
+
+    pub(super) fn render_context(&self) -> Value {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .render_context
+            .clone()
     }
 
     pub(super) fn published(&self) -> Option<Arc<ModViewSnapshot>> {
@@ -137,6 +161,7 @@ impl Views {
             let snapshot = &state.snapshot;
             if state.state_fingerprint != state_fingerprint
                 || snapshot.input["ledger"] != input["ledger"]
+                || snapshot.input["render_hooks"] != input["render_hooks"]
                 || snapshot.view != terminal.view
                 || snapshot.conflicts != terminal.conflicts
                 || snapshot.contributors != terminal.contributors

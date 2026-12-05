@@ -130,7 +130,8 @@ may connect to. It needs the `unix_sockets` capability (experimental).
 With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` without the session sandbox.
 
 - `cwd` may be absolute.
-- The first run of a binary asks the user, who can decline (`exec_program_declined`); see [Authority
+- A binary in the repository, a temporary root or another agent-writable path asks on first run and after a hash change; the user can decline
+  (`exec_program_declined`). System and Homebrew paths outside those roots do not prompt; see [Authority
   grants](authority-grants.md#os_access-manifest-field).
 - A program reached through a symlink outside the [repository](state-and-storage.md#session-directory-and-repository) runs as
   the link, so a version-manager shim such as `node` from mise or Volta runs the version it manages.
@@ -143,9 +144,7 @@ With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` with
 
 The child runs as the user: it can read every user-readable file (including secret files such as `~/.ssh` or
 `~/.codex/auth.json`), change mod stores and control files and start processes the host does not supervise. The host
-cannot undo its effects; only the OS-separated broker (see
-[Protected authority (macOS)](protected-authority.md#protected-authority-macos)) keeps grants, credentials and evidence
-anchors out of its reach.
+cannot undo its effects. See [Protected authority (macOS)](protected-authority.md#what-a-same-user-process-can-do).
 
 ### `output_artifact` and `exec.output_page`
 

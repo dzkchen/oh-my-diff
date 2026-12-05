@@ -3,9 +3,52 @@ const textual = ['text', 'button', 'markdown', 'code'];
 const kinds = [...containers, ...textual, 'line', 'input', 'select', 'multiselect', 'list', 'document', 'diff', 'image', 'raster', 'module', 'terminal', 'slot', 'native'];
 
 const flatten = children => [children].flat(Infinity).filter(child => child !== null && child !== undefined && typeof child !== 'boolean');
+const derived = new WeakSet();
 
-/** @type {typeof import('../jsx-runtime.d.ts').jsx} */
-export const jsx = (tag, props) => {
+const hash = text => {
+  let value = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) value = Math.imul(value ^ text.charCodeAt(index), 0x01000193) >>> 0;
+  return value.toString(16).padStart(8, '0');
+};
+
+const clip = (text, limit) => {
+  let bytes = 0;
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (bytes > limit) break;
+    out += char;
+  }
+  return out;
+};
+
+const identify = node => {
+  const text = String(node.text ?? '');
+  if (node.label === undefined) node.label = clip(text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\s+/g, ' ').trim(), 128) || 'Text';
+  if (node.id === undefined) {
+    const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+/, '').slice(0, 34).replace(/_+$/, '') || 'text';
+    node.id = `${slug}_${hash(text)}`;
+    derived.add(node);
+  }
+  return node;
+};
+
+const deduplicate = (items, seen = new Set()) => {
+  for (const item of items) {
+    if (typeof item !== 'object') continue;
+    if (derived.has(item) && seen.has(item.id)) {
+      let index = 2;
+      while (seen.has(`${item.id}_${index}`)) index += 1;
+      item.id = `${item.id}_${index}`;
+    }
+    if (typeof item.id === 'string') seen.add(item.id);
+    if (Array.isArray(item.children)) deduplicate(item.children, seen);
+  }
+  return items;
+};
+
+const build = (tag, props) => {
   if (typeof tag === 'function') return tag(props);
   if (!kinds.includes(tag)) throw new Error(`jsx_unsupported_element: ${String(tag)}`);
   const { children, ...rest } = props;
@@ -17,4 +60,15 @@ export const jsx = (tag, props) => {
   throw new Error(`jsx_children_unsupported: ${tag}`);
 };
 
+/** @type {typeof import('../jsx-runtime.d.ts').jsx} */
+export const jsx = (tag, props) => {
+  const node = build(tag, props);
+  if (tag === 'text') return identify(node);
+  if (containers.includes(tag) && node.children) deduplicate(node.children);
+  return node;
+};
+
 export const jsxs = jsx;
+
+/** @type {typeof import('../jsx-runtime.d.ts').Fragment} */
+export const Fragment = ({ children }) => deduplicate(flatten(children));

@@ -332,8 +332,40 @@ fn later_metadata_and_state_database_opt_out_override_earlier_records() {
             .len(),
         1
     );
-    fs::write(sqlite.join("state_6.sqlite"), b"future-state").unwrap();
-    assert!(index.call("sessions.list", json!({}), || true).is_err());
+    assert_eq!(codex_omd::sessions::state_database(&sqlite), db);
+    let other = sqlite.join("state_6.sqlite");
+    fs::write(&other, &bytes).unwrap();
+    let selected = codex_omd::sessions::state_database(&sqlite);
+    assert_eq!(selected, db);
+    for (database, count) in [(&other, 0), (&selected, 1), (&other, 0)] {
+        let index = SessionIndex {
+            database: Some(database),
+            ..index
+        };
+        assert_eq!(
+            index.call("sessions.list", json!({}), || true).unwrap()["sessions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+    }
+    fs::remove_file(&db).unwrap();
+    assert_eq!(
+        index
+            .call("sessions.list", json!({}), || true)
+            .unwrap_err()
+            .to_string(),
+        "session_policy_unavailable"
+    );
+    fs::remove_file(other).unwrap();
+    assert_eq!(
+        index.call("sessions.list", json!({}), || true).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

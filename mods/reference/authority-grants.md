@@ -11,8 +11,8 @@ Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 
 ## Which capabilities are authority grants
 
-An authority grant is a capability whose scope the manifest declares and the trust digest binds, so changed content
-or a wider scope needs a new trust. The authority grants are `os`, `approve`, `approve.override`, `http`,
+An authority grant is a capability whose scope the manifest declares. Newly declared capabilities or secret
+environment names need renewed trust; project-scope source edits also need renewed trust. The authority grants are `os`, `approve`, `approve.override`, `http`,
 `fs.external`, `mcp`, `policy`, `peers`, `power`, `autonomous`, `history_write` and `history_persist`. Of these,
 `approve.override`, `fs.external`, `mcp`, `peers`, `power`, `autonomous` and `history_write` are experimental.
 
@@ -32,11 +32,11 @@ Requires the `os` and `exec` capabilities. `os` without `os_access`, or the reve
   [repository](state-and-storage.md#session-directory-and-repository), or an absolute path.
 - A program inside the repository runs only when its absolute path is listed.
 - With `network: false`, unsandboxed runs use a profile that denies IP networking only.
-- Every unsandboxed `exec.run`, `process.start` and `terminal.pty` start asks once per mod and binary ("Run NAME for
-  mod ID?") and again when the binary's hash changes, as after an upgrade. A callback outside a command waits for the
-  answer.
+- Unsandboxed `exec.run`, `process.start` and `terminal.pty` ask once per mod and binary for programs in the
+  repository, temporary roots or other agent-writable paths, and again when the binary's hash changes. A callback outside a command waits for
+  the answer. System and Homebrew programs outside those roots need only the mod's `os_access` allow-list.
 - `exec.run`, `process.start` and `terminal.pty` share the pins in `program-pins.json` in the mod store. For headless
-  runs, pin a binary ahead of time with `omd-mod trust-program STORE MOD_ID PROGRAM`. Headless, an unpinned run fails
+  runs, pin a binary ahead of time with `omd-mod trust-program STORE MOD_ID PROGRAM`. Headless, a run requiring a missing pin fails
   with `program_unconfirmed`, and the error names the resolved path to pass as PROGRAM. MOD_ID must be an active mod
   whose `os_access` lists the program.
 - A declined prompt fails `exec_program_declined` or `process_program_declined`, and a terminal start returns
@@ -89,7 +89,8 @@ processes and panes at the next reload or call, and turns its approvals into `as
 `http`, `fs.external` and `mcp` give scoped access without an unrestricted child process. They are authority grants
 like `os`:
 
-- The trusted digest includes their manifest scope.
+- Project-scope trust pins their manifest scope with the source digest. User-scope edits may change the scope
+  within an already approved capability.
 - `--expires`, project scope and `omd-mod revoke` end them.
 - Status `mods[].authority` shows the scope.
 - An expired or revoked grant fails calls with `grant_expired`.

@@ -16,6 +16,7 @@ pub use chain::access_receipt;
 pub use chain::compose_rows;
 pub use chain::continue_operation;
 pub use chain::intercept_shared;
+pub use chain::interceptor_may_match;
 pub use persisted::PERSIST_WITHHELD;
 pub use persisted::persist_texts;
 pub use render::MOD_RENDER_COMPONENTS;
@@ -75,16 +76,6 @@ pub use view::owned_command;
 mod outcome;
 pub use outcome::ModCommandOutcome;
 mod package_manager;
-mod policy;
-pub use policy::MANAGED_POLICY_FILE;
-pub use policy::MANAGED_POLICY_KEY;
-pub use policy::MANAGED_SCOPE;
-pub use policy::Managed;
-pub use policy::ManagedPolicy;
-pub use policy::ManagedTier;
-pub use policy::load_managed;
-pub use policy::load_managed_from;
-pub use policy::managed;
 mod process;
 pub use bridge::ModHostCall;
 mod resources;
@@ -336,6 +327,7 @@ pub const MOD_HOST_FEATURES: &[&str] = &[
     "binary_evidence_v1",
     "package_controls_v1",
     "package_index_paging_v1",
+    "host_call_batch_v1",
     "tool_batch_success_v1",
     "code_mode_values_v1",
     "workspace_watch_key_v1",
@@ -679,10 +671,10 @@ pub fn authority_exposure(capabilities: &[String]) -> Vec<&'static str> {
     let granted = |name: &str| capabilities.iter().any(|c| c == name);
     let mut exposure = Vec::new();
     if granted("os") {
-        exposure.push("os: listed programs run unsandboxed as your account; they can read every file your account can read (including secret files such as ~/.ssh, ~/.codex/auth.json and browser profiles), change mod stores and control files, use the network as os_access allows, sign in through your SSH agent (SSH_AUTH_SOCK) and start processes OMD does not supervise. OMD sanitizes their environment and supervises, cancels and limits the processes it starts, but cannot undo their side effects. Only the OS-separated broker protects grants, credentials and evidence anchors from them.");
+        exposure.push("os: listed programs run unsandboxed as your account; they can read every file your account can read (including secret files such as ~/.ssh, ~/.codex/auth.json and browser profiles), change mod stores and control files, use the network as os_access allows, sign in through your SSH agent (SSH_AUTH_SOCK) and start processes OMD does not supervise. OMD sanitizes their environment and supervises, cancels and limits the processes it starts, but cannot undo their side effects.");
     }
     if granted("approve") {
-        exposure.push("approve: this mod may approve exec, patch, MCP and network requests inside its approves scope without asking you; managed-policy and host denials still apply and any error asks you.");
+        exposure.push("approve: this mod may approve exec, patch, MCP and network requests inside its approves scope without asking you; host denials still apply and any error asks you.");
     }
     if granted("approve.override") {
         exposure.push("approve.override: this mod may also approve commands your own execpolicy rules forbid.");
@@ -697,13 +689,13 @@ pub fn authority_exposure(capabilities: &[String]) -> Vec<&'static str> {
         exposure.push("mcp: this mod may connect the MCP servers in mcp_servers to its thread; command servers run as your account outside the sandbox like any configured MCP server, a URL server's credential profile (another mod's secret is refused) is sent to that origin, and their tools go through normal tool approvals.");
     }
     if granted("policy") {
-        exposure.push("policy: this mod may refuse other mods at load and withhold the host namespaces listed in policy.namespaces from them; it cannot grant anything, change managed policy or judge itself, and disabling it in /omd restores the other mods.");
+        exposure.push("policy: this mod may refuse other mods at load and withhold the host namespaces listed in policy.namespaces from them; it cannot grant anything or judge itself, and disabling it in /omd restores the other mods.");
     }
     if granted("peers") {
-        exposure.push("peers: this mod may discover and message instances of mods in your other OMD sessions on this mod store (in other repositories only when peer_access.projects is \"any\" on both sides) and receive their messages as untrusted data; delivery never starts a turn or shares authority, and messages are countersigned by the authority broker, so peers work only while it is deployed.");
+        exposure.push("peers: this mod may discover and message instances of mods in your other OMD sessions on this mod store (in other repositories only when peer_access.projects is \"any\" on both sides) and receive their messages as untrusted data; delivery never starts a turn or shares authority. Messages pass through an unsigned mailbox in your OMD home, so any program running as your account can read or forge them.");
     }
     if granted("power") {
-        exposure.push("power: this mod may keep this Mac from idle sleep and, while the authority broker is deployed, from all sleep including a closed lid, for at most 24 hours per hold; every hold ends when the mod releases it, is disabled or changes, or OMD exits, and the previous sleep setting comes back. A closed Mac keeps running and draws battery and heat.");
+        exposure.push("power: this mod may keep this Mac from idle sleep for at most 24 hours per hold; every hold ends when the mod releases it, is disabled or changes, or OMD exits.");
     }
     if granted("autonomous") {
         exposure.push("autonomous: this mod may queue prompts that start turns while you are idle and continue a finished turn, within its autonomy limits; queued turns are labelled with the mod, keep your permissions and route, pause when you interrupt, and stop when you disable or revoke the mod.");
@@ -877,6 +869,100 @@ fn failure(message: impl ToString) -> io::Error {
     io::Error::other(message.to_string())
 }
 
+fn edit_distance(left: &str, right: &str) -> usize {
+    let right: Vec<char> = right.chars().collect();
+    let mut row: Vec<usize> = (0..=right.len()).collect();
+    for (index, left) in left.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = index + 1;
+        for (column, right) in right.iter().enumerate() {
+            let next = (row[column + 1] + 1)
+                .min(row[column] + 1)
+                .min(diagonal + usize::from(left != *right));
+            diagonal = row[column + 1];
+            row[column + 1] = next;
+        }
+    }
+    row[right.len()]
+}
+
+fn did_you_mean(value: &str, known: &[&str]) -> String {
+    known
+        .iter()
+        .map(|name| (edit_distance(value, name), *name))
+        .filter(|(distance, _)| (1..=2).contains(distance) && distance * 2 <= value.len())
+        .min()
+        .map(|(_, name)| format!(" (did you mean \"{name}\"?)"))
+        .unwrap_or_default()
+}
+
+const MANIFEST_FIELDS: &[(&str, &str)] = &[
+    ("incompatible_api", "api"),
+    ("incompatible_package_schema", "schema"),
+    ("incompatible_host_release", "compatibility"),
+    ("missing_host_features", "compatibility"),
+    ("invalid_host_compatibility_declaration", "compatibility"),
+    ("invalid_description", "description"),
+    ("invalid_codex_config", "codex_config"),
+    ("unsupported_adapter", "adapter"),
+    ("invalid_adapter_module", "adapter_module"),
+    ("unsupported_or_duplicate_capability", "capabilities"),
+    ("invalid_subscriptions", "subscriptions"),
+    ("capability_denied", "subscriptions"),
+    ("invalid_os_access", "os_access"),
+    ("invalid_approves", "approves"),
+    ("invalid_http_access", "http_access"),
+    ("invalid_fs_access", "fs_access"),
+    ("invalid_mcp_servers", "mcp_servers"),
+    ("invalid_policy", "policy"),
+    ("invalid_peer_access", "peer_access"),
+    ("invalid_autonomy", "autonomy"),
+    ("invalid_request_policy", "capabilities"),
+    ("invalid_requires", "requires"),
+    ("invalid_dependencies", "dependencies"),
+    ("dependency_declared_twice", "requires"),
+    ("invalid_license", "license"),
+    ("invalid_provenance", "provenance"),
+    ("invalid_contributes", "contributes"),
+    ("settings_schema_must_be_object", "settings_schema"),
+    ("unsupported_settings_schema", "settings_schema"),
+    ("settings_schema_properties_required", "settings_schema"),
+    ("invalid_lifecycle_scripts", "lifecycle"),
+    ("invalid_package_assets", "assets"),
+    ("invalid_exec_environment", "exec_environment"),
+    ("unsupported_or_duplicate_environment_access", "environment"),
+    ("service_contract_limit", "services"),
+    ("invalid_service_export", "services"),
+    ("invalid_service_import", "services"),
+    ("service_self_import", "services"),
+    ("service_capability_required", "services"),
+];
+
+fn manifest_key_line(manifest: &[u8], key: &str) -> Option<usize> {
+    let text = std::str::from_utf8(manifest).ok()?;
+    let needle = format!("\"{key}\"");
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for (index, byte) in text.bytes().enumerate() {
+        if quoted {
+            (escaped, quoted) = (!escaped && byte == b'\\', escaped || byte != b'"');
+            continue;
+        }
+        match byte {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' if depth == 1
+                && text[index..].starts_with(&needle)
+                && text[index + needle.len()..].trim_start().starts_with(':') =>
+            {
+                return Some(text[..index].matches('\n').count() + 1);
+            }
+            b'"' => quoted = true,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// A selection that never reaches activation; a later reload stays transactional.
 fn reject(
     initial: bool,
@@ -1030,7 +1116,13 @@ fn concurrently<T: Send, R: Send>(
 }
 
 /// A mod's validated registrations, its source use, and its unused grants and environment.
-type Inspection = (Registered, ModSourceUse, Vec<String>, Vec<String>);
+type Inspection = (
+    Registered,
+    ModSourceUse,
+    Vec<String>,
+    Vec<String>,
+    Option<process::InspectedRunner>,
+);
 
 fn fail(initial: bool, loaded: &mut Loaded, error: io::Error) -> Result<()> {
     if !initial {
@@ -1042,43 +1134,16 @@ fn fail(initial: bool, loaded: &mut Loaded, error: io::Error) -> Result<()> {
     Ok(())
 }
 
-/// Why activation refuses `selection` of the inspected `package`: `Err` when the selection is invalid, `Ok(Some(_))` when only administrator policy refuses it.
-fn selection_verdict(
-    selection: &ModSelection,
-    package: &ModPackage,
-    sha256: &str,
-    administered: bool,
-    grants: Option<&BTreeSet<String>>,
-    managed: Option<&ManagedPolicy>,
-) -> Result<Option<String>> {
-    if !administered
-        && (!MOD_SCOPES.contains(&selection.scope.as_str()) || selection.tier.is_some())
-    {
-        return Err(failure(format!(
-            "unsupported_scope: {}; the managed scope and tiers come only from administrator policy",
-            selection.scope
-        )));
+/// Why activation refuses `selection` of the inspected `package`.
+fn selection_verdict(selection: &ModSelection, package: &ModPackage, sha256: &str) -> Result<()> {
+    if !MOD_SCOPES.contains(&selection.scope.as_str()) {
+        return Err(failure(format!("unsupported_scope: {}", selection.scope)));
     }
-    if !administered
-        && grants.is_some_and(|grants| !grants.contains(&store::grant(&json!(selection))))
-    {
+    if !selection.source_current(sha256) {
         return Err(failure(format!(
-            "grant_not_brokered: {} has no protected grant; re-trust it in /omd or with omd-mod trust",
-            selection.path.display()
+            "source_changed: {} changed after it was trusted; review it in /omd or run omd mods update {}",
+            package.id, package.id
         )));
-    }
-    if sha256 != selection.sha256 {
-        return Err(failure(if administered {
-            format!(
-                "managed_content_stale: {} differs from the administrator-pinned sha256; run omd-mod package-sync",
-                package.id
-            )
-        } else {
-            format!(
-                "source_changed: {} changed after it was trusted; review it in /omd or run omd mods update {}",
-                package.id, package.id
-            )
-        }));
     }
     if package
         .capabilities
@@ -1092,23 +1157,12 @@ fn selection_verdict(
         return Err(failure(format!("capability_denied: {}", package.id)));
     }
     check_secret_environment(package, &selection.secret_environment)?;
-    validate_stored_settings(package, &selection.settings)?;
-    Ok(managed.filter(|_| !administered).and_then(|policy| {
-        policy.refusal(
-            &package.id,
-            &package.capabilities,
-            store::authenticated_source(selection, &package.id, grants).as_deref(),
-        )
-    }))
+    validate_stored_settings(package, &selection.settings)
 }
 
 /// Scope precedence over valid enabled `(id, selection)` candidates: `None` wins its mod ID, otherwise why it loses.
 fn precedence(candidates: &[(&str, &ModSelection)]) -> Vec<Option<String>> {
-    let rank = |scope: &str| match scope {
-        MANAGED_SCOPE => 2,
-        "project" => 1,
-        _ => 0,
-    };
+    let rank = |scope: &str| u8::from(scope == "project");
     candidates
         .iter()
         .map(|(id, selection)| {
@@ -1298,10 +1352,11 @@ pub struct ModSourceUse {
     pub environment: Vec<String>,
 }
 
-fn quoted_calls(source: &str, marker: &str) -> Result<Vec<String>> {
+fn quoted_calls(source: &str, marker: &str) -> Result<Vec<(String, usize)>> {
     let mut rest = source;
     let mut values = Vec::new();
     while let Some(index) = rest.find(marker) {
+        let offset = source.len() - rest.len() + index;
         rest = &rest[index + marker.len()..];
         let value = rest.trim_start();
         let quote = value
@@ -1315,11 +1370,11 @@ fn quoted_calls(source: &str, marker: &str) -> Result<Vec<String>> {
             .bytes()
             .position(|byte| byte == quote)
             .ok_or_else(|| failure(format!("unterminated_source_use: {marker}")))?;
-        values.push(value[..end].to_owned());
+        values.push((value[..end].to_owned(), offset));
         rest = &value[end + 1..];
     }
     values.sort();
-    values.dedup();
+    values.dedup_by(|next, kept| next.0 == kept.0);
     Ok(values)
 }
 
@@ -1375,7 +1430,7 @@ fn cached_source_use(
     sha256: &str,
     package: &ModPackage,
     registrations: &Registrations,
-    code: impl FnOnce() -> String,
+    code: impl FnOnce() -> Vec<(String, String)>,
 ) -> Result<SourceUseScan> {
     type Scans = HashMap<String, (ModPackage, Registrations, SourceUseScan)>;
     static SCANS: std::sync::LazyLock<Mutex<Scans>> = std::sync::LazyLock::new(Default::default);
@@ -1402,15 +1457,34 @@ fn cached_source_use(
 }
 
 fn source_use(
-    source: &str,
+    files: &[(String, String)],
     package: &ModPackage,
     registrations: &Registrations,
 ) -> Result<SourceUseScan> {
-    let mut operations = quoted_calls(source, "host.call(")?;
-    operations.extend(quoted_calls(source, "host.tryCall(")?);
-    operations.sort();
-    operations.dedup();
-    let services = quoted_calls(source, "services.call(")?;
+    let joined = files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = joined.as_str();
+    let locate = |offset: usize| {
+        let mut start = 0;
+        for (name, text) in files {
+            if offset <= start + text.len() {
+                let line = source[start..offset].matches('\n').count() + 1;
+                return format!("{name}:{line}");
+            }
+            start += text.len() + 1;
+        }
+        String::new()
+    };
+    let mut calls = quoted_calls(source, "host.call(")?;
+    calls.extend(quoted_calls(source, "host.tryCall(")?);
+    calls.sort();
+    calls.dedup_by(|next, kept| next.0 == kept.0);
+    let operations: Vec<String> = calls.iter().map(|(name, _)| name.clone()).collect();
+    let service_calls = quoted_calls(source, "services.call(")?;
+    let services: Vec<String> = service_calls.iter().map(|(name, _)| name.clone()).collect();
     let visible = outside_literals(source);
     let mut environment = Vec::new();
     for (name, needles) in [
@@ -1429,29 +1503,33 @@ fn source_use(
             visible.as_str()
         };
         // A needle counts only at an identifier boundary, so `prefetch(` is not `fetch(`.
-        if let Some(needle) = needles.iter().find(|needle| {
-            text.match_indices(*needle).any(|(offset, _)| {
-                !text[..offset]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-            })
+        if let Some((needle, offset)) = needles.iter().find_map(|needle| {
+            text.match_indices(*needle)
+                .find(|(offset, _)| {
+                    !text[..*offset]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+                })
+                .map(|(offset, _)| (*needle, offset))
         }) {
-            environment.push((name, *needle));
+            environment.push((name, needle, offset));
         }
     }
-    if let Some((name, needle)) = environment
+    if let Some((name, needle, offset)) = environment
         .iter()
-        .find(|(name, _)| !package.environment.iter().any(|declared| declared == name))
+        .find(|(name, _, _)| !package.environment.iter().any(|declared| declared == name))
     {
         return Err(failure(format!(
-            "undeclared_environment_use: {name} ({needle})"
+            "undeclared_environment_use: {name} ({needle}) at {}",
+            locate(*offset)
         )));
     }
     let environment: Vec<String> = environment
         .into_iter()
-        .map(|(name, _)| name.to_owned())
+        .map(|(name, _, _)| name.to_owned())
         .collect();
+    let declared = |name: &str| package.capabilities.iter().any(|cap| cap == name);
     let used_capabilities = |operation: &String| -> Result<Vec<String>> {
         let used = if operation == "app.request" {
             let named = crate::app_routes::classes_named_in(source);
@@ -1471,15 +1549,9 @@ fn source_use(
             };
             let mut required = call.capabilities()?;
             required.extend(call.alternative_capabilities());
-            if operation == "model.fork"
-                && required.iter().any(|capability| {
-                    !package
-                        .capabilities
-                        .iter()
-                        .any(|declared| declared.as_str() == *capability)
-                })
+            if operation == "model.fork" && !required.iter().all(|capability| declared(capability))
             {
-                return Err(failure(format!("undeclared_operation_use: {operation}")));
+                return Ok(Vec::new());
             }
             let mut used = package
                 .capabilities
@@ -1487,7 +1559,6 @@ fn source_use(
                 .filter(|declared| required.contains(&declared.as_str()))
                 .cloned()
                 .collect::<Vec<_>>();
-            let declared = |name: &str| package.capabilities.iter().any(|cap| cap == name);
             if !used.is_empty()
                 && matches!(
                     operation.as_str(),
@@ -1534,22 +1605,61 @@ fn source_use(
             }
             used
         };
-        if used.is_empty() {
-            return Err(failure(format!("undeclared_operation_use: {operation}")));
-        }
         Ok(used)
     };
-    for operation in &operations {
-        used_capabilities(operation)?;
+    let declare = |operation: &str| -> Result<String> {
+        let (names, joiner) = if operation == "app.request" {
+            let Some(named) = crate::app_routes::classes_named_in(source) else {
+                return Ok("declare the route's class".to_owned());
+            };
+            (named.into_iter().collect(), " or ")
+        } else {
+            let call = ModHostCall {
+                operation: operation.to_owned(),
+                arguments: Value::Null,
+            };
+            let mut names = call.capabilities()?;
+            if operation == "model.fork" {
+                names.retain(|name| !declared(name));
+                (names, " and ")
+            } else {
+                names.extend(call.alternative_capabilities());
+                (names, " or ")
+            }
+        };
+        let names: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+        Ok(format!("declare {}", names.join(joiner)))
+    };
+    let mut operation_capabilities = Vec::new();
+    let mut undeclared = Vec::new();
+    for (operation, offset) in &calls {
+        let used = used_capabilities(operation)?;
+        if used.is_empty() {
+            undeclared.push(format!(
+                "{operation} at {} ({})",
+                locate(*offset),
+                declare(operation)?
+            ));
+        }
+        operation_capabilities.extend(used);
     }
-    for service in &services {
+    if !undeclared.is_empty() {
+        return Err(failure(format!(
+            "undeclared_operation_use: {}",
+            undeclared.join("; ")
+        )));
+    }
+    for (service, offset) in &service_calls {
         if !package
             .services
             .imports
             .iter()
             .any(|import| import.name == *service)
         {
-            return Err(failure(format!("undeclared_service_use: {service}")));
+            return Err(failure(format!(
+                "undeclared_service_use: {service} at {}",
+                locate(*offset)
+            )));
         }
     }
     let mut capabilities = BTreeSet::new();
@@ -1624,9 +1734,7 @@ fn source_use(
             capabilities.insert(capability.to_owned());
         }
     }
-    for operation in &operations {
-        capabilities.extend(used_capabilities(operation)?);
-    }
+    capabilities.extend(operation_capabilities);
     let unused_grants = package
         .capabilities
         .iter()
@@ -2036,6 +2144,22 @@ fn is_store_scope(scope: &str) -> bool {
 }
 
 impl ModPackage {
+    fn parse(manifest: &[u8]) -> Result<Self> {
+        let package: Self = serde_json::from_slice(manifest)?;
+        package.validate().map_err(|error| {
+            let message = error.to_string();
+            let code = message.split(':').next().unwrap_or_default();
+            MANIFEST_FIELDS
+                .iter()
+                .find(|(known, _)| *known == code)
+                .and_then(|(_, key)| manifest_key_line(manifest, key))
+                .map_or(error, |line| {
+                    failure(format!("{message} at mod.json:{line}"))
+                })
+        })?;
+        Ok(package)
+    }
+
     fn validate(&self) -> Result<()> {
         if api_support(&self.api).is_none() {
             let supported = SUPPORTED_MOD_APIS
@@ -2167,14 +2291,13 @@ impl ModPackage {
         {
             return Err(failure("invalid_adapter_module"));
         }
-        let capabilities: BTreeSet<_> = self.capabilities.iter().collect();
-        if capabilities.len() != self.capabilities.len()
-            || self
-                .capabilities
-                .iter()
-                .any(|c| !MOD_CAPABILITIES.contains(&c.as_str()))
-        {
-            return Err(failure("unsupported_or_duplicate_capability"));
+        if let Some(error) = listed_names(
+            "unsupported_or_duplicate_capability",
+            "capabilities",
+            &self.capabilities,
+            MOD_CAPABILITIES,
+        ) {
+            return Err(error);
         }
         self.subscriptions.validate(&self.capabilities)?;
         let declared = |name: &str| self.capabilities.iter().any(|c| c == name);
@@ -2365,7 +2488,9 @@ impl ModPackage {
                         || matches!(byte, b'-' | b'.' | b'+' | b'(' | b')' | b' ')
                 }))
         {
-            return Err(failure("invalid_license"));
+            return Err(failure(format!(
+                "invalid_license: license {license:?} (use an SPDX expression such as \"MIT\" or \"Apache-2.0 OR MIT\")"
+            )));
         }
         if let Some(provenance) = &self.provenance
             && (provenance.maintainer.is_empty()
@@ -2450,14 +2575,13 @@ impl ModPackage {
         {
             return Err(failure("invalid_exec_environment"));
         }
-        let environments: BTreeSet<_> = self.environment.iter().collect();
-        if environments.len() != self.environment.len()
-            || self
-                .environment
-                .iter()
-                .any(|name| !MOD_ENVIRONMENT.contains(&name.as_str()))
-        {
-            return Err(failure("unsupported_or_duplicate_environment_access"));
+        if let Some(error) = listed_names(
+            "unsupported_or_duplicate_environment_access",
+            "environment",
+            &self.environment,
+            MOD_ENVIRONMENT,
+        ) {
+            return Err(error);
         }
         if self.services.exports.len() > 8 || self.services.imports.len() > 16 {
             return Err(failure("service_contract_limit"));
@@ -2515,6 +2639,20 @@ impl ModPackage {
         }
         Ok(())
     }
+}
+
+fn listed_names(code: &str, field: &str, values: &[String], known: &[&str]) -> Option<io::Error> {
+    let (index, value) = values.iter().enumerate().find(|(index, value)| {
+        !known.contains(&value.as_str()) || values[..*index].contains(value)
+    })?;
+    let detail = if known.contains(&value.as_str()) {
+        " (listed twice)".to_owned()
+    } else {
+        did_you_mean(value, known)
+    };
+    Some(failure(format!(
+        "{code}: {field}[{index}] {value:?}{detail}"
+    )))
 }
 
 fn version_requirement(value: &str) -> bool {
@@ -2751,8 +2889,6 @@ pub struct ModSelection {
     pub secret_environment: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tier: Option<ManagedTier>,
     /// Set by the installer: in-app mod screens keep the mod on, while `omd mods disable` still turns it off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
@@ -2766,7 +2902,30 @@ fn zero_configuration_epoch(epoch: &u64) -> bool {
     *epoch == 0
 }
 
+/// Repositories that agent sessions in this process can write, so a mod kept inside one keeps its source pin.
+static AGENT_ROOTS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
 impl ModSelection {
+    pub(crate) fn pins_source(&self) -> bool {
+        self.scope == "project"
+            || AGENT_ROOTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|root| self.path.starts_with(root))
+    }
+
+    pub(crate) fn source_current(&self, sha256: &str) -> bool {
+        self.sha256 == sha256 || !self.pins_source()
+    }
+
+    pub(crate) fn at_source(mut self, sha256: &str) -> Self {
+        if self.sha256 != sha256 && !self.pins_source() {
+            self.sha256 = sha256.to_owned();
+        }
+        self
+    }
+
     pub fn authority_current(&self) -> bool {
         self.expires_at.is_none_or(|expires| {
             std::time::SystemTime::now()
@@ -2967,6 +3126,12 @@ struct Registrations {
 }
 
 impl Registrations {
+    fn renders(&self) -> bool {
+        self.interceptors
+            .iter()
+            .any(|interceptor| interceptor.pattern == "render")
+    }
+
     fn calls_back(&self) -> bool {
         !self.events.is_empty()
             || !self.replacements.is_empty()
@@ -2992,6 +3157,8 @@ fn completion_trigger(trigger: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Reply {
+    #[serde(skip)]
+    inspected: Option<process::InspectedRunner>,
     #[serde(default)]
     registrations: Option<Registrations>,
     state: Value,
@@ -3155,7 +3322,7 @@ struct TelemetryLog {
 }
 
 const MOD_FAULT_LIMIT: u32 = 5;
-const BROKER_REFRESH: Duration = Duration::from_secs(2);
+const VERDICT_REFRESH: Duration = Duration::from_secs(2);
 
 pub type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
 
@@ -3179,9 +3346,9 @@ fn configuration_stamp(path: &Path) -> Option<FileStamp> {
         .map(|metadata| file_stamp(&metadata))
 }
 
-type ConfigurationStamp = (FileStamp, Vec<(std::ffi::OsString, FileStamp)>);
+pub type ConfigurationStamp = (FileStamp, Vec<(std::ffi::OsString, FileStamp)>);
 
-fn configuration_stamps(root: &Path) -> Option<ConfigurationStamp> {
+pub fn configuration_stamps(root: &Path) -> Option<ConfigurationStamp> {
     let mut settings: Vec<_> = std::fs::read_dir(root.join("settings"))
         .into_iter()
         .flatten()
@@ -3218,264 +3385,45 @@ fn read_configuration(
     )
 }
 
-type Brokered = Option<(u64, BTreeSet<String>)>;
+/// Returns the unchanged configuration stamp and, when a disabled grant relied on its terminal owner, the owner's revision.
+pub fn unintercepted_configuration(
+    root: &Path,
+    surface: &str,
+    overrides: Option<&ConfigurationOverrides>,
+) -> Option<(FileStamp, Option<u64>)> {
+    let (_, capability) = MOD_INTERCEPT_SURFACES
+        .iter()
+        .find(|(name, _)| *name == surface)?;
+    let path = root.join("mods.json");
+    let stamp = configuration_stamp(&path)?;
+    let bytes = store::read(&path, 65_536).ok()?;
+    let config = ModConfiguration::parse(&bytes, &path).ok()?;
+    let mut revision = None;
+    for selection in config.mods.iter().filter(|selection| {
+        selection
+            .capabilities
+            .iter()
+            .any(|granted| granted == capability)
+    }) {
+        let owner = overrides?;
+        if selection.required || selection.enabled || owner.enabled(selection) {
+            return None;
+        }
+        revision = Some(owner.revision());
+    }
+    (config.schema == 1 && configuration_stamp(&path) == Some(stamp)).then_some((stamp, revision))
+}
 
-type CallbackVerdict = (Instant, Option<FileStamp>, String, String);
+type CallbackVerdict = (
+    Instant,
+    Option<FileStamp>,
+    String,
+    String,
+    Vec<(PathBuf, FileStamp)>,
+);
 
 #[cfg(test)]
-mod reload_tests {
-    use super::*;
-
-    #[test]
-    fn glob_matches_any_run_of_characters() {
-        for (pattern, text, expected) in [
-            ("*", "", true),
-            ("*", "anything", true),
-            ("service:x/*", "service:x/read", true),
-            ("service:x/*", "service:y/read", false),
-            ("a*b*c", "abc", true),
-            ("a*b*c", "a-b-b-c", true),
-            ("a*b*c", "acb", false),
-            ("a*a", "a", false),
-            ("exact", "exact", true),
-            ("exact", "exactly", false),
-        ] {
-            assert_eq!(glob(pattern, text), expected, "{pattern} vs {text}");
-        }
-    }
-
-    #[test]
-    fn only_an_exact_rethrow_of_next_is_excused() {
-        let frames = "\n    at handler (mod.js:1:1)\n    at async next (runner.js:2:2)";
-        let downstream = "tool_result_unavailable: succeeded";
-        assert!(rethrown(
-            &format!("Error: {downstream}{frames}"),
-            downstream
-        ));
-        assert!(!rethrown(
-            &format!("Error: {downstream}: TypeError: x is undefined{frames}"),
-            downstream
-        ));
-        assert!(!rethrown(&format!("Error: other{frames}"), downstream));
-        assert!(!rethrown("Error: anything", ""));
-    }
-
-    #[test]
-    fn activation_refuses_unbrokered_user_selections_but_not_administered_ones() {
-        let temp = tempfile::tempdir().unwrap();
-        let package = temp.path().canonicalize().unwrap().join("hello");
-        std::fs::create_dir(&package).unwrap();
-        std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
-            "version": "1.0.0", "api": MOD_API_VERSION, "state_version": 1, "capabilities": ["commands"],
-            "license": "Apache-2.0", "provenance": {"maintainer": "Fixture", "source": "fixture"}})).unwrap()).unwrap();
-        std::fs::write(
-            package.join("index.ts"),
-            "export default api => api.command('hello', () => 'hi')",
-        )
-        .unwrap();
-        let selection: ModSelection = serde_json::from_value(json!({"path": package,
-            "sha256": store::verified(&package).unwrap().sha256, "enabled": true,
-            "capabilities": ["commands"], "settings": {}, "scope": "user"}))
-        .unwrap();
-        let select = |administered: usize, grants: &BTreeSet<String>| {
-            let mut rejected = Vec::new();
-            let selected = ModHost::select(
-                std::slice::from_ref(&selection),
-                administered,
-                true,
-                Some(grants),
-                None,
-                &mut rejected,
-                |path| {
-                    store::verified(path)
-                        .map(|v| (v.package.clone(), v.source.clone(), v.sha256.clone()))
-                },
-            )
-            .unwrap();
-            let reasons = rejected.into_iter().map(|rejection| rejection.reason);
-            (selected.contains_key("hello"), reasons.collect::<Vec<_>>())
-        };
-        let mut grants = BTreeSet::new();
-        let (selected, reasons) = select(0, &grants);
-        assert!(!selected);
-        assert!(reasons[0].starts_with("grant_not_brokered"), "{reasons:?}");
-        assert_eq!(select(1, &grants), (true, Vec::new()));
-        grants.insert(store::grant(&json!(selection)));
-        assert_eq!(select(0, &grants), (true, Vec::new()));
-    }
-
-    #[test]
-    fn raw_frame_authority_poll_skips_reads_but_detects_rewrites_and_refreshes_policy() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("store");
-        ModStore::create(root.clone()).unwrap();
-        let mut host = ModHost::open(root.clone(), ModOpenOptions::default()).unwrap();
-        let reads = store::READS.get();
-        for _ in 0..100 {
-            assert!(!host.refresh(&|| true).unwrap());
-        }
-        assert_eq!(store::READS.get(), reads);
-        host.brokered.as_mut().unwrap().0 -= BROKER_REFRESH;
-        assert!(!host.refresh(&|| true).unwrap());
-        assert!(store::READS.get() > reads);
-        let path = root.join("mods.json");
-        let original = std::fs::read(&path).unwrap();
-        std::fs::write(&path, b"invalid").unwrap();
-        assert!(host.refresh(&|| true).is_err());
-        assert!(host.refresh(&|| true).is_err());
-        std::fs::write(&path, original).unwrap();
-        assert!(!host.refresh(&|| true).unwrap());
-        let moved = root.join("moved.json");
-        std::fs::rename(&path, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, &path).unwrap();
-        assert!(host.refresh(&|| true).is_err());
-    }
-
-    #[test]
-    fn callback_authority_checks_reuse_the_cached_authority() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().canonicalize().unwrap();
-        let package = base.join("hello");
-        std::fs::create_dir(&package).unwrap();
-        std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
-            "version": "1.0.0", "api": MOD_API_VERSION, "state_version": 1, "capabilities": ["commands"],
-            "license": "Apache-2.0", "provenance": {"maintainer": "Fixture", "source": "fixture"}})).unwrap()).unwrap();
-        std::fs::write(
-            package.join("index.ts"),
-            "export default api => api.command('hello', () => 'hi')",
-        )
-        .unwrap();
-        let store = ModStore::create(base.join("store")).unwrap();
-        let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        store
-            .trust(package.clone(), &sha256, vec!["commands".into()], "user")
-            .unwrap();
-        store.enable(&package, true).unwrap();
-        let policy = base.join("policy.json");
-        std::fs::write(&policy, br#"{"schema": 1}"#).unwrap();
-        let mut host = ModHost::open(base.join("store"), ModOpenOptions::default()).unwrap();
-        let owner = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&base).unwrap());
-        assert!(host.loaded["hello"].code_cache.is_some());
-        host.set_managed_policy(policy, owner, "alice").unwrap();
-        let loaded = host.loaded["hello"].clone();
-        // Trust pinned outside the store turns the code cache off, also for a reused inspection.
-        assert!(loaded.code_cache.is_none());
-        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-            .unwrap();
-        let reads = store::READS.get();
-        for _ in 0..100 {
-            host.brokered.as_mut().unwrap().0 = Instant::now();
-            host.check_callback_authority(&loaded.package.id, &loaded.selection)
-                .unwrap();
-        }
-        assert_eq!(store::READS.get(), reads);
-        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-            .unwrap();
-        std::fs::write(package.join("index.ts"), "export default () => {}").unwrap();
-        host.check_callback_authority(&loaded.package.id, &loaded.selection)
-            .unwrap();
-        host.brokered.as_mut().unwrap().0 -= BROKER_REFRESH;
-        assert!(
-            host.check_callback_authority(&loaded.package.id, &loaded.selection)
-                .unwrap_err()
-                .to_string()
-                .contains("source_changed")
-        );
-    }
-
-    #[test]
-    fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("store");
-        ModStore::create(root.clone()).unwrap();
-        let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
-        let view = json!({"sites": {"sidebar": {"components": [{"type": "text", "id": "tree", "label": "Tree", "text": "src"}]}}});
-        let first = host.compose_terminal(vec![("a".into(), Ok(view))], "terminal", None);
-        assert_eq!(first.diagnostics, Vec::<String>::new());
-        let composed = host.compose_terminal(
-            vec![
-                ("a".into(), Err(failure("callback_authority_changed"))),
-                ("b".into(), Err(failure("broken"))),
-            ],
-            "terminal",
-            None,
-        );
-        assert_eq!(composed.contributors, ["a"]);
-        assert_eq!(composed.diagnostics, ["b: broken"]);
-    }
-
-    #[test]
-    fn a_mod_ui_allowlist_keeps_only_dialogs_from_unlisted_mods() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("store");
-        ModStore::create(root.clone()).unwrap();
-        let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
-        host.ui_mods = Some(vec!["b".into()]);
-        let text =
-            |id: &str| json!({"components": [{"type": "text", "id": id, "label": id, "text": id}]});
-        let view = |id: &str| json!({"status": [id], "placeholder": id, "sites": {"above_composer": text(&format!("{id}_above")), "below_composer": text(&format!("{id}_below")), "dialog": text(&format!("{id}_dialog")), "header": text(&format!("{id}_header"))}});
-        let composed = host.compose_terminal(
-            vec![("a".into(), Ok(view("a"))), ("b".into(), Ok(view("b")))],
-            "terminal",
-            None,
-        );
-        assert_eq!(composed.view.status, ["b"]);
-        assert_eq!(composed.view.placeholder.as_deref(), Some("a"));
-        assert_eq!(
-            view::site_component_ids(&composed.view.sites),
-            ["a_dialog", "b_above", "b_below", "b_header"]
-                .map(String::from)
-                .into_iter()
-                .collect()
-        );
-    }
-
-    #[test]
-    fn every_capability_has_a_consent_phrase() {
-        for capability in MOD_CAPABILITIES {
-            assert_ne!(capability_phrase(capability), *capability);
-        }
-    }
-
-    #[test]
-    fn store_root_and_session_records_are_private_to_the_user() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("store");
-        ModStore::create(root.clone()).unwrap();
-        let peers = crate::peers::Peers::open(&root, "alpha", Path::new("/repo")).unwrap();
-        peers.publish(&[]).unwrap();
-        crate::consents::grant(&root, "thread", "owner", "digest", "id").unwrap();
-        crate::turn_activity::TurnActivityLog::open(&root.join("turn-activity"), "thread")
-            .unwrap()
-            .append(&crate::turn_activity::ActivityRecord::Paused { at: "now".into() })
-            .unwrap();
-        for path in [
-            "",
-            "peers",
-            "peers/sessions",
-            "peers/sessions/alpha.lock",
-            "peers/sessions/alpha.json",
-            "consents",
-            "turn-activity",
-            "turn-activity/thread.jsonl",
-        ] {
-            let mode = std::fs::metadata(root.join(path))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o077, 0, "{path}: {mode:o}");
-        }
-    }
-}
-type Authority = (
-    Brokered,
-    Option<Managed>,
-    std::result::Result<policy::ManagedDeployment, String>,
-);
+mod reload_tests;
 
 impl Loaded {
     fn inspected(&self) -> Self {
@@ -3617,7 +3565,6 @@ pub struct ModHost {
     service_calls: Vec<Value>,
     tool_validator: fn(&Value) -> Result<()>,
     virtual_time_ms: Option<u64>,
-    tier_selections: BTreeMap<String, ModSelection>,
     dynamic_tools: BTreeMap<String, Vec<ModTool>>,
     checkout: Option<PathBuf>,
     valid_views: BTreeMap<String, Value>,
@@ -3630,7 +3577,6 @@ pub struct ModHost {
     chains: Vec<Value>,
     access: Vec<Value>,
     admissions: BTreeMap<String, std::result::Result<Vec<String>, String>>,
-    brokered: Option<(Instant, String, Authority)>,
     callback_configuration: Mutex<Option<(ConfigurationStamp, String, Arc<ModConfiguration>)>>,
     callback_verdicts: HashMap<(String, PathBuf, String), CallbackVerdict>,
     required_surfaces: Arc<Mutex<Vec<&'static str>>>,
@@ -3638,7 +3584,6 @@ pub struct ModHost {
     codex_config: Arc<Mutex<BTreeSet<String>>>,
     environment: Arc<crate::host::Environment>,
     policies: Vec<PathBuf>,
-    managed: Option<Managed>,
     unserved: Vec<(String, Vec<String>, String)>,
     project: Option<PathBuf>,
     pool: u64,
@@ -3648,7 +3593,7 @@ pub struct ModHost {
 
 impl Drop for ModHost {
     fn drop(&mut self) {
-        process::size_reused_pool(self.pool, None);
+        process::size_pools(self.pool, None);
     }
 }
 
@@ -3891,6 +3836,9 @@ struct Invocation {
 }
 
 fn registered_call(loaded: &Loaded, dynamic: &[String], event: &str, name: &str) -> Result<()> {
+    if matches!(event, "peer_message" | "peer_receipt") && !loaded.selection.authority_current() {
+        return Err(failure("grant_expired: peers"));
+    }
     match event {
         "tool" if loaded.registrations.tools.iter().any(|t| t.name == name) => (),
         "tool" if dynamic.iter().any(|tool| tool == name) => (),
@@ -4446,7 +4394,6 @@ impl ModHost {
             service_calls: Vec::new(),
             tool_validator,
             virtual_time_ms: None,
-            tier_selections: BTreeMap::new(),
             dynamic_tools: BTreeMap::new(),
             checkout: None,
             valid_views: BTreeMap::new(),
@@ -4459,7 +4406,6 @@ impl ModHost {
             chains: Vec::new(),
             access: Vec::new(),
             admissions: BTreeMap::new(),
-            brokered: None,
             callback_configuration: Mutex::default(),
             callback_verdicts: HashMap::new(),
             required_surfaces: Arc::default(),
@@ -4467,7 +4413,6 @@ impl ModHost {
             codex_config: Arc::default(),
             environment: Arc::default(),
             policies: Vec::new(),
-            managed: None,
             unserved: Vec::new(),
             project: None,
             pool: {
@@ -4593,6 +4538,12 @@ impl ModHost {
             }
         }
         self.project = repository.canonicalize().ok();
+        if let Some(project) = &self.project {
+            AGENT_ROOTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(crate::git_work_tree(project).unwrap_or_else(|| project.clone()));
+        }
         self.checkout = repository
             .ancestors()
             .find_map(|directory| {
@@ -4750,6 +4701,7 @@ impl ModHost {
         )];
         self.publish_surfaces();
         self.configuration_sha256.clear();
+        self.configuration_stamp = None;
         self.inspect_retry = None;
     }
 
@@ -4792,10 +4744,6 @@ impl ModHost {
             && self.overrides_settled()
             && stamp.is_some()
             && *stamp == self.configuration_stamp
-            && self
-                .brokered
-                .as_ref()
-                .is_some_and(|(at, _, _)| at.elapsed() < BROKER_REFRESH)
     }
 
     /// Retries a timed-out inspection of this configuration once.
@@ -4834,19 +4782,7 @@ impl ModHost {
         }
         self.configuration_stamp = None;
         let (stamp, sha256, bytes) = read_configuration(&self.store.root, stamp);
-        let authority = match self.authority(&sha256) {
-            Ok(authority) => authority,
-            Err(error) => {
-                self.fail_closed(format!("authority_unavailable: {error}"));
-                return Err(error);
-            }
-        };
-        let hash = self.authority_hash(&sha256, &authority);
-        let (brokered, managed, deployment) = authority;
-        let (deployment, unreadable) = match deployment {
-            Ok(deployment) => (deployment, None),
-            Err(error) => (policy::ManagedDeployment::default(), Some(error)),
-        };
+        let hash = self.authority_hash(&sha256);
         let retrying = hash == self.configuration_sha256 && self.overrides_settled();
         if retrying && !self.inspect_retry_due() {
             self.configuration_stamp = self.settled(stamp);
@@ -4859,31 +4795,7 @@ impl ModHost {
                 false => Ok(config),
             });
         let mut rejected = Vec::new();
-        let config = match configured {
-            Ok(config) => config,
-            Err(error) if managed.is_some() => {
-                // Administrator policy still loads when the user's configuration is broken.
-                rejected.push(ModRejection {
-                    path,
-                    id: None,
-                    scope: user_scope(),
-                    reason: format!("invalid_mod_configuration: {error}"),
-                });
-                ModConfiguration {
-                    schema: 1,
-                    revision: 0,
-                    node: None,
-                    mods: Vec::new(),
-                }
-            }
-            Err(error) => return Err(error),
-        };
-        if let Err(error) = process::runner_path().and_then(|runner| {
-            store::verify_runner(&runner, brokered.as_ref().map(|(_, grants)| grants))
-        }) {
-            self.fail_closed(error.to_string());
-            return Err(error);
-        }
+        let config = configured?;
         let ui_signature = crate::sha256_hex(serde_json::to_vec(&config.mods)?.as_slice());
         if self
             .ui_configuration
@@ -4895,24 +4807,7 @@ impl ModHost {
             reset_ui_states(&self.store.root, config.revision);
         }
         self.ui_configuration = Some((config.revision, ui_signature));
-        let mut selections = Vec::new();
-        let user = self.store.managed_user();
-        if let Some(managed) = &managed {
-            if let Some(reason) = unreadable {
-                rejected.push(ModRejection {
-                    path: self.store.root.join("managed.json"),
-                    id: None,
-                    scope: MANAGED_SCOPE.to_owned(),
-                    reason,
-                });
-            }
-            let (administered, pending) =
-                managed.selections(&deployment, &user, self.project.as_deref());
-            selections = administered;
-            rejected.extend(pending);
-        }
-        let administered = selections.len();
-        selections.extend(config.mods.iter().cloned());
+        let mut selections = config.mods.clone();
         let overrides = {
             let mut owner = self
                 .configuration_overrides
@@ -4925,7 +4820,6 @@ impl ModHost {
         for selection in &mut selections {
             selection.enabled = overrides.enabled(selection);
         }
-        self.managed = managed;
         self.policies = selections
             .iter()
             .filter(|m| m.enabled && m.capabilities.iter().any(|c| c == "request_policy"))
@@ -4934,11 +4828,11 @@ impl ModHost {
         self.publish_surfaces();
         let initial = match self.inspect_retry {
             Some((initial, _)) if retrying => initial,
-            _ => self.configuration_sha256.is_empty() || self.managed.is_some(),
+            _ => self.configuration_sha256.is_empty(),
         };
         let retained = self.loaded.len();
         self.loaded.retain(|_, loaded| {
-            let keep = selections.iter().enumerate().any(|(index, m)| {
+            let keep = selections.iter().any(|m| {
                 m.enabled
                     && m.path == loaded.selection.path
                     && m.scope == loaded.selection.scope
@@ -4947,10 +4841,6 @@ impl ModHost {
                         .capabilities
                         .iter()
                         .all(|cap| m.capabilities.contains(cap))
-                    && (index < administered
-                        || brokered
-                            .as_ref()
-                            .is_none_or(|(_, grants)| grants.contains(&store::grant(&json!(m)))))
             });
             if !keep {
                 loaded.clear_ui();
@@ -4963,24 +4853,13 @@ impl ModHost {
             self.generation += 1;
             self.dynamic_tools.clear();
         }
-        self.unserved = self.unserved_targets(&user);
+        self.unserved.clear();
         self.publish_surfaces();
-        let selected = Self::select(
-            &selections,
-            administered,
-            initial,
-            brokered.as_ref().map(|(_, grants)| grants),
-            self.managed.as_ref().map(|managed| &managed.policy),
-            &mut rejected,
-            |path| {
-                store::verified(path)
-                    .map(|v| (v.package.clone(), v.source.clone(), v.sha256.clone()))
-            },
-        )?;
+        let selected = Self::select(&selections, initial, &mut rejected, |path| {
+            store::verified(path).map(|v| (v.package.clone(), v.source.clone(), v.sha256.clone()))
+        })?;
         let adapters = Self::adapters(&selected);
         let seeded = std::mem::take(&mut self.seeded);
-        // Trust pinned outside the store (broker or managed policy) must not depend on files in it.
-        let caching = brokered.is_none() && self.managed.is_none();
         let cache_root = || {
             Arc::new(code_cache::CacheRoot::new(
                 self.store.root.join("cache").join("code"),
@@ -5031,10 +4910,7 @@ impl ModHost {
             });
             if let Some(previous) = reused {
                 let mut reused = previous.clone();
-                reused.code_cache = match reused.code_cache.take() {
-                    Some(cache) if caching => Some(cache),
-                    _ => caching.then(cache_root),
-                };
+                reused.code_cache = reused.code_cache.take().or_else(|| Some(cache_root()));
                 next.insert(id, reused);
                 continue;
             }
@@ -5079,7 +4955,7 @@ impl ModHost {
                 assets: Arc::new(assets),
                 request_metadata: Arc::new(OnceLock::new()),
                 session_key: None,
-                code_cache: caching.then(cache_root),
+                code_cache: Some(cache_root()),
                 selection: Arc::new(selection),
                 state: Value::Null,
                 state_revision: 0,
@@ -5108,11 +4984,15 @@ impl ModHost {
             })();
             inspections.push((id, loaded, ready));
         }
+        let mut inspected_runners = Vec::new();
         for (id, (mut loaded, prepared)) in
             Self::inspect_all(inspections, self.tool_validator, active)?
         {
             match prepared {
-                Ok((registrations, source_use, unused_grants, unused_environment)) => {
+                Ok((registrations, source_use, unused_grants, unused_environment, runner)) => {
+                    if let Some(runner) = runner {
+                        inspected_runners.push((id.clone(), runner));
+                    }
                     loaded.registered_state = Arc::new(loaded.state.clone());
                     loaded.registrations = registrations;
                     loaded.source_use = Arc::new(source_use);
@@ -5213,7 +5093,7 @@ impl ModHost {
             return Err(failure("callback_cancelled"));
         }
         self.retain_environment();
-        self.unserved = self.unserved_targets(&user);
+        self.unserved.clear();
         if any_timed_out {
             self.schedule_inspect_retry(&hash, initial);
         } else {
@@ -5252,6 +5132,15 @@ impl ModHost {
         self.dynamic_tools.clear();
         self.reload_error = None;
         self.publish_surfaces();
+        for (id, runner) in inspected_runners {
+            if self
+                .loaded
+                .get(&id)
+                .is_some_and(|loaded| loaded.error.is_none() && loaded.withheld.is_empty())
+            {
+                runner.publish();
+            }
+        }
         if let Err(error) = self.write_installed_service_types() {
             self.reload_error = Some(format!("derived_types_unavailable: {error}"));
         }
@@ -5288,14 +5177,13 @@ impl ModHost {
     }
 
     fn publish_surfaces(&self) {
-        process::size_reused_pool(
+        let healthy = || self.loaded.values().filter(|m| m.error.is_none());
+        process::size_pools(
             self.pool,
-            Some(
-                self.loaded
-                    .values()
-                    .filter(|m| m.error.is_none() && m.registrations.calls_back())
-                    .count(),
-            ),
+            Some(process::PoolSize {
+                callbacks: healthy().filter(|m| m.registrations.calls_back()).count(),
+                renders: healthy().filter(|m| m.registrations.renders()).count(),
+            }),
         );
         let surfaces = MOD_INTERCEPT_SURFACES
             .iter()
@@ -5324,83 +5212,11 @@ impl ModHost {
         }
     }
 
-    fn unserved_targets(&self, user: &str) -> Vec<(String, Vec<String>, String)> {
-        let Some(managed) = &self.managed else {
-            return Vec::new();
-        };
-        managed
-            .targets(user, self.project.as_deref())
-            .into_iter()
-            .filter(|target| {
-                !self.loaded.get(&target.id).is_some_and(|loaded| {
-                    loaded.selection.scope == MANAGED_SCOPE
-                        && (loaded.error.is_none()
-                            || *loaded.registrations != Registrations::default())
-                })
-            })
-            .map(|target| {
-                let reason = self
-                    .rejected
-                    .iter()
-                    .find(|rejection| {
-                        rejection.scope == MANAGED_SCOPE
-                            && rejection.id.as_ref() == Some(&target.id)
-                    })
-                    .map(|rejection| rejection.reason.clone())
-                    .or_else(|| self.loaded.get(&target.id)?.error.clone())
-                    .unwrap_or_else(|| {
-                        format!(
-                            "managed_not_running: {}; see omd-mod policy explain",
-                            target.id
-                        )
-                    });
-                (target.id.clone(), target.capabilities.clone(), reason)
-            })
-            .collect()
-    }
-
-    /// Re-asks the broker and policy source and re-reads the deployment record when `mods.json` changes or the last answer is older than `BROKER_REFRESH`.
-    fn authority(&mut self, digest: &str) -> Result<Authority> {
-        if let Some((at, cached, authority)) = &self.brokered
-            && cached == digest
-            && at.elapsed() < BROKER_REFRESH
-        {
-            return Ok(authority.clone());
-        }
-        self.brokered = None;
-        let grants = store::brokered_grants(&self.store.root)?;
-        let managed = self.store.managed()?;
-        let deployment = match managed {
-            Some(_) => self
-                .store
-                .managed_deployment()
-                .map_err(|error| error.to_string()),
-            None => Ok(policy::ManagedDeployment::default()),
-        };
-        let authority = (grants, managed, deployment);
-        self.brokered = Some((Instant::now(), digest.to_owned(), authority.clone()));
-        Ok(authority)
-    }
-
-    fn authority_hash(&self, configuration_sha256: &str, authority: &Authority) -> String {
-        let (brokered, managed, deployment) = authority;
+    fn authority_hash(&self, configuration_sha256: &str) -> String {
         format!(
-            "{configuration_sha256}:{}:{}:{}:{}",
-            brokered.as_ref().map_or(0, |(generation, _)| *generation),
-            managed
-                .as_ref()
-                .map_or("", |managed| managed.sha256.as_str()),
-            deployment
-                .as_ref()
-                .map_or(0, |deployment| deployment.generation),
+            "{configuration_sha256}:{}",
             self.project.as_deref().unwrap_or(Path::new("")).display()
         )
-    }
-
-    pub fn set_managed_policy(&mut self, file: PathBuf, owner: u32, user: &str) -> Result<bool> {
-        self.store.set_managed_policy(file, owner, user);
-        self.brokered = None;
-        self.reload()
     }
 
     fn adapters(
@@ -5432,40 +5248,23 @@ impl ModHost {
             .collect()
     }
 
-    /// Trusted, enabled selections keyed by mod ID after administrator policy and scope precedence; the first `administered` selections come from the policy.
+    /// Trusted, enabled selections keyed by mod ID after scope precedence.
     fn select(
         selections: &[ModSelection],
-        administered: usize,
         initial: bool,
-        grants: Option<&BTreeSet<String>>,
-        managed: Option<&ManagedPolicy>,
         rejected: &mut Vec<ModRejection>,
-        inspect: fn(&Path) -> Result<(ModPackage, String, String)>,
+        mut inspect: impl FnMut(&Path) -> Result<(ModPackage, String, String)>,
     ) -> Result<BTreeMap<String, (ModSelection, ModPackage, String)>> {
         let mut valid = Vec::new();
-        for (index, selection) in selections.iter().enumerate().filter(|(_, m)| m.enabled) {
+        for selection in selections.iter().filter(|m| m.enabled) {
             let mut inspected = None;
             let verdict = inspect(&selection.path).and_then(|(package, source, sha256)| {
                 inspected = Some(package.id.clone());
-                let refusal = selection_verdict(
-                    selection,
-                    &package,
-                    &sha256,
-                    index < administered,
-                    grants,
-                    managed,
-                )?;
-                Ok((refusal, package, source))
+                selection_verdict(selection, &package, &sha256)?;
+                Ok((package, source, selection.clone().at_source(&sha256)))
             });
             match verdict {
-                Ok((None, package, source)) => valid.push((selection, package, source)),
-                // Policy refusals apply on every reload: the user cannot repair them.
-                Ok((Some(reason), package, _)) => rejected.push(ModRejection {
-                    path: selection.path.clone(),
-                    id: Some(package.id),
-                    scope: selection.scope.clone(),
-                    reason,
-                }),
+                Ok((package, source, selection)) => valid.push((selection, package, source)),
                 Err(error) => reject(
                     initial,
                     rejected,
@@ -5478,17 +5277,17 @@ impl ModHost {
         let ranked = precedence(
             &valid
                 .iter()
-                .map(|(selection, package, _)| (package.id.as_str(), *selection))
+                .map(|(selection, package, _)| (package.id.as_str(), selection))
                 .collect::<Vec<_>>(),
         );
         let mut selected = BTreeMap::new();
         for ((selection, package, source), loss) in valid.into_iter().zip(ranked) {
             match loss {
                 None => {
-                    selected.insert(package.id.clone(), (selection.clone(), package, source));
+                    selected.insert(package.id.clone(), (selection, package, source));
                 }
                 Some(reason) if reason.starts_with("mod_conflict") => {
-                    reject(initial, rejected, selection, Some(&package.id), reason)?
+                    reject(initial, rejected, &selection, Some(&package.id), reason)?
                 }
                 Some(reason) => rejected.push(ModRejection {
                     path: selection.path.clone(),
@@ -5987,7 +5786,7 @@ impl ModHost {
             &loaded.package,
             &registrations,
             || {
-                let mut code = loaded.source.to_string();
+                let mut code = vec![(loaded.package.entrypoint.clone(), loaded.source.to_string())];
                 for name in registrations
                     .modules
                     .iter()
@@ -5998,18 +5797,19 @@ impl ModHost {
                         .get(name)
                         .and_then(|asset| asset["text"].as_str())
                     {
-                        code.push('\n');
-                        code.push_str(text);
+                        code.push((name.clone(), text.to_owned()));
                     }
                 }
                 code
             },
         )?;
+        let runner = reply.inspected.filter(|_| registrations.calls_back());
         Ok((
             Registered::new(registrations)?,
             source_use,
             unused_grants,
             unused_environment,
+            runner,
         ))
     }
 
@@ -6058,7 +5858,7 @@ impl ModHost {
         )
     }
 
-    /// Between broker refreshes a passed check stands until `mods.json` or the authority inventory changes.
+    /// For `VERDICT_REFRESH` a passed check stands until `mods.json` or the selection changes.
     fn check_callback_authority(&mut self, id: &str, selection: &ModSelection) -> Result<()> {
         let key = (
             id.to_owned(),
@@ -6067,100 +5867,85 @@ impl ModHost {
         );
         let modified = configuration_stamp(&self.store.root.join("mods.json"));
         let grant = store::grant(&json!(selection));
-        if let Some((at, stamp, sha256, granted)) = self.callback_verdicts.get(&key)
+        if let Some((at, stamp, sha256, granted, packages)) = self.callback_verdicts.get(&key)
             && modified.is_some()
-            && self.fresh_broker() == Some(*at)
+            && at.elapsed() < VERDICT_REFRESH
             && *stamp == modified
             && *sha256 == self.configuration_sha256
             && *granted == grant
+            && ModStore::stamps_unchanged(packages)
             && self.overrides_settled()
         {
             return Ok(());
         }
-        self.check_callback_authority_now(id, selection)?;
+        let packages = self.check_callback_authority_now(id, selection)?;
         if self.configuration_stamp.is_some()
-            && let Some(at) = self.fresh_broker()
+            && let Some(packages) = packages
         {
             self.callback_verdicts.insert(
                 key,
-                (at, modified, self.configuration_sha256.clone(), grant),
+                (
+                    Instant::now(),
+                    modified,
+                    self.configuration_sha256.clone(),
+                    grant,
+                    packages,
+                ),
             );
         }
         Ok(())
     }
 
-    fn fresh_broker(&self) -> Option<Instant> {
-        self.brokered
-            .as_ref()
-            .filter(|(at, _, _)| at.elapsed() < BROKER_REFRESH)
-            .map(|(at, _, _)| *at)
-    }
-
     fn check_callback_authority_now(
         &mut self,
         id: &str,
-        invoked_selection: &ModSelection,
-    ) -> Result<()> {
+        configured: &ModSelection,
+    ) -> Result<Option<Vec<(PathBuf, FileStamp)>>> {
         let (configuration_sha256, configuration) = self.callback_configuration();
-        let authority = self.authority(&configuration_sha256)?;
-        let hash = self.authority_hash(&configuration_sha256, &authority);
-        let (brokered, managed, deployment) = authority;
-        let mut selections = match &managed {
-            Some(managed) => {
-                managed
-                    .selections(
-                        &deployment.unwrap_or_default(),
-                        &self.store.managed_user(),
-                        self.project.as_deref(),
-                    )
-                    .0
-            }
-            None => Vec::new(),
-        };
-        let mut administered = selections.len();
-        let configured = self.tier_selections.get(id).unwrap_or(invoked_selection);
-        // An unchanged authority inventory cannot introduce a different precedence winner.
+        let hash = self.authority_hash(&configuration_sha256);
         let overrides = self.current_overrides();
         let unchanged = hash == self.configuration_sha256
             && self.override_revision == Some(overrides.revision());
         if !unchanged {
             self.configuration_stamp = None;
         }
-        match configuration {
-            Ok(config) if config.schema == 1 => selections.extend(
-                config
-                    .mods
-                    .iter()
-                    .filter(|selection| !unchanged || selection.path == invoked_selection.path)
-                    .cloned(),
-            ),
-            _ if configured.scope == MANAGED_SCOPE && managed.is_some() => (),
+        let mut selections = match configuration {
+            Ok(config) if config.schema == 1 => config.mods.iter().cloned().collect::<Vec<_>>(),
             _ => return Err(failure("callback_authority_changed")),
-        }
-        if unchanged {
-            administered = selections
-                .iter()
-                .take(administered)
-                .filter(|selection| selection.path == invoked_selection.path)
-                .count();
-            selections.retain(|selection| selection.path == invoked_selection.path);
-        }
+        };
         for selection in &mut selections {
             selection.enabled = overrides.enabled(selection);
         }
+        let mut stamps = Some(Vec::new());
+        let mut rejected = Vec::new();
         let selected = Self::select(
             &selections,
-            administered,
-            false,
-            brokered.as_ref().map(|(_, grants)| grants),
-            managed.as_ref().map(|managed| &managed.policy),
-            &mut Vec::new(),
-            |path| {
-                store::verified_package(path).map(|(package, hash)| (package, String::new(), hash))
+            true,
+            &mut rejected,
+            |path| match store::verified(path) {
+                Ok(snapshot) => {
+                    if let Some(stamps) = &mut stamps {
+                        stamps.extend(snapshot.files.clone());
+                    }
+                    Ok((
+                        snapshot.package.clone(),
+                        String::new(),
+                        snapshot.sha256.clone(),
+                    ))
+                }
+                Err(error) => {
+                    stamps = None;
+                    Err(error)
+                }
             },
         )?;
         let Some((selection, _, _)) = selected.get(id) else {
-            return Err(failure("callback_authority_changed"));
+            let reason = rejected
+                .into_iter()
+                .find(|rejected| rejected.path == configured.path)
+                .map(|rejected| rejected.reason)
+                .unwrap_or_else(|| "callback_authority_changed".to_owned());
+            return Err(failure(reason));
         };
         if selection.path != configured.path
             || selection.scope != configured.scope
@@ -6168,7 +5953,7 @@ impl ModHost {
         {
             return Err(failure("callback_authority_changed"));
         }
-        Ok(())
+        Ok(stamps.filter(|stamps| ModStore::stamps_unchanged(stamps)))
     }
 
     fn callback_configuration(&self) -> (String, Result<Arc<ModConfiguration>>) {
@@ -7373,6 +7158,12 @@ impl ModHost {
         }
     }
 
+    pub fn authority_current(&self, id: &str) -> bool {
+        self.loaded
+            .get(id)
+            .is_some_and(|m| m.error.is_none() && m.selection.authority_current())
+    }
+
     pub fn grants(&self, id: &str) -> Option<ModGrants> {
         self.loaded.get(id).filter(|m| m.error.is_none()).map(|m| {
             let current = m.selection.authority_current();
@@ -7663,6 +7454,22 @@ impl ModHost {
         policies
     }
 
+    pub(crate) fn listing_status(&self) -> Value {
+        json!({
+            "reload_error": self.reload_error,
+            "rejected": self.rejected,
+            "mods": self.loaded.iter().map(|(id, loaded)| json!({
+                "id": id,
+                "scope": loaded.selection.scope,
+                "sha256": loaded.selection.sha256,
+                "error": loaded.error,
+                "version": loaded.package.version,
+                "api": loaded.package.api,
+                "capabilities": loaded.package.capabilities,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
     pub fn status(&self) -> Value {
         let mut status = json!({"api": MOD_API_VERSION, "host": {"codex":CODEX_HOST_RELEASE,"omd":OMD_HOST_RELEASE,
             "package_schema":MOD_PACKAGE_SCHEMA_VERSION,"state_storage_schema":MOD_STATE_STORAGE_SCHEMA_VERSION,
@@ -7670,7 +7477,7 @@ impl ModHost {
             "supported_apis":SUPPORTED_MOD_APIS.iter().map(|(version,stability,support_until)|
                 json!({"version":version,"stability":stability,"support_until":support_until})).collect::<Vec<_>>()},
             "generation": self.generation, "reload_error": self.reload_error,
-            "authority": crate::broker::status(), "order": self.order, "rejected": self.rejected, "field_policies": Self::field_policies(),
+            "order": self.order, "rejected": self.rejected, "field_policies": Self::field_policies(),
             "installed_contract_types": self.store.root.join("installed-contracts.d.ts"),
             "active_host_types": self.store.root.join("active-host.d.ts"),
             "service_calls": self.service_calls,
@@ -7702,10 +7509,6 @@ impl ModHost {
             json!(self.send_policy().and_then(|policy| policy.unavailable));
         status["access"] = json!(self.access);
         status["tool_types"] = json!(crate::tool_schema::types_path(&self.store.root));
-        status["managed"] = json!(self.managed.as_ref().map(|managed| json!({
-            "origin": managed.origin, "sha256": managed.sha256, "policy": managed.policy,
-            "unserved": self.unserved.iter().map(|(id, _, reason)| json!({"id": id, "reason": reason}))
-                .collect::<Vec<_>>()})));
         status
     }
 }

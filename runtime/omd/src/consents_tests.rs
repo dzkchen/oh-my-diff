@@ -23,6 +23,24 @@ fn failed_replacement_preserves_the_previous_consent_document() {
 }
 
 #[test]
+fn a_reused_client_id_cannot_confirm_a_second_consent() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let sha = digest("ship it", &[]);
+    grant(root, "t3", "queue", &sha, "a").unwrap();
+    grant(root, "t3", "queue", &sha, "b").unwrap();
+    consume(root, "t3", "queue", "a", &sha, "m1").unwrap();
+    assert_eq!(
+        consume(root, "t3", "queue", "b", &sha, "m1").map_err(|error| error.to_string()),
+        Err("consent_client_id_in_use".to_owned())
+    );
+    assert_eq!(
+        status(root, "t3", "queue", "b").unwrap().unwrap().client_id,
+        None
+    );
+}
+
+#[test]
 fn consents_are_single_use_content_bound_and_reconciled_by_client_id() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

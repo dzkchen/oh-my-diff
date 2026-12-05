@@ -89,8 +89,8 @@ impl Mods {
         let payload = json!({"thread_id": thread, "turn_id": input.turn_id, "server": input.server,
             "request_id": input.request_id, "mode": mode, "message": input.request["message"],
             "schema": schema});
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancellation = Cancellation(cancelled.clone());
+        let cancelled = CancellationToken::new();
+        let _cancellation = cancelled.clone().drop_guard();
         let chain = intercept::chain(
             self.core.clone(),
             lead,

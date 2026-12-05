@@ -16,6 +16,11 @@ pub struct ScopedDataHost {
     pub session_root: Option<PathBuf>,
     pub session_database: Option<PathBuf>,
     pub binding: ResourceBinding,
+    selected: Option<(
+        crate::FileStamp,
+        crate::mods::ModSelection,
+        Vec<(PathBuf, crate::FileStamp)>,
+    )>,
 }
 
 pub fn operation(name: &str) -> bool {
@@ -62,7 +67,7 @@ impl ScopedDataHost {
         {
             return Err(io::Error::other("data_scope_invalid"));
         }
-        let (generation, _) = store.data_selection(&repository, &owner, &source_sha256)?;
+        let (generation, _, _) = store.data_selection(&owner, &source_sha256)?;
         let binding = ResourceBinding {
             repository: crate::sha256_hex(repository.as_os_str().as_encoded_bytes()),
             owner,
@@ -78,15 +83,26 @@ impl ScopedDataHost {
             session_root,
             session_database,
             binding,
+            selected: None,
         })
     }
 
     fn authorize(&mut self, name: &str) -> io::Result<crate::mods::ModSelection> {
-        let (generation, selection) = self.store.data_selection(
-            &self.repository,
-            &self.binding.owner,
-            &self.binding.source_sha256,
-        )?;
+        let stamp = std::fs::metadata(self.root.join("mods.json"))
+            .ok()
+            .map(|metadata| crate::file_stamp(&metadata));
+        let (generation, selection, packages) = match self.selected.take() {
+            Some((seen, selection, packages))
+                if stamp == Some(seen)
+                    && selection.authority_current()
+                    && crate::ModStore::stamps_unchanged(&packages) =>
+            {
+                (self.binding.generation, selection, Some(packages))
+            }
+            _ => self
+                .store
+                .data_selection(&self.binding.owner, &self.binding.source_sha256)?,
+        };
         let required = crate::ModHostCall {
             operation: name.into(),
             arguments: Value::Null,
@@ -97,6 +113,9 @@ impl ScopedDataHost {
             return Err(io::Error::other("data_selection_changed_or_revoked"));
         }
         self.binding.generation = generation;
+        self.selected = stamp
+            .zip(packages)
+            .map(|(stamp, packages)| (stamp, selection.clone(), packages));
         Ok(selection)
     }
 

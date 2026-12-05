@@ -1,7 +1,9 @@
 # @oh-my-diff/mod-api
 
 The TypeScript SDK for Oh My Diff (OMD) mods: the API types, the `omd-mod-author` command and the test helpers. OMD
-installs it together with `omd-mod` and `omd`. It isn't on npm. It's for anyone writing a mod.
+installs it together with `omd-mod` and `omd`. It's for anyone writing a mod. Publishing it to npm is pending; until
+then, use the copy OMD installs, whose Mod API `1.0.0` stays frozen through 2027-10-19. The package version is the
+SDK's own: `omd.api` in `package.json` names the Mod API, and SDK fixes ship as `1.0.1`, `1.0.2` and so on.
 
 Start a mod:
 

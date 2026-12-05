@@ -1059,6 +1059,18 @@ struct Queue {
 
 static QUEUED: std::sync::Mutex<BTreeMap<String, Queue>> = std::sync::Mutex::new(BTreeMap::new());
 
+pub fn has_queued_sections(thread: &str, retry_of: Option<&str>) -> bool {
+    QUEUED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(thread)
+        .is_some_and(|queue| {
+            !queue.pending.is_empty()
+                || (!queue.sent.1.is_empty()
+                    && (!queue.delivered || retry_of == Some(queue.sent.0.as_str())))
+        })
+}
+
 pub fn queue_section(thread: &str, owner: &str, text: &str) -> Result<(), String> {
     let mut queued = QUEUED
         .lock()

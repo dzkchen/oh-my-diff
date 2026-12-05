@@ -30,6 +30,67 @@ fn setup() -> (tempfile::TempDir, ModStore, PathBuf) {
 }
 
 #[test]
+fn package_listing_status_matches_full_status_for_failed_loaded_and_rejected_packages() {
+    let (_temp, store, root) = setup();
+    let project = root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    for (dir, id, scope) in [
+        (&root, "shared", "user"),
+        (&project, "shared", "project"),
+        (&root, "fault", "user"),
+    ] {
+        let path = fixture_package(dir, id, &[], json!([]));
+        if id == "fault" {
+            let manifest = path.join("mod.json");
+            let mut value: Value =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            value["requires"] = json!(["unavailable"]);
+            std::fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+        }
+        let inspected = ModStore::inspect_package(&path).unwrap();
+        store
+            .trust(
+                path.clone(),
+                inspected["sha256"].as_str().unwrap(),
+                Vec::new(),
+                scope,
+            )
+            .unwrap();
+        store.enable(&path, true).unwrap();
+    }
+    let host =
+        crate::ModHost::open(store.root().to_owned(), crate::ModOpenOptions::default()).unwrap();
+    let full = host.status();
+    assert!(
+        full["mods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "shared" && row["error"].is_null())
+    );
+    assert!(
+        full["mods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "fault" && row["error"].is_string())
+    );
+    assert!(
+        full["rejected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "shared" && row["scope"] == "user")
+    );
+    let reduced = host.listing_status();
+    assert_eq!(listing_key(Some(&reduced)), listing_key(Some(&full)));
+    assert_eq!(
+        list(&store, Some(&reduced)).unwrap(),
+        list(&store, Some(&full)).unwrap()
+    );
+}
+
+#[test]
 fn install_enable_disable_and_remove_through_previewed_controls() {
     let (_temp, store, root) = setup();
     let path = fixture_package(&root, "sample_mod", &["commands"], json!([]));
@@ -276,7 +337,7 @@ fn trusted_selections_toggle_retrust_and_report_session_state() {
         list(&store, None).unwrap()["packages"][0]["failed"]
             .as_str()
             .unwrap()
-            .starts_with("source_changed")
+            .starts_with("capability_denied")
     );
     let trust = preview(&store, json!({"action": "trust", "id": "author_mod"})).unwrap();
     assert_eq!(trust.public["grants_added"], json!(["store"]));

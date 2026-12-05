@@ -1,4 +1,4 @@
-# Linux build and test environment. The mod host runs mods only on macOS, so runner, sandbox and broker tests fail
+# Linux build and test environment. The mod host runs mods only on macOS, so runner and sandbox tests fail
 # here by design.
 # Build it from a clone: a linked worktree's `.git` file points outside the image, so Git-backed checks fail.
 FROM debian:trixie-slim

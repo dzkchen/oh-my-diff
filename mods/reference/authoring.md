@@ -5,27 +5,28 @@ compilation, multi-file packages, diagnostics or the cost report. For the step-b
 [Write your first mod](https://github.com/dzkchen/oh-my-diff/blob/main/docs/mod-authors/first-mod.md). For
 packaging and publishing, see [Packaging](packaging.md).
 
-The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report (see the
+The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report and `dev` loop (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). They need Node 24 and run on
 Apple Silicon macOS.
 
 ## Author commands
 
-In a package made with `create`, the `pnpm` scripts (`check`, `test`, `run`, `debug`, `package`, `watch`) run the
+In a package made with `create`, the `pnpm` scripts (`check`, `test`, `run`, `debug`, `package`, `watch`, `dev`) run the
 `omd-mod-author` command of the same name on the package directory.
 
 | Command | Result |
 | --- | --- |
 | `omd-mod-author create DIR [ID]` | Minimal typed package with pnpm scripts and offline tests |
 | `omd-mod-author example DIR NAME` | Copy one named author example into a new project |
-| `omd-mod-author examples DIR` | Every public author example |
-| `pnpm check` | Host package inspection and syntax validation, plus strict validation against this exact SDK when TypeScript is installed; prints `check: ok` when it passes |
-| `pnpm test` | Runs the offline scenarios, the type check and the TypeScript tests (see [TypeScript tests](#typescript-tests)) |
+| `omd-mod-author examples DIR` | Every public author example, in a pnpm workspace with its dependencies installed |
+| `pnpm check` | Host package inspection and syntax validation, plus strict validation against this exact SDK when TypeScript is installed; loads the mod once and warns about every missing capability and a failing `activate`; prints `check: ok` when the inspection passes. `check --fix` adds the missing capabilities to `mod.json`, and `check --strict` fails on the warnings |
+| `pnpm test` | Runs the offline scenarios, the type check and the TypeScript tests (see [TypeScript tests](#typescript-tests)), and prints the full trace; `--summary` prints one line instead |
 | `pnpm run run` | Runs the same deterministic scenario and prints the full trace |
 | `pnpm debug` | Runs `debug.test.json`, which expects an error, and exits 0 with the error's mapped source location |
 | `pnpm run package` | Produces a checked package directory, JavaScript debug build, source map, and digest report |
 | `omd-mod-author cost DIR [COMMAND [ARGS_JSON]] [--runs N]` | Activation, first render, callback time, runner count and runner footprint of one package (see [Cost report](#cost-report)) |
 | `pnpm watch STORE` | Re-inspects reviewed local source, approves the edited digest, queues reload, and copies the store's declarations into `.omd/` (see [Watch and reload](#watch-and-reload)) |
+| `omd-mod-author dev DIR [STORE]` | Creates `.omd/dev-store` on first run, prints the `codex` command to start against it, then watches |
 | `omd-mod-author report STORE` | Declared-versus-used capabilities, services, operations, and environment |
 | `omd-mod-author events STORE` | Composition order, scope precedence, events, replacements, and conflicts |
 | `omd-mod-author diagnostics STORE [OUTPUT]` | Reproducible JSON bundle with paths, settings, environment, and credentials removed |
@@ -126,7 +127,7 @@ Each helper sets one part of a scenario. Pass them to `runScenario` or `scenario
 | `hostOperations({op: [{result} \| {error}]})` | Mocked host operation replies |
 | `storeMock({get, put, delete})` | Ordered `store.*` replies, `null` for a missing key |
 | `packages(...paths)` | Extra packages (a policy package, a user package), trusted in that order before the project |
-| `tiers({prepend, append})` | Mod ids to run as [administrator-managed](administrator-policy.md) packages in that tier (see [`tiers`](#scenario-file-fields)) |
+| `tiers({prepend, append})` | Accepted for Mod API `1.0.0` compatibility; no managed tiers exist, so the mods run as ordinary packages (see [`tiers`](#scenario-file-fields)) |
 
 - `scenario(...parts)` merges parts: queues and packages append, settings and tiers merge, and the last value of any
   other field wins.
@@ -217,15 +218,14 @@ file.
 | `host_operations` | An ordered result/error queue for each approved host operation |
 | `settings` | A map from mod id to that mod's explicit settings |
 | `packages` | Additional trusted packages |
-| `tiers` | Maps loaded mod ids to `prepend` or `append` |
+| `tiers` | Maps loaded mod ids to `prepend` or `append`; accepted, with no effect |
 | `environment` | Nonsecret names mapped to string values (see [Offline environment](#offline-environment)) |
 
 - The author commands apply `settings` through `omd-mod settings` before the run, so configured behavior is testable
   offline.
 - `packages` allows provider/consumer and conflict fixtures without shared globals or ambient authority.
-- `tiers` runs the named mods as administrator-managed packages in that tier for the scenario only. A test then sees
-  the managed interceptor order, and that its answers can't skip a managed required guard. An `intercept` step's trace
-  shows the order.
+- `tiers` is a frozen Mod API `1.0.0` field. Administrator-managed tiers no longer exist, so the named mods run as
+  ordinary packages.
 
 - Any unmocked call fails before external work, and every result records `paid_requests: 0`.
 - `expect` is deep equality of the step's whole value, not a subset (`offline_expectation_failed`). A render `intercept`
@@ -335,13 +335,13 @@ While a mod is written, `omd-mod-author watch DIR STORE` (or `pnpm watch STORE`)
 
 Saving an entry point, asset or lifecycle file reloads again after 100 ms, and reports a half-written file instead of
 stopping. Files named in `mod.json` are watched as soon as it is saved, so a new asset that doesn't exist yet reloads
-once you create it. A running session picks the reload up at its next turn boundary; `/omd` reloads at once while no turn runs,
-and also disables or resets a mod.
+once you create it. A running session applies the reload at once while no turn runs, otherwise when the turn ends. `/omd` also
+reloads, disables or resets a mod.
 
 **Because `watch` approves what it watches, point it only at a scratch store** (`omd-mod init STORE`) that contains
 no other trusted mods, and run it only on code you wrote or reviewed. To try the mod in a real store, review the
-digest and approve it there yourself with `/omd` or `omd-mod trust`. Code an agent wrote is never trusted
-automatically.
+digest and approve it there yourself with `/omd` or `omd-mod trust`. Keep agent-written code in project scope so source edits require renewed trust. User-scope source edits
+reload under the grants you already approved.
 
 ### Watching an installed package
 
@@ -358,7 +358,7 @@ its scope, settings, grants and enabled or disabled choice.
 
 - `omd-mod-author watch DIR STORE --once` does one inspect, approve and reload and exits, which suits a build step
   against a scratch store. It exits non-zero when the mod fails to activate.
-- `omd-mod-author test DIR` (or `pnpm test`) is the CI check. It needs no store, since it builds a throwaway store for
+- `omd-mod-author test DIR` (or `pnpm test`) is the CI check and prints the full trace (`--summary` prints one line instead). It needs no store, since it builds a throwaway store for
   every run. It fails (`no_tests`) when the project has neither `mod.test.json` nor a `*.test.ts` or `*.test.mjs`
   file. It also fails (`unsupported_scenario_files`) when the directory has a `*.test.json` other than `mod.test.json`
   and `debug.test.json`, since those would never run.
@@ -406,10 +406,18 @@ as props.
 | `line` | `spans` (string and span children) |
 
 - Function components returning a component work.
+- A `<text>` element may omit `id` and `label`. The factory derives the id from the text (a slug plus an eight-digit
+  hash, with `_2`, `_3` and so on for repeats in the same tree) and uses the text, clipped to 128 bytes, as the
+  label. A derived id is unique within one JSX tree only: the same text in two sites, or in two trees a mod returns
+  separately, gets the same id there, so give those elements explicit ids. A derived id also changes when the text
+  changes, so give an element whose id must stay fixed its own. Only the
+  JSX element relaxes this: the `text` component object still needs both.
 - The factory is pure object construction with no Node or DOM authority and grants no capability.
 - Unsupported elements and props fail at compile time through the types. A dynamic unknown tag fails with
   `jsx_unsupported_element`; children on a kind that takes none fail with `jsx_children_unsupported`.
-- Fragments are not supported.
+- A fragment (`<>…</>`) groups elements without a wrapper: its children join the children of the element it sits in,
+  so a function component can return several siblings. A fragment outside any element, such as a `view` result,
+  evaluates to an array of components, which a site's `components` list doesn't accept as one entry.
 
 ## Multi-file packages
 
@@ -420,8 +428,7 @@ A package spans several files by importing its declared assets with relative spe
 - Anything else, including value imports of the SDK and any dynamic `import()`, fails with `unsupported_import`.
 - Imported code counts toward the source-use report like the entrypoint; assets that are only read (for example
   scripts passed to `exec.run`) do not.
-- Declare the required features `package_text_assets_v1` for assets and `package_imports_v1` for relative imports;
-  `mod_host_check.py --static` fails a package that omits them.
+- Declare the required features `package_text_assets_v1` for assets and `package_imports_v1` for relative imports.
 
 ## Diagnostics and source maps
 

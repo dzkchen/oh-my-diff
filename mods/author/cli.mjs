@@ -24,11 +24,12 @@ const releaseSpec = (() => {
 })();
 const sdkSpec = process.env.OMD_MOD_SDK_SPEC || releaseSpec || `file:${stableSdkRoot}`;
 const sdkPackage = JSON.parse(readFileSync(join(sdkRoot, 'package.json'), 'utf8'));
-const apiVersion = sdkPackage.version;
+const apiVersion = sdkPackage.omd.api;
 const node = process.env.OMD_MOD_NODE || process.execPath;
 const publicExamples = sdkPackage.files.filter(file => file.startsWith('examples/')).map(file => file.slice('examples/'.length));
+const knownCapabilities = () => new Set([...(/export type Capability =([^;]*);/.exec(readFileSync(join(sdkRoot, 'api.d.ts'), 'utf8'))?.[1] ?? '').matchAll(/'([^']+)'/g)].map(match => match[1]));
 
-const USAGE = 'usage: omd-mod-author create DIR [ID] | example DIR NAME | examples DIR | check/test/run/debug/package DIR | cost DIR [COMMAND [ARGS_JSON]] [--runs N] | watch DIR STORE [--once] | report/events STORE | diagnostics STORE [OUTPUT] | explain DENIAL\n';
+const USAGE = 'usage: omd-mod-author create DIR [ID] | example DIR NAME | examples DIR | check DIR [--fix] [--strict] | test DIR [--summary] | run/debug/package DIR | cost DIR [COMMAND [ARGS_JSON]] [--runs N] | dev DIR [STORE] | watch DIR STORE [--once] | report/events STORE | diagnostics STORE [OUTPUT] | explain DENIAL\n';
 const DEFAULT_COST_RUNS = 10;
 const MAX_COST_RUNS = 100;
 
@@ -46,6 +47,7 @@ function packageJson(name) {
       debug: 'omd-mod-author debug .',
       package: 'omd-mod-author package .',
       watch: 'omd-mod-author watch .',
+      dev: 'omd-mod-author dev .',
     },
     devDependencies: {
       '@oh-my-diff/mod-api': sdkSpec,
@@ -130,6 +132,7 @@ async function createProject(directory, name) {
     license: 'UNLICENSED', provenance: { maintainer: 'CHANGE ME', source: 'CHANGE ME' }, capabilities: ['commands'] });
   await writeFile(join(directory, 'index.ts'), minimalSource());
   await writeFile(join(directory, 'AGENTS.md'), agentInstructions(name));
+  await writeFile(join(directory, '.gitignore'), '.omd/\n');
   await writeProjectFiles(directory, name, minimalScenarios(name));
   const installed = lock(directory);
   if (installed) process.stderr.write(`Created ${directory}. Run pnpm test in that directory.\n`);
@@ -151,26 +154,113 @@ async function copyExamples(directory) {
   for (const name of publicExamples) await copyExample(join(directory, name), name);
   await writeJson(join(directory, 'package.json'), { name: 'omd-mod-examples', private: true, scripts: { check: 'pnpm -r check', test: 'pnpm -r test', package: 'pnpm -r package' } });
   await writeFile(join(directory, 'pnpm-workspace.yaml'), "packages:\n  - '*'\n");
+  if (lock(directory)) process.stderr.write(`Copied ${publicExamples.length} examples to ${directory}. Run pnpm test in that directory.\n`);
 }
 
 function runScenario(directory, file) {
   const scenario = JSON.parse(readFileSync(resolve(directory, file), 'utf8'));
-  const result = runScenarioObject(directory, scenario, store => {
+  const trace = runScenarioObject(directory, scenario, store => {
     copyDeclarations(store, directory);
     checkProject(directory);
   });
-  print(result);
+  for (const warning of trace.warnings) process.stderr.write(`warning: ${file}: ${warning}\n`);
+  return trace;
 }
 
-function runTests(directory) {
+const testEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'NODE_TEST_CONTEXT'));
+
+function nodeTests(directory, files) {
+  const reporters = ['--test-reporter=tap', '--test-reporter-destination=stdout', '--test-reporter=spec', '--test-reporter-destination=stderr'];
+  const result = spawnSync(node, ['--test', ...reporters, ...files], { cwd: directory, encoding: 'utf8', env: testEnv(), maxBuffer: 64 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  const count = name => Number(new RegExp(`^# ${name} (\\d+)$`, 'm').exec(result.stdout)?.[1] ?? 0);
+  if (result.status !== 0) {
+    process.stderr.write(result.stderr);
+    fail(`test: ${count('fail')} failed, ${count('pass')} passed in ${files.join(', ')}`);
+  }
+  return count('pass');
+}
+
+function runTests(directory, summary) {
   const scenario = existsSync(join(directory, 'mod.test.json'));
   const names = readdirSync(directory);
   const files = names.filter(name => /\.test\.(ts|mjs)$/.test(name));
   const skipped = names.filter(name => name.endsWith('.test.json') && !['mod.test.json', 'debug.test.json'].includes(name));
   if (skipped.length) fail(`unsupported_scenario_files: ${skipped.join(', ')} would not run; \`test\` runs only mod.test.json (put the scenarios in it), \`debug\` runs debug.test.json`);
   if (!scenario && !files.length) fail('no_tests: add mod.test.json or a *.test.ts file');
-  if (scenario) runScenario(directory, 'mod.test.json');
-  if (files.length) command(node, ['--test', ...files], { cwd: directory });
+  const trace = scenario ? runScenario(directory, 'mod.test.json') : null;
+  if (!summary && trace) print(trace);
+  if (!summary) return void (files.length && command(node, ['--test', ...files], { cwd: directory, env: testEnv() }));
+  const passed = (trace?.steps.length ?? 0) + (files.length ? nodeTests(directory, files) : 0);
+  const parts = [trace && `${trace.steps.length} scenario step${trace.steps.length === 1 ? '' : 's'}`, files.length && `${files.length} test file${files.length === 1 ? '' : 's'}`].filter(Boolean);
+  process.stdout.write(`test: ${passed} passed, 0 failed (${parts.join(', ')})\n`);
+}
+
+function loadError(directory) {
+  const temporary = mkdtempSync(join(tmpdir(), 'omd-mod-author-'));
+  const store = join(temporary, 'store');
+  try {
+    engineJson(['init', store]);
+    let manifest;
+    try {
+      ({ manifest } = trustPackage(store, directory));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.startsWith('service_provider_missing')) throw error;
+      process.stderr.write(`check: load skipped, because check loads the mod without the mods it needs: ${message}\n`);
+      return null;
+    }
+    const status = engineJson(['status', store]);
+    return status.mods.find(mod => mod.id === manifest.id)?.error ?? status.rejected?.find(entry => entry.id === manifest.id)?.reason ?? null;
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+const missingCapabilities = error => [...new Set([
+  ...[...error.matchAll(/\(declare ([^)]*)\)/g)].flatMap(([, names]) => [...names.matchAll(/"([^"]+)"/g)].map(match => match[1]).slice(0, names.includes(' or ') ? 1 : undefined)),
+  ...[...error.matchAll(/^capability_denied: ([\w.]+)/gm)].map(match => match[1]),
+])];
+
+async function checkLoad(directory, fix, strict) {
+  const added = [];
+  const known = knownCapabilities();
+  let error = loadError(directory);
+  let problem = /** @type {string | null} */ (null);
+  for (let round = 0; error && round < 8; round += 1) {
+    const manifest = JSON.parse(readFileSync(join(directory, 'mod.json'), 'utf8'));
+    const missing = missingCapabilities(error).filter(name => known.has(name) && !manifest.capabilities?.includes(name));
+    if (!missing.length) break;
+    if (!fix) {
+      problem = `missing_capabilities: add ${missing.map(name => `"${name}"`).join(', ')} to capabilities in mod.json, or run check --fix\n${error}`;
+      break;
+    }
+    manifest.capabilities = [...manifest.capabilities ?? [], ...missing];
+    await writeJson(join(directory, 'mod.json'), manifest);
+    added.push(...missing);
+    error = loadError(directory);
+  }
+  if (added.length) process.stderr.write(`check: added ${added.join(', ')} to capabilities in mod.json\n`);
+  problem ??= error && `activation_failed: ${error}`;
+  if (problem && strict) fail(problem);
+  if (problem) process.stderr.write(`check: warning: ${problem}\n`);
+}
+
+function codexBinary() {
+  const candidates = [join(stableSdkRoot, '../../artifacts/codex'), ...engine.includes('/') ? [join(dirname(engine), 'codex')] : []];
+  return candidates.find(path => existsSync(path)) ?? null;
+}
+
+const shellQuote = value => /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+
+function devProject(directory, store) {
+  if (!existsSync(join(store, 'mods.json'))) {
+    mkdirSync(dirname(store), { recursive: true });
+    engineJson(['init', store]);
+  }
+  const codex = codexBinary();
+  process.stderr.write(`dev: watching ${directory} in the scratch store ${store}. In another terminal, start codex on it:\n\n  OMD_MODE=omd OMD_MOD_STORE=${shellQuote(store)} ${codex ? shellQuote(codex) : 'PATH_TO_OMD_CODEX'}\n\n${codex ? '' : 'Replace PATH_TO_OMD_CODEX with the codex binary OMD installed (prefix/artifacts/codex).\n'}An idle codex applies each reload at once; a running turn applies it when the turn ends. Press Ctrl-C to stop.\n`);
+  watchProject(directory, store, false);
 }
 
 async function packageProject(directory) {
@@ -289,7 +379,8 @@ export function watchProject(directory, store, once) {
 }
 
 async function main() {
-  const [action, rawDirectory = '.', nameOrStore, extra] = process.argv.slice(2).filter(argument => argument !== '--');
+  const args = process.argv.slice(2).filter(argument => argument !== '--');
+  const [action, rawDirectory = '.', nameOrStore, extra] = args.filter(argument => !['--fix', '--strict', '--summary'].includes(argument));
   if (['--help', '-h', 'help'].includes(action)) return void process.stdout.write(USAGE);
   const directory = resolve(rawDirectory);
   switch (action) {
@@ -298,10 +389,12 @@ async function main() {
     case 'examples': return copyExamples(directory);
     case 'check':
       checkProject(directory);
+      await checkLoad(directory, args.includes('--fix'), args.includes('--strict'));
       return void process.stderr.write('check: ok\n');
-    case 'test': return runTests(directory);
-    case 'run': return runScenario(directory, 'mod.test.json');
-    case 'debug': return runScenario(directory, 'debug.test.json');
+    case 'test': return runTests(directory, args.includes('--summary'));
+    case 'run': return print(runScenario(directory, 'mod.test.json'));
+    case 'debug': return print(runScenario(directory, 'debug.test.json'));
+    case 'dev': return devProject(directory, resolve(nameOrStore || join(directory, '.omd', 'dev-store')));
     case 'package': return packageProject(directory);
     case 'cost': return costProject(directory, process.argv.slice(2).filter(argument => argument !== '--').slice(2));
     case 'watch': return watchProject(directory, resolve(nameOrStore || fail('watch requires STORE')), extra === '--once');

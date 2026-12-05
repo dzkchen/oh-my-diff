@@ -111,20 +111,14 @@ fn client() -> Result<&'static reqwest::Client, String> {
         .map_err(Clone::clone)
 }
 
-async fn cancelled(flag: &AtomicBool) {
-    while !flag.load(Ordering::Acquire) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 async fn bounded<T>(
     future: impl std::future::Future<Output = Result<T, String>>,
     deadline: tokio::time::Instant,
-    flag: &AtomicBool,
+    flag: &CancellationToken,
 ) -> Result<T, String> {
     tokio::select! {
         result = future => result,
-        () = cancelled(flag) => Err("host_operation_cancelled".into()),
+        () = flag.cancelled() => Err("host_operation_cancelled".into()),
         () = tokio::time::sleep_until(deadline) => Err("http_timeout".into()),
     }
 }
@@ -181,7 +175,7 @@ async fn send(
     core: &Core,
     caller: &Caller<'_>,
     request: &Request,
-    flag: &AtomicBool,
+    flag: &CancellationToken,
 ) -> Result<Sent, String> {
     let timeout = request
         .timeout_ms
@@ -401,7 +395,7 @@ async fn http(
     lead: &Lead,
     caller: &Caller<'_>,
     request: ModHostCall,
-    flag: &AtomicBool,
+    flag: &CancellationToken,
 ) -> Result<Value, String> {
     sweep(core, lead);
     match request.operation.as_str() {
@@ -568,7 +562,7 @@ async fn http(
                         Ok(chunk) => chunk.map(Some).map_err(|error| format!("http_read_failed: {error}")),
                         Err(_) => Ok(None),
                     },
-                    () = cancelled(flag) => Err("host_operation_cancelled".to_owned()),
+                    () = flag.cancelled() => Err("host_operation_cancelled".to_owned()),
                 };
                 match chunk {
                     Ok(Some(Some(chunk))) => body.pending.extend_from_slice(&chunk),
@@ -802,7 +796,7 @@ pub(super) async fn dispatch(
     lead: &Lead,
     caller: &Caller<'_>,
     request: ModHostCall,
-    flag: &AtomicBool,
+    flag: &CancellationToken,
 ) -> Result<Value, String> {
     if request.operation.starts_with("mcp.") {
         mcp(core, lead, caller, request).await

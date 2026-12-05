@@ -7,7 +7,11 @@ bound to, how sidecars reach credentials through the gateway, and the `omd-mod c
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon
-macOS; the broker that keeps credentials off disk is described in [Protected authority](protected-authority.md).
+macOS; what protects them is described in [Protected authority](protected-authority.md).
+
+Credentials live in a local file store with mode 0600 inside the mod store, and mods reach them only through the
+credential gateway: a mod never reads a token, and the host attaches it only to requests for the enrolled origin.
+The store is readable by any process of the same user, like `~/.codex/auth.json`.
 
 ## Credential profiles and secrets
 
@@ -75,6 +79,5 @@ requests and streams.
 
 `omd-mod credentials STORE add-secret MOD_ID LABEL ORIGIN` reads a value from stdin and stores it as a secret owned by
 `MOD_ID` for `ORIGIN`, the same profile `credentials.request {kind: 'secret'}` creates. If that mod already has a secret
-with the same label and origin, the command replaces its value. It prints the profile. When the
-[authority broker](protected-authority.md) is deployed, it asks for broker authorization. Package setup scripts use it
-to enroll a key without writing it to disk.
+with the same label and origin, the command replaces its value. It prints the profile. Package setup scripts use it
+to enroll a key without putting it in a file of their own.

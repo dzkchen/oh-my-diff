@@ -266,9 +266,6 @@ impl Task {
 
     fn create_in(limits: Limits, evidence: &Path) -> io::Result<Self> {
         let evidence = evidence.canonicalize()?;
-        if crate::broker::anchored(&evidence)?.is_some_and(|anchor| anchor.count > 0) {
-            return Err(denied("evidence_anchor_mismatch"));
-        }
         let task = Self {
             started_unix_millis: Mutex::new(unix_millis()?),
             limits: Mutex::new(limits.clone()),
@@ -346,7 +343,6 @@ impl Task {
         };
         let mut created_unix_millis = None;
         let mut recorded_limits = None;
-        let (mut head, mut last) = (String::new(), String::new());
         for entry in records {
             let metadata = entry.metadata()?;
             if entry.file_type()?.is_symlink()
@@ -356,8 +352,6 @@ impl Task {
                 return Err(denied("resume evidence must be a bounded regular file"));
             }
             let bytes = fs::read(entry.path())?;
-            last = crate::sha256_hex(&bytes);
-            head = crate::broker::chain(&head, &last);
             let value: Value = serde_json::from_slice(&bytes)?;
             let sequence = value["sequence"]
                 .as_u64()
@@ -573,15 +567,6 @@ impl Task {
         if state.status == TaskStatus::Stopped {
             return Err(denied("stopped task cannot resume"));
         }
-        match crate::broker::anchored(&evidence)? {
-            Some(anchor) if anchor.count == 0 => {
-                crate::broker::seed(&evidence, state.sequence, &head, &last)?;
-            }
-            Some(anchor) if anchor.count != state.sequence || anchor.head != head => {
-                return Err(denied("evidence_anchor_mismatch"));
-            }
-            _ => {}
-        }
         let created_unix_millis =
             created_unix_millis.ok_or_else(|| denied("created timestamp missing"))?;
         let recorded_limits = recorded_limits
@@ -664,12 +649,7 @@ impl Task {
                 return Err(denied("evidence event exceeds size limit"));
             }
             let path = self.evidence.join(format!("{:08}.json", state.sequence));
-            crate::fsio::create_new(&path, &bytes)?;
-            let written = crate::broker::anchor(&self.evidence, &crate::sha256_hex(&bytes));
-            if written.is_err() {
-                let _ = fs::remove_file(&path);
-            }
-            written
+            crate::fsio::create_new(&path, &bytes)
         })();
         if result.is_err() {
             state.status = TaskStatus::Stopped;

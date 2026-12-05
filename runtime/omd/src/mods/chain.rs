@@ -27,7 +27,7 @@ pub struct ModInterceptor {
     pub location: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModChain {
     pub result: Value,
     pub input: Value,
@@ -42,7 +42,6 @@ struct Link {
     id: String,
     index: usize,
     required: bool,
-    guard: bool,
     catch: bool,
     location: String,
     matcher: Value,
@@ -131,6 +130,10 @@ pub(super) fn selects(pattern: &str, surface: &str, capabilities: &[String]) -> 
 }
 
 /// RegExp and negated leaves can only be decided by the runner, so they pass this filter.
+pub fn interceptor_may_match(matcher: &Value, input: &Value) -> bool {
+    matcher.is_null() || may_match(matcher, input)
+}
+
 fn may_match(matcher: &Value, value: &Value) -> bool {
     match (matcher, value) {
         (Value::Array(alternatives), _) => alternatives.iter().any(|item| may_match(item, value)),
@@ -968,9 +971,6 @@ impl Chain {
         }
         let last = |attempts: &Attempts| attempts.last.clone().and_then(std::result::Result::ok);
         let required_beneath = self.links[k + 1..].iter().any(|link| link.required);
-        let guarded_beneath = self.links[k + 1..]
-            .iter()
-            .any(|link| link.guard && (link.matcher.is_null() || may_match(&link.matcher, &input)));
         let settled = |reply: Result<Value>, attempts: &Attempts, surface: &str, executed: bool| {
             reply.and_then(|reply| {
                 let result = reply.get("result").cloned().unwrap_or(Value::Null);
@@ -982,13 +982,6 @@ impl Chain {
                     executed,
                     required_beneath,
                 )?;
-                let denied = result.as_object().is_some_and(|object| object.len() == 1)
-                    && result["deny"].is_string();
-                if guarded_beneath && !matches!(attempts.last, Some(Ok(_))) && !denied {
-                    return Err(failure(format!(
-                        "invalid_interceptor_result: {surface}: a managed required guard beneath cannot be skipped"
-                    )));
-                }
                 Ok(result)
             })
         };
@@ -1733,6 +1726,19 @@ impl ModHost {
             .max()
     }
 
+    pub fn interceptor_matchers(&self, surface: &str) -> Option<Vec<Value>> {
+        self.unserved_on(surface).is_none().then(|| {
+            self.links(surface)
+                .into_iter()
+                .map(|link| link.matcher)
+                .collect()
+        })
+    }
+
+    pub fn render_hooks(&self, context: Value) -> Value {
+        serde_json::json!({"available": self.intercepts("render").is_some(), "matchers": self.interceptor_matchers("render"), "generation": self.generation(), "context": context})
+    }
+
     pub fn intercepts_with(&self, surface: &str, feature: &str) -> bool {
         self.loaded.values().any(|loaded| {
             loaded
@@ -1785,7 +1791,7 @@ impl ModHost {
             .any(|link| link.matcher.is_null() || may_match(&link.matcher, input))
     }
 
-    /// Managed prepend, ordinary and managed append tiers; in each, ordinary links wrap required ones and a faulted mod's required links stay and fail closed.
+    /// Ordinary links wrap required ones; a faulted mod's required links stay and fail closed.
     fn links(&self, surface: &str) -> Vec<Link> {
         let order = order(&self.loaded).unwrap_or_default();
         let faulted = self
@@ -1794,41 +1800,25 @@ impl ModHost {
             .filter(|(_, loaded)| loaded.error.is_some())
             .map(|(id, _)| id.clone());
         let required_order = order.iter().cloned().chain(faulted).collect::<Vec<_>>();
-        let tier = |loaded: &Loaded| match (loaded.selection.scope == MANAGED_SCOPE)
-            .then_some(loaded.selection.tier)
-            .flatten()
-        {
-            Some(ManagedTier::Prepend) => 0,
-            None => 1,
-            Some(ManagedTier::Append) => 2,
-        };
         let mut links = Vec::new();
-        for position in 0..3 {
-            for (required, order) in [(false, &order), (true, &required_order)] {
-                for id in order {
-                    let Some(loaded) = self
-                        .loaded
-                        .get(id)
-                        .filter(|loaded| tier(loaded) == position)
-                    else {
-                        continue;
-                    };
-                    for (index, interceptor) in loaded.registrations.interceptors.iter().enumerate()
+        for (required, order) in [(false, &order), (true, &required_order)] {
+            for id in order {
+                let Some(loaded) = self.loaded.get(id) else {
+                    continue;
+                };
+                for (index, interceptor) in loaded.registrations.interceptors.iter().enumerate() {
+                    if interceptor.required == required
+                        && granted(loaded, &interceptor.pattern, surface)
                     {
-                        if interceptor.required == required
-                            && granted(loaded, &interceptor.pattern, surface)
-                        {
-                            links.push(Link {
-                                id: id.clone(),
-                                index,
-                                required,
-                                guard: required && loaded.selection.scope == MANAGED_SCOPE,
-                                catch: interceptor.catch,
-                                location: interceptor.location.clone(),
-                                matcher: interceptor.matcher.clone(),
-                                generation: self.generation,
-                            });
-                        }
+                        links.push(Link {
+                            id: id.clone(),
+                            index,
+                            required,
+                            catch: interceptor.catch,
+                            location: interceptor.location.clone(),
+                            matcher: interceptor.matcher.clone(),
+                            generation: self.generation,
+                        });
                     }
                 }
             }
@@ -1957,4 +1947,43 @@ pub fn intercept_shared(
         &active,
         &InvocationScope::default(),
     )
+}
+
+#[cfg(test)]
+mod render_matcher_tests {
+    use super::*;
+
+    #[test]
+    fn render_matchers_retain_required_failures_and_unknown_unserved_links() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let package = root.join("required_render");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema":1,"id":"required_render","version":"1.0.0","api":MOD_API_VERSION,"state_version":1,"capabilities":["terminal"]})).unwrap()).unwrap();
+        std::fs::write(package.join("index.ts"), "export default api => { api.intercept('render', {required:true,match:{component:'tool_call'}}, (event,next) => next(event)); api.intercept('render', {match:{component:'spinner'}}, (event,next) => next(event)); }").unwrap();
+        let store = ModStore::create(root.join("store")).unwrap();
+        let inspected = ModStore::inspect_package(&package).unwrap();
+        store
+            .trust(
+                package.clone(),
+                inspected["sha256"].as_str().unwrap(),
+                vec!["terminal".into()],
+                "user",
+            )
+            .unwrap();
+        store.enable(&package, true).unwrap();
+        let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
+        assert_eq!(host.interceptor_matchers("render").unwrap().len(), 2);
+        host.loaded.get_mut("required_render").unwrap().error = Some("faulted".into());
+        assert_eq!(
+            host.interceptor_matchers("render"),
+            Some(vec![json!({"component":"tool_call"})])
+        );
+        host.unserved.push((
+            "missing".into(),
+            vec!["terminal".into()],
+            "not running".into(),
+        ));
+        assert_eq!(host.interceptor_matchers("render"), None);
+    }
 }

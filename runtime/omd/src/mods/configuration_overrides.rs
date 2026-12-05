@@ -279,9 +279,6 @@ impl ConfigurationOverrides {
     }
 
     fn writable(selection: &ModSelection) -> Result<()> {
-        if selection.scope == MANAGED_SCOPE {
-            return Err(failure("configuration_override_forbidden"));
-        }
         if !selection.authority_current() {
             return Err(failure("grant_expired: trust the package again"));
         }
@@ -303,6 +300,29 @@ struct ConfigurationContext {
     lock: ModPackageLock,
 }
 
+impl ConfigurationContext {
+    fn inherits_base_settings(&self, store: &ModStore) -> bool {
+        let mut paths = BTreeSet::new();
+        store
+            .root()
+            .join("settings")
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+            && self.status["selections"].as_array().is_some_and(|rows| {
+                rows.iter().all(|row| {
+                    row["file_settings"]
+                        .as_object()
+                        .is_some_and(serde_json::Map::is_empty)
+                })
+            })
+            && self
+                .config
+                .mods
+                .iter()
+                .all(|selection| paths.insert(&selection.path))
+    }
+}
+
 fn settings_diff(before: &Value, after: &Value) -> Vec<Value> {
     let empty = serde_json::Map::new();
     let before = before.as_object().unwrap_or(&empty);
@@ -320,7 +340,7 @@ fn settings_diff(before: &Value, after: &Value) -> Vec<Value> {
 impl ModHost {
     fn configuration_context(&self) -> Result<ConfigurationContext> {
         Ok(ConfigurationContext {
-            status: self.store.selection_status_in(self.project.as_deref())?,
+            status: self.store.selection_status()?,
             config: self.store.configuration()?,
             lock: self.store.read_package_lock()?,
         })
@@ -347,11 +367,6 @@ impl ModHost {
                 .into_iter()
                 .flatten()
         };
-        if rows()
-            .any(|row| row["id"] == id && row["scope"] == MANAGED_SCOPE && row["error"].is_null())
-        {
-            return Err(failure("configuration_override_forbidden"));
-        }
         let candidates: Vec<_> = context
             .config
             .mods
@@ -405,10 +420,10 @@ impl ModHost {
             return Err(failure(format!("package_blocked: {reason}")));
         }
         let (package, hash) = store::verified_package(&selection.path)?;
-        if hash != selection.sha256 {
+        if !selection.source_current(&hash) {
             return Err(failure("source_changed"));
         }
-        Ok((selection, package))
+        Ok((selection.at_source(&hash), package))
     }
 
     fn inherited_settings(
@@ -629,18 +644,69 @@ impl ModHost {
         Ok(json!({"status":"applied", "generation":self.store.configuration()?.revision}))
     }
 
-    pub fn configuration_listing(&self, mut listed: Value) -> Result<Value> {
-        let context = self.configuration_context()?;
+    pub fn owned_package_listing(
+        &self,
+        repository: &Path,
+        terminal_owner: Option<&str>,
+    ) -> Result<Value> {
+        let store = ModStore::open(self.store.root().to_owned())?;
+        let (key, config, lock) = {
+            let _guard = store.transaction()?;
+            (
+                store.listing_stamp(),
+                store.configuration()?,
+                store.read_package_lock()?,
+            )
+        };
+        let (listed, status) = crate::package_controls::owned_list(
+            &store,
+            &self.listing_status(),
+            repository,
+            terminal_owner,
+            key,
+            &config,
+            &lock,
+        )?;
+        let context = ConfigurationContext {
+            status,
+            config,
+            lock,
+        };
         let owner = self.current_overrides();
+        if owner.entries.is_empty() && context.inherits_base_settings(&store) {
+            let mut listed = listed;
+            for row in listed["packages"].as_array_mut().into_iter().flatten() {
+                Self::inherited_row(row);
+            }
+            return Ok(listed);
+        }
+        self.overlay_listing(listed, &owner, &context)
+    }
+
+    pub fn configuration_listing(&self, listed: Value) -> Result<Value> {
+        let context = self.configuration_context()?;
+        self.overlay_listing(listed, &self.current_overrides(), &context)
+    }
+
+    fn inherited_row(row: &mut Value) {
+        row["inherited_enabled"] = row["enabled"].clone();
+        row["inherited_settings"] = row["settings"].clone();
+        row["overrides"] = json!({"settings":{}});
+    }
+
+    fn overlay_listing(
+        &self,
+        mut listed: Value,
+        owner: &ConfigurationOverrides,
+        context: &ConfigurationContext,
+    ) -> Result<Value> {
         for row in listed["packages"].as_array_mut().into_iter().flatten() {
-            row["inherited_enabled"] = row["enabled"].clone();
-            row["inherited_settings"] = row["settings"].clone();
-            row["overrides"] = json!({"settings":{}});
+            Self::inherited_row(row);
             let Some(id) = row["id"].as_str() else {
                 continue;
             };
             let Ok((selection, package)) =
-                Self::select_configuration(&context, &owner, id, row["scope"].as_str())
+                Self::select_configuration(context, owner, id, row["scope"].as_str())
             else {
                 continue;
             };
@@ -671,6 +737,52 @@ impl ModHost {
         }
         Ok(listed)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn owner_package_listing_avoids_duplicate_inspection_and_validates_warm_store() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = ModStore::create(root.join("store")).unwrap();
+    let runtime = ModHost::open(store.root().to_owned(), ModOpenOptions::default()).unwrap();
+    let reads = || super::store::SELECTION_STATUS_READS.with(std::cell::Cell::get);
+    let before = reads();
+    let listed = runtime.owned_package_listing(&root, None).unwrap();
+    assert_eq!(reads(), before);
+    assert_eq!(
+        listed,
+        runtime
+            .configuration_listing(
+                crate::package_controls::list(&store, Some(&runtime.status())).unwrap()
+            )
+            .unwrap()
+    );
+    assert_eq!(reads(), before + 1);
+    let lock = store.root().join("packages.lock.json");
+    let _ = std::fs::remove_file(&lock);
+    runtime.owned_package_listing(&root, None).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    assert!(runtime.owned_package_listing(&root, None).is_err());
+    std::fs::remove_dir(&lock).unwrap();
+    std::fs::write(&lock, "{bad").unwrap();
+    assert!(
+        runtime
+            .owned_package_listing(&root, None)
+            .unwrap_err()
+            .to_string()
+            .contains("package_lock_unreadable")
+    );
+    std::fs::remove_file(&lock).unwrap();
+    runtime.owned_package_listing(&root, None).unwrap();
+    let journal = store.root().join("package-transaction.json");
+    std::fs::create_dir(&journal).unwrap();
+    assert!(runtime.owned_package_listing(&root, None).is_err());
+    std::fs::remove_dir(&journal).unwrap();
+    let guard = store.root().join("store.lock");
+    std::fs::remove_file(&guard).unwrap();
+    std::fs::create_dir(&guard).unwrap();
+    assert!(runtime.owned_package_listing(&root, None).is_err());
 }
 
 pub fn terminal_configuration_owner(token: &str) -> Arc<Mutex<ConfigurationOverrides>> {
@@ -881,10 +993,10 @@ mod tests {
         let mut saved = selection();
         let mut overrides = ConfigurationOverrides::default();
         overrides.set_enabled(&saved, false).unwrap();
-        saved.sha256 = "replacement".into();
+        saved.capabilities = vec!["store".into()];
         assert!(overrides.enabled(&saved));
         overrides.retain(&[saved.clone()]).unwrap();
-        saved.sha256 = "trusted".into();
+        saved.capabilities = Vec::new();
         assert!(overrides.enabled(&saved));
         overrides.set_enabled(&saved, false).unwrap();
         overrides.retain(&[]).unwrap();
@@ -892,14 +1004,13 @@ mod tests {
     }
 
     #[test]
-    fn required_managed_and_expired_selections_are_authoritative() {
-        for change in ["required", "managed", "expired"] {
+    fn required_and_expired_selections_are_authoritative() {
+        for change in ["required", "expired"] {
             let mut saved = selection();
             let mut overrides = ConfigurationOverrides::default();
             overrides.set_enabled(&saved, false).unwrap();
             match change {
                 "required" => saved.required = true,
-                "managed" => saved.scope = MANAGED_SCOPE.into(),
                 _ => saved.expires_at = Some(0),
             }
             let error = overrides
@@ -917,18 +1028,13 @@ mod tests {
 
     #[test]
     fn authoritative_restrictions_discard_previous_overrides() {
-        for change in ["managed", "expired"] {
-            let saved = selection();
-            let mut overrides = ConfigurationOverrides::default();
-            overrides.set_enabled(&saved, false).unwrap();
-            let mut restricted = saved.clone();
-            match change {
-                "managed" => restricted.scope = MANAGED_SCOPE.into(),
-                _ => restricted.expires_at = Some(0),
-            }
-            overrides.retain(&[restricted]).unwrap();
-            assert!(overrides.enabled(&saved), "{change}");
-        }
+        let saved = selection();
+        let mut overrides = ConfigurationOverrides::default();
+        overrides.set_enabled(&saved, false).unwrap();
+        let mut restricted = saved.clone();
+        restricted.expires_at = Some(0);
+        overrides.retain(&[restricted]).unwrap();
+        assert!(overrides.enabled(&saved));
     }
 
     #[test]
@@ -943,9 +1049,6 @@ mod tests {
         assert_eq!(overrides.revision(), 1);
         overrides.reset(&saved).unwrap();
         assert_eq!(overrides.revision(), 2);
-        let mut managed = saved.clone();
-        managed.scope = MANAGED_SCOPE.into();
-        assert!(overrides.reset(&managed).is_err());
         assert_ne!(overrides.id(), ConfigurationOverrides::default().id());
         assert_eq!(overrides.id(), overrides.clone().id());
     }

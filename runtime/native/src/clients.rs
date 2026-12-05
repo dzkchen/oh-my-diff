@@ -21,6 +21,7 @@ pub fn configuration(client: &str, request: Value) -> Result<Value, String> {
     let allowed: &[&str] = match action {
         "read" | "catalog" => &["action"],
         "command" => &["action", "command", "args"],
+        "render" => &["action", "context", "generation", "input"],
         "write" => &["action", "id", "values", "target", "reset", "scope"],
         "package" => &["action", "request"],
         _ => return Err("configuration_action_invalid".into()),
@@ -43,10 +44,16 @@ pub fn configuration(client: &str, request: Value) -> Result<Value, String> {
         return Err("configuration_scope_invalid".into());
     }
     let core = client_core(client)?;
+    if action == "render" {
+        return render_bound(client, core, &request);
+    }
     if action == "command" {
         let command = request["command"].as_str().ok_or("command_required")?;
         let args = request["args"].as_str().ok_or("command_args_required")?;
         return user_command(core, command.to_owned(), args.to_owned());
+    }
+    if action == "read" {
+        return read(&core);
     }
     let mut runtime = core
         .input_runtime
@@ -58,11 +65,6 @@ pub fn configuration(client: &str, request: Value) -> Result<Value, String> {
             let store = codex_omd::ModStore::open(core.host.root.clone()).map_err(|error| error.to_string())?;
             let packages = runtime.configuration_listing(codex_omd::package_controls::list_fields(&store, Some(&runtime.status()), Value::Null, Some(&core.host.repository), core.terminal_owner.as_deref()).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
             Ok(json!({"status": runtime.status(), "view":core.views.published().as_deref(), "packages":packages,"builtins":codex_omd::BuiltinSnapshot::from_controls(&runtime.builtin_controls())}))
-        }
-        "read" => {
-            let store = codex_omd::ModStore::open(core.host.root.clone()).map_err(|e| e.to_string())?;
-            let listed = codex_omd::package_controls::list_fields(&store, Some(&runtime.status()), Value::Null, Some(&core.host.repository), core.terminal_owner.as_deref()).map_err(|e| e.to_string())?;
-            runtime.configuration_listing(listed)
         }
         "write" => {
             let id = request["id"].as_str().ok_or("mod_id_required")?;
@@ -88,6 +90,24 @@ pub fn configuration(client: &str, request: Value) -> Result<Value, String> {
         republish(&core);
     }
     Ok(result)
+}
+
+fn read(core: &Core) -> Result<Value, String> {
+    let mut runtime = core
+        .input_runtime
+        .lock()
+        .map_err(|_| "mod_runtime_poisoned")?;
+    runtime.refresh(&|| true).map_err(|e| e.to_string())?;
+    runtime
+        .owned_package_listing(&core.host.repository, core.terminal_owner.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+fn read_owner(owner: &str) -> Option<std::io::Result<Value>> {
+    let owner = codex_protocol::turn_input::TerminalOwner(owner.parse().ok()?);
+    let mods = for_owner(&owner)?;
+    let _thread = codex_omd::StateThread::enter(None);
+    Some(read(&mods.core).map_err(std::io::Error::other))
 }
 
 pub fn terminal_package_preview(
@@ -446,6 +466,7 @@ static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
 
 pub(super) struct Registration {
     owner: Arc<()>,
+    _reader: codex_omd::host::ConfigurationReaderRegistration,
     _dispatcher: codex_omd::host::SessionRegistration,
 }
 
@@ -555,6 +576,8 @@ pub(super) fn install(
     if installed.is_some() {
         return Err("host_already_installed".into());
     }
+    let reader = codex_omd::host::install_configuration_reader(Arc::new(read_owner))
+        .map_err(|error| error.to_string())?;
     let owner = Arc::new(());
     let roster =
         codex_omd::client_surface::register_observer(Arc::new(|observed| match observed {
@@ -573,6 +596,7 @@ pub(super) fn install(
             }
             _ => {}
         }));
+    apply_idle_reloads(Arc::downgrade(&owner));
     *installed = Some(Installed {
         owner: owner.clone(),
         core: Arc::downgrade(core),
@@ -580,6 +604,7 @@ pub(super) fn install(
     });
     Ok(Registration {
         owner,
+        _reader: reader,
         _dispatcher: dispatcher,
     })
 }
@@ -604,6 +629,47 @@ fn republish(core: &Core) {
             || true,
         );
     }
+}
+
+const IDLE_RELOAD_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn apply_idle_reloads(owner: std::sync::Weak<()>) {
+    std::thread::spawn(move || {
+        let mut seen = BTreeMap::<usize, Option<codex_omd::ConfigurationStamp>>::new();
+        while owner.strong_count() > 0 {
+            std::thread::sleep(IDLE_RELOAD_POLL);
+            let cores = all_cores();
+            seen.retain(|key, _| cores.iter().any(|core| Arc::as_ptr(core) as usize == *key));
+            for core in cores {
+                let stamp = codex_omd::configuration_stamps(&core.host.root);
+                let key = Arc::as_ptr(&core) as usize;
+                match seen.get(&key) {
+                    None => {
+                        seen.insert(key, stamp);
+                        continue;
+                    }
+                    Some(previous) if *previous == stamp => continue,
+                    Some(_) => {}
+                }
+                if idle(&core).is_err() {
+                    continue;
+                }
+                let Ok(mut runtime) = core.runtime.try_lock() else {
+                    continue;
+                };
+                if idle(&core).is_err() {
+                    continue;
+                }
+                seen.insert(key, stamp);
+                if runtime.refresh_due() {
+                    runtime.turn_boundary(&|| true);
+                    drop(runtime);
+                    reloaded(&core);
+                    codex_omd::client_surface::redraw();
+                }
+            }
+        }
+    });
 }
 
 pub(super) fn shared_native_tasks() -> Option<(SharedTurns, SharedProviderSwitches)> {
@@ -1121,6 +1187,55 @@ fn user_command(core: Arc<Core>, command: String, args: String) -> Result<Value,
     )
 }
 
+fn render_bound(client: &str, core: Arc<Core>, request: &Value) -> Result<Value, String> {
+    let input = &request["input"];
+    if !input.is_object()
+        || !input["props"].is_object()
+        || !codex_omd::MOD_RENDER_COMPONENTS
+            .iter()
+            .any(|(name, _)| Some(*name) == input["component"].as_str())
+    {
+        return Err("render_input_invalid".into());
+    }
+    let context = &request["context"];
+    if !context.is_object()
+        || context != &core.views.render_context()
+        || context["owner"].as_str() != core.terminal_owner.as_deref()
+    {
+        return Err("terminal_context_changed".into());
+    }
+    let thread = match &context["thread_id"] {
+        Value::Null => None,
+        Value::String(thread) => {
+            Some(ThreadId::from_string(thread).map_err(|error| error.to_string())?)
+        }
+        _ => return Err("render_thread_invalid".into()),
+    };
+    let generation = request["generation"]
+        .as_u64()
+        .ok_or("render_generation_invalid")?;
+    let active = || {
+        core.expansion.current().map(|lead| lead.thread) == thread
+            && client_core(client).is_ok_and(|current| Arc::ptr_eq(&core, &current))
+            && context == &core.views.render_context()
+    };
+    let current_generation = || {
+        core.runtime
+            .lock()
+            .is_ok_and(|runtime| runtime.generation() == generation)
+    };
+    if !active() || !current_generation() {
+        return Err("terminal_context_changed".into());
+    }
+    let _thread = codex_omd::StateThread::enter(thread.map(|thread| thread.to_string()));
+    let chain = codex_omd::render_shared(&core.runtime, input.clone(), active)
+        .map_err(|error| error.to_string())?;
+    if !active() || !current_generation() {
+        return Err("terminal_context_changed".into());
+    }
+    serde_json::to_value(chain).map_err(|error| error.to_string())
+}
+
 pub fn render(client: &str, slot: &str, props: Value) -> Result<Value, String> {
     if slot == "module" {
         let component = props["component"]
@@ -1363,6 +1478,9 @@ pub fn recovery_apply(client: Option<&str>, action: &str, target: &str) -> Resul
 
 pub(super) fn idle(core: &Core) -> Result<(), String> {
     match core.expansion.current() {
+        _ if core.expansion.turn_starting() => {
+            Err("recovery_unavailable_during_turn: reload after the turn ends".into())
+        }
         Some(lead) if core.expansion.turn_running(lead.thread) => {
             Err("recovery_unavailable_during_turn: reload after the turn ends".into())
         }

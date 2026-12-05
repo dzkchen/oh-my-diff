@@ -43,6 +43,7 @@ Edit the source, run its generator, and include the generated diff in the same p
 | Generated output | Source and command |
 | --- | --- |
 | `runtime/patches/`, `runtime/omd/`, `runtime/native/`, `runtime/crate-notices.txt` | Edit a scratch Codex tree, then `python3 .github/scripts/build.py sync NAME`; require `tree_parity: true`. |
+| `@experimental` tags in `mods/api.d.ts` | Edit `mods/conformance/contract.json`, then `node scripts/mod_api_experimental.mjs`; `pnpm --dir mods check` fails when the tags drift. |
 | `runtime/mods.lock.json` and `runtime/plugins.lock.json` | Edit the package or shipped guide, then `python3 .github/scripts/build.py locks`. Review both generated locks. |
 | `CHANGELOG.md` | Edit `release/changelog.json`, then `python3 scripts/release.py render`. Release preparation belongs to the maintainer. |
 | `runtime/release.lock.json` | The release process generates this from signed binaries. Leave it to the maintainer. |

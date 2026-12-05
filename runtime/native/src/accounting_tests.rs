@@ -380,7 +380,7 @@ fn credential_routes_replace_auth_only_for_the_enrolled_origin() {
     std::fs::create_dir(&store).unwrap();
     let store = store.canonicalize().unwrap();
     set_credential_root(store.clone());
-    let profiles = codex_omd::credentials::CredentialProfiles::local(&store).unwrap();
+    let profiles = codex_omd::credentials::CredentialProfiles::open(&store).unwrap();
     let profile = profiles.create("work key", "api_key", None, None).unwrap();
     let route = |url: &str| {
         let mut accounts = accounts.by_thread.lock().unwrap();

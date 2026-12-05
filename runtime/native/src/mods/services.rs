@@ -111,7 +111,7 @@ pub(super) struct Services {
 struct Service {
     terminal_owner: Option<String>,
     mod_id: String,
-    generation: u64,
+    source: String,
     started_at_ms: u64,
     route: Option<Route>,
     job: Option<tokio::task::JoinHandle<Result<Value, String>>>,
@@ -179,11 +179,16 @@ impl Services {
         clippy::await_holding_invalid_type,
         reason = "Stop stale services before admitting replacements"
     )]
-    pub(super) async fn cleanup_stale(&self, generation: u64, owners: &BTreeMap<String, String>) {
+    pub(super) async fn cleanup_stale(
+        &self,
+        owners: &BTreeMap<String, String>,
+        authorized: &BTreeSet<String>,
+    ) {
         let mut records = self.records.lock().await;
         let stale = records
             .extract_if(.., |_, service| {
-                service.generation != generation || !owners.contains_key(&service.mod_id)
+                owners.get(&service.mod_id) != Some(&service.source)
+                    || !authorized.contains(&service.mod_id)
             })
             .map(|(_, service)| service)
             .collect::<Vec<_>>();
@@ -191,14 +196,12 @@ impl Services {
         drop(records);
     }
 
-    pub(super) async fn cleanup_owned(&self, mod_id: &str, generation: u64) {
+    pub(super) async fn cleanup_owned(&self, mod_id: &str) {
         let owned = {
             let mut records = self.records.lock().await;
             records
-                .extract_if(.., |_, agent| {
-                    agent.mod_id == mod_id && agent.generation == generation
-                })
-                .map(|(_, agent)| agent)
+                .extract_if(.., |_, service| service.mod_id == mod_id)
+                .map(|(_, service)| service)
                 .collect::<Vec<_>>()
         };
         stop_services(owned).await;
@@ -222,7 +225,7 @@ impl Services {
     async fn publish_models(
         &self,
         mod_id: &str,
-        generation: u64,
+        source: &str,
         arguments: Value,
     ) -> Result<Value, String> {
         use codex_protocol::openai_models::ReasoningEffort;
@@ -314,7 +317,7 @@ impl Services {
         let records = self.records.lock().await;
         if !records.values().any(|service| {
             service.mod_id == mod_id
-                && service.generation == generation
+                && service.source == source
                 && !service.finished()
                 && service
                     .route
@@ -341,14 +344,14 @@ impl Services {
     pub(super) async fn route(
         &self,
         mod_id: &str,
-        generation: u64,
+        source: &str,
         id: &str,
     ) -> Result<Route, String> {
         self.records
             .lock()
             .await
             .get(id)
-            .filter(|s| s.mod_id == mod_id && s.generation == generation && !s.finished())
+            .filter(|s| s.mod_id == mod_id && s.source == source && !s.finished())
             .and_then(|s| s.route.clone())
             .ok_or_else(|| "provider_not_registered_or_stopped".into())
     }
@@ -362,12 +365,13 @@ impl Services {
         runtime: &Mutex<ModHost>,
         lead: &Lead,
         mod_id: &str,
+        source_sha256: &str,
         generation: u64,
         request: codex_omd::ModHostCall,
     ) -> Result<Value, String> {
         if request.operation == "providers.models" {
             return self
-                .publish_models(mod_id, generation, request.arguments)
+                .publish_models(mod_id, source_sha256, request.arguments)
                 .await;
         }
         #[derive(Deserialize)]
@@ -405,7 +409,7 @@ impl Services {
         ) {
             if records
                 .get(&selection.id)
-                .is_none_or(|r| r.mod_id != mod_id || r.generation != generation)
+                .is_none_or(|r| r.mod_id != mod_id || r.source != source_sha256)
             {
                 return Err("unknown_or_foreign_sidecar".into());
             }
@@ -419,7 +423,7 @@ impl Services {
         if request.operation == "sidecars.status" {
             let record = records
                 .get(&selection.id)
-                .filter(|r| r.mod_id == mod_id && r.generation == generation)
+                .filter(|r| r.mod_id == mod_id && r.source == source_sha256)
                 .ok_or("unknown_or_foreign_sidecar")?;
             return Ok(
                 json!({"id":selection.id,"running":!record.finished(),"started_at_ms":record.started_at_ms}),
@@ -873,7 +877,7 @@ impl Services {
             Service {
                 terminal_owner: self.terminal_owner.clone(),
                 mod_id: mod_id.into(),
-                generation,
+                source: source_sha256.into(),
                 started_at_ms: codex_omd::peers::now_ms(),
                 // A provider becomes routable only after its readiness handshake succeeds.
                 route: None,
@@ -888,6 +892,7 @@ impl Services {
         drop(records);
         if let (Some(port), Some(route)) = (port, grant.route) {
             let ready = tokio::time::timeout(Duration::from_secs(3), async {
+                let mut pause = Duration::from_millis(1);
                 loop {
                     lead.session
                         .task
@@ -924,7 +929,8 @@ impl Services {
                             return Ok(());
                         }
                     }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(Duration::from_millis(20));
                 }
             })
             .await;
@@ -1052,7 +1058,7 @@ mod tests {
         let service = |job| Service {
             terminal_owner: None,
             mod_id: "m".into(),
-            generation: 1,
+            source: "source".into(),
             started_at_ms: 0,
             route: None,
             job: Some(job),
