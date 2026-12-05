@@ -8,8 +8,8 @@ Find your error in the tables below. If a mod prevents `codex` from starting, [t
 | --- | --- | --- |
 | `Python 3.12 or newer is required` | macOS ships Python 3.9, and the installer skips Intel (Rosetta) Pythons | Install an arm64 Python 3.12 or later (`brew install python@3.12`) and rerun. |
 | `Oh My Diff supports Apple Silicon macOS only.` | Another platform | OMD doesn't run there. See [support](support.md). |
-| `upstream Codex 0.172.x is required` | Your Codex is another version, such as a newer Homebrew Codex | Run `npm install -g @openai/codex@0.172` (it needs Node and npm), or pass `--upstream /path/to/codex` for a 0.172.x Codex. |
-| `An upstream Codex 0.172.x executable is required` | The installer found no `codex` on your `PATH` | Run `npm install -g @openai/codex@0.172`, or pass `--upstream /path/to/codex`. |
+| `upstream Codex 0.174.x is required` | Your Codex is another version, such as a newer Homebrew Codex | Run `npm install -g @openai/codex@0.174` (it needs Node and npm), or pass `--upstream /path/to/codex` for a 0.174.x Codex. |
+| `An upstream Codex 0.174.x executable is required` | The installer found no `codex` on your `PATH` | Run `npm install -g @openai/codex@0.174`, or pass `--upstream /path/to/codex`. |
 | `--version failed: env: node: No such file or directory` | Your Codex is the npm one, and `node` isn't on your `PATH` | Put `node` on your `PATH` and rerun the command. `omd update` reports this as `VERSION can't be installed` and exits with an error. |
 | `is the OMD launcher` | The Codex you named is OMD itself | Pass the path of your upstream Codex with `--upstream`. |
 | `Damaged install`, `installation is damaged` | The `current` link points nowhere, `receipt.json` is missing, or an installed file changed | See [repair a damaged install](install.md#repair-a-damaged-install). |

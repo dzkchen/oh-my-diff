@@ -103,7 +103,7 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 
 ## Tested and not tested
 
-OMD is tested on Apple Silicon macOS with Codex 0.172.0, the OMD+ and OMD Core install profiles, and the bundled
+OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
 Linux and Intel macOS are unsupported, and the installer refuses them.

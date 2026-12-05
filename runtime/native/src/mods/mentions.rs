@@ -134,7 +134,7 @@ impl TurnInputContributor for Mods {
                 return Vec::new();
             };
             let (user_input, repository, runtime) = (
-                input.user_input,
+                input.user_input.to_vec(),
                 authority.repository.clone(),
                 this.input_runtime.clone(),
             );

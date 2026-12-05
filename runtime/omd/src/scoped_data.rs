@@ -16,12 +16,14 @@ pub struct ScopedDataHost {
     pub session_root: Option<PathBuf>,
     pub session_database: Option<PathBuf>,
     pub binding: ResourceBinding,
-    selected: Option<(
-        crate::FileStamp,
-        crate::mods::ModSelection,
-        Vec<(PathBuf, crate::FileStamp)>,
-    )>,
+    selected: Option<SelectedData>,
 }
+
+type SelectedData = (
+    crate::FileStamp,
+    crate::mods::ModSelection,
+    Vec<(PathBuf, crate::FileStamp)>,
+);
 
 pub fn operation(name: &str) -> bool {
     matches!(
