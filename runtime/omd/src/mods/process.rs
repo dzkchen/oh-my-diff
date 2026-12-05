@@ -65,7 +65,7 @@ const IDLE_AFTER: Duration = Duration::from_secs(5);
 /// Stops a runner, reporting whether the memory watchdog had already killed it.
 fn stop(mut child: Child) -> bool {
     let exceeded = untrack(child.id());
-    let _ = child.kill();
+    child.kill();
     let _ = child.wait();
     exceeded
 }
@@ -1126,7 +1126,7 @@ where
         }
     }
     let exceeded = untrack(child.id());
-    let _ = child.kill();
+    child.kill();
     let status = child.wait();
     let errors = pipes.finish();
     if exceeded || overran {

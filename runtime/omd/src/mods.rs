@@ -5910,7 +5910,7 @@ impl ModHost {
             self.configuration_stamp = None;
         }
         let mut selections = match configuration {
-            Ok(config) if config.schema == 1 => config.mods.iter().cloned().collect::<Vec<_>>(),
+            Ok(config) if config.schema == 1 => config.mods.to_vec(),
             _ => return Err(failure("callback_authority_changed")),
         };
         for selection in &mut selections {
