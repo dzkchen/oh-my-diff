@@ -27719,7 +27719,7 @@ index fc355451947901812ee3f42dff34fd71ae0b355a..5c45ac8effd1895a05ce8024f0d099f7
 +    );
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512e07cf247 100644
+index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..08d54258297b7f1fc6a9c19a1a29b234d0233505 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -178,6 +178,7 @@ use codex_protocol::request_permissions::PermissionGrantScope;
@@ -28552,25 +28552,10 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              if matches!(
                  envelope.item,
                  ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
-@@ -4367,6 +4879,38 @@ impl Session {
-             .map(|envelope| envelope.item.clone())
-             .collect::<Vec<_>>();
-         let mut review_write = None;
-+        let realtime_store = realtime
-+            .is_some()
-+            .then(|| turn_context.extension_data.clone());
-+        if let Some(store) = &realtime_store
-+            && let Some(event) = early_settings.take()
-+        {
-+            early_settings = self
-+                .rewrite_rollout_items(Some(Arc::clone(store)), vec![RolloutItem::EventMsg(event)])
-+                .await
-+                .into_iter()
-+                .find_map(|item| match item {
-+                    RolloutItem::EventMsg { event, .. } => Some(event),
-+                    _ => None,
-+                });
-+        }
+@@ -4343,6 +4855,23 @@ impl Session {
+         let has_user_turn_boundary = items
+             .iter()
+             .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
 +        let realtime_envelope = match &realtime {
 +            Some(RealtimeRecord::Handoff(prepared)) => {
 +                prepared.cached_envelope.as_ref().or(items.first())
@@ -28581,17 +28566,17 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
 +        let mut realtime_rewrite = match realtime_envelope {
 +            Some(envelope) => {
 +                self.persisted_text_rewrite(
-+                    realtime_store,
++                    Some(turn_context.extension_data.clone()),
 +                    &[RolloutItem::ResponseItem(envelope.clone())],
 +                )
 +                .await
 +            }
 +            None => None,
 +        };
-         {
-             let mut state = self.state.lock().await;
-             let pending_orders = turn_context
-@@ -4419,7 +4963,10 @@ impl Session {
+         // Prepare settings before publishing review evidence so there is no await
+         // between recording the revision and handing the append to the session.
+         let prepare_before_recording = realtime.is_some() || self.preserve_review_writes;
+@@ -4419,7 +4948,10 @@ impl Session {
                          &turn_context.sub_id,
                          envelope,
                          prepared,
@@ -28603,7 +28588,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
                          policy,
                      )
                      .await?;
-@@ -4435,7 +4982,10 @@ impl Session {
+@@ -4435,7 +4967,10 @@ impl Session {
                      .record_realtime_chunk_input(
                          &mut state,
                          envelope.clone(),
@@ -28615,7 +28600,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
                          policy,
                      )
                      .await?;
-@@ -4494,13 +5044,17 @@ impl Session {
+@@ -4494,13 +5029,17 @@ impl Session {
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
              if let Some(write) = review_write {
@@ -28637,7 +28622,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              }
              drop(settings_guard);
          }
-@@ -4539,13 +5093,14 @@ impl Session {
+@@ -4539,13 +5078,14 @@ impl Session {
                  .await;
          }
 
@@ -28653,7 +28638,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          world_state_snapshot: WorldStateSnapshot,
          world_state_item: Option<WorldStateItem>,
      ) {
-@@ -4556,8 +5111,11 @@ impl Session {
+@@ -4556,8 +5096,11 @@ impl Session {
              .set_world_state_baseline(world_state_snapshot);
          // Record the patch after the context it describes is present in model history.
          if let Some(world_state_item) = world_state_item {
@@ -28667,7 +28652,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          }
      }
 
-@@ -4716,6 +5274,7 @@ impl Session {
+@@ -4716,6 +5259,7 @@ impl Session {
          let inherited_environments = inherited_environments.unwrap_or_else(|| environments.clone());
          // Keep both preparation futures off caller stacks while they are live together.
          let load_agents_md = Box::pin(async {
@@ -28675,7 +28660,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              let (loaded_agents_md, warnings) = self
                  .services
                  .agents_md_manager
-@@ -4723,6 +5282,27 @@ impl Session {
+@@ -4723,6 +5267,27 @@ impl Session {
                  .or_cancel(cancellation_token)
                  .await?;
              self.emit_instruction_warnings(warnings).await;
@@ -28703,7 +28688,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              loaded_agents_md
          });
          let prepare_tools = Box::pin(async {
-@@ -5072,12 +5652,15 @@ impl Session {
+@@ -5072,12 +5637,15 @@ impl Session {
              result_write = delivery.consumed(self.thread_id);
          }
          let saved = self
@@ -28725,7 +28710,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              .await;
          if saved
              && self.live_thread().is_some()
-@@ -5167,6 +5750,7 @@ impl Session {
+@@ -5167,6 +5735,7 @@ impl Session {
 
      pub(crate) async fn replace_compacted_history<'a>(
          &self,
@@ -28733,7 +28718,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          mut items: Vec<ResponseItemEnvelope>,
          reference_context_item: TurnContextItem,
          world_state_baseline: WorldStateSnapshot,
-@@ -5186,10 +5770,19 @@ impl Session {
+@@ -5186,10 +5755,19 @@ impl Session {
                  ResponseItem::Compaction { .. } | ResponseItem::ContextCompaction { .. }
              )
          }) {
@@ -28757,7 +28742,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          }
          // Wait for accepted updates to finish persisting, then keep later updates from
          // overtaking the current settings snapshot while its checkpoint is written.
-@@ -5335,7 +5928,8 @@ impl Session {
+@@ -5335,7 +5913,8 @@ impl Session {
              // The frozen turn context must not override current settings in persisted metadata.
              RolloutItem::EventMsg(thread_settings::applied_event(self).await),
          ];
@@ -28767,7 +28752,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          {
              let mut state = self.state.lock().await;
              state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-@@ -5417,6 +6011,10 @@ impl Session {
+@@ -5417,6 +5996,10 @@ impl Session {
          let mut developer_sections = Vec::new();
          let context_contributors = self.services.extensions.context_contributors().to_vec();
 
@@ -28778,7 +28763,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5426,6 +6024,7 @@ impl Session {
+@@ -5426,6 +6009,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -28786,7 +28771,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
                  })
                  .await
              {
-@@ -5523,6 +6122,10 @@ impl Session {
+@@ -5523,6 +6107,10 @@ impl Session {
                  }
              }
          }
@@ -28797,7 +28782,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5532,6 +6135,7 @@ impl Session {
+@@ -5532,6 +6120,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -28805,7 +28790,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
                  })
                  .await
              {
-@@ -5724,26 +6328,31 @@ impl Session {
+@@ -5724,26 +6313,31 @@ impl Session {
          (updates, snapshot)
      }
 
@@ -28852,7 +28837,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              error!("failed to record rollout items: {e:#}");
              if runtime.suspension_root().is_some() {
                  runtime.record_shutdown_failure(
-@@ -5762,7 +6371,12 @@ impl Session {
+@@ -5762,7 +6356,12 @@ impl Session {
 
      pub(crate) async fn clone_history(&self) -> ContextManager {
          let state = self.state.lock().await;
@@ -28866,7 +28851,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
      }
 
      /// Captures the history lifetime without exposing mutable session state.
-@@ -5847,6 +6461,7 @@ impl Session {
+@@ -5847,6 +6446,7 @@ impl Session {
                  .collect();
          let turn_context_item = step_context.to_turn_context_item();
          self.replace_compacted_history(
@@ -28874,7 +28859,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
              context_items,
              turn_context_item,
              world_state_snapshot,
-@@ -5992,8 +6607,11 @@ impl Session {
+@@ -5992,8 +6592,11 @@ impl Session {
          }
          // Persist state only after any model-visible context generated from it.
          if let Some(world_state_item) = world_state_item {
@@ -28888,7 +28873,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
          }
          // A snapshot-only change does not require a duplicate TurnContext record.
          if only_world_state_changed {
-@@ -6015,7 +6633,8 @@ impl Session {
+@@ -6015,7 +6618,8 @@ impl Session {
                  thread_settings::applied_event(self).await,
              ));
          }
@@ -28898,7 +28883,7 @@ index 0d4be50ea85944f547e7ef50ee1c97d667d37dc9..1b45421c544535bc8306db060fad2512
 
          // Advance the persisted-settings baseline even when this turn emitted no model-visible
          // context items.
-@@ -6114,7 +6733,7 @@ impl Session {
+@@ -6114,7 +6718,7 @@ impl Session {
              sampling_settings.map(|settings| settings.model_info.slug.as_str()),
              usage,
          );
@@ -32357,10 +32342,24 @@ index f688002c4eda844b1132ac25c98c845d9561635b..25c8f66abff8a80b1f57f82ad77a97e7
  #[path = "thread_manager_tests.rs"]
  mod tests;
 diff --git a/codex-rs/core/src/thread_manager/shutdown.rs b/codex-rs/core/src/thread_manager/shutdown.rs
-index 147583e650f7869d1cce06230dbbe0a4db6e96f5..56a95a304cf0bb892dc373e59e2c07e5f5ae8417 100644
+index 147583e650f7869d1cce06230dbbe0a4db6e96f5..b1f6b44b11b2d3817fa9a3f85991d7ff27a0978b 100644
 --- a/codex-rs/core/src/thread_manager/shutdown.rs
 +++ b/codex-rs/core/src/thread_manager/shutdown.rs
-@@ -297,6 +297,12 @@ impl ThreadManagerState {
+@@ -277,13 +277,6 @@ impl ThreadManagerState {
+             include_archived: false,
+             metadata: config.thread_persistence_metadata(),
+         };
+-        let (writer, _) = LiveThread::resume(
+-            Arc::clone(&self.thread_store),
+-            history_mode,
+-            params,
+-            /*resume_preparation*/ None,
+-        )
+-        .await?;
+         let items = results
+             .iter()
+             .flat_map(|message| {
+@@ -297,6 +290,19 @@ impl ThreadManagerState {
                  ]
              })
              .collect::<Vec<_>>();
@@ -32370,6 +32369,13 @@ index 147583e650f7869d1cce06230dbbe0a4db6e96f5..56a95a304cf0bb892dc373e59e2c07e5
 +            items,
 +        )
 +        .await;
++        let (writer, _) = LiveThread::resume(
++            Arc::clone(&self.thread_store),
++            history_mode,
++            params,
++            /*resume_preparation*/ None,
++        )
++        .await?;
          let saved = writer.append_items(&items).await;
          // Shutdown flushes pending items and always releases the acquired writer.
          saved.and(writer.shutdown().await)?;
@@ -58304,7 +58310,7 @@ index 871002983700c5eeb213bd4dab71415728e50423..bbd0b75ecaba533801e4a2953332b1e3
          visible_lines(self.display_hyperlink_lines(width))
      }
 diff --git a/codex-rs/tui/src/history_cell/mod.rs b/codex-rs/tui/src/history_cell/mod.rs
-index 2d88841a02d25090c950fcc79466d9f3a54a801e..47e4648b2eac443b6cddecab61a190bb11aa4b53 100644
+index 2d88841a02d25090c950fcc79466d9f3a54a801e..7e8236a35a7bd24ee2e57e67f9ea16d5ae85f788 100644
 --- a/codex-rs/tui/src/history_cell/mod.rs
 +++ b/codex-rs/tui/src/history_cell/mod.rs
 @@ -117,6 +117,7 @@ mod separators;
@@ -58338,7 +58344,7 @@ index 2d88841a02d25090c950fcc79466d9f3a54a801e..47e4648b2eac443b6cddecab61a190bb
 +}
 +
 +impl Presentation {
-+    fn of(open: bool, transcript: bool) -> Self {
++    pub(crate) fn of(open: bool, transcript: bool) -> Self {
 +        match (open, transcript) {
 +            (_, true) => Self::Transcript,
 +            (true, false) => Self::Opened,
@@ -63373,7 +63379,7 @@ index 8ad75671721cddcd440a77c6f71a1a1eb8c77078..b5ad1b2f6c6779e82a3cb94c864e8e76
  fn copying_wrapped_text_preserves_only_hard_newlines() {
      let layout = TextLayout::new(
 diff --git a/codex-rs/tui/src/transcript_view/turn_details.rs b/codex-rs/tui/src/transcript_view/turn_details.rs
-index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67cd1f85e13 100644
+index 74b27faee883c7db3420769515aabf5bcc91f03e..cfe88ecf760116e5d00f4c0383bc280717040e36 100644
 --- a/codex-rs/tui/src/transcript_view/turn_details.rs
 +++ b/codex-rs/tui/src/transcript_view/turn_details.rs
 @@ -73,6 +73,8 @@ pub(super) struct TurnDetails {
@@ -63385,7 +63391,7 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
      // Counts before the mutable tail, which is rebuilt whenever live activity changes.
      prior_activity_counts: std::collections::HashMap<String, usize>,
  }
-@@ -86,12 +88,24 @@ struct Entry {
+@@ -86,12 +88,22 @@ struct Entry {
  #[derive(Clone, Default)]
  pub(crate) struct ToolGroup {
      anchor: Option<usize>,
@@ -63396,21 +63402,19 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
      ran: usize,
  }
 
-+fn hook_draws_row(cell: &dyn HistoryCell, width: u16) -> bool {
++fn hook_draws(
++    cell: &dyn HistoryCell,
++    width: u16,
++    presentation: crate::history_cell::Presentation,
++) -> bool {
 +    crate::mod_render::enabled()
-+        && crate::history_cell::hooked_lines(
-+            cell,
-+            width,
-+            crate::history_cell::Presentation::Row,
-+            |_, _| Vec::new(),
-+        )
-+        .1
++        && crate::history_cell::hooked_lines(cell, width, presentation, |_, _| Vec::new()).1
 +}
 +
  fn summary_ids(cell: &dyn HistoryCell) -> Vec<String> {
      if let Some(search) = cell.as_any().downcast_ref::<WebSearchCell>() {
          vec![format!("web:{}", search.call_id())]
-@@ -259,7 +273,10 @@ impl TurnDetails {
+@@ -259,7 +271,10 @@ impl TurnDetails {
                  self.pending.push((start + index, tool.clone()));
              }
              // Keep the patch's inline diff disclosure available for approval.
@@ -63422,7 +63426,7 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
                  group.finish(rows, cells);
              } else {
                  if let Some(exec) = any.downcast_ref::<crate::exec_cell::ExecCell>()
-@@ -277,6 +294,7 @@ impl TurnDetails {
+@@ -277,6 +292,7 @@ impl TurnDetails {
                      }
                  }
                  group.push(rows, index, summary_ids(cell.as_ref()), calls);
@@ -63430,7 +63434,7 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
              }
          }
          group.finish(rows, cells);
-@@ -329,8 +347,14 @@ impl TranscriptView {
+@@ -329,8 +345,19 @@ impl TranscriptView {
          cells: &[Arc<dyn HistoryCell>],
          enabled: bool,
          active: Option<&dyn HistoryCell>,
@@ -63441,12 +63445,17 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
 +        self.sync_turn_details(
 +            cells,
 +            enabled,
-+            active.filter(|cell| !(summarized && hook_draws_row(*cell, width))),
++            active.filter(|cell| {
++                let open = self.disclosure.is_expanded(&cell.activity_ids());
++                let presentation =
++                    crate::history_cell::Presentation::of(open, /*transcript*/ false);
++                !(summarized && hook_draws(*cell, width, presentation))
++            }),
 +        );
          let summary = self.turn_row(cells, cells.len());
          let ids = summary.as_ref().map_or_else(
              || active.map_or_else(Vec::new, HistoryCell::activity_ids),
-@@ -340,6 +364,39 @@ impl TranscriptView {
+@@ -340,6 +367,39 @@ impl TranscriptView {
          (summary, expanded)
      }
 
@@ -63460,9 +63469,9 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
 +            .iter()
 +            .copied()
 +            .filter(|&index| {
-+                cells
-+                    .get(index)
-+                    .is_some_and(|cell| hook_draws_row(cell.as_ref(), width))
++                cells.get(index).is_some_and(|cell| {
++                    hook_draws(cell.as_ref(), width, crate::history_cell::Presentation::Row)
++                })
 +            })
 +            .collect()
 +    }
@@ -63486,7 +63495,7 @@ index 74b27faee883c7db3420769515aabf5bcc91f03e..d3e9c0041fef369462df421e85c6d67c
      pub(crate) fn invalidate_turn_details_from(&mut self, index: usize) {
          if let Some(details) = &mut self.turn_details {
              details.source = None;
-@@ -373,6 +430,13 @@ impl TranscriptView {
+@@ -373,6 +433,13 @@ impl TranscriptView {
          let Some(details) = &mut self.turn_details else {
              return;
          };
@@ -70326,10 +70335,10 @@ index 0000000000000000000000000000000000000000..1017d5a1a1eb562526eab2a5262c0584
 +}
 diff --git a/codex-rs/core/src/session/persisted_text.rs b/codex-rs/core/src/session/persisted_text.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2697666ef5076c172a73fea3d18ee69c1aa13591
+index 0000000000000000000000000000000000000000..d539b63c407ecab40b2abfcad701d86a0579a268
 --- /dev/null
 +++ b/codex-rs/core/src/session/persisted_text.rs
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,734 @@
 +use std::collections::HashMap;
 +use std::path::PathBuf;
 +use std::sync::Arc;
@@ -70442,15 +70451,6 @@ index 0000000000000000000000000000000000000000..2697666ef5076c172a73fea3d18ee69c
 +            return Err(std::io::Error::other("persisted envelope changed kind"));
 +        };
 +        Ok(envelope)
-+    }
-+
-+    pub(super) async fn rewrite_rollout_items(
-+        &self,
-+        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
-+        items: Vec<RolloutItem>,
-+    ) -> Vec<RolloutItem> {
-+        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
-+        persisted(&rewriters, &self.thread_id().to_string(), items, turn_store).await
 +    }
 +
 +    pub(crate) async fn rewrite_for_persistence(

@@ -19,7 +19,10 @@ type Rendered = { path: string } | { error: string };
 const outputFor = (source: string) => `${DIR}/files/${source}.html`;
 export default function activate(api: ModAPI) {
   const diagrams = ['ascii', 'off'].includes(String(api.settings.diagrams)) ? String(api.settings.diagrams) : 'unicode';
-  const load = (): State => ({ inline: null, revision: 0, ...(api.state.get() as Partial<State> | null) });
+  const load = (): State => {
+    const state: State = { inline: null, revision: 0, ...(api.state.get() as Partial<State> | null) };
+    return state.inline && !['markdown', 'diagram'].includes(state.inline.kind) ? { ...state, inline: null } : state;
+  };
   const save = (patch: Partial<State>) => api.state.set({ ...load(), ...patch } as unknown as Json);
   const watches = (stored: { value: Json; revision: number } | null) =>
     ({ revision: stored?.revision ?? null, watch: [], hashes: {}, ...(stored?.value as unknown as Partial<Watches> | null) });

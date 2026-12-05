@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.174.0.patch",
-    "sha256": "3dcb8206c5b357e0031c0be6b89610c0fa3471232a48cb2902ef43bc00254bef"
+    "sha256": "98973c1d8ee1252c93da56acf1efdecc41dac5590e9f70908bf47d91f6b949f7"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -699,7 +699,7 @@
     },
     "codex-rs/core/src/session/mod.rs": {
       "before": "09dec1b55556f7c2513061c3491639721c650a019d3213f8ac8bdfed428d2c83",
-      "after": "a205ddd52a09d6147364ccadb8a0cc491a1f8a89979d5f03f5b6c22c892a68c3"
+      "after": "79bdbda77ad50d0b087fdc119163e828f196d4697bc7b278973005149624beda"
     },
     "codex-rs/core/src/session/model_catalog_settings.rs": {
       "before": "a83f109125c1e04b830222a54460db467ca91a6ce0d73353b5a4f8a13ba3ae8b",
@@ -707,7 +707,7 @@
     },
     "codex-rs/core/src/session/persisted_text.rs": {
       "before": null,
-      "after": "67192c24fb4fede44737e69ce14b2a6168f1c194b775a447346bd47f70a1d192"
+      "after": "39d34276f2e1810f1f851a177e2ec68a9fac3a1e79f0aaf114fe640d6b800da8"
     },
     "codex-rs/core/src/session/persisted_text_tests.rs": {
       "before": null,
@@ -839,7 +839,7 @@
     },
     "codex-rs/core/src/thread_manager/shutdown.rs": {
       "before": "e997aeb7b4ae89e3ea0819dd83ea8e4d6abdec8fedd68525e9a0b211acf1639b",
-      "after": "5cc6d9c62cf7f4ff29953a6e99fe602508e08ca565511606040a4d30092f05eb"
+      "after": "cea4993c3e1c8b6dd158db955f43aee577ea798d2d1da1898036f0ee63d8ec9e"
     },
     "codex-rs/core/src/thread_manager_tests.rs": {
       "before": "ce7e765866617a3c437566ee2db23952c10bf9b6bc05516c490fdb8cab29adf3",
@@ -2943,7 +2943,7 @@
     },
     "codex-rs/tui/src/history_cell/mod.rs": {
       "before": "f6d214371408bf8f8295ff9f8e99736ca633509357c4a42655c68562162926b5",
-      "after": "2c145336779e0cd2d03fe9896aa43bfc9e0004e838a3b96f2096f636ad74d2a3"
+      "after": "bbac29c81d8c7c3df45b9cd74b2f216a21d486e6998f500eb7cc0685127820ab"
     },
     "codex-rs/tui/src/history_cell/notices.rs": {
       "before": "86ecffa356bb237c13ad34afda182c0d4684a3e921d134bf9b604e012fbee8ff",
@@ -3447,7 +3447,7 @@
     },
     "codex-rs/tui/src/transcript_view/turn_details.rs": {
       "before": "fdcd49acbc0721f4ca9e7187adc9facaf15dc6ff72f2ed82aee6fc6a33e80c70",
-      "after": "4bdc2ba69f97e076a9ce6596a1576281702608348c34d424580375d007f6b507"
+      "after": "0832006bc21eab9a3c8b7318d6de174048567212c556f9bf692ce2dd8f3f56f9"
     },
     "codex-rs/tui/src/transcript_view_tests.rs": {
       "before": "d61db888e79742592c031d134c415f7dd29538d6db857f7df866c67904378bcf",

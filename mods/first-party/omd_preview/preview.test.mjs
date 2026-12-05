@@ -178,6 +178,10 @@ test('preview renders sanitized HTML for responses and files, keeps watched file
     assert.match(readFileSync(command('./server').calls.find(call => call.operation === 'terminal.open').arguments.path, 'utf8'), /not a server/, './ names a file that shadows a subcommand');
     assert.equal(command('close', inline.state).state.inline, null);
     assert.equal(invoke(repository, { ...inline.state, inline: null }, 'terminal', { event: 'redraw', ledger: null }).value, null);
+    for (const kind of ['ts', 'diff']) {
+      const saved = { ...inline.state, inline: { title: 'src/a.ts', kind, text: 'const a = 1;' } };
+      assert.equal(invoke(repository, saved, 'terminal', { event: 'redraw', ledger: null }).value, null, `1.1 inline ${kind} state is dropped`);
+    }
   } finally {
     rmSync(repository, { recursive: true, force: true });
   }
