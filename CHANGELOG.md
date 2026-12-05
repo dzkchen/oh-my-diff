@@ -6,24 +6,33 @@ Generated from [`release/changelog.json`](release/changelog.json) by `mise run r
 
 Mod authors get clearer diagnostics, a typed API and the SDK on npm; the installer repairs itself and mods stop only their own processes.
 
+### New
+
+- Mod authors: `omd-mod-author check` warns about every missing capability or activation error at once; `--strict` fails on them and `--fix` declares the missing capabilities.
+- Mod authors: `omd-mod-author dev` starts the live loop in one command, and an idle session applies a mod reload at once instead of at the next turn.
+- Mod authors: `test --summary` prints one line, and scenarios warn about unknown keys with a suggestion.
+- Mod API: typed command results (`CommandOutcome`), tool handlers that declare their argument type, JSX fragments and text elements that derive their own id and label. All additive under Mod API 1.0.0.
+- SDK: `@oh-my-diff/mod-api` is published on npm.
+- Mods: `api.host.tryCallAll` sends up to 16 host calls in one batched exchange.
+
 ### Changed
 
-- Optimize OMD hot paths and fix correctness regressions
-- Decode shared tool batch results once
-- Cut idle redraws, evidence and workspace hot paths (#586)
-- Reject a prompt consent client_id already held by another consent in the thread (#584)
-- Bump jdx/mise-action to 5.4.0 and pnpm/action-setup to 6.1.1 (#582)
-- Remove a thread's consent files when the thread is deleted (#585)
-- Document consent_client_id_in_use for prompts.submit
-- Lean trust model and faster mod host hot paths (#587)
-- Per-mod process cleanup, self-repairing installer and safer releases (#588)
-- Author tool diagnostics, typed mod API additions, npm-ready SDK and newcomer docs. (#589)
-- Nightly acceptance checks follow the installer and trust-model changes; TUI test clippy lints. (#590)
+- Trust: user-scope mods reload source edits under the grants you already approved; project-scope mods and mods inside the repository still need renewed trust. Programs outside the repository and other agent-writable paths no longer prompt after a Homebrew or system upgrade.
+- Trust: the separate authority broker, signed grants, managed policy and power daemon are gone; protected paths, user-only operations, package confirmation, the credential store, redaction and the sandboxed runner stay.
+- OMD runs in any directory, including `$HOME` and `/`.
+- Mods: processes, sidecars and panes stop only when their own mod is disabled, edited or loses its grant. `omd install` turns the mod on (`--off` opts out).
+- Installer: finds the stock Codex, skips unusable Pythons and repairs a damaged install. Releases install beside open sessions, and first-party mod changes apply at the first launch with no other session open.
+- Performance: `/mods` opens interactive on first use, warm commands fit in one frame, idle redraws on mouse moves are gone and the render runner pool grows with the number of rendering mods.
+- Switching to another provider's smaller-window model compacts the history on the previous provider first.
+- Mod manifest and source errors name the field, the value, a suggestion and `FILE:LINE`.
+- Docs: the README shows a demo and each default-on mod; the docs index is split into Use it, Extend it, Contribute and Advanced, with a glossary.
 
 ### Fixed
 
-- Omd_edit_guard reports reliably under macOS tool stubs (#581)
-- Keep terminal themes visible and make mod packaging retryable
+- `omd_edit_guard` reports reliably when macOS tool stubs are slow in the sandbox.
+- Terminal themes stay visible, and mod packaging can be retried after a failure.
+- Prompt consents reject a `client_id` already held by another consent in the thread, and deleting a thread removes its consent files.
+- Light themes and narrow terminals adapt correctly; client detach, `/undo` crash recovery and lazygit/yazi docking work again.
 
 ## [1.5.5](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.5.5) — 2026-11-28
 
