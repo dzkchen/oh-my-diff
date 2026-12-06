@@ -12,11 +12,13 @@ const listing = entries => entries === null ? null : entries.length ? `${entries
 function run(tool, state = null, exits = {}, caller = 'model', listings = [], cwd = ROOT) {
   const runs = [];
   const listed = [];
+  const published = [];
   const input = { tool: tool.tool, arguments: tool.arguments, call_id: tool.call_id, thread_id: 't', agent_id: null, schema: null, raw_arguments: '', batch: null };
   const payload = { surface: 'tool', input, original: input, origin: { caller } };
   const output = callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state, settings: {}, event: 'intercept', name: '0', payload }, call => {
     if (call.operation === 'session.info') return { thread_id: 't', root: ROOT, cwd };
     if (call.operation === 'continuation.next') return { result: { output: 'Success.', success: tool.success }, trace: [] };
+    if (call.operation === 'events.publish') return void published.push(call.arguments);
     assert.equal(call.operation, 'exec.run');
     if (call.arguments.argv.length === 2) {
       listed.push(call.arguments.argv[1]);
@@ -30,7 +32,7 @@ function run(tool, state = null, exits = {}, caller = 'model', listings = [], cw
   });
   assert.equal(output.error, undefined, output.error);
   const text = output.value?.result?.output ?? 'Success.';
-  return { append: text === 'Success.' ? null : text.replace('Success.\n\n', ''), state: output.state === undefined ? state : output.state, runs, listed };
+  return { append: text === 'Success.' ? null : text.replace('Success.\n\n', ''), state: output.state === undefined ? state : output.state, runs, listed, published };
 }
 
 const patch = (body, success = true) => ({ call_id: 'p', tool: 'apply_patch', arguments: `*** Begin Patch\n${body}\n*** End Patch`, success });
@@ -68,6 +70,19 @@ test('a file with no HEAD version that the checker rejects gets the softer note,
   const added = run(patch('*** Add File: tsconfig.json\n+{ // c\n+}'), null, { 'tsconfig.json': [6, 'tsconfig.json: Expecting property name'] });
   assert.equal(added.append, `${NEW_FILE}tsconfig.json: Expecting property name`);
   assert.equal(run(write('echo "x = (" >> broken.py'), null, { 'broken.py': [5, 'broken.py: bad'] }).append, null, 'appending to a file broken at HEAD');
+});
+
+test('each checked file is published on the syntax channel with its status', () => {
+  const { published } = run(patch('*** Update File: a.py\n*** Add File: b.json\n*** Update File: c.js\n*** Update File: d.sh\n*** Update File: e.rb'), null,
+    { 'a.py': [3, 'a.py:1: SyntaxError'], 'b.json': [6, 'b.json: bad'], 'c.js': [5, 'c.js:1: SyntaxError'], 'e.rb': [4, ''] });
+  assert.deepEqual(published, [{ channel: 'syntax', data: { call_id: 'p', tool: 'apply_patch', files: [
+    { path: 'a.py', status: 'introduced', error: 'a.py:1: SyntaxError' },
+    { path: 'b.json', status: 'new_file', error: 'b.json: bad' },
+    { path: 'c.js', status: 'preexisting', error: 'c.js:1: SyntaxError' },
+    { path: 'd.sh', status: 'ok', error: null },
+  ] } }]);
+  assert.deepEqual(run(write('cat a.py')).published, [], 'nothing checked, nothing published');
+  assert.equal(run(patch('*** Update File: a.py'), null, { 'a.py': [3, 'x'] }, 'code_mode').published.length, 1, 'published when checked, not when shown');
 });
 
 test('mod edit tools are checked by their path arguments', () => {

@@ -3,6 +3,7 @@ import type { Json, ModAPI } from '../../api.d.ts';
 type Held = { path: string; text: string };
 type State = { known: string[]; pending: Held[] };
 type Listing = Map<string, string>;
+type Checked = { path: string; status: 'ok' | 'introduced' | 'new_file' | 'preexisting'; error: string | null };
 
 const SEEN = 512;
 const FILES = 8;
@@ -125,20 +126,24 @@ export default function activate(api: ModAPI) {
     }).slice(0, FILES);
     const reports: Held[] = [];
     const clean: string[] = [];
+    const checked: Checked[] = [];
     for (const { path, checker } of targets) {
       const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', SCRIPT, 'sh', path, path.slice(path.lastIndexOf('.')), ...checker], timeout_ms: TIMEOUT, max_output_bytes: 16_384 });
       if (!run.ok || run.value.timed_out) continue;
       const code = run.value.exit_code;
       const known = state.known.includes(path);
-      const text = () => clip(run.value.stdout.replaceAll(`${root}/`, '').replace(NOISE, '').replace(/\n{2,}/g, '\n').trim(), FILE_BYTES);
       state.known = state.known.filter(entry => entry !== path);
       const failed = code === 5 || code === 6;
       if (code === 0 || code === 3 || (failed && known)) state.known = [...state.known, path].slice(-SEEN);
-      if (code === 0) clean.push(path);
-      if (code === 3 || (failed && known)) reports.push({ path, text: text() });
-      else if (code === 6) reports.push({ path, text: `${NEW}${text()}` });
+      const status = code === 0 ? 'ok' : code === 3 || (failed && known) ? 'introduced' : code === 6 ? 'new_file' : code === 5 ? 'preexisting' : null;
+      if (!status) continue;
+      const text = status === 'ok' ? '' : clip(run.value.stdout.replaceAll(`${root}/`, '').replace(NOISE, '').replace(/\n{2,}/g, '\n').trim(), FILE_BYTES);
+      if (status === 'ok') clean.push(path);
+      else if (status === 'introduced') reports.push({ path, text });
+      else if (status === 'new_file') reports.push({ path, text: `${NEW}${text}` });
+      checked.push({ path, status, error: status === 'ok' ? null : text });
     }
-    return { reports, clean };
+    return { reports, clean, checked };
   };
 
   api.intercept('tool', async (e, next) => {
@@ -158,7 +163,8 @@ export default function activate(api: ModAPI) {
     const stored = api.state.get() as Partial<State> | null;
     const loaded: State = { known: stored?.known ?? [], pending: stored?.pending ?? [] };
     const state = { ...loaded };
-    const { reports, clean } = found.length ? check(found, state) : { reports: [], clean: [] };
+    const { reports, clean, checked } = found.length ? check(found, state) : { reports: [], clean: [], checked: [] };
+    if (checked.length) api.host.tryCall('events.publish', { channel: 'syntax', data: { call_id: e.call_id, tool: e.tool, files: checked } });
     const current = [...state.pending.filter(entry => !clean.includes(entry.path) && !reports.some(report => report.path === entry.path)), ...reports];
     const held = caller === 'code_mode' ? current.slice(-FILES) : [];
     if (JSON.stringify([state.known, held]) !== JSON.stringify([loaded.known, loaded.pending])) api.state.set({ known: state.known, pending: held } as unknown as Json);
