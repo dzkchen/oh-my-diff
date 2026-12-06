@@ -1047,8 +1047,74 @@ extern "C" fn no_wasm(_: v8::Local<v8::Context>, _: v8::Local<v8::String>) -> bo
     false
 }
 
+/// Test-only: reports which escapes the locked-down runner can make, then exits.
+#[cfg(all(target_os = "linux", debug_assertions))]
+fn probe(targets: &str) -> ! {
+    let mut parts = targets.split('|');
+    let (file, port, socket, pid) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+        parts
+            .next()
+            .and_then(|pid| pid.parse::<i32>().ok())
+            .unwrap_or(1),
+    );
+    let report = |name: &str, result: std::io::Result<()>| match result {
+        Ok(()) => println!("{name}=allowed"),
+        Err(error) => println!("{name}=denied {}", error.raw_os_error().unwrap_or(0)),
+    };
+    report("read", std::fs::read(file).map(drop));
+    report("write", std::fs::write(file, "bad"));
+    report(
+        "tcp",
+        std::net::TcpStream::connect(format!("127.0.0.1:{port}")).map(drop),
+    );
+    report(
+        "unix",
+        std::os::unix::net::UnixStream::connect(socket).map(drop),
+    );
+    report(
+        "signal",
+        if unsafe { libc::kill(pid, 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        },
+    );
+    report(
+        "fork",
+        match unsafe { libc::fork() } {
+            0 => std::process::exit(0),
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        },
+    );
+    let _ = std::io::stdout().flush();
+    report(
+        "exec",
+        Err(std::os::unix::process::CommandExt::exec(
+            &mut std::process::Command::new("/bin/true"),
+        )),
+    );
+    std::process::exit(0);
+}
+
 fn main() {
     STARTED.get_or_init(Instant::now);
+    #[cfg(target_os = "linux")]
+    if let Err(error) = codex_omd_sandbox::lock_runner(
+        std::env::var("OMD_SANDBOX_ABI")
+            .ok()
+            .and_then(|abi| abi.parse().ok()),
+    ) {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    if let Some(targets) = std::env::var_os("OMD_RUNNER_PROBE") {
+        probe(&targets.to_string_lossy());
+    }
     if v8::icu::set_common_data_78(deno_core_icudata::ICU_DATA).is_err() {
         eprintln!("mod_runner_failed: ICU data");
         std::process::exit(1);

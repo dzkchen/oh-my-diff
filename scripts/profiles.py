@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import platform
 import re
 import shlex
 import shutil
@@ -14,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 from datetime import datetime, timezone
 
@@ -31,11 +31,16 @@ PLATFORM_PACKAGES = ("omd_logo", "omd_mods", "omd_update")
 HOST_TOOLS = ("omd", "omd-contract")
 LAUNCHERS = ("codex", "omd-mod-author", "omd-package", *HOST_TOOLS, "omd-mod")
 UNINSTALL_JOURNAL = ".uninstall.json"
-CURSOR_DATA = Path("/private/tmp") / f"omd-cursor-{os.getuid()}"
+CURSOR_DATA = support.scratch_root() / f"omd-cursor-{os.getuid()}"
 MODS_MARKER = ".mods-applying.json"
 STORE_SYNC_PENDING = "This release's first-party mod changes apply the next time codex starts with no other OMD session open."
 DAMAGED_EXIT = 3
 ROUTES = {"profiles": "omd_profiles"}
+APPARMOR_PROFILE = Path("/etc/apparmor.d/oh-my-diff-sandbox")
+SYSTEM_HELPER = Path("/usr/local/libexec/oh-my-diff/omd-sandbox")
+APPARMOR_RESTRICT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+APPARMOR_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
+ENABLE_NAMESPACES = "omd-package sandbox enable-namespaces"
 INSTALL_COMMAND = ("curl --proto '=https' --tlsv1.2 -fsSL "
                    "https://github.com/dzkchen/oh-my-diff/releases/latest/download/install.sh | sh -s -- --profile")
 CODEX_VALUE_OPTIONS = {"-c", "--config", "--enable", "--disable", "-m", "--model", "--local-provider", "-p", "--profile",
@@ -480,10 +485,13 @@ def identity(binary):
 
 
 def upstream_search_path(binary):
+    target = support.host_target()
+    if not target:
+        return None
     package = Path(binary).parent.parent
-    vendor = Path("vendor/aarch64-apple-darwin")
-    for root in (package, package / vendor, package / "node_modules/@openai/codex-darwin-arm64" / vendor,
-                 package.parent / "codex-darwin-arm64" / vendor):
+    vendor = Path("vendor") / target
+    npm = f"codex-{support.NPM_PLATFORMS[target]}"
+    for root in (package, package / vendor, package / "node_modules/@openai" / npm / vendor, package.parent / npm / vendor):
         try:
             folder = root / json.loads((root / "codex-package.json").read_text())["pathDir"]
         except (OSError, ValueError, KeyError, TypeError):
@@ -633,7 +641,8 @@ class Damaged(ValueError):
 def check(record, bin_dir):
     binary = Path(record["binary"]["installed_path"])
     manager = Path(record["manager"]["installed_path"])
-    for details in (record["binary"], record["code_mode_host"], record["runner"], record["manager"], *record.get("tools", {}).values()):
+    for details in (record["binary"], record["code_mode_host"], record["runner"], *([record["sandbox"]] if "sandbox" in record else []),
+                    record["manager"], *record.get("tools", {}).values()):
         if not unchanged(details):
             raise Damaged(f"managed artifact changed: {details['installed_path']}")
     for name, details in record["launcher_stamps"].items():
@@ -789,6 +798,30 @@ def doctor_checks(prefix, bin_dir):
     except (OSError, subprocess.SubprocessError) as error:
         problem = f"the mod runner doesn't start: {error}"
     add("runner", "fail" if problem else "ok", problem or "the mod runner starts", reinstall if problem else None)
+    if "sandbox" in record and APPARMOR_RESTRICT.is_file():
+        restricted = APPARMOR_RESTRICT.read_text().strip() == "1"
+        try:
+            installed = APPARMOR_PROFILE.read_text()
+        except OSError:
+            installed = None
+        if not restricted:
+            add("namespaces", "ok", "AppArmor doesn't restrict unprivileged user namespaces")
+        elif installed == sandbox_profile() and system_helper_current(prefix):
+            add("namespaces", "ok", f"AppArmor restricts user namespaces; {APPARMOR_PROFILE} lets {SYSTEM_HELPER} create them")
+        else:
+            add("namespaces", "warn",
+                "kernel.apparmor_restrict_unprivileged_userns=1 and "
+                + ("the system copy of the sandbox helper is out of date" if installed == sandbox_profile()
+                   else "the installed profile isn't the one this version writes" if installed else "no AppArmor profile allows the sandbox helper")
+                + ", so the sandbox uses its weaker layer", ENABLE_NAMESPACES)
+    if "sandbox" in record:
+        try:
+            helper = subprocess.run([record["sandbox"]["installed_path"], "--status"], stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=60)
+            problem = None if helper.returncode == 0 else f"the sandbox helper exits {helper.returncode}: {(helper.stderr or helper.stdout).strip()[:200]}"
+        except (OSError, subprocess.SubprocessError) as error:
+            problem = f"the sandbox helper doesn't start: {error}"
+        add("sandbox", "fail" if problem else "ok", problem or (helper.stdout.strip() or "the sandbox helper starts"), reinstall if problem else None)
     if update:
         root = Path(update["root"])
         try:
@@ -819,6 +852,101 @@ def doctor_checks(prefix, bin_dir):
         else:
             add("updates", "ok", rules)
     return checks
+
+
+def system_helper_current(prefix):
+    try:
+        return SYSTEM_HELPER.read_bytes() == (prefix / "artifacts/omd-sandbox").read_bytes()
+    except OSError:
+        return False
+
+
+def sandbox_profile():
+    return ("abi <abi/4.0>,\ninclude <tunables/global>\n\n"
+            f'profile oh-my-diff-sandbox "{SYSTEM_HELPER}" flags=(unconfined) {{\n'
+            "  userns,\n\n  include if exists <local/oh-my-diff-sandbox>\n}\n")
+
+
+def namespace_plan(staged, source, enable, quiet=False):
+    parser = shutil.which("apparmor_parser", path=APPARMOR_PATH)
+    if not parser:
+        raise ValueError("apparmor_parser isn't installed; this step is for systems that use AppArmor, such as Ubuntu")
+    if os.geteuid() == 0:
+        sudo = []
+    elif shutil.which("sudo"):
+        sudo = ["sudo", *(["-n"] if quiet else [])]
+    else:
+        raise ValueError("sudo isn't installed; run this command as root")
+    target = str(APPARMOR_PROFILE)
+    if enable:
+        return [[*sudo, "install", "-D", "-m", "0755", "-o", "root", "-g", "root", str(source), str(SYSTEM_HELPER)],
+                [*sudo, "install", "-m", "0644", "-o", "root", "-g", "root", str(staged), target], [*sudo, parser, "-r", target]]
+    return [[*sudo, parser, "-R", target], [*sudo, "rm", "-f", target], [*sudo, "rm", "-f", str(SYSTEM_HELPER)]]
+
+
+def run_plan(plan):
+    for command in plan:
+        result = subprocess.run(command, stdin=None if sys.stdin.isatty() else subprocess.DEVNULL, capture_output=True, text=True)
+        if result.returncode and "-R" not in command:
+            raise ValueError(f"{shlex.join(command)} failed ({result.returncode}): {(result.stderr or result.stdout).strip()[:300]}")
+
+
+def sandbox_namespaces(prefix, enable, yes):
+    if support.host_target() in (None, support.MACOS_TARGET):
+        raise ValueError("user namespace profiles are for Linux with AppArmor")
+    if enable:
+        record = load(prefix)
+        if "sandbox" not in record:
+            raise ValueError("this installation has no sandbox helper")
+        source = prefix / "artifacts/omd-sandbox"
+        if not source.is_file():
+            raise ValueError(f"{source} is missing; reinstall Oh My Diff")
+        text = sandbox_profile()
+    elif not APPARMOR_PROFILE.is_file() and not SYSTEM_HELPER.is_file():
+        return {"profile": str(APPARMOR_PROFILE), "installed": False}
+    with tempfile.TemporaryDirectory(prefix="omd-apparmor-") as folder:
+        staged = Path(folder) / "oh-my-diff-sandbox"
+        if enable:
+            staged.write_text(text)
+        plan = namespace_plan(staged, source if enable else None, enable)
+        if enable:
+            print(f"This copies the sandbox helper to {SYSTEM_HELPER}, where only root can change it, and writes {APPARMOR_PROFILE} so that "
+                  f"only that copy can create user namespaces. Oh My Diff uses the copy while it matches the helper of the installed release; "
+                  f"after an update, run this again to refresh it.\n\n{text}", file=sys.stderr)
+        print("Commands:\n" + "".join(f"  {shlex.join(command)}\n" for command in plan), file=sys.stderr)
+        if not yes:
+            if not sys.stdin.isatty():
+                raise ValueError("pass --yes to run these commands without a prompt")
+            if input("Run them? [y/N] ").strip().lower() not in ("y", "yes"):
+                raise ValueError("Cancelled; nothing changed.")
+        if enable:
+            run_plan(plan[:1])
+            if support.digest(SYSTEM_HELPER) != record["sandbox"]["sha256"]:
+                run_plan([[*plan[0][:plan[0].index("install")], "rm", "-f", str(SYSTEM_HELPER)]])
+                raise ValueError("the sandbox helper changed while it was copied; nothing was enabled. Reinstall Oh My Diff, then try again")
+            plan = plan[1:]
+        run_plan(plan)
+    return {"profile": str(APPARMOR_PROFILE), "installed": enable}
+
+
+def drop_namespace_profile(prefix, record):
+    managed = prefix.name == "prefix" and prefix.parent.parent.name == "releases"
+    try:
+        if "sandbox" not in record or APPARMOR_PROFILE.read_text() != sandbox_profile():
+            return None
+    except OSError:
+        return None
+    if managed and any(path.parent.parent.parent != prefix.parent for path in prefix.parent.parent.glob("*/prefix/artifacts/omd-sandbox")):
+        return None
+    return str(APPARMOR_PROFILE)
+
+
+def remove_namespace_profile():
+    try:
+        run_plan(namespace_plan(None, None, False, quiet=True))
+        return None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
 
 
 def doctor(prefix, bin_dir, codex_args, as_json):
@@ -852,7 +980,10 @@ def uninstall_summary(result):
     purged = result.get("purged_mod_store")
     return "\n".join(["Oh My Diff is uninstalled. Codex data stays.",
                       "Mod data and saved sign-ins were removed." if purged else f"Mod data stays in {result['preserved_mod_store']}; {result['purge_option']}.",
-                      f"codex now runs {result['upstream']}."])
+                      f"codex now runs {result['upstream']}.",
+                      *([f"Removed the AppArmor profile {result['sandbox_profile_removed']}."] if result.get("sandbox_profile_removed") else []),
+                      *([f"The AppArmor profile {APPARMOR_PROFILE} needs root to remove; run: {result['sandbox_profile_left']}"]
+                        if result.get("sandbox_profile_left") else [])])
 
 
 def activate(prefix, bin_dir, selection):
@@ -1124,8 +1255,8 @@ def store_sync(prefix, bin_dir, discard=False):
 
 def install(args):
     prefix, bin_dir, store = paths(args.prefix, args.bin_dir, args.store)
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise ValueError("this installer supports Apple Silicon macOS")
+    if not support.host_target():
+        raise ValueError(support.UNSUPPORTED)
     if prefix.exists() or any((bin_dir / name).exists() or (bin_dir / name).is_symlink() for name in LAUNCHERS):
         raise ValueError("managed prefix or launcher already exists")
     if store.exists() != args.attach_store:
@@ -1151,6 +1282,10 @@ def install(args):
     runner = Path(binary["path"]).parent / "omd-runner"
     if not runner.is_file() or support.digest(runner) != release["artifacts"]["omd-runner"]["sha256"]:
         raise ValueError("mod runner beside the Codex binary differs from the release lock")
+    sandbox = Path(binary["path"]).parent / "omd-sandbox" if support.host_target() != support.MACOS_TARGET else None
+    if sandbox and (not sandbox.is_file()
+                    or support.digest(sandbox) != release["artifacts"].get("omd-sandbox", {}).get("sha256")):
+        raise ValueError("sandbox helper beside the Codex binary differs from the release lock")
     manager = support.resolved(args.manager)
     node = support.resolved(args.node) if args.node else None
     if not manager.is_file() or not os.access(manager, os.X_OK):
@@ -1177,9 +1312,10 @@ def install(args):
         artifacts = prefix / "artifacts"
         artifacts.mkdir()
         for source, name in ((Path(binary["path"]), "codex"), (code_mode_host, "codex-code-mode-host"),
-                             (runner, "omd-runner"), (manager, "omd-mod")):
+                             (runner, "omd-runner"), (manager, "omd-mod"), *([(sandbox, "omd-sandbox")] if sandbox else [])):
             shutil.copy2(source, artifacts / name)
-        for command in (["codex", "--version"], ["codex-code-mode-host", "--help"], ["omd-runner"]):
+        for command in (["codex", "--version"], ["codex-code-mode-host", "--help"], ["omd-runner"],
+                        *([["omd-sandbox", "--status"]] if sandbox else [])):
             subprocess.run([artifacts / command[0], *command[1:]], stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
                            check=True)
         author_root = prefix / "author"
@@ -1241,6 +1377,7 @@ def install(args):
                   "binary": {**binary, **stamped(artifacts / "codex")},
                   "code_mode_host": stamped(artifacts / "codex-code-mode-host"),
                   "runner": stamped(artifacts / "omd-runner"),
+                  **({"sandbox": stamped(artifacts / "omd-sandbox")} if sandbox else {}),
                   "manager": stamped(installed_manager),
                   "author": {"archive_sha256": support.digest(author_archive),
                              "node": str(node) if node else None, "files": author_files,
@@ -1433,6 +1570,8 @@ def uninstall(prefix, bin_dir, purge=False):
                Path(record["code_mode_host"]["installed_path"]),
                Path(record["runner"]["installed_path"]),
                Path(record["manager"]["installed_path"])}
+    if "sandbox" in record:
+        managed.add(Path(record["sandbox"]["installed_path"]))
     managed.update(Path(details["installed_path"]) for details in record.get("tools", {}).values())
     managed.update(prefix / name for name in record["author"]["files"])
     managed.update(prefix / "management" / name for name in record["management"]["files"])
@@ -1490,6 +1629,7 @@ def remove_plugins(record, prefix):
 
 def removed(prefix, bin_dir, record):
     journal = prefix / UNINSTALL_JOURNAL
+    profile = drop_namespace_profile(prefix, record)
     for name, expected in launchers(record).items():
         if ours(bin_dir / name, expected):
             (bin_dir / name).unlink()
@@ -1506,7 +1646,9 @@ def removed(prefix, bin_dir, record):
             path.unlink()
     journal.unlink()
     prefix.rmdir()
+    left = remove_namespace_profile() if profile else None
     return {"uninstalled": True, "purged_mod_store" if record.get("purge_mod_store") else "preserved_mod_store": record["store"],
+            **({"sandbox_profile_left": left} if left else {"sandbox_profile_removed": profile} if profile else {}),
             "shared_state": record["shared_state"], "upstream": record["upstream"],
             **({} if record.get("purge_mod_store") else {"purge_option": "omd uninstall --purge removes OMD mod data and saved sign-ins too"})}
 
@@ -1568,6 +1710,9 @@ def main():
     contract_parser.add_argument("action", choices=("list", "status", "plan", "select", "clear"))
     contract_parser.add_argument("contract", nargs="?", help="ID@VERSION for plan and select")
     commands.add_parser("plugins", help="add the OMD+ plugin marketplace to Codex at a path that survives updates")
+    sandbox_parser = commands.add_parser("sandbox", help="Linux: let the sandbox helper create user namespaces under AppArmor (uses sudo)")
+    sandbox_parser.add_argument("action", choices=("enable-namespaces", "disable-namespaces"))
+    sandbox_parser.add_argument("--yes", action="store_true", help="run the commands without asking")
     doctor_parser = commands.add_parser("doctor", help="check this installation, then run codex doctor (omd doctor)")
     doctor_parser.add_argument("--json", action="store_true", help="print both reports as JSON; other flags go to codex doctor")
     plugin_mod_parser = commands.add_parser("plugin-mod", help="review and turn on, or turn off, the mod component of a plugin you added")
@@ -1628,6 +1773,10 @@ def main():
         result = contract(prefix, args.action, args.contract)
     elif args.command == "plugins":
         result = register_plugins(prefix, bin_dir)
+    elif args.command == "sandbox":
+        result = sandbox_namespaces(prefix, args.action == "enable-namespaces", args.yes)
+        print(f"AppArmor profile {result['profile']} is " + ("installed." if result["installed"] else "removed."))
+        return
     elif args.command == "doctor":
         raise SystemExit(doctor(prefix, bin_dir, extra, args.json))
     elif args.command == "plugin-mod":

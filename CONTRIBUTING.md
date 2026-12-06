@@ -33,7 +33,8 @@ the [UI style guide](docs/STYLEGUIDE.md); for regression coverage, read [Tests](
 
 ## Set up
 
-You need an Apple Silicon Mac with [mise](https://mise.jdx.dev), [pnpm](https://pnpm.io) 11.14 or later and Python 3.12 or later (macOS ships 3.9).
+You need an Apple Silicon Mac or a [Linux machine](#linux) with [mise](https://mise.jdx.dev), [pnpm](https://pnpm.io)
+11.14 or later and Python 3.12 or later (macOS ships 3.9).
 
 ```sh
 git clone https://github.com/dzkchen/oh-my-diff
@@ -42,8 +43,7 @@ mise install
 pnpm --dir mods install --frozen-lockfile
 ```
 
-Use `pnpm`, never `npm` or `npx`. Runtime versions come from `mise.toml`; pnpm is specified in `mods/package.json`. Python is not pinned; use 3.12 or later. To build without a Mac, use the
-[Linux container](docs/contributing/runtime.md#build-on-linux).
+Use `pnpm`, never `npm` or `npx`. Runtime versions come from `mise.toml`; pnpm is specified in `mods/package.json`. Python is not pinned; use 3.12 or later.
 
 Run commands on this page from the repository root. Dependencies live in `mods/`; there is no root pnpm package.
 The [runtime guide](docs/contributing/runtime.md) covers Rust tools, scratch trees and building a runnable app.
@@ -55,6 +55,23 @@ editing to retain incremental builds. The runtime guide explains when to create 
 To try your checkout in a real session, run `mise run dev:run NAME`. It builds the host from your checkout, starts
 it on your checkout's first-party mods in a separate mod store and reloads a mod when you save it. No release or
 installed OMD at that version is needed; see [Run your checkout](docs/contributing/runtime.md#run-your-checkout).
+
+### Linux
+
+Linux is a preview platform; the [compatibility matrix](mods/conformance/COMPATIBILITY.md#linux-environments-tested)
+lists what was tested. Contributors can build and test on Ubuntu 24.04, Debian 13 or an OrbStack machine on a Mac
+(Linux 5.13 or later).
+Install the build packages and rustup, run `mise install` and install pnpm with corepack, then clone the repository
+inside the machine. Build the scratch tree with `build.py`, then run the Rust, mod and Python tests against its
+binaries:
+
+```sh
+python3 .github/scripts/build.py dev-setup NAME
+python3 .github/scripts/build.py cargo NAME LOG test -p codex-omd -p codex-omd-extension -p codex-omd-sandbox
+```
+
+[Build on Linux](docs/contributing/runtime.md#build-on-linux) lists the packages, the test commands, the
+`OMD_SANDBOX_BIN` and `OMD_SANDBOX_ABI` test settings and the Docker image.
 
 ## Check your change
 

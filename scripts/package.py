@@ -17,7 +17,6 @@ from scripts import build_provenance, release_artifacts
 ROOT = Path(__file__).resolve().parents[1]
 MAX_UNPACKED_BYTES = 1_200_000_000
 MAX_MEMBER_BYTES = 1_000_000_000
-RELEASE_MANIFEST = "omd-release.json"
 XZ_FILTERS = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 256 << 20}]
 
 
@@ -34,9 +33,9 @@ def copy_sources(destination):
         shutil.copy2(source, target)
 
 
-def archive_payload(artifact_dir, destination):
+def archive_payload(artifact_dir, destination, target=release_artifacts.DARWIN):
     frozen = json.loads(release.OUTPUT.read_text())
-    record = release.build(artifact_dir, version=frozen["version"])
+    record = release.build(artifact_dir, version=frozen["version"], target=target)
     if record != frozen:
         raise ValueError("release lock differs from exact artifacts and sources")
     expected = json.dumps(record, indent=2, sort_keys=True) + "\n"
@@ -45,13 +44,13 @@ def archive_payload(artifact_dir, destination):
         raise ValueError("package archive already exists")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".omd-package-", dir=destination.parent) as publication, \
-            tempfile.TemporaryDirectory(prefix="omd-package-stage-", dir="/private/tmp") as temporary:
+            tempfile.TemporaryDirectory(prefix="omd-package-stage-", dir=support.scratch_root()) as temporary:
         payload = Path(temporary) / "payload"
         payload.mkdir()
         copy_sources(payload)
         binaries = payload / "artifacts"
         binaries.mkdir()
-        for name in release_artifacts.BINARIES + (release.AUTHOR_ARCHIVE, build_provenance.RECORD):
+        for name in release_artifacts.binaries(target) + (release.AUTHOR_ARCHIVE, build_provenance.RECORD):
             shutil.copy2(artifact_dir / name, binaries / name)
         files = {path.relative_to(payload).as_posix():
                  {"sha256": support.digest(path), "bytes": path.stat().st_size}
@@ -70,12 +69,13 @@ def archive_payload(artifact_dir, destination):
         packed = {"archive": str(destination), "sha256": support.digest(staged),
                   "bytes": staged.stat().st_size, "files": len(files)}
         os.link(staged, destination)
-    support.atomic_text(destination.with_name(RELEASE_MANIFEST), json.dumps(
+    manifest = destination.with_name(release_artifacts.manifest_name(target))
+    support.atomic_text(manifest, json.dumps(
         {"schema": 1, "version": record["version"], "target": record["target"], "upstream_tag": record["upstream_tag"],
          "mod_api": record["mod_api"], "node": record["node"], "archive": destination.name,
          "sha256": packed["sha256"], "bytes": packed["bytes"],
          "artifacts": {name: details["sha256"] for name, details in record["artifacts"].items()}}, indent=2, sort_keys=True) + "\n")
-    return {**packed, "manifest": str(destination.with_name(RELEASE_MANIFEST))}
+    return {**packed, "manifest": str(manifest)}
 
 
 def checked_extract(archive_path, expected, destination):
@@ -117,7 +117,7 @@ def verified_payload(payload):
 def install_archive(args):
     if getattr(args, "payload", None):
         return install_payload(verified_payload(Path(args.payload).resolve()), args)
-    with tempfile.TemporaryDirectory(prefix="omd-package-install-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-package-install-", dir=support.scratch_root()) as temporary:
         install_payload(checked_extract(Path(args.archive).resolve(), args.sha256, Path(temporary)), args)
 
 
@@ -152,6 +152,7 @@ def main():
     pack = commands.add_parser("pack")
     pack.add_argument("--artifact-dir", type=Path, required=True)
     pack.add_argument("--output", type=Path, required=True)
+    pack.add_argument("--target", choices=release_artifacts.TARGETS, default=release_artifacts.DARWIN)
     install = commands.add_parser("install")
     source_group = install.add_mutually_exclusive_group(required=True)
     source_group.add_argument("--archive", type=Path)
@@ -170,7 +171,7 @@ def main():
     if args.command == "install" and args.archive and not args.sha256:
         parser.error("--archive needs --sha256")
     if args.command == "pack":
-        print(json.dumps(archive_payload(args.artifact_dir.resolve(), args.output), indent=2))
+        print(json.dumps(archive_payload(args.artifact_dir.resolve(), args.output, args.target), indent=2))
     else:
         install_archive(args)
 

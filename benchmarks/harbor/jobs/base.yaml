@@ -1,0 +1,8 @@
+n_samples: 3
+n_concurrent_trials: 4
+retry:
+  max_retries: 0
+environment:
+  type: docker
+  delete: true
+  force_build: false

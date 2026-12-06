@@ -48,6 +48,14 @@ pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "PYTHONSTARTUP",
     "RUBYOPT",
     "PERL5OPT",
+    "GLIBC_TUNABLES",
+    "LOCPATH",
+    "NLSPATH",
+    "GCONV_PATH",
+    "HOSTALIASES",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
 ];
 pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "DYLD_",
@@ -57,6 +65,7 @@ pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "SSH_",
     "GPG_",
     "GIT_CONFIG",
+    "MALLOC_",
 ];
 pub const EXEC_DEFAULT_TIMEOUT_MS: u64 = 10_000;
 pub const EXEC_MAX_TIMEOUT_MS: u64 = 120_000;
@@ -126,6 +135,17 @@ const CREDENTIAL_PATHS: &[&str] = &[
     ".git-credentials",
     ".npmrc",
     "Library/Keychains",
+    ".local/share/keyrings",
+    ".password-store",
+    ".config/containers/auth.json",
+    ".config/rclone",
+    ".claude/.credentials.json",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/vivaldi",
 ];
 
 pub fn secret_like(name: &str) -> bool {
@@ -142,10 +162,18 @@ pub fn codex_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
 }
 
+pub fn protected_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
+    extra.iter().cloned().chain(credential_paths()).collect()
+}
+
 fn credential_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| cfg!(target_os = "linux") && path.is_absolute());
     codex_home()
         .into_iter()
+        .chain(runtime)
         .chain(
             home.iter()
                 .flat_map(|home| CREDENTIAL_PATHS.iter().map(|path| home.join(path))),
@@ -783,13 +811,33 @@ impl Drop for Scratch {
 }
 
 pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
+    let fixed = |path: &Path| {
+        path.ancestors()
+            .all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
+                (Some(parent), Some(name)) => parent
+                    .canonicalize()
+                    .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
+                _ => true,
+            })
+    };
+    let launchable = |path: &Path| {
+        let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+        let mut hop = launch.clone();
+        for _ in 0..32 {
+            if !fixed(&hop) {
+                return None;
+            }
+            let Ok(target) = fs::read_link(&hop) else {
+                break;
+            };
+            hop = hop.parent()?.join(target);
+        }
+        let canonical = launch.canonicalize().ok()?;
+        (canonical.is_file() && !crate::agent_writable(&canonical, repository)).then_some(launch)
+    };
     let path = Path::new(name);
     if path.is_absolute() {
-        let canonical = path.canonicalize().ok()?;
-        return (canonical == path
-            && canonical.is_file()
-            && !crate::agent_writable(&canonical, repository))
-        .then_some(canonical);
+        return launchable(path);
     }
     if name.is_empty()
         || name.len() > 64
@@ -799,10 +847,9 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|directory| {
-        let candidate = directory.join(name).canonicalize().ok()?;
-        (candidate.is_file() && !crate::agent_writable(&candidate, repository)).then_some(candidate)
-    })
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .find_map(|directory| launchable(&directory.join(name)))
 }
 
 /// The agent can write the repository, so programs there need an `os_access` path; outside links run as the link so multicall shims dispatch.
@@ -869,6 +916,18 @@ fn unrestricted_command_from(
 ) -> Result<Command, String> {
     let mut command = if access.network {
         Command::new(program)
+    } else if cfg!(target_os = "linux") {
+        let argv = codex_omd_sandbox::Policy {
+            network: codex_omd_sandbox::Network::Unix,
+            ..Default::default()
+        }
+        .wrap(
+            &codex_omd_sandbox::helper()?,
+            vec![program.display().to_string()],
+        )?;
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        command
     } else if !cfg!(target_os = "macos") {
         return Err("exec_sandbox_unavailable".to_owned());
     } else {
@@ -2195,6 +2254,17 @@ mod installation_tests {
         let resolve = |program: &Path| resolve_program(program.to_str().unwrap(), &launch);
         assert_eq!(resolve(&planted), None);
         assert_eq!(resolve(&outside), Some(outside.clone()));
+        let [link, planted_link, into_launch] =
+            [root.join("link"), launch.join("link"), root.join("into")];
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
+        std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
+        assert_eq!(resolve(&link), Some(link.clone()));
+        assert_eq!(resolve(&planted_link), None);
+        assert_eq!(resolve(&into_launch), None);
+        let through_launch = root.join("through");
+        std::os::unix::fs::symlink(&planted_link, &through_launch).unwrap();
+        assert_eq!(resolve(&through_launch), None);
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(resolve(&outside), None);
     }

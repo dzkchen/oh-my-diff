@@ -6,7 +6,7 @@ interceptor chain runs is in [Interceptors](interceptors.md); the tool-specific 
 
 Mod API `1.0.0`: the `tool` and `tool_specs` interceptors, `tools.check` and `tools.define` are frozen;
 `tools.invoke`, `tools.original`, `tools.list`, `tools.undefine` and the fields marked below are experimental.
-Platform: Apple Silicon macOS.
+Platform: Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
 
 ## Tool calls through interceptors
 

@@ -6,7 +6,7 @@ intercepts spawns or integrates a worker's changes. Receipts that agents produce
 
 Mod API `1.0.0`: `agents.spawn`, `agents.wait`, `agents.result`, `agents.cancel` and `agents.inventory` are frozen;
 `agents.message`, `agents.list`, the spawn `model` field and the entries marked below are experimental. Platform:
-Apple Silicon macOS.
+Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
 
 ## `agents.spawn`
 

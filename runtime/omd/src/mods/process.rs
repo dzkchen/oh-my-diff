@@ -40,9 +40,28 @@ pub(super) fn runner_path() -> Result<PathBuf> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn sandboxed(program: &Path) -> Result<Command> {
+    codex_omd_sandbox::probe().map_err(|error| {
+        failure(error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))
+    })?;
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir("/");
+    if let Some(abi) = std::env::var_os("OMD_SANDBOX_ABI") {
+        command.env("OMD_SANDBOX_ABI", abi);
+    }
+    Ok(command)
+}
+
+#[cfg(not(target_os = "linux"))]
 fn sandboxed(program: &Path) -> Result<Command> {
     if !cfg!(target_os = "macos") {
-        return Err(failure("unsupported_platform: mods require macOS Seatbelt"));
+        return Err(failure(
+            "unsupported_platform: mods require macOS Seatbelt or Linux Landlock",
+        ));
     }
     let literal = serde_json::to_string(program)?;
     let profile = format!(
@@ -142,8 +161,18 @@ fn footprint(pid: u32) -> Option<u64> {
     (status == 0).then(|| unsafe { info.assume_init() }.ri_lifetime_max_phys_footprint)
 }
 
-/// Runners exist only on macOS (`command`).
-#[cfg(not(target_os = "macos"))]
+/// Lifetime peak resident memory minus file-backed pages, the closest match to macOS's peak physical footprint.
+#[cfg(target_os = "linux")]
+fn footprint(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let field = |name: &str| -> Option<u64> {
+        let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+        Some(line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? << 10)
+    };
+    Some(field("VmHWM:")?.saturating_sub(field("RssFile:").unwrap_or(0)))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn footprint(_pid: u32) -> Option<u64> {
     None
 }

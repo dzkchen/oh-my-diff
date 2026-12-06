@@ -8,7 +8,8 @@ client of its own; a mod ships its adapter (see [Client adapters](#client-adapte
 [Build an external client](../../docs/mod-authors/build-a-client.md).
 
 In Mod API `1.0.0` the `omd/*` methods are experimental and need the `experimentalApi` opt-in
-([Initialize and errors](omd-client-protocol.md#initialize-and-errors)). The host runs on Apple Silicon macOS, and
+([Initialize and errors](omd-client-protocol.md#initialize-and-errors)). The host runs on Apple Silicon macOS and, as a
+preview, Linux, and
 the client SDK runs in browsers and Node.
 
 ## Transports and auth

@@ -206,7 +206,7 @@ class HostedJobs(unittest.TestCase):
             built.mkdir(parents=True)
             for name in expected:
                 (built / name).write_text(name)
-            unsigned = {"unsigned": build_provenance.hashes(built)}
+            unsigned = {"unsigned": build_provenance.hashes(built, "aarch64-apple-darwin")}
             with mock.patch.object(build, "work_dir", return_value=work), \
                     mock.patch.object(build, "cargo_env", return_value={}), \
                     mock.patch.object(build, "cargo_run", return_value=0) as compiled, \
@@ -217,7 +217,7 @@ class HostedJobs(unittest.TestCase):
                     mock.patch.object(release_lock, "strip") as stripped, \
                     mock.patch.object(release_lock, "sign") as sign, \
                     mock.patch.object(build, "pack_sdk") as packed, contextlib.redirect_stdout(io.StringIO()):
-                build.artifacts(argparse.Namespace(name="release"))
+                build.artifacts(argparse.Namespace(name="release", target="aarch64-apple-darwin"))
             arguments = compiled.call_args.args[2]
             self.assertEqual(arguments[:3], ["build", "--locked", "--release"])
             self.assertCountEqual([name for flag, name in zip(arguments, arguments[1:]) if flag == "--bin"], expected)
@@ -231,6 +231,34 @@ class HostedJobs(unittest.TestCase):
             self.assertCountEqual([call.args[0].name for call in stripped.call_args_list], expected)
             packed.assert_called_once_with(work / "artifacts")
 
+    def test_musl_release_artifacts_add_the_sandbox_and_are_stripped_but_not_codesigned(self):
+        target = "aarch64-unknown-linux-musl"
+        expected = ("codex", "codex-code-mode-host", "omd-mod", "omd", "omd-contract", "omd-runner", "omd-sandbox")
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            built = work / "target" / target / "release"
+            built.mkdir(parents=True)
+            for name in expected:
+                (built / name).write_text(name)
+            unsigned = {"unsigned": build_provenance.hashes(built, target)}
+            with mock.patch.object(build, "work_dir", return_value=work), \
+                    mock.patch.object(build, "cargo_env", return_value={}), \
+                    mock.patch.object(build, "cargo_run", return_value=0) as compiled, \
+                    mock.patch.object(build_provenance, "inputs", return_value={}), \
+                    mock.patch.object(build_provenance, "record_build"), \
+                    mock.patch.object(build_provenance, "verify", return_value=unsigned), \
+                    mock.patch.object(build_provenance, "record_signing"), \
+                    mock.patch.object(release_lock.subprocess, "run") as tools, \
+                    mock.patch.object(build, "pack_sdk"), contextlib.redirect_stdout(io.StringIO()):
+                build.artifacts(argparse.Namespace(name="release", target=target))
+            arguments = compiled.call_args.args[2]
+            self.assertEqual(arguments[-2:], ["--target", target])
+            self.assertIn("omd-sandbox", [name for flag, name in zip(arguments, arguments[1:]) if flag == "--bin"])
+            self.assertEqual(sorted(path.name for path in (work / "artifacts").iterdir()), sorted(expected))
+            commands = [call.args[0] for call in tools.call_args_list]
+            self.assertEqual({command[0] for command in commands}, {"/usr/bin/strip"})
+            self.assertEqual(sorted(Path(command[-1]).name for command in commands), sorted(expected))
+
     def test_runner_is_built_with_the_packages_of_the_test_run(self):
         args = ["nextest", "run", "--locked", "-p", "codex-core", "-p", "codex-omd-runner", "--lib"]
         with mock.patch.object(build.subprocess, "run", return_value=mock.Mock(returncode=1)) as run:
@@ -242,15 +270,25 @@ class HostedJobs(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["cargo", "build", "--locked", "-p", "codex-core", "-p", "codex-omd-runner",
                                                  "--bin", "omd-runner"])
 
+    def packages(self, directory, version="1.2.3", checksum=None):
+        sums = []
+        for target in ci.release_artifacts.TARGETS:
+            archive = ci.release_artifacts.archive_name(version, target)
+            (directory / archive).write_bytes(target.encode())
+            digest = ci.support.digest(directory / archive)
+            (directory / ci.release_artifacts.manifest_name(target)).write_text(ci.json.dumps(
+                {"version": version, "target": target, "archive": archive, "sha256": digest}))
+            sums += [f"{checksum or digest}  {archive}", f"{ci.support.digest(directory / ci.release_artifacts.manifest_name(target))}  "
+                     f"{ci.release_artifacts.manifest_name(target)}"]
+        (directory / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+
     def test_release_dry_runs_print_the_commands_without_signing(self):
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            (directory / "omd.tar.xz").write_bytes(b"archive")
-            digest = ci.support.digest(directory / "omd.tar.xz")
-            (directory / "SHA256SUMS").write_text(f"{digest}  omd.tar.xz\n")
-            (directory / "omd-release.json").write_text(ci.json.dumps(
-                {"version": "1.2.3", "target": "aarch64-apple-darwin", "archive": "omd.tar.xz", "sha256": digest}))
-            (directory / "provenance.json").write_text(ci.json.dumps({"commit": "c" * 40, "version": "1.2.3", "profile": "release"}))
+            self.packages(directory)
+            (directory / "notes.md").write_text("Notes.\n")
+            (directory / "provenance.json").write_text(ci.json.dumps({"commit": "c" * 40, "version": "1.2.3", "profile": "release",
+                                                                       "targets": list(ci.release_artifacts.TARGETS)}))
             environment = {"GITHUB_SHA": "c" * 40, "GITHUB_REPOSITORY": "example/omd"}
             for key in (None, "present"):
                 configured = environment | ({"OMD_RELEASE_SIGNING_KEY": key} if key else {})
@@ -258,23 +296,25 @@ class HostedJobs(unittest.TestCase):
                         mock.patch("builtins.print") as printed, \
                         mock.patch.object(ci, "sign", side_effect=AssertionError("dry run signed")):
                     ci.publish(directory, directory / "notes.md", dry_run=True, expected_version="1.2.3")
-                self.assertIn("omd-release.json.sig", printed.call_args_list[0].args[1])
+                verified = printed.call_args_list[0].args[1]
+                for target in ci.release_artifacts.TARGETS:
+                    self.assertIn(ci.release_artifacts.manifest_name(target) + ".sig", verified)
+                self.assertIn("Linux Arm64", (directory.parent / "release-notes.md").read_text())
 
-    def test_publication_rejects_a_reused_package_with_wrong_version_commit_or_checksum(self):
+    def test_publication_rejects_a_reused_package_with_wrong_version_commit_checksum_or_target(self):
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            (directory / "omd.tar.xz").write_bytes(b"archive")
-            digest = ci.support.digest(directory / "omd.tar.xz")
-            manifest = {"version": "1.2.3", "target": "aarch64-apple-darwin", "archive": "omd.tar.xz", "sha256": digest}
-            provenance = {"commit": "c" * 40, "version": "1.2.3", "profile": "release"}
+            provenance = {"commit": "c" * 40, "version": "1.2.3", "profile": "release", "targets": list(ci.release_artifacts.TARGETS)}
             environment = {"GITHUB_SHA": "c" * 40, "GITHUB_REPOSITORY": "example/omd", "GITHUB_REF": "refs/tags/v1.2.3"}
-            for mismatch in ("version", "commit", "checksum"):
+            for mismatch in ("version", "commit", "checksum", "target"):
                 with self.subTest(mismatch=mismatch), mock.patch.dict(os.environ, environment, clear=True), \
                         mock.patch.object(ci, "sign") as sign, mock.patch.object(ci.support, "output") as publish:
-                    (directory / "omd-release.json").write_text(ci.json.dumps(manifest))
+                    self.packages(directory, checksum="0" * 64 if mismatch == "checksum" else None)
+                    if mismatch == "target":
+                        linux = directory / ci.release_artifacts.manifest_name("x86_64-unknown-linux-musl")
+                        linux.write_text(ci.json.dumps(ci.json.loads(linux.read_text()) | {"target": "aarch64-unknown-linux-musl"}))
                     (directory / "provenance.json").write_text(ci.json.dumps(
                         provenance | ({"commit": "d" * 40} if mismatch == "commit" else {})))
-                    (directory / "SHA256SUMS").write_text(f"{'0' * 64 if mismatch == 'checksum' else digest}  omd.tar.xz\n")
                     with self.assertRaises(ValueError):
                         ci.publish(directory, directory / "notes.md", expected_version="1.2.4" if mismatch == "version" else "1.2.3")
                     sign.assert_not_called()

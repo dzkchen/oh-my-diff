@@ -6,7 +6,7 @@ a terminal or client offers is in the [`terminal` event `client`](terminal-opera
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)); rasters and `terminal.blit` are
-experimental. They draw in the OMD terminal on Apple Silicon macOS and in
+experimental. They draw in the OMD terminal on Apple Silicon macOS and, as a preview, Linux, and in
 [external clients](external-clients.md).
 
 ## `image` component

@@ -8,7 +8,7 @@ workflow and job. For local test commands, see [tests/README.md](../../tests/REA
 | Workflow | Trigger | Does |
 | --- | --- | --- |
 | `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native compilation and one `PR gate` status |
-| `validate.yml` | Called by the two below | Tests, lints, builds and packages on `macos-15` |
+| `validate.yml` | Called by the two below | Tests, lints, builds and packages on `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` |
 | `nightly.yml` | Daily at 07:17 UTC, or **Run workflow** | Validates; on `main` publishes a nightly prerelease |
 | `release.yml` | A `vX.Y.Z` or `vX.Y.Z-rc.N` tag; **Run workflow** is a dry run | Checks versions, validates or reuses a passing dry run for the same commit, then publishes |
 | `mods.yml` | Pushes to `main` that change first-party mods; **Run workflow** | Publishes changed first-party mods the current release can run as a mod bundle |
@@ -46,9 +46,10 @@ and release workflows, together with full validation.
 
 ## Validation
 
-`validate.yml` runs `.github/scripts/ci.py validate --job JOB` in five jobs, and a sixth job, `package`, runs `ci.py
-package`. It uses no provider credentials. Four macOS jobs start together, and `acceptance` and `package` follow
-`build`, so at most five run at once, the free-plan limit.
+`validate.yml` runs `.github/scripts/ci.py validate --job JOB` in the macOS and Linux jobs below, packages each release
+target and merges the packages. It uses no provider credentials. Four macOS jobs start together, and `acceptance` and
+`package-macos` follow `build`, so at most five macOS jobs run at once, the free-plan limit. `version` computes the
+release or nightly version once, so every target's package carries the same one.
 
 | Job | Runs |
 | --- | --- |
@@ -57,20 +58,25 @@ package`. It uses no provider credentials. Four macOS jobs start together, and `
 | `lint` | Applies and re-syncs the patch and fails if the result differs from the checkout, then Clippy on patched paths, a `cargo check --tests` of the crates a pull request compiles (to fill the PR compile cache), Rustfmt, native ownership, lock drift and mod type checks |
 | `build` | Builds and signs the release host binaries |
 | `acceptance` | Mod tests, Python tests, mod-host scenarios and client acceptance, on the `build` binaries |
-| `package` | Packs one archive for both profiles from the `build` binaries and tests install, reinstall, uninstall and recovery |
+| `package-macos` | Packs the macOS archive for both profiles from the `build` binaries and tests install, reinstall, uninstall and recovery |
+| `linux-x86_64`, `linux-aarch64` | On `ubuntu-24.04` and `ubuntu-24.04-arm`: the `codex-omd`, `codex-omd-extension` and `codex-omd-sandbox` tests, then `tests/test_linux_sandbox.py` with `OMD_SANDBOX_BIN` set to the built helper |
+| `package-x86_64-unknown-linux-musl`, `package-aarch64-unknown-linux-musl` | Builds the static musl release binaries with upstream's Zig 0.14.0 recipe (`build.py musl-tools`), then packs and tests that target's archive like `package-macos` |
+| `package` | Merges the target packages (`ci.py assemble`) into one `package` artifact with `provenance.json`, `install.sh`, a source tarball, `mod-api.tgz` and one `SHA256SUMS` |
 
 One upstream test, `filtered_host_additional_permissions`, is excluded as a known baseline failure. Tests run in
 parallel under `cargo nextest` with upstream's `.config/nextest.toml` and the overrides in `.github/nextest.toml`,
 one process per test with one retry. Doc tests run under `cargo test`. Helper builds and nextest commands name the
 same `-p` packages, the suite's crates plus the helper packages, and narrow the test run with a nextest filter.
 Doctests currently select only the suite crates, so their dependency features can differ. Helper setup selects
-the required host and MCP fixture binaries explicitly; release builds select only the seven binaries in the
+the required host and MCP fixture binaries explicitly; release builds select only the binaries in each target's
 package, avoiding extra diagnostic binaries. Jobs work under `/Users/runner/omd`, not `/tmp`, which a sandboxed
 command may write.
 
-The `package` artifact (7 days) contains the archive, `omd-release.json`, `provenance.json`, `install.sh`, a source
-tarball and `SHA256SUMS`. Each job's logs are in `validation-report-JOB` (14 days). The `package` report contains
-`profile-acceptance.json`.
+The `package` artifact (7 days) contains each target's archive and manifest (`omd-release.json` for macOS,
+`omd-release-TARGET.json` for Linux), `provenance.json`, `install.sh`, `mod-api.tgz`, a source tarball and
+`SHA256SUMS`. Each target's own package is in `package-TARGET`. Each job's logs are in `validation-report-JOB` (14
+days); a package job's report contains `profile-acceptance.json`. Linux jobs work under `/home/runner/omd` and don't
+use sccache. Update acceptance for a Linux target starts once a published release has that target's manifest.
 
 The nightly also runs the tests that `mise run mods:test` lists but leaves to other runners:
 `python3 -m unittest discover -s tests`, Cargo in the patched scratch tree and
@@ -103,4 +109,5 @@ no dependency license or scheduled vulnerability checks.
 - [tests/README.md](../../tests/README.md): how tests are discovered and which runner runs each kind
 
 Upstream Codex acceptance binaries are pinned in `upstream-binaries.lock.json`. When advancing Codex, retain pins
-needed by the previous release and add the GitHub release asset SHA-256 for the new tag. CI checks it before extraction.
+needed by the previous release and add the GitHub release asset SHA-256 of every target in `verified_targets` for the
+new tag. CI checks it before extraction.

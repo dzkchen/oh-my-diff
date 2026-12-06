@@ -5,7 +5,8 @@ it, or when a package declares an adapter or the session configures code-mode ke
 terminal raster is described in [Graphics](graphics.md#raster-processes-process_raster_v1).
 
 Mod API `1.0.0`: `process.*` is frozen; raw streams (`process_streams_v1`) are experimental. Platform: Apple Silicon
-macOS, in the native sandbox.
+macOS and, as a preview, Linux (x86_64 and aarch64),
+in the native sandbox ([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)).
 
 The `exec` capability grants `process.which`, `process.start`, `process.exchange`, `process.status`, and
 `process.stop`. The host resolves an installed executable and its hash, verifies that identity at launch, and runs
@@ -144,6 +145,9 @@ These rules set what a started process can see and reach.
   restricted.
 - The host terminates the started process's whole process group. Each process gets an owner-only scratch directory,
   and a sandboxed process starts with a cleared host environment.
+- On Linux a sandboxed process runs under `omd-sandbox`, as described in
+  [The sandbox on Linux](running-commands.md#the-sandbox-on-linux). An unsandboxed process with
+  `os_access.network: false` runs under it with only the socket filter.
 
 With the `os` grant, `sandbox: "none"` starts a listed program (`path` and `sha256` still pinned) with the same
 environment rules as [unsandboxed `exec.run`](running-commands.md#execrun-with-sandbox-none); `network` comes from

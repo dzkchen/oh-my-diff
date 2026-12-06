@@ -5,7 +5,7 @@ reacts to `component_event`, guards focus changes with `component_change`, or dr
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). They run in the OMD terminal on
-Apple Silicon macOS and in [external clients](external-clients.md).
+Apple Silicon macOS and, as a preview, Linux, and in [external clients](external-clients.md).
 
 ## Input and focus
 

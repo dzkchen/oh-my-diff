@@ -5,7 +5,8 @@ manifest capability allows, and [Capability by operation](#capability-by-operati
 operation needs. How the authority grants are scoped and ended is in [Authority grants](authority-grants.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
 
 A capability is a name in `mod.json` `capabilities` that allows a class of host operations, events and
 registrations. User-facing pages call capabilities permissions. A call or registration outside the package's trusted

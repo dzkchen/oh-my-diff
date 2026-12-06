@@ -55,9 +55,9 @@ Experimental mods and ports require a separate `omd install ID`.
 ## Mods run in their own processes
 
 The host runs inside the `codex` process. Mod code runs outside it, in `omd-runner`, OMD's mod runner. Each mod
-package gets its own runner process, and macOS sandboxes each runner so it can't write files or use the network. A mod
-reaches anything outside its runner only through host calls, the requests it makes to the host to read a file, run a
-program or draw on screen. The host checks each call against the permissions you granted. If a runner crashes, Codex
+package gets its own runner process, and the operating system sandboxes each runner (Seatbelt on macOS, Landlock and
+seccomp on Linux) so it can't write files or use the network. A mod reaches anything outside its runner only through
+host calls, the requests it makes to the host to read a file, run a program or draw on screen. The host checks each call against the permissions you granted. If a runner crashes, Codex
 keeps running.
 [Trust and permissions](trust-and-permissions.md#the-sandbox) describes the sandbox and the runner's limits.
 

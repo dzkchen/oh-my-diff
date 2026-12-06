@@ -14,7 +14,7 @@ const LOG_TAIL_TIMEOUT_MS = 5_000;
 const SETTLE_POLLS = 6;
 const OUTPUT_BYTES = 12_288;
 export const ACCOUNT = /^[a-z][a-z0-9_-]{0,23}$/;
-const NODE_MISSING = 'Node.js was not found on PATH. Install it (brew install node, or from nodejs.org), restart OMD, then try again';
+const NODE_MISSING = 'Node.js was not found on PATH. Install it with your package manager or from nodejs.org, restart OMD, then try again';
 
 type Row = Record<string, any>;
 type Settle = { thread: string; applied: string[]; polls: number };

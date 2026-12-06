@@ -5,9 +5,11 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 
 ## Before you begin
 
-- An Apple Silicon Mac. Other platforms are unsupported, and the installer refuses them.
+- An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64) as a preview. [Linux (preview)](#linux-preview) lists
+  what Linux needs and what has been tested. The installer refuses Intel Macs and other platforms.
 - Codex 0.174 (any 0.174.x). Don't update Codex until OMD supports the new version.
-- A native arm64 Python 3.12 or later. macOS ships 3.9, and the installer skips it and any Intel (Rosetta) Python.
+- Python 3.12 or later. On a Mac it must be a native arm64 Python: macOS ships 3.9, and the installer skips it and any
+  Intel (Rosetta) Python.
 - Kitty, Ghostty, WezTerm or Orca's terminal. Other terminals aren't tested ([Support](support.md#terminals)).
 
 If Codex is missing or on another version, the installer stops before installing anything (it leaves only an empty
@@ -63,6 +65,43 @@ your shell's startup file (`~/.zshrc`, `~/.bash_profile` or `~/.config/fish/conf
 `# >>> oh my diff >>>` and `# <<< oh my diff <<<`, which `omd uninstall` removes. Answer `n`, or install without a
 terminal, and it prints the line to add instead.
 
+On Linux, the installer uses the XDG base directories instead of fixed folders. It keeps OMD in
+`$XDG_DATA_HOME/oh-my-diff` (default `~/.local/share/oh-my-diff`), puts commands in `$XDG_BIN_HOME` (default
+`~/.local/bin`) and unpacks downloads under `$XDG_CACHE_HOME/oh-my-diff` (default `~/.cache/oh-my-diff`). It
+adds the `PATH` block to `~/.bashrc`, `~/.zshrc` or `$XDG_CONFIG_HOME/fish/conf.d/oh-my-diff.fish` (default
+`~/.config/fish/conf.d/oh-my-diff.fish`), and `omd uninstall` deletes that fish file. A relative XDG value is ignored.
+`CODEX_HOME` stays `~/.codex`, and `--root` and `--bin-dir` still override these folders.
+
+On Linux, the installer also checks the machine before it downloads anything. It needs `ssh-keygen` to verify the
+release signature and prints your distribution's command for the OpenSSH client (such as `sudo apt install
+openssh-client`) when it is missing. It also needs a kernel with Landlock (Linux 5.13 or later, with `landlock` in
+the kernel's `lsm=` list) and seccomp user notification (Linux 5.0 or later) for the sandbox that runs mod commands.
+When either is missing, the installer stops and says how to turn it on, for example which `lsm=` value to add and
+that you must reboot. When unprivileged user namespaces are blocked, as under Docker's default seccomp profile or by
+`kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 23.10 and later, the installer only warns: the sandbox uses
+a weaker layer, and the warning names the setting that turns user namespaces on. A Linux release publishes its own
+signed manifest, `omd-release-TARGET.json`, beside the archive for that target.
+
+On Ubuntu 23.10 and later, `kernel.apparmor_restrict_unprivileged_userns=1` denies user namespaces to any program
+without an AppArmor profile that grants `userns,`. To let only Oh My Diff's sandbox helper (`omd-sandbox`) create them,
+as Ubuntu does for `bwrap`, run:
+
+```sh
+omd-package sandbox enable-namespaces
+```
+
+It is optional and changes the system, so it prints the profile and the exact commands first and asks before it runs
+them with `sudo` (`--yes` skips the question). It copies `omd-sandbox` to the root-owned
+`/usr/local/libexec/oh-my-diff/omd-sandbox`, writes `/etc/apparmor.d/oh-my-diff-sandbox`, which attaches only to that
+copy, and loads the profile with `apparmor_parser -r`. The profile doesn't attach to anything in your OMD folder, so a
+program running as you can't gain user namespaces by writing a binary there. Oh My Diff uses the system copy while it is
+byte-identical to the helper of the installed release. After an update changes the helper, run the command again to
+refresh the copy; the installer and `omd update` print a note when the copy differs, and until then the sandbox uses
+its weaker layer. `omd-package sandbox disable-namespaces` unloads and deletes the profile and the copy. `omd doctor`
+reports whether the restriction is set, whether the profile is installed and whether the copy matches this
+installation. `omd uninstall` removes the profile and the copy with the last installation when `sudo` works without a
+prompt; otherwise it prints the commands to run.
+
 To check it worked, run:
 
 ```sh
@@ -83,6 +122,49 @@ release was withdrawn, it adds `VERSION was withdrawn` and, when one helps, the 
 
 Then open a new terminal, run `codex` in any folder and type `/mods`. The `/mods` screen lists your installed mods and
 which ones are on. Esc closes it; if you typed a search, the first Esc clears the search.
+
+## Linux (preview)
+
+Linux support is a preview. OMD builds static binaries for `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`, and its tests pass on Linux. No Linux release has been published yet, so the install
+command above works on Linux only once one is. The
+[compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists the kernels,
+distributions and containers that were tested, and what wasn't.
+
+Linux needs:
+
+- Linux 5.13 or later with `landlock` in the kernel's `lsm=` list, for Landlock.
+- seccomp user notification (Linux 5.0 or later).
+- `ssh-keygen` from the OpenSSH client, to verify the release signature.
+- Python 3.12 or later.
+- Optionally `bubblewrap` (`bwrap`) on `PATH`. Codex sandboxes its own shell commands with it; without it, `codex` starts
+  with a warning and uses its bundled copy.
+
+To check a machine, run `omd doctor` (`omd-package doctor`). Its `sandbox` line prints what `omd-sandbox --status`
+reports: the sandbox layers this machine supports. On Ubuntu its `namespaces` line says whether AppArmor restricts
+user namespaces. In `codex`, `/status` shows the layers too.
+
+The sandbox that runs mod commands gives each environment one of three layers:
+
+- Full: Landlock, seccomp, and private mounts, terminals and processes (its own process namespace and `/proc`). It
+  needs unprivileged user namespaces.
+- Mounts only: Landlock, seccomp, and private mounts and terminals, but the command can see the user's other
+  processes. Containers that mask `/proc` get this layer.
+- Fallback: Landlock and seccomp without user namespaces. Docker's default seccomp profile gives this layer, and so
+  does Ubuntu 23.10 and later (`kernel.apparmor_restrict_unprivileged_userns=1`) unless
+  `omd-package sandbox enable-namespaces` installed the AppArmor profile and the root-owned helper copy above. The
+  command can't create entries at the top of the workspace, can't open terminals, and can see the user's other
+  processes.
+
+`network: "loopback"` and `unix_sockets` grants need `process_vm_readv` and `pidfd_getfd`. Under Docker's default
+seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, a command with such a grant fails instead of
+running with less confinement.
+
+In a disposable container that can't run the sandbox, such as one under gVisor or on a kernel without Landlock, the
+operator can turn the sandbox's confinement off. See
+[Container boundary mode](../mods/reference/running-commands.md#container-boundary-mode-linux).
+
+Some mods have limits on Linux; the [included mods](collection.md) page and each mod's README name them.
 
 ## Update
 
@@ -183,7 +265,7 @@ sign-ins stay in `~/.local/share/oh-my-diff/stores`.
 root stay. OMD's named Claude accounts are signed out with `claude auth logout` before their directories and Keychain
 items are removed; your shared/default Claude Code login stays. Keep the Claude CLI installed until this finishes.
 If sign-out fails, purge stops and keeps the account directories for retry. Cursor's private agent data and cache
-under `/private/tmp/omd-cursor-UID` are removed too.
+under `omd-cursor-UID` in the system temp directory (`/private/tmp` on macOS) are removed too.
 
 An empty `releases` folder and the installer coordination lock can remain; keeping the lock prevents an
 already waiting installer from racing another installation.

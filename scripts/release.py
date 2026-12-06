@@ -21,7 +21,9 @@ REPOSITORY = "dzkchen/oh-my-diff"
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-rc\.\d+)?")
 LABELS = ("New", "Changed", "Fixed")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)|(?:href|src)=\"([^\"]+)\"")
-REUSE_JOBS = {"check", "publish", *(f"validate / {job}" for job in ("native", "core", "lint", "build", "acceptance", "package"))}
+REUSE_JOBS = {"check", "publish", *(f"validate / {job}" for job in (
+    "version", "native", "core", "lint", "build", "acceptance", "package-macos", "package", "linux-x86_64", "linux-aarch64",
+    "package-x86_64-unknown-linux-musl", "package-aarch64-unknown-linux-musl"))}
 
 
 def run(*args, capture=True):

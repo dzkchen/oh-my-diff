@@ -31,7 +31,7 @@ export const signedIn = (status: Record<string, unknown>, billing: unknown) => s
   : status.authMethod === 'claude.ai' && typeof status.subscriptionType === 'string' && status.subscriptionType in PLANS);
 export const ACCOUNT = /^[a-z][a-z0-9_-]{0,23}$/;
 export const loginCommand = (billing: unknown, name?: unknown) => `/claude login${billing === 'api' ? ' api' : ''}${typeof name === 'string' && name !== 'default' ? ` ${name}` : ''}`;
-const NODE_MISSING = 'Node.js was not found on PATH. Install it (brew install node, or from nodejs.org), restart OMD, then try again';
+const NODE_MISSING = 'Node.js was not found on PATH. Install it with your package manager or from nodejs.org, restart OMD, then try again';
 const nodeError = (error: string) => error.startsWith('exec_program_unavailable') ? NODE_MISSING : error;
 const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const cliEnvSource = `const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !${CLI_ENV_OVERRIDE}.test(name)));`;
@@ -453,7 +453,7 @@ export default function activate(api: ModAPI): void {
       const result = apply(installed(), [name, 'remove'], 'try again', reason => `Claude account ${name} was not removed: ${reason}`);
       if (!result) return;
       refresh(true);
-      return void say(`Removed Claude account ${name}${result.signed_out === null ? '; your Claude Code login is kept' : result.signed_out ? ' and signed it out' : '; signing it out failed, so its Keychain item may remain'}`);
+      return void say(`Removed Claude account ${name}${result.signed_out === null ? '; your Claude Code login is kept' : result.signed_out ? ' and signed it out' : '; signing it out failed, so its saved sign-in may remain'}`);
     }
     if (channel !== `${api.package.id}/login`) return;
     if (running()) return void say('A Claude login is already running; finish it or wait for it to end', true);

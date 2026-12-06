@@ -1,20 +1,10 @@
 #[cfg(target_os = "macos")]
 use codex_network_proxy::ManagedNetworkSandboxContext;
-#[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemAccessMode;
-#[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemPath;
-#[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemSandboxEntry;
-#[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 #[cfg(target_os = "macos")]
 use codex_protocol::permissions::NetworkSandboxPolicy;
 #[cfg(target_os = "macos")]
 use codex_sandboxing::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-#[cfg(target_os = "macos")]
-use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_pty::process_group::kill_process_group;
 use serde::Deserialize;
 use serde_json::Value;
@@ -604,7 +594,6 @@ fn send_message(stdin: &mut impl Write, message: &Value) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-#[cfg(target_os = "macos")]
 pub(crate) fn seatbelt_command(
     manager: codex_sandboxing::SandboxManager,
     permissions: &codex_protocol::models::PermissionProfile,
@@ -646,39 +635,6 @@ pub(crate) fn seatbelt_command(
         .into_command_request()
         .map_err(|error| error.to_string())?
         .command)
-}
-
-pub(crate) fn read_policy(
-    policy: &FileSystemSandboxPolicy,
-    scratch: &Path,
-) -> Result<FileSystemSandboxPolicy, String> {
-    if policy.kind == FileSystemSandboxKind::ExternalSandbox {
-        return Err("managed_process_requires_native_sandbox".into());
-    }
-    let mut result = if policy.kind == FileSystemSandboxKind::Unrestricted {
-        FileSystemSandboxPolicy::read_only()
-    } else {
-        FileSystemSandboxPolicy::restricted(
-            policy
-                .entries
-                .iter()
-                .cloned()
-                .map(|mut entry| {
-                    if entry.access == FileSystemAccessMode::Write {
-                        entry.access = FileSystemAccessMode::Read;
-                    }
-                    entry
-                })
-                .collect(),
-        )
-    };
-    let path =
-        AbsolutePathBuf::from_absolute_path_checked(scratch).map_err(|error| error.to_string())?;
-    result.entries.push(FileSystemSandboxEntry::new(
-        FileSystemPath::Path { path: path.into() },
-        FileSystemAccessMode::Write,
-    ));
-    Ok(result)
 }
 
 fn program(name: &str, repository: &Path) -> Option<PathBuf> {
@@ -997,14 +953,36 @@ impl ManagedProcesses {
                     command.args(arguments);
                     command
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "linux")]
+                None => {
+                    let mut command = vec![input.path.to_string_lossy().into_owned()];
+                    command.extend(arguments);
+                    let policy = codex_omd_sandbox::Policy {
+                        loopback: input.network.as_deref() == Some("loopback"),
+                        ..crate::sandbox::linux_policy(
+                            &crate::sandbox::read_policy(policy, &scratch)?,
+                            repository,
+                            protected,
+                            codex_omd_sandbox::Network::None,
+                        )?
+                    };
+                    let argv = crate::sandbox::linux_argv(&policy, command)?;
+                    let mut command = std::process::Command::new(&argv[0]);
+                    command
+                        .args(&argv[1..])
+                        .env_clear()
+                        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                        .env("HOME", &scratch);
+                    command
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                 None => {
                     let _ = (policy, protected);
                     return Err("managed_process_requires_native_sandbox".into());
                 }
                 #[cfg(target_os = "macos")]
                 None => {
-                    let scope = read_policy(policy, &scratch)?;
+                    let scope = crate::sandbox::read_policy(policy, &scratch)?;
                     let loopback_network = input.network.as_deref() == Some("loopback");
                     let mut command = vec![input.path.to_string_lossy().into_owned()];
                     command.extend(arguments);
@@ -1637,7 +1615,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn raw_buffer_sandbox_allows_private_files_but_denies_named_shared_memory() {
         let directory = tempfile::tempdir().unwrap();
         let repository = directory.path().canonicalize().unwrap();

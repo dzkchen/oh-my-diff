@@ -1,13 +1,12 @@
-# Linux build and test environment. The mod host runs mods only on macOS, so runner and sandbox tests fail
-# here by design.
+# Linux build and test environment. Docker's default seccomp profile blocks unprivileged user namespaces, so
+# sandbox tests run the sandbox's fallback layer here and socket grants fail closed.
 # Build it from a clone: a linked worktree's `.git` file points outside the image, so Git-backed checks fail.
 FROM debian:trixie-slim
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential bubblewrap ca-certificates curl git libasound2-dev libcap-dev libssl-dev netcat-openbsd \
       openssh-client pkg-config sqlite3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /private && ln -s /tmp /private/tmp
+    && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home omd
 USER omd
