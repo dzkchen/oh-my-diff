@@ -3,7 +3,7 @@ const textual = ['text', 'button', 'markdown', 'code'];
 const kinds = [...containers, ...textual, 'line', 'input', 'select', 'multiselect', 'list', 'document', 'diff', 'image', 'raster', 'module', 'terminal', 'slot', 'native'];
 
 const flatten = children => [children].flat(Infinity).filter(child => child !== null && child !== undefined && typeof child !== 'boolean');
-const derived = new WeakSet();
+const derived = new WeakMap();
 
 const hash = text => {
   let value = 0x811c9dc5;
@@ -29,21 +29,28 @@ const identify = node => {
   if (node.id === undefined) {
     const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+/, '').slice(0, 34).replace(/_+$/, '') || 'text';
     node.id = `${slug}_${hash(text)}`;
-    derived.add(node);
+    derived.set(node, node.id);
   }
   return node;
 };
 
-const deduplicate = (items, seen = new Set()) => {
-  for (const item of items) {
+const deduplicate = (items, seen = new Set(), placed = new Set()) => {
+  for (let at = 0; at < items.length; at += 1) {
+    let item = items[at];
     if (typeof item !== 'object') continue;
-    if (derived.has(item) && seen.has(item.id)) {
-      let index = 2;
-      while (seen.has(`${item.id}_${index}`)) index += 1;
-      item.id = `${item.id}_${index}`;
+    const base = derived.get(item);
+    if (base !== undefined) {
+      if (placed.has(item)) {
+        item = items[at] = { ...item };
+        derived.set(item, base);
+      }
+      let id = base;
+      for (let index = 2; seen.has(id); index += 1) id = `${base}_${index}`;
+      item.id = id;
+      placed.add(item);
     }
     if (typeof item.id === 'string') seen.add(item.id);
-    if (Array.isArray(item.children)) deduplicate(item.children, seen);
+    if (Array.isArray(item.children)) deduplicate(item.children, seen, placed);
   }
   return items;
 };

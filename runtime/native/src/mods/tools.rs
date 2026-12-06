@@ -149,7 +149,6 @@ impl ToolExecutor for Tool {
             let cancelled = CancellationToken::new();
             let _cancellation = cancelled.clone().drop_guard();
             let (label, tool_name) = (self.label(), self.name());
-            core.views.progress(&core.host, &label, "Running");
             let (views, host_info, progress_label) =
                 (core.views.clone(), core.host.clone(), label.clone());
             let (requests, mut receiver) = tokio::sync::mpsc::channel::<HostRequest>(1);
@@ -157,6 +156,7 @@ impl ToolExecutor for Tool {
             let thread = self.lead.thread.to_string();
             let job = tokio::task::spawn_blocking(move || {
                 let _thread = codex_omd::StateThread::enter(Some(thread));
+                views.progress(&host_info, &progress_label, "Running");
                 let poisoned = || std::io::Error::other("mod runtime poisoned");
                 let facts = facts(&*runtime.lock().map_err(|_| poisoned())?);
                 let active = || !flag.is_cancelled();

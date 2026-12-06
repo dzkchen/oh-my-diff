@@ -105,6 +105,8 @@ test('errors from a code-mode cell\'s edits are held and appended to the next mo
   const cell = { call_id: 'x', tool: 'exec', arguments: 'await tools.apply_patch(...)', success: true };
   assert.equal(run(cell, nested.state).append, `${INTRODUCED}a.py:1:7: SyntaxError: invalid syntax`);
   assert.equal(run(cell, run(cell, nested.state).state).append, null);
+  const fixed = run(patch('*** Update File: a.py'), nested.state, {}, 'code_mode');
+  assert.equal(run(cell, fixed.state).append, null);
 });
 
 test('the shell-write parser is the same in every harness mod that carries a copy', () => {

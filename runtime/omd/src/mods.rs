@@ -78,6 +78,8 @@ pub use outcome::ModCommandOutcome;
 mod package_manager;
 mod process;
 pub use bridge::ModHostCall;
+#[cfg(test)]
+pub(crate) use process::exclusive_pools;
 mod resources;
 mod store;
 pub use resources::ModVirtualReader;

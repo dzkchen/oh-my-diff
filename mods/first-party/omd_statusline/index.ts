@@ -272,6 +272,7 @@ export default function activate(api: ModAPI) {
   api.on('agent', ({ agent }) => update(data => {
     const id = agent.agent_id ?? agent.thread_id;
     if (!shows(['agents'], data)) { delete data.agents[id]; return; }
+    delete data.agents[id];
     data.agents[id] = agent.status;
     for (const old of Object.keys(data.agents).slice(0, -16)) delete data.agents[old];
   }));

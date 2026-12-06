@@ -88,7 +88,7 @@ test('advisor keeps cross-thread and stale advice out of context, with explicit 
   invoke({ phase: 'resume' }, () => assert.fail('resume must not relaunch review'), { ...advisorOptions, event: 'resume', state });
 });
 
-function consultHost(overrides = {}, history = `[{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the parser. api_key=sk-live-123456"}]}]`) {
+function consultHost(overrides = {}, history = `{"media_type":"application/json","label":"Frozen session history","content":{"thread_id":"thread-1","records":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the parser. api_key=sk-live-123456"}]}]}}`) {
   const calls = [];
   const snapshot = { reference: digest('history'), sha256: digest('history-sha') };
   return { calls, host(call) {
@@ -133,7 +133,7 @@ test('advisor prompts and review briefs are redacted, ask is bounded and limited
 test('advisor sends the newest complete history records within the section budget', () => {
   const records = Array.from({ length: 30 }, (_, index) => ({ type: 'message', role: index % 2 ? 'assistant' : 'user', content: [{ type: 'input_text', text: `record-${String(index).padStart(2, '0')} ${'x'.repeat(150)}` }] }));
   const run = items => {
-    const fixture = consultHost({}, JSON.stringify(items));
+    const fixture = consultHost({}, JSON.stringify({ media_type: 'application/json', label: 'Frozen session history', content: { thread_id: 'thread-1', records: items } }));
     invoke({}, fixture.host, { ...consultOptions({ share: ['conversation'] }), event: 'tool', name: 'ask' });
     return prompt(fixture).split('## Recent conversation (newest history records)\n')[1];
   };
