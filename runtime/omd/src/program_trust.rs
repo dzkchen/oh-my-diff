@@ -43,7 +43,7 @@ fn agent_writable(
             || program.starts_with(canonical(repository))
             || temporary.iter().any(|root| {
                 !root.as_os_str().is_empty()
-                    && (program.starts_with(&root) || program.starts_with(canonical(root)))
+                    && (program.starts_with(root) || program.starts_with(canonical(root)))
             })
             || writable(program)
                 && ![

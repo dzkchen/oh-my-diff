@@ -13,8 +13,13 @@ OMD's `codex` loads mods. For example, `omd_tool_lines` groups adjacent shell co
 other tool calls to one line you open for the full output, and `omd_statusline` adds a status line you can edit.
 Both are on by default in OMD+.
 
-If a mod breaks `codex`, run `omd-package activate direct`. `omd-package` manages your install profile, and `direct`
-is a recovery state in which the build behaves as plain Codex with no mods.
+Run `codex` in any folder, including your home folder; mods load there too. Mods that read or change files work in
+the [workspace](glossary.md#stores-scopes-and-trust): the Git repository around that folder, or the folder itself
+outside a repository. Started in `/`, your home folder or a folder above it outside a repository, a session has no
+workspace, so mods can't use workspace files there.
+
+If a mod breaks `codex`, run `omd-package activate direct` to switch to
+[`direct`](glossary.md#oh-my-diff-and-its-install-profiles), which runs plain Codex with no mods.
 
 ## OMD is Codex with one patch
 
@@ -56,6 +61,11 @@ program or draw on screen. The host checks each call against the permissions you
 keeps running.
 [Trust and permissions](trust-and-permissions.md#the-sandbox) describes the sandbox and the runner's limits.
 
+You trust a mod the way you trust an npm package you install: once you approve it, it runs as your user with the
+permissions you approved. Editing a mod you turned on for yourself (user scope) reloads it without asking again,
+unless the edit asks for a new permission. A mod inside the repository, where the agent can edit it, is pinned to
+the exact files you trusted.
+
 ## What mods cost in memory and startup time
 
 Each active package needs a runner, which adds memory use. If one crashes or runs out of memory, Codex keeps running.
@@ -76,7 +86,7 @@ numbers will differ.
 
 ## Mods, plugins, skills and hooks
 
-Codex `0.172.0` already has plugins, skills and hooks. A mod is for the changes they can't make.
+Codex `0.174.0` already has plugins, skills and hooks. A mod is for the changes they can't make.
 
 | Use | For |
 | --- | --- |
@@ -85,7 +95,7 @@ Codex `0.172.0` already has plugins, skills and hooks. A mod is for the changes 
 | A plugin | Tools or services Codex can call, optionally with an MCP server (a program that offers tools over the Model Context Protocol) |
 | A mod | Changing how `codex` itself behaves or looks: commands, screens, requests, tool calls |
 
-Codex `0.172.0` plugins bundle skills, prompts, MCP servers and hook files. Codex hooks are external commands or MCP
+Codex `0.174.0` plugins bundle skills, prompts, MCP servers and hook files. Codex hooks are external commands or MCP
 tools that return a decision: block a call, add context, or rewrite a tool's input.
 
 A hook can't store state between calls, stream output, draw on screen, choose which model answers or run an agent.

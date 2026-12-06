@@ -122,7 +122,7 @@ pub use store::ModStore;
 pub use store::Trust;
 pub(crate) use store::lock as store_lock;
 
-pub const CODEX_HOST_RELEASE: &str = "0.172.0";
+pub const CODEX_HOST_RELEASE: &str = "0.174.0";
 /// The OMD product release: the `codex-omd` crate version is the release version (`release.py check` enforces it).
 pub const OMD_HOST_RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const MOD_API_VERSION: &str = "1.0.0";
@@ -869,6 +869,100 @@ fn failure(message: impl ToString) -> io::Error {
     io::Error::other(message.to_string())
 }
 
+fn edit_distance(left: &str, right: &str) -> usize {
+    let right: Vec<char> = right.chars().collect();
+    let mut row: Vec<usize> = (0..=right.len()).collect();
+    for (index, left) in left.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = index + 1;
+        for (column, right) in right.iter().enumerate() {
+            let next = (row[column + 1] + 1)
+                .min(row[column] + 1)
+                .min(diagonal + usize::from(left != *right));
+            diagonal = row[column + 1];
+            row[column + 1] = next;
+        }
+    }
+    row[right.len()]
+}
+
+fn did_you_mean(value: &str, known: &[&str]) -> String {
+    known
+        .iter()
+        .map(|name| (edit_distance(value, name), *name))
+        .filter(|(distance, _)| (1..=2).contains(distance) && distance * 2 <= value.len())
+        .min()
+        .map(|(_, name)| format!(" (did you mean \"{name}\"?)"))
+        .unwrap_or_default()
+}
+
+const MANIFEST_FIELDS: &[(&str, &str)] = &[
+    ("incompatible_api", "api"),
+    ("incompatible_package_schema", "schema"),
+    ("incompatible_host_release", "compatibility"),
+    ("missing_host_features", "compatibility"),
+    ("invalid_host_compatibility_declaration", "compatibility"),
+    ("invalid_description", "description"),
+    ("invalid_codex_config", "codex_config"),
+    ("unsupported_adapter", "adapter"),
+    ("invalid_adapter_module", "adapter_module"),
+    ("unsupported_or_duplicate_capability", "capabilities"),
+    ("invalid_subscriptions", "subscriptions"),
+    ("capability_denied", "subscriptions"),
+    ("invalid_os_access", "os_access"),
+    ("invalid_approves", "approves"),
+    ("invalid_http_access", "http_access"),
+    ("invalid_fs_access", "fs_access"),
+    ("invalid_mcp_servers", "mcp_servers"),
+    ("invalid_policy", "policy"),
+    ("invalid_peer_access", "peer_access"),
+    ("invalid_autonomy", "autonomy"),
+    ("invalid_request_policy", "capabilities"),
+    ("invalid_requires", "requires"),
+    ("invalid_dependencies", "dependencies"),
+    ("dependency_declared_twice", "requires"),
+    ("invalid_license", "license"),
+    ("invalid_provenance", "provenance"),
+    ("invalid_contributes", "contributes"),
+    ("settings_schema_must_be_object", "settings_schema"),
+    ("unsupported_settings_schema", "settings_schema"),
+    ("settings_schema_properties_required", "settings_schema"),
+    ("invalid_lifecycle_scripts", "lifecycle"),
+    ("invalid_package_assets", "assets"),
+    ("invalid_exec_environment", "exec_environment"),
+    ("unsupported_or_duplicate_environment_access", "environment"),
+    ("service_contract_limit", "services"),
+    ("invalid_service_export", "services"),
+    ("invalid_service_import", "services"),
+    ("service_self_import", "services"),
+    ("service_capability_required", "services"),
+];
+
+fn manifest_key_line(manifest: &[u8], key: &str) -> Option<usize> {
+    let text = std::str::from_utf8(manifest).ok()?;
+    let needle = format!("\"{key}\"");
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for (index, byte) in text.bytes().enumerate() {
+        if quoted {
+            (escaped, quoted) = (!escaped && byte == b'\\', escaped || byte != b'"');
+            continue;
+        }
+        match byte {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' if depth == 1
+                && text[index..].starts_with(&needle)
+                && text[index + needle.len()..].trim_start().starts_with(':') =>
+            {
+                return Some(text[..index].matches('\n').count() + 1);
+            }
+            b'"' => quoted = true,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// A selection that never reaches activation; a later reload stays transactional.
 fn reject(
     initial: bool,
@@ -1258,10 +1352,11 @@ pub struct ModSourceUse {
     pub environment: Vec<String>,
 }
 
-fn quoted_calls(source: &str, marker: &str) -> Result<Vec<String>> {
+fn quoted_calls(source: &str, marker: &str) -> Result<Vec<(String, usize)>> {
     let mut rest = source;
     let mut values = Vec::new();
     while let Some(index) = rest.find(marker) {
+        let offset = source.len() - rest.len() + index;
         rest = &rest[index + marker.len()..];
         let value = rest.trim_start();
         let quote = value
@@ -1275,11 +1370,11 @@ fn quoted_calls(source: &str, marker: &str) -> Result<Vec<String>> {
             .bytes()
             .position(|byte| byte == quote)
             .ok_or_else(|| failure(format!("unterminated_source_use: {marker}")))?;
-        values.push(value[..end].to_owned());
+        values.push((value[..end].to_owned(), offset));
         rest = &value[end + 1..];
     }
     values.sort();
-    values.dedup();
+    values.dedup_by(|next, kept| next.0 == kept.0);
     Ok(values)
 }
 
@@ -1335,7 +1430,7 @@ fn cached_source_use(
     sha256: &str,
     package: &ModPackage,
     registrations: &Registrations,
-    code: impl FnOnce() -> String,
+    code: impl FnOnce() -> Vec<(String, String)>,
 ) -> Result<SourceUseScan> {
     type Scans = HashMap<String, (ModPackage, Registrations, SourceUseScan)>;
     static SCANS: std::sync::LazyLock<Mutex<Scans>> = std::sync::LazyLock::new(Default::default);
@@ -1362,15 +1457,34 @@ fn cached_source_use(
 }
 
 fn source_use(
-    source: &str,
+    files: &[(String, String)],
     package: &ModPackage,
     registrations: &Registrations,
 ) -> Result<SourceUseScan> {
-    let mut operations = quoted_calls(source, "host.call(")?;
-    operations.extend(quoted_calls(source, "host.tryCall(")?);
-    operations.sort();
-    operations.dedup();
-    let services = quoted_calls(source, "services.call(")?;
+    let joined = files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = joined.as_str();
+    let locate = |offset: usize| {
+        let mut start = 0;
+        for (name, text) in files {
+            if offset <= start + text.len() {
+                let line = source[start..offset].matches('\n').count() + 1;
+                return format!("{name}:{line}");
+            }
+            start += text.len() + 1;
+        }
+        String::new()
+    };
+    let mut calls = quoted_calls(source, "host.call(")?;
+    calls.extend(quoted_calls(source, "host.tryCall(")?);
+    calls.sort();
+    calls.dedup_by(|next, kept| next.0 == kept.0);
+    let operations: Vec<String> = calls.iter().map(|(name, _)| name.clone()).collect();
+    let service_calls = quoted_calls(source, "services.call(")?;
+    let services: Vec<String> = service_calls.iter().map(|(name, _)| name.clone()).collect();
     let visible = outside_literals(source);
     let mut environment = Vec::new();
     for (name, needles) in [
@@ -1389,29 +1503,33 @@ fn source_use(
             visible.as_str()
         };
         // A needle counts only at an identifier boundary, so `prefetch(` is not `fetch(`.
-        if let Some(needle) = needles.iter().find(|needle| {
-            text.match_indices(*needle).any(|(offset, _)| {
-                !text[..offset]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-            })
+        if let Some((needle, offset)) = needles.iter().find_map(|needle| {
+            text.match_indices(*needle)
+                .find(|(offset, _)| {
+                    !text[..*offset]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+                })
+                .map(|(offset, _)| (*needle, offset))
         }) {
-            environment.push((name, *needle));
+            environment.push((name, needle, offset));
         }
     }
-    if let Some((name, needle)) = environment
+    if let Some((name, needle, offset)) = environment
         .iter()
-        .find(|(name, _)| !package.environment.iter().any(|declared| declared == name))
+        .find(|(name, _, _)| !package.environment.iter().any(|declared| declared == name))
     {
         return Err(failure(format!(
-            "undeclared_environment_use: {name} ({needle})"
+            "undeclared_environment_use: {name} ({needle}) at {}",
+            locate(*offset)
         )));
     }
     let environment: Vec<String> = environment
         .into_iter()
-        .map(|(name, _)| name.to_owned())
+        .map(|(name, _, _)| name.to_owned())
         .collect();
+    let declared = |name: &str| package.capabilities.iter().any(|cap| cap == name);
     let used_capabilities = |operation: &String| -> Result<Vec<String>> {
         let used = if operation == "app.request" {
             let named = crate::app_routes::classes_named_in(source);
@@ -1431,15 +1549,9 @@ fn source_use(
             };
             let mut required = call.capabilities()?;
             required.extend(call.alternative_capabilities());
-            if operation == "model.fork"
-                && required.iter().any(|capability| {
-                    !package
-                        .capabilities
-                        .iter()
-                        .any(|declared| declared.as_str() == *capability)
-                })
+            if operation == "model.fork" && !required.iter().all(|capability| declared(capability))
             {
-                return Err(failure(format!("undeclared_operation_use: {operation}")));
+                return Ok(Vec::new());
             }
             let mut used = package
                 .capabilities
@@ -1447,7 +1559,6 @@ fn source_use(
                 .filter(|declared| required.contains(&declared.as_str()))
                 .cloned()
                 .collect::<Vec<_>>();
-            let declared = |name: &str| package.capabilities.iter().any(|cap| cap == name);
             if !used.is_empty()
                 && matches!(
                     operation.as_str(),
@@ -1494,22 +1605,61 @@ fn source_use(
             }
             used
         };
-        if used.is_empty() {
-            return Err(failure(format!("undeclared_operation_use: {operation}")));
-        }
         Ok(used)
     };
-    for operation in &operations {
-        used_capabilities(operation)?;
+    let declare = |operation: &str| -> Result<String> {
+        let (names, joiner) = if operation == "app.request" {
+            let Some(named) = crate::app_routes::classes_named_in(source) else {
+                return Ok("declare the route's class".to_owned());
+            };
+            (named.into_iter().collect(), " or ")
+        } else {
+            let call = ModHostCall {
+                operation: operation.to_owned(),
+                arguments: Value::Null,
+            };
+            let mut names = call.capabilities()?;
+            if operation == "model.fork" {
+                names.retain(|name| !declared(name));
+                (names, " and ")
+            } else {
+                names.extend(call.alternative_capabilities());
+                (names, " or ")
+            }
+        };
+        let names: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+        Ok(format!("declare {}", names.join(joiner)))
+    };
+    let mut operation_capabilities = Vec::new();
+    let mut undeclared = Vec::new();
+    for (operation, offset) in &calls {
+        let used = used_capabilities(operation)?;
+        if used.is_empty() {
+            undeclared.push(format!(
+                "{operation} at {} ({})",
+                locate(*offset),
+                declare(operation)?
+            ));
+        }
+        operation_capabilities.extend(used);
     }
-    for service in &services {
+    if !undeclared.is_empty() {
+        return Err(failure(format!(
+            "undeclared_operation_use: {}",
+            undeclared.join("; ")
+        )));
+    }
+    for (service, offset) in &service_calls {
         if !package
             .services
             .imports
             .iter()
             .any(|import| import.name == *service)
         {
-            return Err(failure(format!("undeclared_service_use: {service}")));
+            return Err(failure(format!(
+                "undeclared_service_use: {service} at {}",
+                locate(*offset)
+            )));
         }
     }
     let mut capabilities = BTreeSet::new();
@@ -1584,9 +1734,7 @@ fn source_use(
             capabilities.insert(capability.to_owned());
         }
     }
-    for operation in &operations {
-        capabilities.extend(used_capabilities(operation)?);
-    }
+    capabilities.extend(operation_capabilities);
     let unused_grants = package
         .capabilities
         .iter()
@@ -1996,6 +2144,22 @@ fn is_store_scope(scope: &str) -> bool {
 }
 
 impl ModPackage {
+    fn parse(manifest: &[u8]) -> Result<Self> {
+        let package: Self = serde_json::from_slice(manifest)?;
+        package.validate().map_err(|error| {
+            let message = error.to_string();
+            let code = message.split(':').next().unwrap_or_default();
+            MANIFEST_FIELDS
+                .iter()
+                .find(|(known, _)| *known == code)
+                .and_then(|(_, key)| manifest_key_line(manifest, key))
+                .map_or(error, |line| {
+                    failure(format!("{message} at mod.json:{line}"))
+                })
+        })?;
+        Ok(package)
+    }
+
     fn validate(&self) -> Result<()> {
         if api_support(&self.api).is_none() {
             let supported = SUPPORTED_MOD_APIS
@@ -2127,14 +2291,13 @@ impl ModPackage {
         {
             return Err(failure("invalid_adapter_module"));
         }
-        let capabilities: BTreeSet<_> = self.capabilities.iter().collect();
-        if capabilities.len() != self.capabilities.len()
-            || self
-                .capabilities
-                .iter()
-                .any(|c| !MOD_CAPABILITIES.contains(&c.as_str()))
-        {
-            return Err(failure("unsupported_or_duplicate_capability"));
+        if let Some(error) = listed_names(
+            "unsupported_or_duplicate_capability",
+            "capabilities",
+            &self.capabilities,
+            MOD_CAPABILITIES,
+        ) {
+            return Err(error);
         }
         self.subscriptions.validate(&self.capabilities)?;
         let declared = |name: &str| self.capabilities.iter().any(|c| c == name);
@@ -2325,7 +2488,9 @@ impl ModPackage {
                         || matches!(byte, b'-' | b'.' | b'+' | b'(' | b')' | b' ')
                 }))
         {
-            return Err(failure("invalid_license"));
+            return Err(failure(format!(
+                "invalid_license: license {license:?} (use an SPDX expression such as \"MIT\" or \"Apache-2.0 OR MIT\")"
+            )));
         }
         if let Some(provenance) = &self.provenance
             && (provenance.maintainer.is_empty()
@@ -2410,14 +2575,13 @@ impl ModPackage {
         {
             return Err(failure("invalid_exec_environment"));
         }
-        let environments: BTreeSet<_> = self.environment.iter().collect();
-        if environments.len() != self.environment.len()
-            || self
-                .environment
-                .iter()
-                .any(|name| !MOD_ENVIRONMENT.contains(&name.as_str()))
-        {
-            return Err(failure("unsupported_or_duplicate_environment_access"));
+        if let Some(error) = listed_names(
+            "unsupported_or_duplicate_environment_access",
+            "environment",
+            &self.environment,
+            MOD_ENVIRONMENT,
+        ) {
+            return Err(error);
         }
         if self.services.exports.len() > 8 || self.services.imports.len() > 16 {
             return Err(failure("service_contract_limit"));
@@ -2475,6 +2639,20 @@ impl ModPackage {
         }
         Ok(())
     }
+}
+
+fn listed_names(code: &str, field: &str, values: &[String], known: &[&str]) -> Option<io::Error> {
+    let (index, value) = values.iter().enumerate().find(|(index, value)| {
+        !known.contains(&value.as_str()) || values[..*index].contains(value)
+    })?;
+    let detail = if known.contains(&value.as_str()) {
+        " (listed twice)".to_owned()
+    } else {
+        did_you_mean(value, known)
+    };
+    Some(failure(format!(
+        "{code}: {field}[{index}] {value:?}{detail}"
+    )))
 }
 
 fn version_requirement(value: &str) -> bool {
@@ -3168,9 +3346,9 @@ fn configuration_stamp(path: &Path) -> Option<FileStamp> {
         .map(|metadata| file_stamp(&metadata))
 }
 
-type ConfigurationStamp = (FileStamp, Vec<(std::ffi::OsString, FileStamp)>);
+pub type ConfigurationStamp = (FileStamp, Vec<(std::ffi::OsString, FileStamp)>);
 
-fn configuration_stamps(root: &Path) -> Option<ConfigurationStamp> {
+pub fn configuration_stamps(root: &Path) -> Option<ConfigurationStamp> {
     let mut settings: Vec<_> = std::fs::read_dir(root.join("settings"))
         .into_iter()
         .flatten()
@@ -5608,7 +5786,7 @@ impl ModHost {
             &loaded.package,
             &registrations,
             || {
-                let mut code = loaded.source.to_string();
+                let mut code = vec![(loaded.package.entrypoint.clone(), loaded.source.to_string())];
                 for name in registrations
                     .modules
                     .iter()
@@ -5619,8 +5797,7 @@ impl ModHost {
                         .get(name)
                         .and_then(|asset| asset["text"].as_str())
                     {
-                        code.push('\n');
-                        code.push_str(text);
+                        code.push((name.clone(), text.to_owned()));
                     }
                 }
                 code
@@ -5733,7 +5910,7 @@ impl ModHost {
             self.configuration_stamp = None;
         }
         let mut selections = match configuration {
-            Ok(config) if config.schema == 1 => config.mods.iter().cloned().collect::<Vec<_>>(),
+            Ok(config) if config.schema == 1 => config.mods.to_vec(),
             _ => return Err(failure("callback_authority_changed")),
         };
         for selection in &mut selections {

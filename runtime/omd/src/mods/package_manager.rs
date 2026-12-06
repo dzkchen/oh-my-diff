@@ -1080,10 +1080,6 @@ impl ModStore {
         self.commit_configuration_transaction(lock, config, lifecycle, event, detail, None)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one store transaction carries every changed document"
-    )]
     pub(super) fn commit_configuration_transaction(
         &self,
         lock: ModPackageLock,
@@ -1463,8 +1459,7 @@ impl ModStore {
                         8192,
                     )?;
                     std::fs::write(staging.join("mod.json"), &manifest)?;
-                    let package: ModPackage = serde_json::from_slice(&manifest)?;
-                    package.validate()?;
+                    let package = ModPackage::parse(&manifest)?;
                     for path in std::iter::once(&package.entrypoint)
                         .chain(package.lifecycle.values())
                         .chain(package.assets.iter())
@@ -1699,8 +1694,7 @@ impl ModStore {
             let mod_manifest = files.get("mod.json").ok_or_else(|| {
                 failure("npm_mod_manifest_missing: publish mod.json in the package")
             })?;
-            let mod_package: ModPackage = serde_json::from_slice(mod_manifest)?;
-            mod_package.validate()?;
+            let mod_package = ModPackage::parse(mod_manifest)?;
             if mod_package.version != exact {
                 return Err(failure(
                     "npm_mod_version_mismatch: mod.json and package.json versions differ",

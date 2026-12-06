@@ -6,7 +6,7 @@ Start with the contents below; the [glossary](glossary.md) defines the terms the
 
 ## Version
 
-This reference matches `@oh-my-diff/mod-api` and host API `1.0.0` and Codex `0.172.0`.
+This reference matches `@oh-my-diff/mod-api` and host API `1.0.0` and Codex `0.174.0`.
 `omd-mod status` reports the OMD release as `host.omd`. A package's `compatibility.releases` is matched against that
 version. The host loads only mods for this API version. [`api.d.ts`](../api.d.ts) is the complete typed surface.
 
@@ -36,6 +36,7 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 
 | Page | Covers |
 | --- | --- |
+| [The common path](common-path.md) | The five members most mods need (`command`, `tool`, `state`, `settings`, `on`) in one mod, the alternatives, and option naming |
 | [Authoring](authoring.md) | Author commands, generated declarations, TypeScript tests, `mod.test.json`, watch, JSX, diagnostics, the cost report |
 | [Packaging](packaging.md) | Package commands, requests, sources, npm, indexes, manifests and `codex_config`, `packages.*` controls, package assets (`api.assets.read`), enablement, rollback, the security log |
 | [Settings](settings.md) | `settings.write`, settings schema defaults, the settings file, manifest `environment` |

@@ -1,7 +1,9 @@
 import type { TerminalComponent, TerminalSpan } from './api.js';
 
 type Kind = TerminalComponent['type'];
-type Member<K extends Kind> = Extract<TerminalComponent, { type: K }>;
+type Component<K extends Kind> = Extract<TerminalComponent, { type: K }>;
+/** A `text` element may omit `id` and `label`: the runtime derives the id from the text and uses the text as the label. */
+type Member<K extends Kind> = K extends 'text' ? Omit<Component<K>, 'id' | 'label'> & { id?: string; label?: string } : Component<K>;
 type Many<T> = T | readonly T[];
 type Child = TerminalComponent | null | undefined | boolean | readonly Child[];
 type TextChild = string | number | boolean | null | undefined;
@@ -16,6 +18,8 @@ type Props<K extends Kind, M = Member<K>> =
 export function jsx<K extends Kind>(type: K, props: Props<K>): TerminalComponent;
 export function jsx<P>(type: (props: P) => TerminalComponent, props: P): TerminalComponent;
 export { jsx as jsxs };
+/** `<>…</>`: its children join the children of the enclosing element; on its own it evaluates to an array of components. */
+export function Fragment(props: { children?: Child }): TerminalComponent[];
 
 export namespace JSX {
   type Element = TerminalComponent;

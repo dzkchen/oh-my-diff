@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 
+pub(crate) type DataSelection = (u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>);
 pub struct Trust {
     pub path: PathBuf,
     pub sha256: String,
@@ -221,8 +222,7 @@ fn inspect_package(
         files.push((path.join(relative), identity));
         Ok::<_, std::io::Error>(bytes)
     };
-    let package: ModPackage = serde_json::from_slice(&manifest)?;
-    package.validate()?;
+    let package = ModPackage::parse(&manifest)?;
     let source = read_file(&package.entrypoint)?;
     let mut hash = Sha256::new();
     let mut record = |bytes: &[u8]| {
@@ -627,11 +627,7 @@ impl ModStore {
         Ok(())
     }
 
-    pub(crate) fn data_selection(
-        &self,
-        owner: &str,
-        source_sha256: &str,
-    ) -> Result<(u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>)> {
+    pub(crate) fn data_selection(&self, owner: &str, source_sha256: &str) -> Result<DataSelection> {
         let configuration = self.configuration()?;
         let mut stamps = Some(Vec::new());
         let selection = super::ModHost::select(

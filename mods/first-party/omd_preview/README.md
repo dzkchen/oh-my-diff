@@ -20,13 +20,13 @@ omd mods enable omd_preview
 | --- | --- |
 | `/preview` | Open the last response in your browser |
 | `/preview N` | Open the Nth most recent response. `/preview list` numbers them. |
+| `/preview [N] --inline` | Show the response in a terminal dialog instead. `/preview close` closes it. |
 | `/preview PATH` | Open a Markdown, code or diff file |
 | `/preview PATH --watch` | Re-render the browser page when the file changes |
-| `/preview ... --inline` | Show it in a terminal dialog instead. `/preview close` closes it. |
 | `/preview diagrams [N]` | List Mermaid diagrams from the last 10 responses, or open diagram N with its source and a copy button |
 | `/preview server [PORT]` | Open a server this session is listening on |
 
-`--watch` follows up to 8 files and doesn't work with `--inline`. When all 8 places are taken, watching another file drops the watched files that no longer exist. `/preview unwatch` stops watching.
+`--watch` follows up to 8 files. When all 8 places are taken, watching another file drops the watched files that no longer exist. `/preview unwatch` stops watching.
 
 For `/preview PATH`, use `./PATH` if the file is named like a subcommand. Spaces inside the path are kept as typed;
 only `--` flags are removed.
@@ -53,9 +53,8 @@ Change settings in `/mods`.
   [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
 - You need `node` on your `PATH`. Pages are written to `.omd/preview` in the repository.
   A `.gitignore` containing `*` in `.omd/preview` (kept if one exists) makes Git ignore them.
-- Files can be up to 5 MB and responses up to about 48 KB. The inline view shows the first 4 KB of Markdown or code,
-  or 48 KB of a diff. It also stops at 2,000 lines, or 60 KB once quotes and backslashes are escaped. A notice says
-  when the view was cut.
+- Files can be up to 5 MB and responses up to about 48 KB. The inline view shows the first 4 KB or 2,000 lines of a
+  response, and a notice says when it was cut.
 - Highlighting, math and browser diagrams load pinned files from a CDN. Offline they stay as plain source.
 - Browser pages escape source HTML but can load remote and local images.
 - Terminal diagrams cover flowcharts, sequence, class, state and ER diagrams and bar and line charts, up to 4 per

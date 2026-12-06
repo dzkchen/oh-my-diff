@@ -14,7 +14,7 @@ export function fail(message) {
 }
 
 export function command(program, args, options = {}) {
-  const result = spawnSync(program, args, { cwd: options.cwd, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit' });
+  const result = spawnSync(program, args, { cwd: options.cwd, env: options.env, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit' });
   if (result.error && 'code' in result.error && result.error.code === 'ENOENT') fail(`${program} was not found on PATH; ${program === engine ? 'reinstall Oh My Diff or set OMD_MOD_BIN to the omd-mod binary' : 'install it first'}`);
   if (result.error) throw result.error;
   if (result.status !== 0) fail((result.stderr || result.stdout || `${program} failed`).trim());
@@ -58,8 +58,7 @@ function compileJsxFile(ts, directory, source) {
   if (errors.length) fail(errors.map(diagnostic => `${source}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`).join('\n'));
   const factory = readFileSync(join(sdkRoot, 'author/jsx-runtime.mjs'), 'utf8').replace(/^export /gm, '');
   const importLine = /^import \{([^}]*)\} from ["']@oh-my-diff\/mod-api\/jsx-runtime["'];?$/m;
-  if (/\bFragment\b/.test(importLine.exec(outputText)?.[1] ?? '')) fail('jsx_unsupported_element: fragment');
-  const inlined = outputText.replace(importLine, (_match, names) => `const {${names.replaceAll(' as ', ': ')}} = (() => {\n${factory}return { jsx, jsxs };\n})();`)
+  const inlined = outputText.replace(importLine, (_match, names) => `const {${names.replaceAll(' as ', ': ')}} = (() => {\n${factory}return { jsx, jsxs, Fragment };\n})();`)
     .replace(/(\bfrom\s*["']\.\.?\/[^"']*)\.tsx(["'])/g, '$1.ts$2');
   if (inlined.includes('@oh-my-diff/mod-api/jsx-runtime')) fail(`jsx_import_unsupported: ${source} may only use the JSX factory import the compiler emits`);
   const header = `// @ts-nocheck\n// Generated from ${source}; edit that file instead.\n`;

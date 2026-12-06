@@ -8,8 +8,8 @@ Find your error in the tables below. If a mod prevents `codex` from starting, [t
 | --- | --- | --- |
 | `Python 3.12 or newer is required` | macOS ships Python 3.9, and the installer skips Intel (Rosetta) Pythons | Install an arm64 Python 3.12 or later (`brew install python@3.12`) and rerun. |
 | `Oh My Diff supports Apple Silicon macOS only.` | Another platform | OMD doesn't run there. See [support](support.md). |
-| `upstream Codex 0.172.x is required` | Your Codex is another version, such as a newer Homebrew Codex | Run `npm install -g @openai/codex@0.172` (it needs Node and npm), or pass `--upstream /path/to/codex` for a 0.172.x Codex. |
-| `An upstream Codex 0.172.x executable is required` | The installer found no `codex` on your `PATH` | Run `npm install -g @openai/codex@0.172`, or pass `--upstream /path/to/codex`. |
+| `upstream Codex 0.174.x is required` | Your Codex is another version, such as a newer Homebrew Codex | Run `npm install -g @openai/codex@0.174` (it needs Node and npm), or pass `--upstream /path/to/codex` for a 0.174.x Codex. |
+| `An upstream Codex 0.174.x executable is required` | The installer found no `codex` on your `PATH` | Run `npm install -g @openai/codex@0.174`, or pass `--upstream /path/to/codex`. |
 | `--version failed: env: node: No such file or directory` | Your Codex is the npm one, and `node` isn't on your `PATH` | Put `node` on your `PATH` and rerun the command. `omd update` reports this as `VERSION can't be installed` and exits with an error. |
 | `is the OMD launcher` | The Codex you named is OMD itself | Pass the path of your upstream Codex with `--upstream`. |
 | `Damaged install`, `installation is damaged` | The `current` link points nowhere, `receipt.json` is missing, or an installed file changed | See [repair a damaged install](install.md#repair-a-damaged-install). |
@@ -49,7 +49,7 @@ broken, use the controls in `/omd`.
    omd mods quarantine ID "reason"
    ```
 
-3. Switch to `direct`, the recovery state with no mods at all:
+3. Switch to [`direct`](glossary.md#oh-my-diff-and-its-install-profiles), which runs no mods at all:
 
    ```sh
    omd-package activate direct
@@ -62,7 +62,7 @@ OMD also turns a mod off by itself when five calls into its code (callbacks) fai
 
 ### Repair the mod store directly
 
-`omd-mod` is the low-level tool that works on the mod store directly, without running any mod. Replace `STORE` with
+[`omd-mod`](glossary.md#commands) works on the mod store without running any mod. Replace `STORE` with
 your install profile's store path, listed under [`omd-mod` in Commands](commands.md#omd-mod). Use `package-disable`
 with the id of a mod you installed with `omd install`. Use `disable` with the folder of a mod that came with your
 install profile, `STORE/sources/ID`.

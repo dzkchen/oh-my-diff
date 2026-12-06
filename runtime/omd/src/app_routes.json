@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "upstream": {
-  "tag": "rust-v0.172.0",
-  "commit": "3d86e43b075adeba2193ec5c22ac92f55afd82e6"
+  "tag": "rust-v0.174.0",
+  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
  },
  "requests": {
   "account/bedrock/checkGovCloudRequirements": {
@@ -61,6 +61,14 @@
    "fields": [
     "threadId"
    ]
+  },
+  "account/voiceSettings/read": {
+   "class": "account",
+   "contexts": [
+    "user",
+    "event"
+   ],
+   "fields": []
   },
   "account/workspaceMessages/read": {
    "class": "account",
@@ -437,6 +445,7 @@
     "event"
    ],
    "fields": [
+    "connectorId",
     "cursor",
     "detail",
     "environmentId",
@@ -858,6 +867,7 @@
    "confirm": true,
    "scope": "visible",
    "fields": [
+    "savedSideChatIds",
     "threadId"
    ]
   },
@@ -935,7 +945,9 @@
    ],
    "scope": "current",
    "fields": [
-    "threadId"
+    "rootEvidence",
+    "threadId",
+    "toolCall"
    ]
   },
   "thread/items/list": {
@@ -1664,6 +1676,7 @@
   "features.cli_resume_account_check",
   "features.connector_tool_result_passthrough",
   "features.credential_masking",
+  "features.daemon_updates",
   "features.elevated_windows_sandbox",
   "features.enable_experimental_windows_sandbox",
   "features.exec_permission_approvals",
@@ -1674,6 +1687,7 @@
   "features.guardian_enhanced_node_repl_transcripts",
   "features.guardian_ext",
   "features.guardian_include_additional_context",
+  "features.guardian_native_action_framing",
   "features.guardian_native_multi_agent_history",
   "features.guardian_nested_approval_context",
   "features.guardian_node_repl_transcript_images",
@@ -1684,7 +1698,6 @@
   "features.guardianv2",
   "features.guardianv2_decisions_comparison",
   "features.guardianv3",
-  "features.hosted_search_policy",
   "features.login_shell_package_path",
   "features.mcp_oauth_refresh_coordination",
   "features.network_proxy",
@@ -1770,6 +1783,7 @@
   "shell_environment_policy.inherit",
   "shell_environment_policy.set",
   "sqlite_home",
+  "tui.default_cloud_environments",
   "tui.default_hosts",
   "tui.status_line_provider",
   "windows",
@@ -1831,11 +1845,13 @@
   "features.chronicle",
   "features.cli_daybreak",
   "features.code_mode",
+  "features.code_mode_all_tools_schema",
   "features.code_mode_buffered_exec",
   "features.code_mode_host",
   "features.code_mode_host_grpc",
   "features.code_mode_host_output_truncation",
   "features.code_mode_interrupt",
+  "features.code_mode_mcp_result_dedup",
   "features.code_mode_only",
   "features.code_mode_only_strict_3p_tools",
   "features.code_mode_prewarm",
@@ -1847,6 +1863,7 @@
   "features.collab",
   "features.collaboration_modes",
   "features.command_sessions_world_state",
+  "features.compact_filesystem_context",
   "features.compaction_image_budget",
   "features.computer_use",
   "features.concurrent_reasoning_summaries",
@@ -1859,6 +1876,7 @@
   "features.daemon_auto_start",
   "features.daybreak_program_propagation",
   "features.default_mode_request_user_input",
+  "features.defer_image_generation",
   "features.defer_mailbox_preemption",
   "features.deferred_executor",
   "features.deferred_tool_world_state",
@@ -1959,6 +1977,7 @@
   "features.sqlite",
   "features.stable_environment_tools",
   "features.standalone_web_search",
+  "features.statsig_gates",
   "features.steer",
   "features.step_model_switching",
   "features.subagent_default_context_limits",
@@ -1990,6 +2009,7 @@
   "features.wake_on_agent_messages",
   "features.web_search",
   "features.web_search_cached",
+  "features.web_search_indexed_default",
   "features.web_search_request",
   "features.workspace_dependencies",
   "features.workspace_owner_usage_nudge",
@@ -2066,7 +2086,6 @@
   "realtime.transport",
   "realtime.type",
   "realtime.version",
-  "realtime.voice",
   "responses",
   "responses.process_mode",
   "responses_api_metadata",
@@ -2088,7 +2107,6 @@
   "tool_suggest.disabled_tools",
   "tool_suggest.discoverables",
   "tools",
-  "tools.client_search_provider",
   "tools.experimental_request_user_input",
   "tools.update_plan",
   "tools.web_search",

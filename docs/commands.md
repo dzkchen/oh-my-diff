@@ -20,7 +20,7 @@ before a task can finish.
 ## `omd`
 
 Run `omd` with no arguments for a short summary, `omd help --all` for every command and flag, or `omd --version`
-(`-V`) for the OMD, Codex and mod API versions, for example `oh-my-diff 1.5.5 (Codex 0.172.0, mod API 1.0.0)`.
+(`-V`) for the OMD, Codex and mod API versions, for example `oh-my-diff 1.5.5 (Codex 0.174.0, mod API 1.0.0)`.
 
 ### Mods
 
@@ -136,17 +136,19 @@ Creates, tests and packages your own mods. It needs Node on your `PATH`; [suppor
 | --- | --- |
 | `omd-mod-author create DIR [ID]` | Start a new mod |
 | `omd-mod-author example DIR NAME`, `examples DIR` | Copy one or every public example |
-| `omd-mod-author check DIR`, `test DIR` | Type-check, or run the mod's tests |
+| `omd-mod-author check DIR [--fix] [--strict]` | Type-check and load the mod; warn about every missing capability, add them with `--fix`, or fail on the warnings with `--strict` |
+| `omd-mod-author test DIR [--summary]` | Run the mod's tests and print the full trace, or one line with `--summary` |
 | `omd-mod-author run DIR`, `debug DIR` | Run `mod.test.json` or `debug.test.json` |
 | `omd-mod-author package DIR` | Build a release copy |
 | `omd-mod-author cost DIR [COMMAND [ARGS_JSON]] [--runs N]` | Activation, first render and callback time, runner count and footprint of one package |
+| `omd-mod-author dev DIR [STORE]` | Create a scratch store, print the `codex` command for it and reload the mod on every change |
 | `omd-mod-author watch DIR STORE [--once]` | Reload the mod into a store on every change |
 | `omd-mod-author report STORE` | Declared versus used capabilities, services, operations and environment |
 | `omd-mod-author events STORE` | Composition order, scope precedence, events, replacements and conflicts |
 | `omd-mod-author diagnostics STORE [OUTPUT]` | Write a diagnostics file |
 | `omd-mod-author explain DENIAL` | Explain a denial code and its safe remedy |
 
-A new mod's `package.json` wraps these as `pnpm test`, `pnpm check`, `pnpm watch STORE` and others. The
+A new mod's `package.json` wraps these as `pnpm test`, `pnpm check`, `pnpm dev`, `pnpm watch STORE` and others. The
 [authoring reference](../mods/reference/authoring.md) has every author command, and
 [write your first mod](mod-authors/first-mod.md) walks through them.
 
@@ -160,7 +162,7 @@ The install command in [Install Oh My Diff](install.md#install) runs `install.sh
 | `--channel stable\|prerelease\|nightly` | `stable` | Which release to install |
 | `--root DIR` | `~/.local/share/oh-my-diff` | Where OMD keeps releases and mod stores |
 | `--bin-dir DIR` | `~/.local/bin` | Where the `codex`, `omd` and other commands go |
-| `--upstream PATH` | `codex` on your `PATH`, else the one in the bin folder | The upstream Codex executable OMD builds on: Codex 0.172.x, from `npm install -g @openai/codex@0.172` or Homebrew |
+| `--upstream PATH` | `codex` on your `PATH`, else the one in the bin folder | The upstream Codex executable OMD builds on: Codex 0.174.x, from `npm install -g @openai/codex@0.174` or Homebrew |
 | `--yes` | asks in a terminal | Answer yes to the installer's prompts: update despite incompatible mods, replace a damaged installation (install) or remove one (uninstall) |
 | `--json` | text | Print the result as JSON instead of a sentence |
 | `uninstall --purge` | mod data stays without `--purge` | Remove OMD's mod stores and saved sign-ins too; Codex data stays |

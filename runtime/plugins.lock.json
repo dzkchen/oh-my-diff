@@ -5,7 +5,7 @@
   "source": "plugins/bundled/oh-my-diff",
   "guide": {
     "path": "plugins/README.md",
-    "sha256": "0dfa85b2b800d8edef06f1721cd242578ba631e76eae063f5e18d87eca2a78b7"
+    "sha256": "6c0c68572d292f245498b9d6b8d6dde52d1880998bd862fe037271b4980226ea"
   },
   "plugins": {
     "omd-anchored-edit": {

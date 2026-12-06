@@ -18,13 +18,13 @@ Enabling a user-scope mod trusts its editable source. Source-only edits reload w
 capabilities or secret environment names need renewed trust. Project-scope mods, and user-scope mods kept inside the
 repository you run OMD in, also pin a digest (a hash) of their files, because the agent can edit the repository:
 
-- OMD's own updates are the exception: an update re-trusts the first-party mods it ships, and `omd update`, the
-  next `codex` start and `/update` name each permission a mod gained.
-
 - A project-scope mod stops after any edit to its folder, even whitespace. Review it again with
   `omd mods update ID`.
 - Mods from the curated directory are pinned to a commit and a hash, and OMD refuses a download that differs
   (`package_integrity_failure`).
+
+OMD's own updates re-trust the first-party mods they ship. `omd update`, the next `codex` start and `/update` name
+each permission a mod gained.
 
 ## What a mod can do
 
@@ -34,8 +34,8 @@ screen (see the [glossary](../mods/reference/glossary.md#trust-and-authority)). 
 that its capabilities allow and that you trusted. Anything else fails with `capability_denied`. Most capabilities
 stay inside Codex's own limits, for example:
 
-- `fs.read` and `fs.write` read and change files in the
-  [workspace](../mods/reference/glossary.md#mods-and-the-host), the repository the session works in.
+- `fs.read` and `fs.write` read and change files in the [workspace](glossary.md#stores-scopes-and-trust): the Git
+  repository around the folder you run `codex` in, or that folder outside a repository.
 - `exec` runs programs in the session's sandbox, the same one Codex uses for the agent's commands.
 - `terminal` draws status lines, panels and dialogs.
 - `tools` adds tools the model can call.
@@ -94,6 +94,10 @@ change these scopes within capabilities you already approved. A new capability o
 renewed trust. Project-scope source edits always need renewed trust. The
 [capabilities reference](../mods/reference/capabilities.md) lists every grant.
 
+A program a mod runs outside the sandbox from the repository, a temporary folder or another folder the agent can
+write is pinned to its hash, so OMD asks again when it changes. System and Homebrew programs outside those folders
+aren't pinned, so upgrading them doesn't ask again.
+
 A mod you allow to run programs outside the sandbox can do anything your user account can. A mod allowed to use the
 network or approve actions can do so without asking you each time. OMD works this way by design, so turn on only
 mods you trust.
@@ -107,8 +111,8 @@ You can narrow what a mod is trusted with, or take it back later:
 - Take everything back at once: `omd mods revoke ID` turns the mod off and drops its grants. `omd mods update ID` reviews
   and approves it again, then `omd mods enable ID` turns it on.
 
-To trust a mod for one day, use `omd-mod`, the low-level tool that works on a mod store directly
-([commands](commands.md#omd-mod)). Print the mod's digest, trust it with an expiry in seconds, then turn it on.
+To trust a mod for one day, use [`omd-mod`](glossary.md#commands) ([commands](commands.md#omd-mod)). Print the mod's
+digest, trust it with an expiry in seconds, then turn it on.
 `PACKAGE` is the mod's folder, `SHA256` is the `sha256` value that `inspect` prints, and `CAPABILITIES_CSV` is the
 capabilities to grant, comma-separated, such as `fs.read,terminal`. `STORE` is your install profile's mod store
 ([store paths](commands.md#omd-mod)).

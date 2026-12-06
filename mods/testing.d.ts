@@ -42,6 +42,8 @@ export type Trace = {
   host_calls: { at_ms: number; caller: string; operation: string; arguments: Json }[];
   unused_mock_replies: { operation: string; remaining: number }[];
   status: Json;
+  /** Scenario keys the host ignored, such as `steps[1].check.expct: unknown key (did you mean "expect"?)`. */
+  warnings: string[];
 };
 export type Chain = { result: Json; input: Json; answered_by: string | null; trace: InterceptTraceEntry[]; core_calls: Json[] };
 export type ViewMatch = string | Record<string, Json> | ((node: TerminalComponent) => boolean);

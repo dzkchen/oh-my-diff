@@ -6,17 +6,18 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 ## Before you begin
 
 - An Apple Silicon Mac. Other platforms are unsupported, and the installer refuses them.
-- Codex 0.172 (any 0.172.x). Don't update Codex until OMD supports the new version.
+- Codex 0.174 (any 0.174.x). Don't update Codex until OMD supports the new version.
 - A native arm64 Python 3.12 or later. macOS ships 3.9, and the installer skips it and any Intel (Rosetta) Python.
+- Kitty, Ghostty, WezTerm or Orca's terminal. Other terminals aren't tested ([Support](support.md#terminals)).
 
 If Codex is missing or on another version, the installer stops before installing anything (it leaves only an empty
 `~/.local/share/oh-my-diff/.install.lock`) and prints the command that installs the right one. Installing Codex with npm needs Node and npm:
 
 ```sh
-npm install -g @openai/codex@0.172
+npm install -g @openai/codex@0.174
 ```
 
-Homebrew's Codex (`brew install --cask codex`) works too while its version is 0.172.x. A Codex in `~/.local/bin`
+Homebrew's Codex (`brew install --cask codex`) works too while its version is 0.174.x. A Codex in `~/.local/bin`
 works as well when none is on your `PATH`: the installer moves it to `codex.before-omd` and `omd uninstall` puts it back.
 
 If your Python is older than 3.12, install a newer one:
@@ -154,9 +155,8 @@ Rerun the install command with the other `--profile`. Each install profile keeps
 install for the first time starts with your update settings (checks, cadence, channel, pin and automatic updates).
 `omd-package activate` doesn't switch profiles; it only turns the installed profile's mods back on after `direct`.
 
-`direct` isn't an install profile. It's a recovery state in which `codex` behaves as plain Codex with no mods. If a
-mod breaks `codex`, switch to it with `omd-package`, the tool that manages your install profile and the mods it came
-with:
+If a mod breaks `codex`, switch to [`direct`](glossary.md#oh-my-diff-and-its-install-profiles), which runs plain
+Codex with no mods:
 
 ```sh
 omd-package activate direct
@@ -166,33 +166,29 @@ omd-package activate direct
 
 ## Uninstall
 
-If this Mac previously used a 1.5.5 or earlier broker or administrator policy, follow the [manual cleanup instructions under Update](#update) to retire it.
-
-Remove OMD:
-
 ```sh
-omd uninstall
+omd uninstall           # remove OMD and keep your mod settings, data and saved sign-ins
+omd uninstall --purge   # also remove OMD's mod data and saved sign-ins
 ```
 
-This removes OMD, its release and catalog caches, its Codex plugins and the `PATH` block it added, and puts
-back any command in `~/.local/bin` that the installer renamed to `NAME.before-omd`. Codex settings, accounts and
-sessions stay.
-OMD mod settings, data and saved sign-ins stay in `~/.local/share/oh-my-diff/stores` by default.
+Both keep your Codex settings, accounts and sessions, and put back a `codex` the installer renamed.
 
-To remove OMD's mod data and saved sign-ins too, use this instead:
+### What uninstall removes and keeps
 
-```sh
-omd uninstall --purge
-```
+`omd uninstall` removes OMD, its release and catalog caches, its Codex plugins and the `PATH` block it added, and puts
+back any command in `~/.local/bin` that the installer renamed to `NAME.before-omd`. OMD mod settings, data and saved
+sign-ins stay in `~/.local/share/oh-my-diff/stores`.
 
-This removes both install profiles' stores. Shared Codex data and mods' source folders outside the install root
-stay. OMD's named Claude accounts are signed out with `claude auth logout` before their directories and Keychain
+`--purge` also removes both install profiles' stores. Shared Codex data and mods' source folders outside the install
+root stay. OMD's named Claude accounts are signed out with `claude auth logout` before their directories and Keychain
 items are removed; your shared/default Claude Code login stays. Keep the Claude CLI installed until this finishes.
 If sign-out fails, purge stops and keeps the account directories for retry. Cursor's private agent data and cache
 under `/private/tmp/omd-cursor-UID` are removed too.
 
 An empty `releases` folder and the installer coordination lock can remain; keeping the lock prevents an
 already waiting installer from racing another installation.
+
+### If uninstall stops
 
 If the `omd` command is gone, run OMD's management script directly. It also takes `status` and `rollback`:
 
@@ -202,6 +198,9 @@ sh ~/.local/share/oh-my-diff/current/prefix/management/install.sh uninstall
 
 Uninstall ignores a `.DS_Store` file or a `__pycache__` folder in the install. Any other file you added under it stops
 the uninstall, and the error names each one; move it and retry.
+
+If this Mac previously used a 1.5.5 or earlier broker or administrator policy, follow the
+[manual cleanup instructions under Update](#update) to retire it.
 
 ## Repair a damaged install
 

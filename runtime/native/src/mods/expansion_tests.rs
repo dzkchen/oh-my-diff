@@ -940,7 +940,9 @@ async fn tool_interceptors_wrap_execution_answer_synthetically_and_keep_the_orig
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
+        sampling_model: "test-model",
         serving_assessment: None,
+        guardian_probe: None,
         session_store: &session_store,
         thread_store: &thread_store,
         turn_store: &turn_store,
@@ -1195,7 +1197,9 @@ async fn tool_retries_and_mod_calls_redispatch_through_the_turn_invoker() {
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
+        sampling_model: "test-model",
         serving_assessment: None,
+        guardian_probe: None,
         session_store: &session_store,
         thread_store: &thread_store,
         turn_store: &turn_store,
@@ -1426,7 +1430,9 @@ async fn tools_original_keeps_the_complete_output_past_the_interceptor_cap() {
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
+        sampling_model: "test-model",
         serving_assessment: None,
+        guardian_probe: None,
         session_store: &session_store,
         thread_store: &thread_store,
         turn_store: &turn_store,
@@ -1733,7 +1739,9 @@ async fn replacement_over_the_core_limit_is_dropped_with_a_diagnostic() {
     };
     static BIG: std::sync::LazyLock<ToolName> = std::sync::LazyLock::new(|| ToolName::plain("big"));
     mods.intercept_tool(ToolStartInput {
+        sampling_model: "test-model",
         serving_assessment: None,
+        guardian_probe: None,
         session_store: &session_store,
         thread_store: &thread_store,
         turn_store: &turn_store,
@@ -4299,7 +4307,9 @@ async fn agent_definitions_are_offered_wrapped_and_observed_without_control() {
             arguments: arguments.to_owned(),
         }));
         ToolStartInput {
+            sampling_model: "test-model",
             serving_assessment: None,
+            guardian_probe: None,
             session_store: &session_store,
             thread_store: &thread_store,
             turn_store: &turn_store,
@@ -4955,7 +4965,9 @@ async fn model_spawns_are_refused_past_the_depth_and_concurrency_limits() {
                 arguments: r#"{"message":"go"}"#.to_owned(),
             };
             mods.intercept_tool(ToolStartInput {
+                sampling_model: "test-model",
                 serving_assessment: None,
+                guardian_probe: None,
                 session_store,
                 thread_store: &store,
                 turn_store: &ExtensionData::new("turn".to_owned()),
@@ -5736,7 +5748,7 @@ async fn mentioned_files_are_read_after_mention_interceptors_redirect_or_deny_th
     let input = TurnInputContext {
         step_store: &step_store,
         turn_id: "turn".into(),
-        user_input: vec![UserInput::Text {
+        user_input: &[UserInput::Text {
             text: "see @plain.txt, @secret.txt and @old.txt @new.txt @big.txt @missing.txt me@plain.txt @\"spaced name.txt\" @first.txt @second.txt"
                 .into(),
             text_elements: Vec::new(),
@@ -5874,7 +5886,7 @@ async fn mentioned_files_use_selected_turn_environment_authority() {
                 TurnInputContext {
                     step_store: &ExtensionData::new("step"),
                     turn_id: "turn".into(),
-                    user_input: vec![UserInput::Text {
+                    user_input: &[UserInput::Text {
                         text: "@plain.txt".into(),
                         text_elements: Vec::new(),
                     }],
