@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.174.0.patch",
-    "sha256": "887b4320f56771cb087e5c9fa9d0b342d33c141f6db69f4ed6cfdf84da50051b"
+    "sha256": "2024c0bd200cb767a0cad9ba17af724538fa3018732a17b84ab7c6a6410c8061"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1459,7 +1459,7 @@
     },
     "codex-rs/ext/omd/src/sandbox.rs": {
       "before": null,
-      "after": "43abd27eb48c71ebad6f2b3ccf90ce36ec12c4d2354d067c7ab51578953a2ca3"
+      "after": "954600dda94e77a0be6cb39771faa71f73f269a90843c8f49901eda9eff339b9"
     },
     "codex-rs/ext/omd/src/workspace_operations.rs": {
       "before": null,
@@ -1635,31 +1635,31 @@
     },
     "codex-rs/omd/sandbox/src/lib.rs": {
       "before": null,
-      "after": "58f4dcfb0c816080b844065b885a8143f1e99c6f286caf3983ea0db3129fdac4"
+      "after": "160d154e44c62e0ce3e7a44c7afd207bd12be93a89aa5f10cb902ff3c7a90341"
     },
     "codex-rs/omd/sandbox/src/linux.rs": {
       "before": null,
-      "after": "fe0d28b626bbc157aed660b669572f2334ccbb53f143da70c404f4073d439bcd"
+      "after": "519ef9a40c2922c22531329720afc7f3d393937c5d9dd4280765e2d0793b273a"
     },
     "codex-rs/omd/sandbox/src/linux_tests.rs": {
       "before": null,
-      "after": "f2b98568d2957763e888f886a32e2a4f15db80db765ec487f057afd4601b4ebc"
+      "after": "2b21a8f3e1c414e541e1a355cd795bb252ce60c4a0014e492ede47f768462bd5"
     },
     "codex-rs/omd/sandbox/src/main.rs": {
       "before": null,
-      "after": "3bb4090db79b56a69df879db9e074310fdff307b2902978a7b0c6889e692c109"
+      "after": "d7149ed71a97939c30bbb48d3c84fd799ca0684fcdbbbf1820b0aa32c212af49"
     },
     "codex-rs/omd/sandbox/src/seccomp.rs": {
       "before": null,
-      "after": "8ebaaed7ebc396e3a0e4f6dfd5bb7f0300ad18d734c888eecc3d66857ae66bc7"
+      "after": "bc7af536953ea6a59bebff466b758e3f8be925e0c3f457dcace7a29bfe610fbb"
     },
     "codex-rs/omd/sandbox/src/supervisor.rs": {
       "before": null,
-      "after": "e91f1d9e7ab2136c814782885d5d5a62dedc0ef6785dc8aa8aa39d26c2e58fa2"
+      "after": "e9c3a21dce68c8134e8b9ab3816ade0ede74238805bf95ba4b5d107e922f0c03"
     },
     "codex-rs/omd/sandbox/tests/sandbox.rs": {
       "before": null,
-      "after": "97a2850c8901ddf304edd80068de3a6ad2e49b296016282dd44cc4c75310ce14"
+      "after": "c3dd5c487aad3ad58aa5cc6abc2a4e4e81b458fac7b42c7becc6bec7e2b0fd8a"
     },
     "codex-rs/omd/src/admission.rs": {
       "before": null,
@@ -1775,7 +1775,7 @@
     },
     "codex-rs/omd/src/lib.rs": {
       "before": null,
-      "after": "4b31f32e3f4336abfe846df7e4eb10f23340a5529dabd6916a3695a43befc523"
+      "after": "3390fdd82b2065dac2d77c5fc28e398fccb483def6253b013fa02e26e11e23ae"
     },
     "codex-rs/omd/src/mod_limits.rs": {
       "before": null,
@@ -3287,7 +3287,7 @@
     },
     "codex-rs/tui/src/status/card.rs": {
       "before": "8538e4c7d6525cc56341ec4ea92691ea7b334482ec627abf9bdb84845874b4d9",
-      "after": "45922ae1611566a6cee12ffc0067fc80aa39d74c8c91f1cbc8d132b87f1da06c"
+      "after": "b9192269db1ffe373e22675037acf2fdd0ac3d6ec87aa7b46b33ebbebe124ddd"
     },
     "codex-rs/tui/src/status/rate_limits.rs": {
       "before": "c34b7bf0c27253df44930019e2359121653a16b6690c28ca2f9dbf31586e307d",

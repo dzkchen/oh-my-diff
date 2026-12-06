@@ -114,12 +114,15 @@ pub fn linux_policy(
         read_only,
         protected,
         network,
+        container_boundary: codex_omd_sandbox::container_boundary(),
         ..codex_omd_sandbox::Policy::default()
     })
 }
 
 #[cfg(target_os = "linux")]
 pub fn linux_argv(policy: &codex_omd_sandbox::Policy, argv: Vec<String>) -> Result<Vec<String>, String> {
-    codex_omd_sandbox::probe()?;
+    if !policy.container_boundary {
+        codex_omd_sandbox::probe()?;
+    }
     policy.wrap(&codex_omd_sandbox::helper()?, argv)
 }

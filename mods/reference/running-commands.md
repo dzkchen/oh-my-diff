@@ -149,13 +149,15 @@ as `landlock-6 seccomp mounts`.
   mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. A missing
   path gets an empty placeholder for the run so the command can't create it; with `XDG_RUNTIME_DIR` set, the last
   sandbox using a placeholder removes it. The directories above a covered path can't be renamed or moved (`EBUSY`).
-  The command gets its own `/dev/pts`, so it can open new terminals but not the user's. `OMD_SANDBOX` ends in
-  `mounts` when this layer ran.
+  The command gets its own `/dev/pts`, so it can open new terminals but not the user's. It also runs in its own
+  process namespace with a private `/proc`: it sees and signals only the processes it started, and `ps` inside it
+  lists only those. A small init process passes on signals and reports the program's exit status. `OMD_SANDBOX`
+  includes `mounts` and `pids` when these layers ran, and `/status` shows the layers this machine supports.
 - Where unprivileged user namespaces are blocked, as under Docker's default seccomp profile or on Ubuntu 23.10 and
   later without an AppArmor profile that allows them, the host splits the write root the same way. Existing files
   and subdirectories stay writable, but the command can't create an entry directly in the top level of the workspace
   root or of a write root that contains `.git`. The command can't open `/dev/pts`, so programs that create
-  terminals, such as `tmux` or `script`, fail.
+  terminals, such as `tmux` or `script`, fail. It can see, but not signal, the user's other processes.
 - System calls: seccomp denies `ptrace`, `process_vm_readv` and `process_vm_writev`, `io_uring`, `bpf`,
   `perf_event_open`, `userfaultfd`, the kernel keyring calls (`keyctl`, `add_key`, `request_key`), the `mount`
   family, `kexec` and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. Below Landlock ABI 3 it also denies
@@ -175,6 +177,18 @@ as `landlock-6 seccomp mounts`.
   signals sent to the helper, and dies with it; background processes it leaves behind end when it exits. Where the
   environment refuses `process_vm_readv` or `pidfd_getfd` (Docker's default seccomp profile, Yama `ptrace_scope` 2
   or 3, or an enclosing sandbox), a command with a socket grant fails with `sandbox_unavailable`.
+
+### Container boundary mode (Linux)
+
+Some disposable containers can't run the sandbox: gVisor-based sandboxes, or kernels without Landlock. When the
+container itself is the security boundary, the operator who starts Codex can set
+`OMD_SANDBOX_BOUNDARY=container` in its environment. A mod can't set it: names starting with `OMD_` are reserved
+for `exec_environment`. In this mode mod commands run without Landlock and the supervisor, so they can write
+anywhere the user can, and `network: "loopback"` and `unix_sockets` grant all networking. Commands keep their private
+`HOME` and `TMPDIR`, the environment deny list, a seccomp filter that denies the system calls listed above and
+sockets without a network grant, and read-only and protected paths in write roots where user namespaces work.
+`OMD_SANDBOX` starts with `container-boundary`, and `/status` says mod processes run without OMD confinement. Use it
+only in a container you would discard after the session, never on a workstation.
 
 ### `exec.run` with `sandbox: "none"`
 

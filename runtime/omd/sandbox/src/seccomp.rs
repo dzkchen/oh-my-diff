@@ -2,6 +2,7 @@ use libc::sock_filter;
 
 const LD_W_ABS: u16 = 0x20;
 const JEQ_K: u16 = 0x15;
+#[cfg(target_arch = "x86_64")]
 const JGE_K: u16 = 0x35;
 const AND_K: u16 = 0x54;
 const RET_K: u16 = 0x06;

@@ -5,6 +5,10 @@ fn main() {
         eprintln!("omd-sandbox: {message}");
         std::process::exit(126)
     };
+    if std::env::args().nth(1).as_deref() == Some("--status") {
+        println!("{}", codex_omd_sandbox::summary());
+        return;
+    }
     if args.next().as_deref() != Some("--policy") {
         fail("usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]".into());
     }
@@ -20,9 +24,16 @@ fn main() {
         fail("exec_command_empty".into());
     };
     let args: Vec<String> = args.collect();
+    if policy.container_boundary {
+        match codex_omd_sandbox::enforce(&policy) {
+            Ok(enforced) => codex_omd_sandbox::exec(&program, &args, &enforced.layers),
+            Err(error) => fail(error),
+        }
+    }
     let placeholders = codex_omd_sandbox::prepare(&policy).unwrap_or_else(|error| fail(error));
-    if codex_omd_sandbox::needs_supervisor(&policy) || !placeholders.is_empty() {
-        codex_omd_sandbox::supervise(&policy, &program, &args, placeholders);
+    let isolate = codex_omd_sandbox::isolation_available(&policy);
+    if isolate || codex_omd_sandbox::needs_supervisor(&policy) || !placeholders.is_empty() {
+        codex_omd_sandbox::supervise(&policy, &program, &args, placeholders, isolate);
     }
     match codex_omd_sandbox::enforce(&policy) {
         Ok(enforced) => codex_omd_sandbox::exec(&program, &args, &enforced.layers),

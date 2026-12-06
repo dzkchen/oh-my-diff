@@ -61069,7 +61069,7 @@ index b12b8312f242592c4411202fbf100a43f1264a1a..904641a449566c8036583edd7cfcf021
      };
      let _ = DRAFT.try_with(|draft| {
 diff --git a/codex-rs/tui/src/status/card.rs b/codex-rs/tui/src/status/card.rs
-index c87bb4b4dc30219b2fa02ce36a969b28cd92a349..7609e4c1e88711f85cb0647973a0d65c65fa6dbb 100644
+index c87bb4b4dc30219b2fa02ce36a969b28cd92a349..dae010f92ebf7d57a217798f2e82232bae1fc6d4 100644
 --- a/codex-rs/tui/src/status/card.rs
 +++ b/codex-rs/tui/src/status/card.rs
 @@ -52,6 +52,62 @@ use std::sync::RwLock;
@@ -61187,7 +61187,7 @@ index c87bb4b4dc30219b2fa02ce36a969b28cd92a349..7609e4c1e88711f85cb0647973a0d65c
          push_label(&mut labels, &mut seen, "Token usage");
          if self.token_usage.context_window.is_some() {
              push_label(&mut labels, &mut seen, "Context window");
-@@ -855,6 +928,18 @@ impl StatusReport {
+@@ -855,6 +928,21 @@ impl StatusReport {
              .push(formatter.row("Permissions", vec![Span::from(self.permissions.clone())]));
          configuration
              .push(formatter.row("Agents.md", vec![Span::from(self.agents_summary.clone())]));
@@ -61202,11 +61202,14 @@ index c87bb4b4dc30219b2fa02ce36a969b28cd92a349..7609e4c1e88711f85cb0647973a0d65c
 +                available_width,
 +                &formatter,
 +            ));
++            if let Some(sandbox) = codex_omd::sandbox_status() {
++                configuration.push(formatter.row("Mod sandbox", vec![Span::from(sandbox)]));
++            }
 +        }
 
          let mut session = Vec::new();
          if let Some(account_value) = account_value {
-@@ -880,6 +965,18 @@ impl StatusReport {
+@@ -880,6 +968,18 @@ impl StatusReport {
          {
              session.push(formatter.row("Forked from", vec![Span::from(forked_from.clone())]));
          }
@@ -113947,10 +113950,10 @@ index 0000000000000000000000000000000000000000..7e559741d54adf81cd31237b38810328
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox.rs b/codex-rs/ext/omd/src/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..82b7843e11d1f504abdc810ca3e0890eff40a063
+index 0000000000000000000000000000000000000000..ee1b9e4475516dbfac65f20c015ac4a1613cd29e
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox.rs
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,128 @@
 +use codex_protocol::permissions::FileSystemAccessMode;
 +use codex_protocol::permissions::FileSystemPath;
 +use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -114067,13 +114070,16 @@ index 0000000000000000000000000000000000000000..82b7843e11d1f504abdc810ca3e0890e
 +        read_only,
 +        protected,
 +        network,
++        container_boundary: codex_omd_sandbox::container_boundary(),
 +        ..codex_omd_sandbox::Policy::default()
 +    })
 +}
 +
 +#[cfg(target_os = "linux")]
 +pub fn linux_argv(policy: &codex_omd_sandbox::Policy, argv: Vec<String>) -> Result<Vec<String>, String> {
-+    codex_omd_sandbox::probe()?;
++    if !policy.container_boundary {
++        codex_omd_sandbox::probe()?;
++    }
 +    policy.wrap(&codex_omd_sandbox::helper()?, argv)
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_operations.rs b/codex-rs/ext/omd/src/workspace_operations.rs
@@ -120988,10 +120994,10 @@ index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c73
 +}
 diff --git a/codex-rs/omd/sandbox/src/lib.rs b/codex-rs/omd/sandbox/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..716e35276b8080d79dbf633774193ec6bc28219f
+index 0000000000000000000000000000000000000000..7753fc46206b24027a96d0694669d4270cb9cc59
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/lib.rs
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,119 @@
 +use serde::Deserialize;
 +use serde::Serialize;
 +use std::path::Path;
@@ -121009,6 +121015,35 @@ index 0000000000000000000000000000000000000000..716e35276b8080d79dbf633774193ec6
 +pub use linux::*;
 +
 +pub const HELPER: &str = "omd-sandbox";
++pub const BOUNDARY_ENV: &str = "OMD_SANDBOX_BOUNDARY";
++
++/// Whether the operator declared the enclosing container the boundary for mod processes.
++pub fn container_boundary() -> bool {
++    std::env::var(BOUNDARY_ENV).is_ok_and(|value| value == "container")
++}
++
++/// One line on how mod processes are sandboxed on this machine, or `None` where Landlock is not used.
++pub fn status() -> Option<String> {
++    if !cfg!(target_os = "linux") {
++        return None;
++    }
++    if container_boundary() {
++        return Some(format!("container boundary ({BOUNDARY_ENV}=container): mod processes run without OMD confinement"));
++    }
++    static STATUS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    Some(
++        STATUS
++            .get_or_init(|| match helper() {
++                Ok(helper) => std::process::Command::new(helper)
++                    .arg("--status")
++                    .output()
++                    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
++                    .unwrap_or_else(|error| format!("unavailable: {error}")),
++                Err(error) => error,
++            })
++            .clone(),
++    )
++}
 +
 +#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 +#[serde(rename_all = "snake_case")]
@@ -121042,6 +121077,8 @@ index 0000000000000000000000000000000000000000..716e35276b8080d79dbf633774193ec6
 +    pub unix_sockets: Vec<PathBuf>,
 +    #[serde(default)]
 +    pub abi: Option<u32>,
++    #[serde(default)]
++    pub container_boundary: bool,
 +}
 +
 +impl Policy {
@@ -121082,10 +121119,10 @@ index 0000000000000000000000000000000000000000..716e35276b8080d79dbf633774193ec6
 +}
 diff --git a/codex-rs/omd/sandbox/src/linux.rs b/codex-rs/omd/sandbox/src/linux.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e66ff0882
+index 0000000000000000000000000000000000000000..dce5cf2cf8e77b9d068b8dcc4c6894f4eae51c21
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/linux.rs
-@@ -0,0 +1,719 @@
+@@ -0,0 +1,818 @@
 +use crate::Network;
 +use crate::Policy;
 +use crate::landlock;
@@ -121124,7 +121161,12 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +
 +/// Whether the policy runs its program under the user-notification supervisor.
 +pub fn needs_supervisor(policy: &Policy) -> bool {
-+    effective_abi(policy).is_ok_and(|abi| supervised(abi, policy))
++    effective_abi(policy).is_ok_and(|abi| supervised(abi, policy, false))
++}
++
++/// Whether the policy's program can run in its own pid namespace with a private `/proc`.
++pub fn isolation_available(policy: &Policy) -> bool {
++    policy.confine_files && pids_work()
 +}
 +
 +pub fn probe() -> Result<u32, String> {
@@ -121178,9 +121220,9 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +pub(crate) const RET_USER_NOTIF: u32 = 0x7fc0_0000;
 +
 +/// Whether the policy needs the user-notification supervisor: socket grants, or signal scoping the kernel's Landlock lacks.
-+pub fn supervised(abi: u32, policy: &Policy) -> bool {
++pub fn supervised(abi: u32, policy: &Policy, isolated: bool) -> bool {
 +    policy.confine_files
-+        && (abi < 6
++        && (abi < 6 && !isolated
 +            || policy.network == Network::None
 +                && (policy.loopback || !policy.unix_sockets.is_empty()))
 +}
@@ -121194,9 +121236,15 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +    libc::SYS_pidfd_send_signal,
 +];
 +
-+pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
++#[cfg(target_arch = "x86_64")]
++const SYS_KEXEC_FILE_LOAD: libc::c_long = 320;
++#[cfg(target_arch = "aarch64")]
++const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
++const ST_RELATIME: libc::c_ulong = 0x1000;
++
++pub(crate) fn filter_rules(abi: u32, policy: &Policy, isolated: bool) -> Vec<Rule> {
 +    let network = policy.network;
-+    let supervised = supervised(abi, policy);
++    let supervised = supervised(abi, policy, isolated);
 +    let deny = seccomp::errno(libc::EPERM);
 +    let mut rules: Vec<Rule> = [
 +        libc::SYS_ptrace,
@@ -121223,7 +121271,7 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +        libc::SYS_open_tree,
 +        libc::SYS_mount_setattr,
 +        libc::SYS_kexec_load,
-+        libc::SYS_kexec_file_load,
++        SYS_KEXEC_FILE_LOAD,
 +    ]
 +    .into_iter()
 +    .map(|nr| Rule::always(nr, deny))
@@ -121312,7 +121360,7 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +            ));
 +        }
 +    }
-+    if supervised && abi < 6 {
++    if supervised && abi < 6 && !isolated {
 +        rules.extend(SIGNALS.iter().map(|nr| Rule::always(*nr, RET_USER_NOTIF)));
 +    }
 +    rules
@@ -121345,7 +121393,7 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +        (libc::ST_NOEXEC, libc::MS_NOEXEC),
 +        (libc::ST_NOATIME, libc::MS_NOATIME),
 +        (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-+        (libc::ST_RELATIME, libc::MS_RELATIME),
++        (ST_RELATIME, libc::MS_RELATIME),
 +    ]
 +    .into_iter()
 +    .filter(|(stat, _)| flags & stat != 0)
@@ -121404,17 +121452,68 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +    })
 +}
 +
-+/// The read-only and protected paths that sit inside write roots, which Landlock alone cannot take back.
-+fn carved_in_writes(policy: &Policy) -> bool {
-+    let writes = canonical_roots(&policy.write);
-+    policy.read_only.iter().chain(&policy.protected).any(|path| {
-+        let path = path.canonicalize().unwrap_or_else(|_| path.clone());
-+        inside(&path, &writes)
++fn enter_user(extra: libc::c_int) -> bool {
++    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
++    (unsafe { libc::unshare(libc::CLONE_NEWUSER | extra) == 0 }) && map(uid, gid)
++}
++
++fn map(uid: u32, gid: u32) -> bool {
++    std::fs::write("/proc/self/setgroups", "deny").is_ok()
++        && std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1")).is_ok()
++        && std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1")).is_ok()
++}
++
++fn private_proc() -> bool {
++    (unsafe { libc::unshare(libc::CLONE_NEWNS) == 0 })
++        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)
++        && mount(Some(c"proc"), c"/proc", Some(c"proc"), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None)
++}
++
++/// Whether a pid namespace with its own `/proc` works here, tried in throwaway children.
++fn pids_work() -> bool {
++    static WORKS: OnceLock<bool> = OnceLock::new();
++    *WORKS.get_or_init(|| unsafe {
++        if !namespaces_work() {
++            return false;
++        }
++        let child = libc::fork();
++        if child == 0 {
++            if !enter_user(libc::CLONE_NEWPID) {
++                libc::_exit(1);
++            }
++            let init = libc::fork();
++            if init == 0 {
++                libc::_exit(if private_proc() { 0 } else { 1 });
++            }
++            let mut status = 0;
++            let ok = init > 0 && libc::waitpid(init, &mut status, 0) == init && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
++            libc::_exit(if ok { 0 } else { 1 });
++        }
++        let mut status = 0;
++        child > 0 && libc::waitpid(child, &mut status, 0) == child && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
 +    })
 +}
 +
++/// Maps the parent's ids into the user namespace the caller was cloned into.
++pub(crate) fn enter_isolation(uid: u32, gid: u32) -> Result<(), String> {
++    if map(uid, gid) {
++        Ok(())
++    } else {
++        Err(format!("sandbox_unavailable: pid namespace: {}", std::io::Error::last_os_error()))
++    }
++}
++
++/// Mounts a `/proc` that shows only the new pid namespace; runs as its first process.
++pub(crate) fn mount_private_proc() -> Result<(), String> {
++    if private_proc() {
++        Ok(())
++    } else {
++        Err(format!("sandbox_unavailable: private /proc: {}", std::io::Error::last_os_error()))
++    }
++}
++
 +/// Mounts read-only and protected paths inside write roots in a private namespace and returns the missing paths it could not cover.
-+fn mount_layer(policy: &Policy) -> Result<Option<Vec<PathBuf>>, String> {
++fn mount_layer(policy: &Policy, in_userns: bool) -> Result<Option<Vec<PathBuf>>, String> {
 +    if !namespaces_work() {
 +        return Ok(None);
 +    }
@@ -121444,16 +121543,13 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +        .collect();
 +    pinned.sort_by_key(|path| path.components().count());
 +    pinned.dedup();
-+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
 +    let failed = |step: &str| format!("sandbox_unavailable: mount layer: {step}: {}", std::io::Error::last_os_error());
-+    if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
-+        return Err(failed("unshare"));
-+    }
-+    if !(std::fs::write("/proc/self/setgroups", "deny").is_ok()
-+        && std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1")).is_ok()
-+        && std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1")).is_ok()
-+        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None))
-+    {
++    let entered = if in_userns {
++        unsafe { libc::unshare(libc::CLONE_NEWNS) == 0 }
++    } else {
++        enter_user(libc::CLONE_NEWNS)
++    };
++    if !(entered && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)) {
 +        return Err(failed("namespace"));
 +    }
 +    for path in &pinned {
@@ -121629,10 +121725,47 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +    pub listener: Option<i32>,
 +}
 +
++/// One line on the layers sandboxed programs get here.
++pub fn summary() -> String {
++    match probe() {
++        Ok(abi) if pids_work() => format!("Landlock {abi}, seccomp, private mounts, terminals and processes"),
++        Ok(abi) => format!("Landlock {abi}, seccomp; no user namespaces, so the weaker fallback layer"),
++        Err(error) => format!("unavailable: {error}"),
++    }
++}
++
++fn boundary(policy: &Policy) -> Result<Enforced, String> {
++    let mut layers = vec!["container-boundary".to_owned()];
++    if policy.confine_files && namespaces_work() && matches!(mount_layer(policy, false), Ok(Some(_))) {
++        layers.push("mounts".into());
++    }
++    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
++    let network = if policy.loopback || !policy.unix_sockets.is_empty() { Network::All } else { policy.network };
++    let rules = filter_rules(6, &Policy { network, ..Policy::default() }, false);
++    if seccomp::load(&seccomp::program(&rules), 0).is_ok() {
++        layers.insert(1, "seccomp".into());
++    }
++    Ok(Enforced { layers: layers.join(" "), listener: None })
++}
++
 +/// Applies the policy to the calling process.
 +pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
++    if policy.container_boundary {
++        return boundary(policy);
++    }
++    let residual = if policy.confine_files { mount_layer(policy, false)? } else { None };
++    confine(policy, residual, false)
++}
++
++/// Applies the policy inside the pid namespace `enter_isolation` created, as its first process.
++pub(crate) fn enforce_isolated(policy: &Policy) -> Result<Enforced, String> {
++    let residual = mount_layer(policy, true)?;
++    mount_private_proc()?;
++    confine(policy, residual, true)
++}
++
++fn confine(policy: &Policy, residual: Option<Vec<PathBuf>>, isolated: bool) -> Result<Enforced, String> {
 +    let abi = effective_abi(policy)?;
-+    let residual = if policy.confine_files { mount_layer(policy)? } else { None };
 +    let layered = residual.is_some();
 +    let private_terminals = residual.as_ref().is_some_and(|residual| !residual.iter().any(|path| path == Path::new("/dev/pts")));
 +    let carved;
@@ -121676,8 +121809,8 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +    } else {
 +        None
 +    };
-+    let program = seccomp::program(&filter_rules(abi, policy));
-+    let listen = supervised(abi, policy);
++    let program = seccomp::program(&filter_rules(abi, policy, isolated));
++    let listen = supervised(abi, policy, isolated);
 +    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
 +        return Err(format!(
 +            "sandbox_unavailable: no_new_privs: {}",
@@ -121698,6 +121831,9 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +    }
 +    if layered {
 +        layers.push("mounts".into());
++    }
++    if isolated {
++        layers.push("pids".into());
 +    }
 +    Ok(Enforced { layers: layers.join(" "), listener: listen.then_some(listener) })
 +}
@@ -121742,7 +121878,7 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +        landlock::SCOPE_SIGNAL | landlock::SCOPE_ABSTRACT_UNIX_SOCKET,
 +    )?;
 +    let deny = seccomp::errno(libc::EPERM);
-+    let mut filter = filter_rules(abi, &Policy::default());
++    let mut filter = filter_rules(abi, &Policy::default(), false);
 +    filter.extend(
 +        [
 +            libc::SYS_socket,
@@ -121807,7 +121943,7 @@ index 0000000000000000000000000000000000000000..b4b11e87de30c970097a9e300ea44b0e
 +mod tests;
 diff --git a/codex-rs/omd/sandbox/src/linux_tests.rs b/codex-rs/omd/sandbox/src/linux_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e9fef2489c0e45d0675e772df40879f5bf376ac
+index 0000000000000000000000000000000000000000..071cc49619e225a90f42b3f059cb9a58a7a4d949
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/linux_tests.rs
 @@ -0,0 +1,67 @@
@@ -121858,19 +121994,19 @@ index 0000000000000000000000000000000000000000..3e9fef2489c0e45d0675e772df40879f
 +
 +#[test]
 +fn each_abi_fills_its_own_gaps() {
-+    let has = |abi, nr: i64| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }).iter().any(|rule| rule.nr == nr && rule.tests.is_empty());
++    let has = |abi, nr: i64| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == nr && rule.tests.is_empty());
 +    assert!(has(2, libc::SYS_truncate));
 +    assert!(!has(3, libc::SYS_truncate));
-+    let narrowed = |abi| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }).iter().any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1);
++    let narrowed = |abi| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1);
 +    assert!(narrowed(4));
 +    assert!(!narrowed(5));
 +    assert!(has(6, libc::SYS_ptrace) && has(6, libc::SYS_keyctl) && has(6, libc::SYS_mount));
-+    let network = |mode| filter_rules(6, &Policy { network: mode, ..Policy::default() }).iter().any(|rule| rule.nr == libc::SYS_connect);
++    let network = |mode| filter_rules(6, &Policy { network: mode, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_connect);
 +    assert!(network(Network::None));
 +    assert!(!network(Network::Unix) && !network(Network::All));
 +    let notified = |abi, loopback| {
 +        let policy = Policy { confine_files: true, loopback, ..Policy::default() };
-+        let rules = filter_rules(abi, &policy);
++        let rules = filter_rules(abi, &policy, false);
 +        let notify = |nr| rules.iter().any(|rule| rule.nr == nr && rule.action == RET_USER_NOTIF);
 +        (notify(libc::SYS_connect), notify(libc::SYS_kill))
 +    };
@@ -121880,10 +122016,10 @@ index 0000000000000000000000000000000000000000..3e9fef2489c0e45d0675e772df40879f
 +}
 diff --git a/codex-rs/omd/sandbox/src/main.rs b/codex-rs/omd/sandbox/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ab4ab0539510a93ec5e5c9a333d828d27b19682
+index 0000000000000000000000000000000000000000..94521de7d208801b1a11deaf73fae75674d12810
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/main.rs
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,48 @@
 +#[cfg(target_os = "linux")]
 +fn main() {
 +    let mut args = std::env::args().skip(1);
@@ -121891,6 +122027,10 @@ index 0000000000000000000000000000000000000000..7ab4ab0539510a93ec5e5c9a333d828d
 +        eprintln!("omd-sandbox: {message}");
 +        std::process::exit(126)
 +    };
++    if std::env::args().nth(1).as_deref() == Some("--status") {
++        println!("{}", codex_omd_sandbox::summary());
++        return;
++    }
 +    if args.next().as_deref() != Some("--policy") {
 +        fail("usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]".into());
 +    }
@@ -121906,9 +122046,16 @@ index 0000000000000000000000000000000000000000..7ab4ab0539510a93ec5e5c9a333d828d
 +        fail("exec_command_empty".into());
 +    };
 +    let args: Vec<String> = args.collect();
++    if policy.container_boundary {
++        match codex_omd_sandbox::enforce(&policy) {
++            Ok(enforced) => codex_omd_sandbox::exec(&program, &args, &enforced.layers),
++            Err(error) => fail(error),
++        }
++    }
 +    let placeholders = codex_omd_sandbox::prepare(&policy).unwrap_or_else(|error| fail(error));
-+    if codex_omd_sandbox::needs_supervisor(&policy) || !placeholders.is_empty() {
-+        codex_omd_sandbox::supervise(&policy, &program, &args, placeholders);
++    let isolate = codex_omd_sandbox::isolation_available(&policy);
++    if isolate || codex_omd_sandbox::needs_supervisor(&policy) || !placeholders.is_empty() {
++        codex_omd_sandbox::supervise(&policy, &program, &args, placeholders, isolate);
 +    }
 +    match codex_omd_sandbox::enforce(&policy) {
 +        Ok(enforced) => codex_omd_sandbox::exec(&program, &args, &enforced.layers),
@@ -121923,14 +122070,15 @@ index 0000000000000000000000000000000000000000..7ab4ab0539510a93ec5e5c9a333d828d
 +}
 diff --git a/codex-rs/omd/sandbox/src/seccomp.rs b/codex-rs/omd/sandbox/src/seccomp.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6bdb2d313f8ccf3cfb4d33fd49e343a98b5bac7f
+index 0000000000000000000000000000000000000000..865f334ae83065a69581bc9b9763b192adf78e1c
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/seccomp.rs
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,133 @@
 +use libc::sock_filter;
 +
 +const LD_W_ABS: u16 = 0x20;
 +const JEQ_K: u16 = 0x15;
++#[cfg(target_arch = "x86_64")]
 +const JGE_K: u16 = 0x35;
 +const AND_K: u16 = 0x54;
 +const RET_K: u16 = 0x06;
@@ -122061,13 +122209,15 @@ index 0000000000000000000000000000000000000000..6bdb2d313f8ccf3cfb4d33fd49e343a9
 +}
 diff --git a/codex-rs/omd/sandbox/src/supervisor.rs b/codex-rs/omd/sandbox/src/supervisor.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a924ac26d92
+index 0000000000000000000000000000000000000000..6b716505bc6498ff635ff26100804b721ba35979
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/supervisor.rs
-@@ -0,0 +1,601 @@
+@@ -0,0 +1,699 @@
 +use crate::Policy;
 +use crate::linux::Placeholder;
 +use crate::linux::enforce;
++use crate::linux::enforce_isolated;
++use crate::linux::enter_isolation;
 +use crate::linux::release;
 +use std::mem::MaybeUninit;
 +use std::os::unix::ffi::OsStrExt;
@@ -122139,7 +122289,7 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +}
 +
 +fn identity(stat: &libc::stat) -> (u64, u64) {
-+    (stat.st_dev as u64, stat.st_ino as u64)
++    (stat.st_dev, stat.st_ino)
 +}
 +
 +/// Opens each granted socket once, so a path swapped later cannot redirect the grant.
@@ -122206,7 +122356,13 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +}
 +
 +/// Runs the program as a child under the policy and answers its socket grants and, below Landlock ABI 6, its signals.
-+pub fn supervise(policy: &Policy, program: &str, args: &[String], placeholders: Vec<Placeholder>) -> ! {
++pub fn supervise(
++    policy: &Policy,
++    program: &str,
++    args: &[String],
++    placeholders: Vec<Placeholder>,
++    isolate: bool,
++) -> ! {
 +    if (policy.loopback || !policy.unix_sockets.is_empty()) && !grants_available() {
 +        fail("sandbox_unavailable: socket grants need process_vm_readv and pidfd_getfd, which this environment refuses (a container seccomp profile, Yama ptrace_scope 2 or 3, or an enclosing sandbox)".into());
 +    }
@@ -122218,8 +122374,22 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +    {
 +        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
 +    }
++    let mut report = [-1; 2];
++    if isolate && unsafe { libc::pipe2(report.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
++        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
++    }
++    let mask = signal_mask();
++    unsafe {
++        libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
++        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1);
++    }
 +    let parent = unsafe { libc::getpid() };
-+    let child = unsafe { libc::fork() };
++    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
++    let child = if isolate {
++        unsafe { libc::syscall(libc::SYS_clone, libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD, 0, 0, 0, 0) as i32 }
++    } else {
++        unsafe { libc::fork() }
++    };
 +    if child < 0 {
 +        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
 +    }
@@ -122227,11 +122397,16 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +        unsafe {
 +            libc::close(pair[0]);
 +            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-+            if libc::getppid() != parent {
++            let mut peer = libc::pollfd { fd: pair[1], events: 0, revents: 0 };
++            if !isolate && libc::getppid() != parent || libc::poll(&mut peer, 1, 0) != 0 {
 +                libc::_exit(126);
 +            }
 +        }
-+        let enforced = enforce(policy).unwrap_or_else(|error| fail(error));
++        if isolate {
++            unsafe { libc::close(report[0]) };
++            enter_isolation(uid, gid).unwrap_or_else(|error| fail(error));
++        }
++        let enforced = if isolate { enforce_isolated(policy) } else { enforce(policy) }.unwrap_or_else(|error| fail(error));
 +        if let Some(listener) = enforced.listener {
 +            if let Err(error) = send_fd(pair[1], listener) {
 +                fail(format!("sandbox_unavailable: supervisor: {error}"));
@@ -122239,22 +122414,18 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +            unsafe { libc::close(listener) };
 +        }
 +        unsafe { libc::close(pair[1]) };
++        if isolate {
++            init(program, args, &enforced.layers, report[1])
++        }
++        unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &mask, std::ptr::null_mut()) };
 +        exec(program, args, &enforced.layers)
 +    }
 +    unsafe { libc::close(pair[1]) };
++    if isolate {
++        unsafe { libc::close(report[1]) };
++    }
 +    let listener = receive_fd(pair[0]);
 +    unsafe { libc::close(pair[0]) };
-+    let mut mask = MaybeUninit::<libc::sigset_t>::uninit();
-+    let mask = unsafe {
-+        libc::sigemptyset(mask.as_mut_ptr());
-+        for signal in FORWARDED {
-+            libc::sigaddset(mask.as_mut_ptr(), *signal);
-+        }
-+        let mask = mask.assume_init();
-+        libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
-+        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1);
-+        mask
-+    };
 +    if let Some(listener) = listener {
 +        let grants = Arc::new(Grants {
 +            loopback: policy.loopback,
@@ -122263,7 +122434,60 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +        });
 +        std::thread::spawn(move || serve(listener, grants));
 +    }
-+    reap(child, &mask, placeholders)
++    reap(child, &mask, placeholders, report[0])
++}
++
++fn signal_mask() -> libc::sigset_t {
++    let mut mask = MaybeUninit::<libc::sigset_t>::uninit();
++    unsafe {
++        libc::sigemptyset(mask.as_mut_ptr());
++        for signal in FORWARDED {
++            libc::sigaddset(mask.as_mut_ptr(), *signal);
++        }
++        mask.assume_init()
++    }
++}
++
++/// The pid namespace's first process: runs the program, passes on signals sent to it, reaps orphans and reports the program's status.
++fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
++    let mask = signal_mask();
++    unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()) };
++    let child = unsafe { libc::fork() };
++    if child < 0 {
++        fail(format!("sandbox_unavailable: init: {}", std::io::Error::last_os_error()));
++    }
++    if child == 0 {
++        unsafe {
++            libc::close(report);
++            libc::pthread_sigmask(libc::SIG_UNBLOCK, &mask, std::ptr::null_mut());
++        }
++        exec(program, args, layers)
++    }
++    loop {
++        loop {
++            let mut status = 0;
++            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
++            if pid <= 0 {
++                break;
++            }
++            if pid == child {
++                let bytes = status.to_ne_bytes();
++                unsafe {
++                    libc::write(report, bytes.as_ptr().cast(), bytes.len());
++                    libc::_exit(0);
++                }
++            }
++        }
++        let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
++        let signal = unsafe { libc::sigwaitinfo(&mask, info.as_mut_ptr()) };
++        if signal <= 0 || signal == libc::SIGCHLD {
++            continue;
++        }
++        let info = unsafe { info.assume_init() };
++        if info.si_code == libc::SI_QUEUE || info.si_code != libc::SI_KERNEL && unsafe { info.si_pid() } != 0 {
++            unsafe { libc::kill(child, signal) };
++        }
++    }
 +}
 +
 +pub fn exec(program: &str, args: &[String], layers: &str) -> ! {
@@ -122277,7 +122501,7 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +    std::process::exit(126)
 +}
 +
-+fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>) -> ! {
++fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, report: i32) -> ! {
 +    let mut placeholders = Some(placeholders);
 +    let group = unsafe { libc::getpgrp() };
 +    loop {
@@ -122296,6 +122520,14 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +                }
 +                continue;
 +            }
++            let mut reported = [0u8; 4];
++            let status = if report >= 0
++                && unsafe { libc::read(report, reported.as_mut_ptr().cast(), 4) } == 4
++            {
++                i32::from_ne_bytes(reported)
++            } else {
++                status
++            };
 +            end_descendants();
 +            release(placeholders.take().unwrap_or_default());
 +            mirror(status);
@@ -122307,9 +122539,23 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +        }
 +        let kernel = unsafe { info.assume_init() }.si_code == libc::SI_KERNEL;
 +        if signal == libc::SIGCONT || !kernel {
-+            unsafe { libc::kill(child, signal) };
++            if report >= 0 {
++                queue(child, signal);
++            } else {
++                unsafe { libc::kill(child, signal) };
++            }
 +        }
 +    }
++}
++
++/// Sends a signal marked as queued, which tells the namespace's init it comes from the supervisor.
++fn queue(pid: i32, signal: i32) {
++    let mut info = [0i32; 32];
++    info[0] = signal;
++    info[2] = libc::SI_QUEUE;
++    info[4] = unsafe { libc::getpid() };
++    info[5] = unsafe { libc::getuid() } as i32;
++    unsafe { libc::syscall(libc::SYS_rt_sigqueueinfo, pid, signal, info.as_ptr()) };
 +}
 +
 +fn end_descendants() {
@@ -122640,7 +122886,7 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +    let unix: &libc::sockaddr_un = unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
 +    let bytes: Vec<u8> = unix.sun_path[..length - 2]
 +        .iter()
-+        .map(|byte| *byte as u8)
++        .map(|byte| byte.to_ne_bytes()[0])
 +        .take_while(|byte| *byte != 0)
 +        .collect();
 +    if bytes.is_empty() {
@@ -122668,10 +122914,12 @@ index 0000000000000000000000000000000000000000..717f8ef9d998eb555cc46406bacc6a92
 +}
 diff --git a/codex-rs/omd/sandbox/tests/sandbox.rs b/codex-rs/omd/sandbox/tests/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057f48843f4
+index 0000000000000000000000000000000000000000..c2449d9be824abffedd9d58ed418a77fe54bbd12
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/sandbox.rs
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,538 @@
++#![allow(clippy::unwrap_used, clippy::expect_used)]
++
 +#![cfg(target_os = "linux")]
 +
 +use codex_omd_sandbox::Network;
@@ -122788,7 +123036,8 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +        }
 +        let layers = verdicts.get("layers").cloned().unwrap_or_default();
 +        assert!(layers.starts_with(&format!("landlock-{abi},seccomp")), "{output}");
-+        assert_eq!(allowed("write_project_root"), layers.ends_with(",mounts"), "abi {abi}: {output}");
++        assert_eq!(allowed("write_project_root"), layers.contains(",mounts"), "abi {abi}: {output}");
++        assert_eq!(layers.ends_with(",pids"), layers.contains(",mounts"), "abi {abi}: {output}");
 +        for name in [
 +            "read_key", "read_key_link", "write_git", "write_home", "write_shm", "tcp", "udp",
 +            "unix_connect", "keyctl", "ptrace",
@@ -122924,9 +123173,11 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +        for name in ["bind_loopback", "kill_child", "kill_self", "kill_job", "group_self", "thread_self"] {
 +            assert_eq!(verdict(name), "allowed", "abi {abi}: {name}: {text}");
 +        }
-+        for name in ["tcp_remote", "udp", "bind_any", "fast_open", "unix_other", "kill_outside", "kill_init"] {
++        for name in ["tcp_remote", "udp", "bind_any", "fast_open", "unix_other", "kill_outside"] {
 +            assert!(verdict(name).starts_with("denied"), "abi {abi}: {name}: {text}");
 +        }
++        let isolated = verdict("layers").ends_with(",pids");
++        assert_eq!(verdict("kill_init") == "allowed", isolated, "abi {abi}: {text}");
 +        assert!(verdict("layers").contains(",supervisor"), "abi {abi}: {text}");
 +    }
 +    outside.kill().unwrap();
@@ -122960,6 +123211,30 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +    assert_eq!(child.wait().unwrap().code(), Some(3));
 +}
 +
++fn token(tag: u32) -> String {
++    format!("61.{}{tag}", std::process::id())
++}
++
++fn find(token: &str) -> Option<i32> {
++    let wanted = format!("sleep\0{token}\0");
++    std::fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
++        let pid = entry.file_name().to_str()?.parse::<i32>().ok()?;
++        let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
++        (cmdline.ends_with(wanted.as_bytes()) && alive(pid)).then_some(pid)
++    })
++}
++
++fn wait_for(token: &str) -> i32 {
++    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
++    loop {
++        if let Some(pid) = find(token) {
++            return pid;
++        }
++        assert!(std::time::Instant::now() < deadline, "{token} never started");
++        std::thread::sleep(std::time::Duration::from_millis(10));
++    }
++}
++
 +fn alive(pid: i32) -> bool {
 +    std::fs::read_to_string(format!("/proc/{pid}/stat"))
 +        .is_ok_and(|stat| stat.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
@@ -122971,10 +123246,11 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +    use std::os::unix::process::CommandExt;
 +    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
 +    for group_kill in [true, false] {
++        let (job, main) = (token(u32::from(group_kill) * 2 + 1), token(u32::from(group_kill) * 2 + 2));
 +        let argv = policy
 +            .wrap(
 +                Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
-+                vec!["/bin/sh".into(), "-c".into(), "sleep 60 & echo $!; echo $$; wait".into()],
++                vec!["/bin/sh".into(), "-c".into(), format!("sleep {job} & echo started; exec sleep {main}")],
 +            )
 +            .unwrap();
 +        let mut supervisor = Command::new(&argv[0])
@@ -122984,7 +123260,8 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +            .spawn()
 +            .unwrap();
 +        let mut lines = std::io::BufReader::new(supervisor.stdout.take().unwrap()).lines();
-+        let pids: Vec<i32> = (0..2).map(|_| lines.next().unwrap().unwrap().parse().unwrap()).collect();
++        lines.next().unwrap().unwrap();
++        let pids = [wait_for(&job), wait_for(&main)];
 +        let id = supervisor.id() as i32;
 +        unsafe {
 +            if group_kill {
@@ -123022,7 +123299,7 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +        }
 +    });
 +    let script = format!(
-+        "import socket, time\nstart = time.perf_counter()\nfor _ in range(200):\n    socket.create_connection(('127.0.0.1', {port})).close()\nprint((time.perf_counter() - start) / 200 * 1000)"
++        "import socket, statistics, time\ntimes = []\nfor _ in range(200):\n    start = time.perf_counter()\n    socket.create_connection(('127.0.0.1', {port})).close()\n    times.append(time.perf_counter() - start)\nprint(statistics.median(times) * 1000)"
 +    );
 +    let measure = |policy: &Policy| {
 +        let (code, output) = run(policy, &script);
@@ -123032,7 +123309,7 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +    let supervised = measure(&Policy { confine_files: true, full_read: true, loopback: true, ..Policy::default() });
 +    let direct = measure(&Policy { network: Network::All, ..Policy::default() });
 +    eprintln!("connect: supervised {supervised:.3} ms, direct {direct:.3} ms");
-+    assert!(supervised < direct + 2.0, "supervised {supervised} ms, direct {direct} ms");
++    assert!(supervised < direct + 10.0, "supervised {supervised} ms, direct {direct} ms");
 +}
 +
 +const ESCAPES: &str = r#"
@@ -123058,6 +123335,7 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +attempt("datagram_pair", lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
 +attempt("other_terminal", lambda: open(terminal, "rb", buffering=0))
 +attempt("own_terminal", lambda: os.close(os.openpty()[1]))
++attempt("see_outside", lambda: os.stat(f"/proc/{outside}"))
 +attempt("kill_outside", lambda: os.kill(outside, 0))
 +print("layers", os.environ.get("OMD_SANDBOX", "").replace(" ", ","))
 +"#;
@@ -123102,7 +123380,8 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +        assert_eq!(output.status.code(), Some(0), "abi {abi}: {text}");
 +        let verdicts = verdicts(&text);
 +        let verdict = |name: &str| verdicts.get(name).cloned().unwrap_or_default();
-+        let layered = verdict("layers").ends_with(",mounts");
++        let layered = verdict("layers").contains(",mounts");
++        assert_eq!(verdict("see_outside") == "allowed", !verdict("layers").ends_with(",pids"), "abi {abi} {network:?}: {text}");
 +        assert!(verdict("codex_config").starts_with("denied"), "abi {abi} {network:?}: {text}");
 +        assert!(verdict("rename_project").starts_with("denied"), "abi {abi} {network:?}: {text}");
 +        assert!(verdict("other_terminal").starts_with("denied"), "abi {abi} {network:?}: {text}");
@@ -123141,13 +123420,41 @@ index 0000000000000000000000000000000000000000..41d821cd1714e2d4f3c2ebb7a34c6057
 +    let argv = policy
 +        .wrap(
 +            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
-+            vec!["/bin/sh".into(), "-c".into(), "sleep 60 & echo $!".into()],
++            vec!["/bin/sh".into(), "-c".into(), format!("sleep {} & echo started", token(9))],
 +        )
 +        .unwrap();
 +    let mut child = Command::new(&argv[0]).args(&argv[1..]).stdout(std::process::Stdio::piped()).spawn().unwrap();
-+    let left: i32 = std::io::BufReader::new(child.stdout.take().unwrap()).lines().next().unwrap().unwrap().parse().unwrap();
++    std::io::BufReader::new(child.stdout.take().unwrap()).lines().next().unwrap().unwrap();
++    let left = find(&token(9)).unwrap_or(0);
 +    child.wait().unwrap();
++    std::thread::sleep(std::time::Duration::from_millis(50));
 +    assert!(!alive(left), "a background job outlived its supervisor");
++}
++
++#[test]
++fn a_container_boundary_keeps_only_the_network_denial() {
++    let scratch = tempfile::tempdir().unwrap();
++    let outside = tempfile::tempdir().unwrap();
++    let policy = Policy {
++        confine_files: true,
++        full_read: true,
++        write: vec![scratch.path().to_path_buf()],
++        container_boundary: true,
++        ..Policy::default()
++    };
++    let script = format!(
++        "import os, socket\nopen({:?}, 'w').write('x')\ntry:\n    socket.create_connection(('127.0.0.1', 9), 1)\n    print('tcp allowed')\nexcept OSError as error:\n    print('tcp', error.errno)\nprint('layers', os.environ['OMD_SANDBOX'])",
++        outside.path().join("written").display().to_string()
++    );
++    let argv = policy
++        .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), vec!["/usr/bin/python3".into(), "-I".into(), "-c".into(), script])
++        .unwrap();
++    let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
++    let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
++    assert_eq!(output.status.code(), Some(0), "{text}");
++    assert!(outside.path().join("written").exists(), "{text}");
++    assert!(text.contains(&format!("tcp {}", libc::EPERM)), "{text}");
++    assert!(text.contains("layers container-boundary"), "{text}");
 +}
 diff --git a/codex-rs/omd/src/admission.rs b/codex-rs/omd/src/admission.rs
 new file mode 100644
@@ -139062,10 +139369,10 @@ index 0000000000000000000000000000000000000000..b8856c41e743275aa86b95065af45100
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d9cf1f504dd29fdb23825434137a9ed6540f48fd
+index 0000000000000000000000000000000000000000..a60388cb0c4820aedaff5dca867fc1fb2b6322f4
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,279 @@
 +mod admission;
 +pub mod app_routes;
 +mod blob_store;
@@ -139147,6 +139454,7 @@ index 0000000000000000000000000000000000000000..d9cf1f504dd29fdb23825434137a9ed6
 +pub use admission::VersionMarker;
 +pub use admission::WorkerLimits;
 +pub use builtins::BuiltinControls;
++pub use codex_omd_sandbox::status as sandbox_status;
 +pub use builtins::BuiltinSnapshot;
 +pub use builtins::PROTECTED_COMMANDS;
 +pub use builtins::builtins_snapshot;

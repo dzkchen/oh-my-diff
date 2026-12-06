@@ -36,7 +36,12 @@ pub use crate::supervisor::supervise;
 
 /// Whether the policy runs its program under the user-notification supervisor.
 pub fn needs_supervisor(policy: &Policy) -> bool {
-    effective_abi(policy).is_ok_and(|abi| supervised(abi, policy))
+    effective_abi(policy).is_ok_and(|abi| supervised(abi, policy, false))
+}
+
+/// Whether the policy's program can run in its own pid namespace with a private `/proc`.
+pub fn isolation_available(policy: &Policy) -> bool {
+    policy.confine_files && pids_work()
 }
 
 pub fn probe() -> Result<u32, String> {
@@ -90,9 +95,9 @@ pub fn path_rules(policy: &Policy, private_terminals: bool) -> Vec<PathRule> {
 pub(crate) const RET_USER_NOTIF: u32 = 0x7fc0_0000;
 
 /// Whether the policy needs the user-notification supervisor: socket grants, or signal scoping the kernel's Landlock lacks.
-pub fn supervised(abi: u32, policy: &Policy) -> bool {
+pub fn supervised(abi: u32, policy: &Policy, isolated: bool) -> bool {
     policy.confine_files
-        && (abi < 6
+        && (abi < 6 && !isolated
             || policy.network == Network::None
                 && (policy.loopback || !policy.unix_sockets.is_empty()))
 }
@@ -106,9 +111,15 @@ const SIGNALS: &[i64] = &[
     libc::SYS_pidfd_send_signal,
 ];
 
-pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
+#[cfg(target_arch = "x86_64")]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = 320;
+#[cfg(target_arch = "aarch64")]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
+const ST_RELATIME: libc::c_ulong = 0x1000;
+
+pub(crate) fn filter_rules(abi: u32, policy: &Policy, isolated: bool) -> Vec<Rule> {
     let network = policy.network;
-    let supervised = supervised(abi, policy);
+    let supervised = supervised(abi, policy, isolated);
     let deny = seccomp::errno(libc::EPERM);
     let mut rules: Vec<Rule> = [
         libc::SYS_ptrace,
@@ -135,7 +146,7 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
         libc::SYS_open_tree,
         libc::SYS_mount_setattr,
         libc::SYS_kexec_load,
-        libc::SYS_kexec_file_load,
+        SYS_KEXEC_FILE_LOAD,
     ]
     .into_iter()
     .map(|nr| Rule::always(nr, deny))
@@ -224,7 +235,7 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
             ));
         }
     }
-    if supervised && abi < 6 {
+    if supervised && abi < 6 && !isolated {
         rules.extend(SIGNALS.iter().map(|nr| Rule::always(*nr, RET_USER_NOTIF)));
     }
     rules
@@ -257,7 +268,7 @@ fn read_only_bind(path: &std::path::Path) -> bool {
         (libc::ST_NOEXEC, libc::MS_NOEXEC),
         (libc::ST_NOATIME, libc::MS_NOATIME),
         (libc::ST_NODIRATIME, libc::MS_NODIRATIME),
-        (libc::ST_RELATIME, libc::MS_RELATIME),
+        (ST_RELATIME, libc::MS_RELATIME),
     ]
     .into_iter()
     .filter(|(stat, _)| flags & stat != 0)
@@ -316,17 +327,68 @@ fn namespaces_work() -> bool {
     })
 }
 
-/// The read-only and protected paths that sit inside write roots, which Landlock alone cannot take back.
-fn carved_in_writes(policy: &Policy) -> bool {
-    let writes = canonical_roots(&policy.write);
-    policy.read_only.iter().chain(&policy.protected).any(|path| {
-        let path = path.canonicalize().unwrap_or_else(|_| path.clone());
-        inside(&path, &writes)
+fn enter_user(extra: libc::c_int) -> bool {
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    (unsafe { libc::unshare(libc::CLONE_NEWUSER | extra) == 0 }) && map(uid, gid)
+}
+
+fn map(uid: u32, gid: u32) -> bool {
+    std::fs::write("/proc/self/setgroups", "deny").is_ok()
+        && std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1")).is_ok()
+        && std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1")).is_ok()
+}
+
+fn private_proc() -> bool {
+    (unsafe { libc::unshare(libc::CLONE_NEWNS) == 0 })
+        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)
+        && mount(Some(c"proc"), c"/proc", Some(c"proc"), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None)
+}
+
+/// Whether a pid namespace with its own `/proc` works here, tried in throwaway children.
+fn pids_work() -> bool {
+    static WORKS: OnceLock<bool> = OnceLock::new();
+    *WORKS.get_or_init(|| unsafe {
+        if !namespaces_work() {
+            return false;
+        }
+        let child = libc::fork();
+        if child == 0 {
+            if !enter_user(libc::CLONE_NEWPID) {
+                libc::_exit(1);
+            }
+            let init = libc::fork();
+            if init == 0 {
+                libc::_exit(if private_proc() { 0 } else { 1 });
+            }
+            let mut status = 0;
+            let ok = init > 0 && libc::waitpid(init, &mut status, 0) == init && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
+            libc::_exit(if ok { 0 } else { 1 });
+        }
+        let mut status = 0;
+        child > 0 && libc::waitpid(child, &mut status, 0) == child && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
     })
 }
 
+/// Maps the parent's ids into the user namespace the caller was cloned into.
+pub(crate) fn enter_isolation(uid: u32, gid: u32) -> Result<(), String> {
+    if map(uid, gid) {
+        Ok(())
+    } else {
+        Err(format!("sandbox_unavailable: pid namespace: {}", std::io::Error::last_os_error()))
+    }
+}
+
+/// Mounts a `/proc` that shows only the new pid namespace; runs as its first process.
+pub(crate) fn mount_private_proc() -> Result<(), String> {
+    if private_proc() {
+        Ok(())
+    } else {
+        Err(format!("sandbox_unavailable: private /proc: {}", std::io::Error::last_os_error()))
+    }
+}
+
 /// Mounts read-only and protected paths inside write roots in a private namespace and returns the missing paths it could not cover.
-fn mount_layer(policy: &Policy) -> Result<Option<Vec<PathBuf>>, String> {
+fn mount_layer(policy: &Policy, in_userns: bool) -> Result<Option<Vec<PathBuf>>, String> {
     if !namespaces_work() {
         return Ok(None);
     }
@@ -356,16 +418,13 @@ fn mount_layer(policy: &Policy) -> Result<Option<Vec<PathBuf>>, String> {
         .collect();
     pinned.sort_by_key(|path| path.components().count());
     pinned.dedup();
-    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     let failed = |step: &str| format!("sandbox_unavailable: mount layer: {step}: {}", std::io::Error::last_os_error());
-    if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
-        return Err(failed("unshare"));
-    }
-    if !(std::fs::write("/proc/self/setgroups", "deny").is_ok()
-        && std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1")).is_ok()
-        && std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1")).is_ok()
-        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None))
-    {
+    let entered = if in_userns {
+        unsafe { libc::unshare(libc::CLONE_NEWNS) == 0 }
+    } else {
+        enter_user(libc::CLONE_NEWNS)
+    };
+    if !(entered && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)) {
         return Err(failed("namespace"));
     }
     for path in &pinned {
@@ -541,10 +600,47 @@ pub struct Enforced {
     pub listener: Option<i32>,
 }
 
+/// One line on the layers sandboxed programs get here.
+pub fn summary() -> String {
+    match probe() {
+        Ok(abi) if pids_work() => format!("Landlock {abi}, seccomp, private mounts, terminals and processes"),
+        Ok(abi) => format!("Landlock {abi}, seccomp; no user namespaces, so the weaker fallback layer"),
+        Err(error) => format!("unavailable: {error}"),
+    }
+}
+
+fn boundary(policy: &Policy) -> Result<Enforced, String> {
+    let mut layers = vec!["container-boundary".to_owned()];
+    if policy.confine_files && namespaces_work() && matches!(mount_layer(policy, false), Ok(Some(_))) {
+        layers.push("mounts".into());
+    }
+    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    let network = if policy.loopback || !policy.unix_sockets.is_empty() { Network::All } else { policy.network };
+    let rules = filter_rules(6, &Policy { network, ..Policy::default() }, false);
+    if seccomp::load(&seccomp::program(&rules), 0).is_ok() {
+        layers.insert(1, "seccomp".into());
+    }
+    Ok(Enforced { layers: layers.join(" "), listener: None })
+}
+
 /// Applies the policy to the calling process.
 pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
+    if policy.container_boundary {
+        return boundary(policy);
+    }
+    let residual = if policy.confine_files { mount_layer(policy, false)? } else { None };
+    confine(policy, residual, false)
+}
+
+/// Applies the policy inside the pid namespace `enter_isolation` created, as its first process.
+pub(crate) fn enforce_isolated(policy: &Policy) -> Result<Enforced, String> {
+    let residual = mount_layer(policy, true)?;
+    mount_private_proc()?;
+    confine(policy, residual, true)
+}
+
+fn confine(policy: &Policy, residual: Option<Vec<PathBuf>>, isolated: bool) -> Result<Enforced, String> {
     let abi = effective_abi(policy)?;
-    let residual = if policy.confine_files { mount_layer(policy)? } else { None };
     let layered = residual.is_some();
     let private_terminals = residual.as_ref().is_some_and(|residual| !residual.iter().any(|path| path == Path::new("/dev/pts")));
     let carved;
@@ -588,8 +684,8 @@ pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
     } else {
         None
     };
-    let program = seccomp::program(&filter_rules(abi, policy));
-    let listen = supervised(abi, policy);
+    let program = seccomp::program(&filter_rules(abi, policy, isolated));
+    let listen = supervised(abi, policy, isolated);
     if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
         return Err(format!(
             "sandbox_unavailable: no_new_privs: {}",
@@ -610,6 +706,9 @@ pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
     }
     if layered {
         layers.push("mounts".into());
+    }
+    if isolated {
+        layers.push("pids".into());
     }
     Ok(Enforced { layers: layers.join(" "), listener: listen.then_some(listener) })
 }
@@ -654,7 +753,7 @@ pub fn lock_runner(abi: Option<u32>) -> Result<(), String> {
         landlock::SCOPE_SIGNAL | landlock::SCOPE_ABSTRACT_UNIX_SOCKET,
     )?;
     let deny = seccomp::errno(libc::EPERM);
-    let mut filter = filter_rules(abi, &Policy::default());
+    let mut filter = filter_rules(abi, &Policy::default(), false);
     filter.extend(
         [
             libc::SYS_socket,

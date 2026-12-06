@@ -45,19 +45,19 @@ fn read_only_paths_inside_write_roots_keep_reads_only() {
 
 #[test]
 fn each_abi_fills_its_own_gaps() {
-    let has = |abi, nr: i64| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }).iter().any(|rule| rule.nr == nr && rule.tests.is_empty());
+    let has = |abi, nr: i64| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == nr && rule.tests.is_empty());
     assert!(has(2, libc::SYS_truncate));
     assert!(!has(3, libc::SYS_truncate));
-    let narrowed = |abi| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }).iter().any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1);
+    let narrowed = |abi| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1);
     assert!(narrowed(4));
     assert!(!narrowed(5));
     assert!(has(6, libc::SYS_ptrace) && has(6, libc::SYS_keyctl) && has(6, libc::SYS_mount));
-    let network = |mode| filter_rules(6, &Policy { network: mode, ..Policy::default() }).iter().any(|rule| rule.nr == libc::SYS_connect);
+    let network = |mode| filter_rules(6, &Policy { network: mode, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_connect);
     assert!(network(Network::None));
     assert!(!network(Network::Unix) && !network(Network::All));
     let notified = |abi, loopback| {
         let policy = Policy { confine_files: true, loopback, ..Policy::default() };
-        let rules = filter_rules(abi, &policy);
+        let rules = filter_rules(abi, &policy, false);
         let notify = |nr| rules.iter().any(|rule| rule.nr == nr && rule.action == RET_USER_NOTIF);
         (notify(libc::SYS_connect), notify(libc::SYS_kill))
     };

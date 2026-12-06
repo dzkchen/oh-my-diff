@@ -15,6 +15,35 @@ mod supervisor;
 pub use linux::*;
 
 pub const HELPER: &str = "omd-sandbox";
+pub const BOUNDARY_ENV: &str = "OMD_SANDBOX_BOUNDARY";
+
+/// Whether the operator declared the enclosing container the boundary for mod processes.
+pub fn container_boundary() -> bool {
+    std::env::var(BOUNDARY_ENV).is_ok_and(|value| value == "container")
+}
+
+/// One line on how mod processes are sandboxed on this machine, or `None` where Landlock is not used.
+pub fn status() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    if container_boundary() {
+        return Some(format!("container boundary ({BOUNDARY_ENV}=container): mod processes run without OMD confinement"));
+    }
+    static STATUS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    Some(
+        STATUS
+            .get_or_init(|| match helper() {
+                Ok(helper) => std::process::Command::new(helper)
+                    .arg("--status")
+                    .output()
+                    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                    .unwrap_or_else(|error| format!("unavailable: {error}")),
+                Err(error) => error,
+            })
+            .clone(),
+    )
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +77,8 @@ pub struct Policy {
     pub unix_sockets: Vec<PathBuf>,
     #[serde(default)]
     pub abi: Option<u32>,
+    #[serde(default)]
+    pub container_boundary: bool,
 }
 
 impl Policy {

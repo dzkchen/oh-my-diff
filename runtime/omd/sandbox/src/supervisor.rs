@@ -1,6 +1,8 @@
 use crate::Policy;
 use crate::linux::Placeholder;
 use crate::linux::enforce;
+use crate::linux::enforce_isolated;
+use crate::linux::enter_isolation;
 use crate::linux::release;
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
@@ -72,7 +74,7 @@ struct Pinned {
 }
 
 fn identity(stat: &libc::stat) -> (u64, u64) {
-    (stat.st_dev as u64, stat.st_ino as u64)
+    (stat.st_dev, stat.st_ino)
 }
 
 /// Opens each granted socket once, so a path swapped later cannot redirect the grant.
@@ -139,7 +141,13 @@ pub fn grants_available() -> bool {
 }
 
 /// Runs the program as a child under the policy and answers its socket grants and, below Landlock ABI 6, its signals.
-pub fn supervise(policy: &Policy, program: &str, args: &[String], placeholders: Vec<Placeholder>) -> ! {
+pub fn supervise(
+    policy: &Policy,
+    program: &str,
+    args: &[String],
+    placeholders: Vec<Placeholder>,
+    isolate: bool,
+) -> ! {
     if (policy.loopback || !policy.unix_sockets.is_empty()) && !grants_available() {
         fail("sandbox_unavailable: socket grants need process_vm_readv and pidfd_getfd, which this environment refuses (a container seccomp profile, Yama ptrace_scope 2 or 3, or an enclosing sandbox)".into());
     }
@@ -151,8 +159,22 @@ pub fn supervise(policy: &Policy, program: &str, args: &[String], placeholders: 
     {
         fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
     }
+    let mut report = [-1; 2];
+    if isolate && unsafe { libc::pipe2(report.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
+    }
+    let mask = signal_mask();
+    unsafe {
+        libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
+        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1);
+    }
     let parent = unsafe { libc::getpid() };
-    let child = unsafe { libc::fork() };
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let child = if isolate {
+        unsafe { libc::syscall(libc::SYS_clone, libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD, 0, 0, 0, 0) as i32 }
+    } else {
+        unsafe { libc::fork() }
+    };
     if child < 0 {
         fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
     }
@@ -160,11 +182,16 @@ pub fn supervise(policy: &Policy, program: &str, args: &[String], placeholders: 
         unsafe {
             libc::close(pair[0]);
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            if libc::getppid() != parent {
+            let mut peer = libc::pollfd { fd: pair[1], events: 0, revents: 0 };
+            if !isolate && libc::getppid() != parent || libc::poll(&mut peer, 1, 0) != 0 {
                 libc::_exit(126);
             }
         }
-        let enforced = enforce(policy).unwrap_or_else(|error| fail(error));
+        if isolate {
+            unsafe { libc::close(report[0]) };
+            enter_isolation(uid, gid).unwrap_or_else(|error| fail(error));
+        }
+        let enforced = if isolate { enforce_isolated(policy) } else { enforce(policy) }.unwrap_or_else(|error| fail(error));
         if let Some(listener) = enforced.listener {
             if let Err(error) = send_fd(pair[1], listener) {
                 fail(format!("sandbox_unavailable: supervisor: {error}"));
@@ -172,22 +199,18 @@ pub fn supervise(policy: &Policy, program: &str, args: &[String], placeholders: 
             unsafe { libc::close(listener) };
         }
         unsafe { libc::close(pair[1]) };
+        if isolate {
+            init(program, args, &enforced.layers, report[1])
+        }
+        unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &mask, std::ptr::null_mut()) };
         exec(program, args, &enforced.layers)
     }
     unsafe { libc::close(pair[1]) };
+    if isolate {
+        unsafe { libc::close(report[1]) };
+    }
     let listener = receive_fd(pair[0]);
     unsafe { libc::close(pair[0]) };
-    let mut mask = MaybeUninit::<libc::sigset_t>::uninit();
-    let mask = unsafe {
-        libc::sigemptyset(mask.as_mut_ptr());
-        for signal in FORWARDED {
-            libc::sigaddset(mask.as_mut_ptr(), *signal);
-        }
-        let mask = mask.assume_init();
-        libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
-        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1);
-        mask
-    };
     if let Some(listener) = listener {
         let grants = Arc::new(Grants {
             loopback: policy.loopback,
@@ -196,7 +219,60 @@ pub fn supervise(policy: &Policy, program: &str, args: &[String], placeholders: 
         });
         std::thread::spawn(move || serve(listener, grants));
     }
-    reap(child, &mask, placeholders)
+    reap(child, &mask, placeholders, report[0])
+}
+
+fn signal_mask() -> libc::sigset_t {
+    let mut mask = MaybeUninit::<libc::sigset_t>::uninit();
+    unsafe {
+        libc::sigemptyset(mask.as_mut_ptr());
+        for signal in FORWARDED {
+            libc::sigaddset(mask.as_mut_ptr(), *signal);
+        }
+        mask.assume_init()
+    }
+}
+
+/// The pid namespace's first process: runs the program, passes on signals sent to it, reaps orphans and reports the program's status.
+fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
+    let mask = signal_mask();
+    unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()) };
+    let child = unsafe { libc::fork() };
+    if child < 0 {
+        fail(format!("sandbox_unavailable: init: {}", std::io::Error::last_os_error()));
+    }
+    if child == 0 {
+        unsafe {
+            libc::close(report);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &mask, std::ptr::null_mut());
+        }
+        exec(program, args, layers)
+    }
+    loop {
+        loop {
+            let mut status = 0;
+            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+            if pid <= 0 {
+                break;
+            }
+            if pid == child {
+                let bytes = status.to_ne_bytes();
+                unsafe {
+                    libc::write(report, bytes.as_ptr().cast(), bytes.len());
+                    libc::_exit(0);
+                }
+            }
+        }
+        let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
+        let signal = unsafe { libc::sigwaitinfo(&mask, info.as_mut_ptr()) };
+        if signal <= 0 || signal == libc::SIGCHLD {
+            continue;
+        }
+        let info = unsafe { info.assume_init() };
+        if info.si_code == libc::SI_QUEUE || info.si_code != libc::SI_KERNEL && unsafe { info.si_pid() } != 0 {
+            unsafe { libc::kill(child, signal) };
+        }
+    }
 }
 
 pub fn exec(program: &str, args: &[String], layers: &str) -> ! {
@@ -210,7 +286,7 @@ fn fail(message: String) -> ! {
     std::process::exit(126)
 }
 
-fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>) -> ! {
+fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, report: i32) -> ! {
     let mut placeholders = Some(placeholders);
     let group = unsafe { libc::getpgrp() };
     loop {
@@ -229,6 +305,14 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>) -> ! 
                 }
                 continue;
             }
+            let mut reported = [0u8; 4];
+            let status = if report >= 0
+                && unsafe { libc::read(report, reported.as_mut_ptr().cast(), 4) } == 4
+            {
+                i32::from_ne_bytes(reported)
+            } else {
+                status
+            };
             end_descendants();
             release(placeholders.take().unwrap_or_default());
             mirror(status);
@@ -240,9 +324,23 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>) -> ! 
         }
         let kernel = unsafe { info.assume_init() }.si_code == libc::SI_KERNEL;
         if signal == libc::SIGCONT || !kernel {
-            unsafe { libc::kill(child, signal) };
+            if report >= 0 {
+                queue(child, signal);
+            } else {
+                unsafe { libc::kill(child, signal) };
+            }
         }
     }
+}
+
+/// Sends a signal marked as queued, which tells the namespace's init it comes from the supervisor.
+fn queue(pid: i32, signal: i32) {
+    let mut info = [0i32; 32];
+    info[0] = signal;
+    info[2] = libc::SI_QUEUE;
+    info[4] = unsafe { libc::getpid() };
+    info[5] = unsafe { libc::getuid() } as i32;
+    unsafe { libc::syscall(libc::SYS_rt_sigqueueinfo, pid, signal, info.as_ptr()) };
 }
 
 fn end_descendants() {
@@ -573,7 +671,7 @@ fn unix_target(
     let unix: &libc::sockaddr_un = unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
     let bytes: Vec<u8> = unix.sun_path[..length - 2]
         .iter()
-        .map(|byte| *byte as u8)
+        .map(|byte| byte.to_ne_bytes()[0])
         .take_while(|byte| *byte != 0)
         .collect();
     if bytes.is_empty() {
