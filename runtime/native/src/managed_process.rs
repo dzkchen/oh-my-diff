@@ -629,7 +629,7 @@ pub(crate) fn seatbelt_command(
                 args: args.to_vec(),
                 cwd: cwd.clone(),
                 env: Default::default(),
-                managed_network,
+                managed_network: managed_network.map(Into::into),
                 additional_permissions: None,
             },
             permissions,

@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 
+pub(crate) type DataSelection = (u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>);
 pub struct Trust {
     pub path: PathBuf,
     pub sha256: String,
@@ -626,11 +627,7 @@ impl ModStore {
         Ok(())
     }
 
-    pub(crate) fn data_selection(
-        &self,
-        owner: &str,
-        source_sha256: &str,
-    ) -> Result<(u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>)> {
+    pub(crate) fn data_selection(&self, owner: &str, source_sha256: &str) -> Result<DataSelection> {
         let configuration = self.configuration()?;
         let mut stamps = Some(Vec::new());
         let selection = super::ModHost::select(

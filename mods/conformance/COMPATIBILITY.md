@@ -8,7 +8,8 @@ host. The support policy, platforms and terminals are in [Support](../../docs/su
 
 | Codex | OMD host | Package schema | Mod API | Label | Service imports | Installed-contract types | Supported through |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.172.0 | 1.5.5 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
+| 0.174.0 | 1.7.0 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
+| 0.172.0 | 1.5.5 to 1.6.0 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.171.0 | 1.5.4 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.167.2 | 1.5.3 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.167.1 | 1.5.2 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
@@ -103,7 +104,7 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 
 ## Tested and not tested
 
-OMD is tested on Apple Silicon macOS with Codex 0.172.0, the OMD+ and OMD Core install profiles, and the bundled
+OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
 Linux and Intel macOS are unsupported, and the installer refuses them.

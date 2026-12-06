@@ -33,7 +33,6 @@ DEV_BUILD = ["build", "--locked", "--timings", "-p", "codex-cli", "--bin", "code
              "-p", "codex-code-mode-host", "--bin", "codex-code-mode-host", "-p", "codex-omd-extension", "--bin", "omd-mod"]
 SUMMARY = re.compile(r"^test result|^\s+(Summary \[|Finished |Timing report|(?:FAIL|TIMEOUT) \[)|^error|FAILED|panicked|^warning: unused")
 MIRRORS = (("codex-rs/omd", "runtime/omd"), ("codex-rs/ext/omd", "runtime/native"))
-OBSERVER = "codex-rs/codex-api/src/request_observer.rs"
 GENERATORS = ("plugin_lock", "mods_lock")
 
 
@@ -405,8 +404,7 @@ def sync(args):
         mirrored = {Path(name).relative_to(src) for name in names}
         for stale in sorted((ROOT / dst).rglob("*")):
             relative = stale.relative_to(ROOT / dst)
-            if (stale.is_file() and relative not in mirrored and not skipped(relative)
-                    and relative != Path("src/request_observer.rs")):
+            if stale.is_file() and relative not in mirrored and not skipped(relative):
                 stale.unlink()
                 mirrors += 1
         for name in names:
@@ -423,7 +421,6 @@ def sync(args):
             elif target.exists():
                 target.unlink()
                 mirrors += 1
-    shutil.copyfile(source / OBSERVER, ROOT / "runtime/native/src/request_observer.rs")
     run(sys.executable, ROOT / "scripts/crate_notices.py", source, cwd=ROOT)
     with replayed(work, source, ("normalize_upstream_lock.py", "apply_runtime_patch.py", "apply_runtime_patch.py")) as (replay, outputs):
         checks = dict(zip(("normalize", "first_apply", "second_apply"), outputs))

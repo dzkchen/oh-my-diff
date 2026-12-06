@@ -67,7 +67,8 @@
     "examples/snapshot_review",
     "examples/render_hooks",
     "examples/reactive_dashboard",
-    "examples/counter"
+    "examples/counter",
+    "LICENSE"
   ],
   "scripts": {
     "test": "node ../scripts/mod_test_suite.mjs",

@@ -26,7 +26,7 @@ question model. Without a ChatGPT sign-in, pick a model there first.
 | `/btw` | Opens the saved side conversation with a follow-up input. |
 | `/aside` | The same command under the mod's own name. |
 
-Stock Codex's `/btw` opens a separate side conversation and forgets it when you return. With this mod:
+Stock Codex's `/btw` opens a side conversation with tools. With `tui_workspace` on (the default), Codex saves it as an attached thread that comes back after resume, and Ctrl+/ cycles through them. With this mod:
 
 - The side question and answer never enter the main conversation, so the agent doesn't see them and the prompt cache
   isn't touched.
