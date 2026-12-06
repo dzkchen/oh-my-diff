@@ -92,17 +92,23 @@ pub fn consume(
     client_id: &str,
 ) -> io::Result<()> {
     with(root, thread, |consents| {
-        let consent = consents
-            .iter_mut()
-            .find(|consent| consent.id == id && consent.owner == owner)
+        let position = consents
+            .iter()
+            .position(|consent| consent.id == id && consent.owner == owner)
             .ok_or_else(|| io::Error::other("consent_missing"))?;
+        let consent = &consents[position];
         if consent.client_id.is_some() {
             return Err(io::Error::other("consent_spent"));
         }
         if consent.sha256 != sha256 {
             return Err(io::Error::other("consent_content_changed"));
         }
-        consent.client_id = Some(client_id.to_owned());
+        if consents.iter().enumerate().any(|(index, other)| {
+            index != position && other.client_id.as_deref() == Some(client_id)
+        }) {
+            return Err(io::Error::other("consent_client_id_in_use"));
+        }
+        consents[position].client_id = Some(client_id.to_owned());
         Ok(())
     })
 }

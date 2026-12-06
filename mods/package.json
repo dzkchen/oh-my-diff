@@ -1,7 +1,20 @@
 {
   "name": "@oh-my-diff/mod-api",
   "version": "1.0.0",
+  "omd": {
+    "api": "1.0.0"
+  },
+  "description": "Types, author tools and examples for Oh My Diff mods",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dzkchen/oh-my-diff.git",
+    "directory": "mods"
+  },
+  "homepage": "https://www.ohmydiff.me",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "packageManager": "pnpm@11.14.0",
   "engines": {
@@ -52,11 +65,13 @@
     "examples/release_check",
     "examples/snapshot_review",
     "examples/render_hooks",
-    "examples/reactive_dashboard"
+    "examples/reactive_dashboard",
+    "examples/counter",
+    "LICENSE"
   ],
   "scripts": {
     "test": "node ../scripts/mod_test_suite.mjs",
-    "check": "node node_modules/typescript7/bin/tsc -p tsconfig.json && node node_modules/typescript7/bin/tsc -p tsconfig.author.json && node ../scripts/mod_typecheck_inventory.mjs && node ../scripts/mod_operation_schema.mjs --check",
+    "check": "node node_modules/typescript7/bin/tsc -p tsconfig.json && node node_modules/typescript7/bin/tsc -p tsconfig.author.json && node ../scripts/mod_typecheck_inventory.mjs && node ../scripts/mod_operation_schema.mjs --check && node ../scripts/mod_api_experimental.mjs --check",
     "package": "pnpm pack --pack-destination dist"
   },
   "devDependencies": {

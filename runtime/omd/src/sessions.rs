@@ -37,6 +37,10 @@ const PROJECTION_RECORDS: usize = 4096;
 #[cfg(test)]
 static READS: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 
+pub fn state_database(directory: &Path) -> PathBuf {
+    directory.join("state_5.sqlite")
+}
+
 pub struct SessionIndex<'a> {
     pub root: &'a Path,
     pub database: Option<&'a Path>,

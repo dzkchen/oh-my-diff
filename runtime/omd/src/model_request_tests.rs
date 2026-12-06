@@ -382,3 +382,19 @@ fn send_results_keep_inner_edits_and_stay_inside_editable_text() {
             .contains("no longer JSON")
     );
 }
+
+#[test]
+fn delivered_sections_require_a_body_only_for_their_own_retry() {
+    let thread = "delivered-section-test";
+    queue_section(thread, "writer", "notice").unwrap();
+    assert!(has_queued_sections(thread, None));
+    let mut body = json!({"input": []});
+    let (_, carried) = apply_queued_sections(&mut body, thread, None, 0);
+    assert_eq!(carried.len(), 1);
+    commit_queued_sections(thread, "request-a", &carried);
+    assert!(has_queued_sections(thread, None));
+    queued_sections_delivered(thread, "request-a");
+    assert!(!has_queued_sections(thread, None));
+    assert!(!has_queued_sections(thread, Some("request-b")));
+    assert!(has_queued_sections(thread, Some("request-a")));
+}

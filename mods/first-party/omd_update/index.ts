@@ -44,6 +44,9 @@ export default function activate(api: ModAPI) {
   const withdrawn = (info: Info | null) => info?.withdrawn
     ? `Oh My Diff ${visible(info.withdrawn.version, 40)} was withdrawn${info.withdrawn.run ? `; run ${visible(info.withdrawn.run, 40)} in a shell` : ''}.` : '';
   const setting = (state: Saved, name: string) => state.overrides[name] ?? String(api.settings[name] ?? '');
+  const starts = (release: Release) => release.mod_api && release.mod_api !== api.version
+    ? 'the next time OMD starts with no other session open, because it changes the mod API'
+    : 'the next time OMD starts; its first-party mod changes apply at the first start with no other session open';
   const names = (list: string[] | undefined) => (list ?? []).map(name => visible(name, 64)).join(', ');
   const changes = (value: Changes | null | undefined) => [
     ...(value?.retired?.length ? [`Retired and turned off: ${names(value.retired)}.`] : []),
@@ -99,7 +102,7 @@ export default function activate(api: ModAPI) {
       ? `Updates to first-party mods (${names(info.mods.changed)}) are downloaded and install the next time OMD starts with no other session open.`
       : `${out(info?.mods)} Run omd update in a shell, or /update.`)
       : info?.pending?.version === available.version
-      ? `Oh My Diff ${visible(available.version, 40)} is downloaded and installs the next time OMD starts with no other session open.`
+      ? `Oh My Diff ${visible(available.version, 40)} is downloaded and installs ${starts(available)}.`
       : `Oh My Diff ${visible(available.version, 80)}${available.prerelease ? ' (prerelease)' : ''} is out; you have ${visible(info?.installed, 80)}. Run omd update in a shell, or /update for the notes.`);
     save({ info, banner, overrides, notice: null, open: false, mark: { shown: due ? { version: offered, at: now } : state.shown,
       seen: Math.max(state.seen, info?.last?.at ?? 0, info?.failed?.at ?? 0, info?.last_mods?.at ?? 0, info?.failed_mods?.at ?? 0) } });
@@ -130,7 +133,7 @@ export default function activate(api: ModAPI) {
     const put = current.ok ? api.host.tryCall('store.put', { key: 'request', value: queued, expected_revision: current.value?.revision ?? null, scope: 'user' }) : current;
     return put.ok
       ? { requests: state.requests + 1, notice: mods ? 'The mod updates install the next time OMD starts. Quit this session to update now.'
-        : `Oh My Diff ${visible(offered, 40)} installs the next time OMD starts with no other session open. Quit this session to update now.` }
+        : `Oh My Diff ${visible(offered, 40)} installs ${starts(available!)}. Quit this session to update now.` }
       : { notice: `The update could not be queued (${put.error}); run omd update in a shell.` };
   };
   api.command('update', input => {
@@ -179,7 +182,7 @@ export default function activate(api: ModAPI) {
     ...(available.notes ? [line('notes', 'Release notes', available.notes, 'normal', 8)] : []),
     ...(available.page ? [line('page', 'Release page', available.page, 'muted', 2)] : []),
     ...(available.user_mods?.length ? [line('user_mods', 'Incompatible mods', `These enabled mods do not support mod API ${visible(available.mod_api, 40)} and stop loading after the update: ${available.user_mods.map(name => visible(name, 64)).join(', ')}.`, 'attention', 3)] : []),
-    ...(state.info?.pending?.version === available.version ? [line('pending', 'Downloaded', 'Downloaded and verified; it installs the next time OMD starts with no other session open.', 'success', 2)]
+    ...(state.info?.pending?.version === available.version ? [line('pending', 'Downloaded', `Downloaded and verified; it installs ${starts(available)}.`, 'success', 2)]
       : [button('request', 'Update now (installs when OMD next starts)')]),
     button('later', 'Remind me in a week'),
     button('skip', 'Skip this version'),
@@ -220,7 +223,7 @@ export default function activate(api: ModAPI) {
       button(`auto ${auto === 'on' ? 'off' : 'on'}`, auto === 'on' ? 'Turn automatic updates off' : 'Turn automatic updates on'),
       ...CHOICES.channel.filter(value => value !== channel).map(value => button(`channel ${value}`, `Use ${value} releases`)),
       button(`cadence ${cadence === 'weekly' ? 'daily' : 'weekly'}`, cadence === 'weekly' ? 'Check daily' : 'Check weekly'),
-      line('help', 'More', 'Automatic updates download in the background and install releases and first-party mod updates when OMD starts with no other session open; they never touch mods you installed. Pin with omd update pin VERSION. omd update rollback undoes the last update.', 'muted', 4)],
+      line('help', 'More', 'Automatic updates download in the background. A release installs when OMD next starts, beside open sessions; first-party mod updates install when OMD starts with no other session open. They never touch mods you installed. Pin with omd update pin VERSION. omd update rollback undoes the last update.', 'muted', 4)],
       button('close', 'Close'),
     ];
     return { type: 'dialog', id: 'omd_update_dialog', label: 'Oh My Diff updates', title: 'Updates', children };

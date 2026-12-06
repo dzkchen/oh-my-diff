@@ -69,7 +69,7 @@ def check(registry):
     if shipped != published:
         problems.append(f"packed examples differ: packed={sorted(shipped)}, classified={sorted(published)}")
 
-    required_fixtures = {"context", "counter", "guard", "interception", "service_consumer", "service_provider"}
+    required_fixtures = {"context", "guard", "interception", "service_consumer", "service_provider"}
     fixtures = {package["id"] for package in packages if package["role"] == "conformance_fixture"}
     if not required_fixtures <= fixtures:
         problems.append(f"small examples are not fixture-only: {sorted(required_fixtures - fixtures)}")

@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 
+pub(crate) type DataSelection = (u64, ModSelection, Option<Vec<(PathBuf, FileStamp)>>);
 pub struct Trust {
     pub path: PathBuf,
     pub sha256: String,
@@ -34,233 +35,21 @@ pub struct Trust {
 }
 
 pub(super) fn grant(selection: &Value) -> String {
-    let mut grant = json!({"path": selection["path"], "sha256": selection["sha256"],
+    let pinned = selection["scope"] == "project";
+    let mut grant = json!({"path": selection["path"], "sha256": if pinned { &selection["sha256"] } else { &Value::Null },
         "capabilities": selection["capabilities"], "scope": selection["scope"],
         "secret_environment": selection.get("secret_environment").unwrap_or(&json!([]))});
     if let Some(expires_at) = selection.get("expires_at").filter(|value| !value.is_null()) {
         grant["expires_at"] = expires_at.clone();
     }
-    crate::broker::canonical(&grant)
-}
-
-type RunnerDigests = HashMap<PathBuf, (FileStamp, String)>;
-
-static RUNNER_DIGESTS: LazyLock<Mutex<RunnerDigests>> = LazyLock::new(Default::default);
-static VERIFIED_RUNNERS: LazyLock<Mutex<HashMap<PathBuf, String>>> =
-    LazyLock::new(Default::default);
-
-/// The runner binary's digest, rehashed only when its file stamp changes.
-fn runner_digest(runner: &Path) -> Result<String> {
-    let stamp = file_stamp(&std::fs::metadata(runner)?);
-    let mut digests = RUNNER_DIGESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((cached, digest)) = digests.get(runner)
-        && *cached == stamp
-    {
-        return Ok(digest.clone());
-    }
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut File::open(runner)?, &mut hasher)?;
-    let digest = format!("{:x}", hasher.finalize());
-    digests.insert(runner.to_path_buf(), (stamp, digest.clone()));
-    Ok(digest)
-}
-
-fn runner_record(runner: &Path, sha256: &str) -> String {
-    crate::broker::canonical(&json!({"runner": {"path": runner, "sha256": sha256}}))
-}
-
-/// The protected record that lets this exact runner binary serve a store's mods.
-pub(super) fn runner_grant(runner: &Path) -> Result<String> {
-    let runner = runner.canonicalize()?;
-    Ok(runner_record(&runner, &runner_digest(&runner)?))
-}
-
-/// The runner grant a store write authorizes; only a deployed broker holds grants.
-fn runner_approval() -> Result<BTreeSet<String>> {
-    if !crate::broker::deployed() {
-        return Ok(BTreeSet::new());
-    }
-    Ok(BTreeSet::from([runner_grant(
-        &super::process::runner_path()?,
-    )?]))
-}
-
-/// With brokered `grants`, mods run only under a runner whose path and digest the broker holds.
-pub(super) fn verify_runner(runner: &Path, grants: Option<&BTreeSet<String>>) -> Result<()> {
-    let Some(grants) = grants else {
-        return Ok(());
-    };
-    let unverified = || {
-        failure(format!(
-            "runner_unverified: {} has no protected runner grant; run omd-mod authorize-runner STORE",
-            runner.display()
-        ))
-    };
-    let canonical = runner.canonicalize().map_err(|_| unverified())?;
-    let digest = runner_digest(&canonical)?;
-    if !grants.contains(&runner_record(&canonical, &digest)) {
-        return Err(unverified());
-    }
-    VERIFIED_RUNNERS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(canonical, digest);
-    Ok(())
-}
-
-/// Refuses to start a verified runner path whose binary changed since its verification.
-pub(super) fn check_runner(runner: &Path) -> Result<()> {
-    let verified = VERIFIED_RUNNERS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(runner)
-        .cloned();
-    match verified {
-        Some(digest) if digest != runner_digest(runner)? => Err(failure(format!(
-            "runner_changed: {} differs from its protected runner grant",
-            runner.display()
-        ))),
-        _ => Ok(()),
-    }
-}
-
-pub(super) fn package_provenance(package: &super::package_manager::ModLockedPackage) -> String {
-    crate::broker::canonical(&json!({"package_source": {
-        "id": package.id, "path": package.path, "sha256": package.integrity,
-        "source": super::policy::source_reference(&package.source)
-    }}))
-}
-
-pub(super) fn authenticated_source(
-    selection: &ModSelection,
-    id: &str,
-    grants: Option<&BTreeSet<String>>,
-) -> Option<String> {
-    grants?.iter().find_map(|record| {
-        let record: Value = serde_json::from_str(record).ok()?;
-        let source = &record["package_source"];
-        (source["id"] == id
-            && source["path"] == json!(selection.path)
-            && source["sha256"] == selection.sha256)
-            .then(|| source["source"].as_str().map(str::to_owned))
-            .flatten()
-    })
-}
-
-#[cfg(test)]
-mod runner_tests {
-    use super::*;
-
-    #[test]
-    fn brokered_runners_need_their_exact_protected_grant() {
-        let directory = tempfile::tempdir().unwrap();
-        let runner = directory.path().canonicalize().unwrap().join("omd-runner");
-        std::fs::write(&runner, "first").unwrap();
-        let refusal = |result: Result<()>| result.unwrap_err().to_string();
-        verify_runner(&runner, None).unwrap();
-        let mut grants = BTreeSet::new();
-        assert!(refusal(verify_runner(&runner, Some(&grants))).starts_with("runner_unverified"));
-        grants.insert(runner_grant(&runner).unwrap());
-        verify_runner(&runner, Some(&grants)).unwrap();
-        check_runner(&runner).unwrap();
-        std::fs::write(&runner, "replaced binary").unwrap();
-        assert!(refusal(check_runner(&runner)).starts_with("runner_changed"));
-        assert!(refusal(verify_runner(&runner, Some(&grants))).starts_with("runner_unverified"));
-    }
-
-    #[test]
-    fn runner_grants_outlive_a_runner_change_while_their_binary_exists() {
-        let directory = tempfile::tempdir().unwrap();
-        let previous = directory.path().join("node");
-        std::fs::write(&previous, "previous runner").unwrap();
-        let config = json!({"mods": []});
-        let kept = |path: &Path| kept_grant(&runner_record(path, "a"), &BTreeSet::new(), &config);
-        assert!(kept(&previous));
-        assert!(!kept(&directory.path().join("removed")));
-        assert!(!kept_grant(r#"{"other":{}}"#, &BTreeSet::new(), &config));
-    }
-}
-
-#[cfg(test)]
-mod provenance_tests {
-    use super::*;
-
-    #[test]
-    fn source_provenance_is_bound_to_protected_content_identity() {
-        let selection: ModSelection = serde_json::from_value(json!({
-            "path":"/package", "sha256":"a".repeat(64), "enabled":true,
-            "capabilities":[], "settings":{}, "scope":"user"
-        }))
-        .unwrap();
-        let record = crate::broker::canonical(&json!({"package_source": {
-            "id":"package", "path":selection.path, "sha256":selection.sha256,
-            "source":"git+https://github.com/acme/package"
-        }}));
-        let grants = BTreeSet::from([record]);
-        assert_eq!(
-            authenticated_source(&selection, "package", Some(&grants)).as_deref(),
-            Some("git+https://github.com/acme/package")
-        );
-        assert!(authenticated_source(&selection, "package", None).is_none());
-        assert!(authenticated_source(&selection, "other", Some(&grants)).is_none());
-        let mut changed = selection.clone();
-        changed.sha256 = "b".repeat(64);
-        assert!(authenticated_source(&changed, "package", Some(&grants)).is_none());
-        changed = selection;
-        changed.path = "/other".into();
-        assert!(authenticated_source(&changed, "package", Some(&grants)).is_none());
-    }
-}
-
-/// Whether a broker grant still serves `config`: a selected mod, its source provenance, or a runner binary that still exists.
-fn kept_grant(record: &str, selected: &BTreeSet<String>, config: &Value) -> bool {
-    if selected.contains(record) {
-        return true;
-    }
-    let Ok(record) = serde_json::from_str::<Value>(record) else {
-        return false;
-    };
-    if let Some(runner) = record.get("runner") {
-        return runner["path"]
-            .as_str()
-            .is_some_and(|path| Path::new(path).is_file());
-    }
-    let Some(source) = record.get("package_source") else {
-        return false;
-    };
-    config["mods"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|selection| {
-            source["path"] == selection["path"] && source["sha256"] == selection["sha256"]
-        })
-}
-
-pub(super) fn brokered_grants(root: &Path) -> Result<Option<(u64, BTreeSet<String>)>> {
-    if !crate::broker::deployed() {
-        return Ok(None);
-    }
-    let current = crate::broker::call("grants.get", json!({"store": root}))?;
-    Ok(Some((
-        current["generation"].as_u64().unwrap_or_default(),
-        current["grants"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-    )))
+    crate::canonical_json(&grant)
 }
 
 #[cfg(test)]
 thread_local! { pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 pub(super) struct VerifiedPackage {
-    files: Vec<(PathBuf, FileStamp)>,
+    pub(super) files: Vec<(PathBuf, FileStamp)>,
     pub(super) package: ModPackage,
     pub(super) sha256: String,
     pub(super) source: String,
@@ -433,8 +222,7 @@ fn inspect_package(
         files.push((path.join(relative), identity));
         Ok::<_, std::io::Error>(bytes)
     };
-    let package: ModPackage = serde_json::from_slice(&manifest)?;
-    package.validate()?;
+    let package = ModPackage::parse(&manifest)?;
     let source = read_file(&package.entrypoint)?;
     let mut hash = Sha256::new();
     let mut record = |bytes: &[u8]| {
@@ -480,8 +268,6 @@ fn inspect_package(
 
 pub struct ModStore {
     pub(super) root: PathBuf,
-    policy: (PathBuf, u32),
-    user: Option<String>,
 }
 
 pub(super) const STATE_LIMIT: usize = 524_288;
@@ -615,6 +401,11 @@ pub(super) fn next_revision(revision: &mut u64) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static SELECTION_STATUS_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ModStore {
     pub fn create(root: PathBuf) -> Result<Self> {
         std::fs::DirBuilder::new().mode(0o700).create(&root)?;
@@ -625,48 +416,13 @@ impl ModStore {
             node: None,
             mods: Vec::new(),
         };
-        store.write_granting(
-            "mods.json",
-            &serde_json::to_value(config)?,
-            &runner_approval()?,
-        )?;
+        store.write("mods.json", &serde_json::to_value(config)?)?;
         Ok(store)
-    }
-
-    /// Grants the runner beside this binary, after an install or update replaced it, when the broker is deployed.
-    pub fn authorize_runner(&self) -> Result<()> {
-        let _lock = self.transaction()?;
-        let Some((_, grants)) = brokered_grants(&self.root)? else {
-            return Ok(());
-        };
-        if verify_runner(&super::process::runner_path()?, Some(&grants)).is_ok() {
-            return Ok(());
-        }
-        let mut config = self.configuration()?;
-        next_revision(&mut config.revision)?;
-        self.write_granting(
-            "mods.json",
-            &serde_json::to_value(config)?,
-            &runner_approval()?,
-        )
-    }
-
-    /// The runner beside this binary, refused when the broker holds no runner grant for it.
-    pub(super) fn verified_runner(&self) -> Result<()> {
-        verify_runner(
-            &super::process::runner_path()?,
-            brokered_grants(&self.root)?
-                .as_ref()
-                .map(|(_, grants)| grants),
-        )
     }
 
     /// Moves a corrupt store file aside; a reset `mods.json` keeps no mods selected and a reset `packages.lock.json` leaves its packages as plain trusted selections.
     pub fn reset(&self, name: &str) -> Result<PathBuf> {
-        if !matches!(
-            name,
-            "mods.json" | "host.json" | "packages.lock.json" | "managed.json"
-        ) {
+        if !matches!(name, "mods.json" | "host.json" | "packages.lock.json") {
             return Err(failure("store_file_not_resettable"));
         }
         let path = self.root.join(name);
@@ -706,24 +462,7 @@ impl ModStore {
         if !root.is_absolute() || root.canonicalize()? != root || !root.is_dir() {
             return Err(failure("canonical_store_path_required"));
         }
-        Ok(Self {
-            root,
-            policy: (PathBuf::from(super::MANAGED_POLICY_FILE), 0),
-            user: None,
-        })
-    }
-
-    pub fn set_managed_policy(&mut self, file: PathBuf, owner: u32, user: &str) {
-        self.policy = (file, owner);
-        self.user = Some(user.to_owned());
-    }
-
-    pub fn managed(&self) -> Result<Option<super::Managed>> {
-        super::load_managed_from(&self.policy.0, self.policy.1)
-    }
-
-    pub fn managed_user(&self) -> String {
-        self.user.clone().unwrap_or_else(super::policy::login)
+        Ok(Self { root })
     }
 
     pub(super) fn lock(&self) -> Result<File> {
@@ -737,16 +476,6 @@ impl ModStore {
     }
 
     pub(super) fn write(&self, name: &str, value: &Value) -> Result<()> {
-        self.write_granting(name, value, &BTreeSet::new())
-    }
-
-    /// Adds broker grants only for `approved` selections; dropped selections lose theirs without authorization.
-    pub(super) fn write_granting(
-        &self,
-        name: &str,
-        value: &Value,
-        approved: &BTreeSet<String>,
-    ) -> Result<()> {
         let stripped;
         let value = if name == "mods.json" {
             stripped = self.write_epochs(value)?;
@@ -755,44 +484,7 @@ impl ModStore {
             value
         };
         let bytes = serde_json::to_vec_pretty(value)?;
-        let brokered = match name {
-            "mods.json" => brokered_grants(&self.root)?,
-            _ => None,
-        };
-        let Some((generation, current)) = brokered else {
-            return self.write_staged(name, &bytes, || Ok(()));
-        };
-        let selected = value["mods"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(grant)
-            .collect::<BTreeSet<_>>();
-        let selected_record = |record: &String| kept_grant(record, &selected, value);
-        let added = approved
-            .iter()
-            .filter(|grant| selected_record(grant) && !current.contains(*grant))
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        let kept = current
-            .union(&added)
-            .filter(|grant| selected_record(grant))
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        self.write_staged(name, &bytes, || {
-            if kept != current {
-                let put = if added.is_empty() {
-                    crate::broker::call
-                } else {
-                    crate::broker::authorized
-                };
-                put(
-                    "grants.put",
-                    json!({"store": self.root, "generation": generation, "grants": kept}),
-                )?;
-            }
-            Ok(())
-        })
+        self.write_staged(name, &bytes, || Ok(()))
     }
 
     fn write_epochs(&self, config: &Value) -> Result<Value> {
@@ -890,37 +582,25 @@ impl ModStore {
         }
     }
 
-    pub fn managed_deployment(&self) -> Result<super::policy::ManagedDeployment> {
-        match read(&self.root.join("managed.json"), 524_288) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
-                failure(format!(
-                    "managed_deployment_unreadable: {error}; run omd-mod reset STORE managed.json, then omd-mod package-sync"
-                ))
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-            Err(error) => Err(error),
-        }
-    }
-
     pub fn selection_status(&self) -> Result<Value> {
-        self.selection_status_in(None)
+        #[cfg(test)]
+        SELECTION_STATUS_READS.with(|reads| reads.set(reads.get() + 1));
+        let configuration = self.configuration()?;
+        let lock = self.package_lock()?;
+        self.selection_status_inspected_in(&configuration, &lock, None)
     }
 
-    /// Stamps of the store files a package listing reads; `None` under administrator policy or the broker.
-    pub fn listing_stamp(&self) -> Option<Value> {
-        if crate::broker::deployed() || std::fs::symlink_metadata(&self.policy.0).is_ok() {
-            return None;
-        }
+    /// Stamps of the store files a package listing reads.
+    pub fn listing_stamp(&self) -> Value {
         let stamps = [
             self.root.join("mods.json"),
             self.root.join("packages.lock.json"),
             self.root.join("package-transaction.json"),
-            self.root.join("managed.json"),
         ]
         .iter()
         .map(|path| super::configuration_stamp(path))
         .collect::<Vec<_>>();
-        Some(json!([self.root, stamps]))
+        json!([self.root, stamps])
     }
 
     pub fn package_stamps<'a>(
@@ -947,86 +627,45 @@ impl ModStore {
         Ok(())
     }
 
-    pub fn selection_status_in(&self, project: Option<&Path>) -> Result<Value> {
+    pub(crate) fn data_selection(&self, owner: &str, source_sha256: &str) -> Result<DataSelection> {
         let configuration = self.configuration()?;
-        let lock = self.package_lock()?;
-        self.selection_status_inspected_in(project, &configuration, &lock, None)
-    }
-
-    pub(crate) fn data_selection(
-        &self,
-        project: &Path,
-        owner: &str,
-        source_sha256: &str,
-    ) -> Result<(u64, ModSelection)> {
-        let managed = self.managed()?;
-        let configuration = match self.configuration() {
-            Ok(configuration) => configuration,
-            Err(_) if managed.is_some() => ModConfiguration {
-                schema: 1,
-                revision: 0,
-                node: None,
-                mods: Vec::new(),
-            },
-            Err(error) => return Err(error),
-        };
-        let brokered = brokered_grants(&self.root)?;
-        let mut selections = match &managed {
-            Some(managed) => {
-                managed
-                    .selections(
-                        &self.managed_deployment()?,
-                        &self.managed_user(),
-                        Some(project),
-                    )
-                    .0
-            }
-            None => Vec::new(),
-        };
-        let administered = selections.len();
-        selections.extend(configuration.mods);
+        let mut stamps = Some(Vec::new());
         let selection = super::ModHost::select(
-            &selections,
-            administered,
+            &configuration.mods,
             true,
-            brokered.as_ref().map(|(_, grants)| grants),
-            managed.as_ref().map(|managed| &managed.policy),
             &mut Vec::new(),
-            |path| verified_package(path).map(|(package, sha256)| (package, String::new(), sha256)),
+            |path| match verified(path) {
+                Ok(snapshot) => {
+                    if let Some(stamps) = &mut stamps {
+                        stamps.extend(snapshot.files.clone());
+                    }
+                    Ok((
+                        snapshot.package.clone(),
+                        String::new(),
+                        snapshot.sha256.clone(),
+                    ))
+                }
+                Err(error) => {
+                    stamps = None;
+                    Err(error)
+                }
+            },
         )?
         .remove(owner)
         .map(|(selection, _, _)| selection)
         .filter(|selection| selection.sha256 == source_sha256 && selection.authority_current())
         .ok_or_else(|| failure("data_source_not_selected"))?;
-        Ok((configuration.revision, selection))
+        let stamps = stamps.filter(|stamps| Self::stamps_unchanged(stamps));
+        Ok((configuration.revision, selection, stamps))
     }
 
     pub(crate) fn selection_status_inspected_in(
         &self,
-        project: Option<&Path>,
         configuration: &ModConfiguration,
         lock: &crate::ModPackageLock,
         mut manifests: Option<&mut Vec<Value>>,
     ) -> Result<Value> {
-        let brokered = brokered_grants(&self.root)?;
-        let (managed, mut managed_error) = match self.managed() {
-            Ok(managed) => (managed, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        let mut entries = configuration.mods.clone();
-        let mut pending = Vec::new();
-        let mut administered = 0;
-        if let Some(managed) = &managed {
-            let deployment = self.managed_deployment().unwrap_or_else(|error| {
-                managed_error = Some(error.to_string());
-                Default::default()
-            });
-            let (selections, unsynced) =
-                managed.selections(&deployment, &self.managed_user(), project);
-            administered = selections.len();
-            entries.splice(0..0, selections);
-            pending = unsynced;
-        }
+        let entries = &configuration.mods;
         let mut selections: Vec<Value> = Vec::new();
         let mut valid = Vec::new();
         let mut inspections = entries
@@ -1077,17 +716,16 @@ impl ModStore {
         for (index, result) in inspected {
             inspections[index] = Some(result);
         }
-        for (index, (selection, inspected)) in entries
-            .iter()
-            .zip(inspections.into_iter().flatten())
-            .enumerate()
-        {
-            let administered = index < administered;
+        for (selection, inspected) in entries.iter().zip(inspections.into_iter().flatten()) {
             let mut settings_origin = BTreeMap::new();
             let mut settings_file = Value::Null;
             let mut file_settings = BTreeMap::new();
+            let mut sha256 = selection.sha256.clone();
             let (mut id, error, environment) = match inspected {
                 Ok((manifest, integrity)) => {
+                    if sha256 != integrity && !selection.pins_source() {
+                        sha256.clone_from(&integrity);
+                    }
                     if let Some(manifests) = manifests.as_mut() {
                         manifests.push(json!({
                             "api": manifest.api,
@@ -1119,22 +757,14 @@ impl ModStore {
                             "file"
                         } else if !selection.settings.contains_key(key) {
                             "default"
-                        } else if administered {
-                            "managed"
                         } else {
                             "user"
                         };
                         settings_origin.insert(key.clone(), origin);
                     }
-                    let error = super::selection_verdict(
-                        selection,
-                        &manifest,
-                        &integrity,
-                        administered,
-                        brokered.as_ref().map(|(_, grants)| grants),
-                        managed.as_ref().map(|managed| &managed.policy),
-                    )
-                    .unwrap_or_else(|error| Some(error.to_string()));
+                    let error = super::selection_verdict(selection, &manifest, &integrity)
+                        .err()
+                        .map(|error| error.to_string());
                     (Some(manifest.id), error, manifest.exec_environment)
                 }
                 Err(error) => {
@@ -1165,14 +795,13 @@ impl ModStore {
                 "id": id,
                 "path": selection.path,
                 "scope": selection.scope,
-                "tier": selection.tier,
                 "selected": selection.enabled,
                 "required": selection.required,
                 "packaged": packaged,
                 "settings_origin": settings_origin,
                 "settings_file": settings_file,
                 "file_settings": file_settings,
-                "sha256": selection.sha256,
+                "sha256": sha256,
                 "capabilities": selection.capabilities,
                 "exec_environment": environment,
                 "secret_environment": selection.secret_environment,
@@ -1184,16 +813,6 @@ impl ModStore {
                 "effective": false,
                 "reason": if selection.enabled { "pending_runtime_validation" } else { "disabled" },
             }));
-        }
-        for rejection in pending {
-            if let Some(manifests) = manifests.as_mut() {
-                manifests.push(Value::Null);
-            }
-            selections.push(
-                json!({"id": rejection.id, "path": rejection.path, "scope": rejection.scope,
-                "selected": true, "packaged": false, "error": rejection.reason, "effective": false,
-                "reason": "managed_pending_sync"}),
-            );
         }
         let ranked = super::precedence(
             &valid
@@ -1210,9 +829,7 @@ impl ModStore {
         }
         Ok(json!({
             "revision": configuration.revision,
-            "precedence": "valid enabled managed selection over project over user; administrator policy refuses user and project selections it does not allow; runtime conflicts can still reject activation",
-            "managed": managed.map(|managed| json!({"origin": managed.origin, "sha256": managed.sha256, "policy": managed.policy})),
-            "managed_error": managed_error,
+            "precedence": "valid enabled project selection over user; runtime conflicts can still reject activation",
             "selections": selections,
             "packaged": lock.packages.keys().collect::<Vec<_>>(),
         }))
@@ -1252,14 +869,6 @@ impl ModStore {
     }
 
     pub fn trust_all(&self, packages: Vec<Trust>) -> Result<()> {
-        if self
-            .managed()?
-            .is_some_and(|managed| !managed.policy.sideload)
-        {
-            return Err(failure(
-                "managed_sideload_denied: administrator policy loads mods only from installed packages",
-            ));
-        }
         let _lock = self.transaction()?;
         let mut config = self.configuration()?;
         let mut trusted = BTreeSet::new();
@@ -1305,72 +914,19 @@ impl ModStore {
                 scope,
                 secret_environment: package.secret_environment(),
                 expires_at,
-                tier: None,
                 required,
             });
         }
         next_revision(&mut config.revision)?;
-        let approved = config
-            .mods
-            .iter()
-            .filter(|selection| trusted.contains(&selection.path))
-            .map(|selection| grant(&json!(selection)))
-            .collect();
         let event = json!({"selections": config.mods.iter()
             .filter(|selection| trusted.contains(&selection.path))
             .map(|selection| json!({"path": selection.path, "sha256": selection.sha256,
                 "capabilities": selection.capabilities, "scope": selection.scope,
                 "expires_at": selection.expires_at}))
             .collect::<Vec<_>>()});
-        self.write_granting("mods.json", &serde_json::to_value(config)?, &approved)?;
+        self.write("mods.json", &serde_json::to_value(config)?)?;
         let _ = self.record_security_event("trust", event);
         Ok(())
-    }
-
-    pub fn broker_grants_import(&self, snapshot: Option<Value>) -> Result<Value> {
-        let _lock = self.transaction()?;
-        let config = self.configuration()?;
-        let current = serde_json::to_value(&config)?;
-        let Some(snapshot) = snapshot else {
-            return Ok(current);
-        };
-        if snapshot != current {
-            return Err(failure("broker_import_configuration_changed"));
-        }
-        let mut approved = runner_approval()?;
-        let mut skipped = Vec::new();
-        for selection in &config.mods {
-            let eligible = (|| {
-                let (manifest, _, hash) = package(&selection.path)?;
-                if hash != selection.sha256
-                    || !super::MOD_SCOPES.contains(&selection.scope.as_str())
-                    || selection.tier.is_some()
-                    || manifest
-                        .capabilities
-                        .iter()
-                        .any(|capability| !selection.capabilities.contains(capability))
-                    || selection
-                        .capabilities
-                        .iter()
-                        .any(|capability| !super::MOD_CAPABILITIES.contains(&capability.as_str()))
-                {
-                    return Err(failure("broker_import_selection_changed"));
-                }
-                super::check_secret_environment(&manifest, &selection.secret_environment)?;
-                super::validate_stored_settings(&manifest, &selection.settings)?;
-                Ok::<_, std::io::Error>(())
-            })();
-            match eligible {
-                Ok(()) => {
-                    approved.insert(grant(&json!(selection)));
-                }
-                Err(error) => {
-                    skipped.push(json!({"path":selection.path,"reason":error.to_string()}))
-                }
-            }
-        }
-        self.write_granting("mods.json", &current, &approved)?;
-        Ok(json!({"imported": approved.len() - 1, "skipped": skipped}))
     }
 
     pub fn revoke(&self, target: &str) -> Result<()> {
@@ -1409,7 +965,7 @@ impl ModStore {
         let event = json!({"mod": target, "selections": revoked});
         if managed.is_some() {
             next_revision(&mut lock.revision)?;
-            self.commit_package_transaction(lock, config, &[], "revoke", event, &[])?;
+            self.commit_package_transaction(lock, config, &[], "revoke", event)?;
             Ok(())
         } else {
             self.write("mods.json", &serde_json::to_value(config)?)?;
@@ -1434,16 +990,7 @@ impl ModStore {
         }
         let mut config = self.configuration()?;
         let Some(index) = config.mods.iter().position(|m| m.path == path) else {
-            return Err(failure(
-                if self
-                    .managed_deployment()
-                    .is_ok_and(|deployment| deployment.packages.iter().any(|p| p.path == path))
-                {
-                    "managed_by_policy: administrator policy requires this mod; ask your administrator to change the policy"
-                } else {
-                    "package_not_trusted"
-                },
-            ));
+            return Err(failure("package_not_trusted"));
         };
         if enabled {
             let selection = &config.mods[index];
@@ -1454,7 +1001,7 @@ impl ModStore {
                     manifest.id, manifest.id
                 )));
             }
-            if hash != selection.sha256 {
+            if !selection.source_current(&hash) {
                 return Err(failure(format!(
                     "source_changed: {}: review it again with omd mods update {}",
                     manifest.id, manifest.id

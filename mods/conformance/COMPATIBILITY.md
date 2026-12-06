@@ -8,11 +8,12 @@ host. The support policy, platforms and terminals are in [Support](../../docs/su
 
 | Codex | OMD host | Package schema | Mod API | Label | Service imports | Installed-contract types | Supported through |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.172.0 | 1.5.5 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
+| 0.174.0 | 1.7.0 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
+| 0.172.0 | 1.5.5 to 1.6.0 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.171.0 | 1.5.4 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.167.2 | 1.5.3 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.167.1 | 1.5.2 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
-| 0.167.0 | 1.5.0 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
+| 0.167.0 | 1.5.0 to 1.5.1 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.166.0 | 1.3.0 to 1.4.2 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.164.0 | 1.2.0 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
 | 0.163.0 | 1.0.0 to 1.1.1 | 1 | 1.0.0 | stable | exact `x.y.z` or `^x.y.z` | 1 | 2027-10-19 |
@@ -49,6 +50,7 @@ the API version matches. Each list holds at most 32 features.
 | Typed background jobs (experimental; requires session activations) | `background_jobs_v1` |
 | Assistant message completion and canonical render identity (experimental) | `assistant_message_identity_v1` |
 | `packages.index` `cursor`/`limit` | `package_index_paging_v1` |
+| `api.host.tryCallAll` (experimental) | `host_call_batch_v1` |
 | `routes.write` | `route_write_v1` |
 | `packages.list` `needs_approval` | `package_needs_approval_v1` |
 | `routes.add` without `mod` | `routes_add_self_v1` |
@@ -102,7 +104,7 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 
 ## Tested and not tested
 
-OMD is tested on Apple Silicon macOS with Codex 0.172.0, the OMD+ and OMD Core install profiles, and the bundled
+OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
 Linux and Intel macOS are unsupported, and the installer refuses them.

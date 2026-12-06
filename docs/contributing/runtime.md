@@ -14,9 +14,8 @@ copies by hand. For the directory contents, see [runtime/README.md](../../runtim
 
 OMD is one patch on upstream Codex. These files are generated, so never edit them directly:
 
-- `runtime/patches/omd-0.172.0.patch` and `runtime/patches/manifest.json`
+- `runtime/patches/omd-0.174.0.patch` and `runtime/patches/manifest.json`
 - `runtime/omd` and `runtime/native`, copies of the `codex-rs/omd` and `codex-rs/ext/omd` crates the patch adds
-- `runtime/native/src/request_observer.rs`, a copy of the patched `codex-rs/codex-api/src/request_observer.rs`
 - `runtime/crate-notices.txt`
 
 Edit Rust in a scratch tree, a copy of upstream Codex at the pinned version with the patch applied, then write the
@@ -43,9 +42,9 @@ to the upstream pin, use a new name. Keep each tree and target exclusive to one 
 - The build target is `/private/tmp/omd-bNAME/target`. Set `OMD_WORK_ROOT` to use another directory instead of
   `/private/tmp`.
 - The tree's `mods/` is a link to your checkout, so edits to mods there are ordinary edits.
-- The tree's `normalized<version>` tag is the pinned upstream source without the patch. On Codex `0.172.0` it is
-  `normalized1720`. List it with `git -C TREE tag -l 'normalized*'` and compare a path with
-  `git -C TREE diff normalized1720 -- codex-rs/PATH`.
+- The tree's `normalized<version>` tag is the pinned upstream source without the patch. On Codex `0.174.0` it is
+  `normalized1740`. List it with `git -C TREE tag -l 'normalized*'` and compare a path with
+  `git -C TREE diff normalized1740 -- codex-rs/PATH`.
 
 The [runtime README](../../runtime/README.md#crates) lists the crates the patch adds. Rust tests are beside the code
 in `*_tests.rs` files.
@@ -253,8 +252,7 @@ docker run --rm -it -v omd-work:/home/omd/work oh-my-diff
 
 Inside the container, run the `build.py` commands on this page. The work root is `/home/omd/work`, kept in the
 `omd-work` volume. Rebuild the image after you change the checkout. The binaries build, and the Python,
-`mods:check` and most `mods:test` checks pass there. Tests that start a mod runner or the authority broker fail by
-design.
+`mods:check` and most `mods:test` checks pass there. Tests that start a mod runner fail by design.
 
 ## build.py commands
 

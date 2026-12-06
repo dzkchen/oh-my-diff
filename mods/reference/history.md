@@ -191,11 +191,8 @@ unchanged.
 `undo: true` restores the transcript the latest rewrite replaced and keeps rows added since; undoing an undo redoes
 it.
 
-The host keeps a per-thread revision log, anchored by the authority broker when it is deployed. Resume fails with:
-
-- `history_anchor_mismatch` or `history_original_mismatch` when the log or an original referenced by the latest
-  committed rewrite changed;
-- `history_anchor_unavailable` when the deployed broker cannot be asked.
+The host keeps a per-thread revision log. Resume fails with `history_original_mismatch` when an original referenced
+by the latest committed rewrite changed.
 
 An interrupted rewrite, including a record torn by a crash, is rolled forward or discarded on the next access.
 

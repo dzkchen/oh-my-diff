@@ -352,7 +352,7 @@ compacts it.
 
 `providers.unregister {id}` is the counterpart of `providers.register`. It stops the provider service, which drops the
 provider's `providers.models` list, and returns `{stopped: true}`. It fails with `unknown_or_foreign_sidecar` for an id
-this mod didn't start in its current generation.
+this mod didn't start.
 
 ### Streaming providers
 

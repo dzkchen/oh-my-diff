@@ -81,7 +81,7 @@ and ended.
 | `policy` | `admission` interceptors and namespace withholding inside the manifest's `policy.namespaces` (`admission_api_policy_v1`) |
 | `request_policy` | a declared [final-request policy](final-request-policy.md#declared-policies-request_policy) (needs `middleware`; `final_request_policy_v1`) |
 | `peers` (experimental) | `peers.list`, `peers.send`, `peer_send` and `peer_receive` interceptors, the `peer_message` and `peer_receipt` events, within the manifest's `peer_access` (`peer_sessions_v1`) |
-| `power` (experimental) | `power.hold` and `power.release`; lid-closed holds need the deployed [authority broker](protected-authority.md) (`power_hold_v1`) |
+| `power` (experimental) | `power.hold` and `power.release`; holds idle sleep only, and `lid_closed: true` is accepted but answered `false` (`power_hold_v1`) |
 | `autonomous` (experimental) | `turns.queue`, `turns.queued`, `turns.dequeue`, `turn_stop` interceptors and the `turn_queue` event, within the manifest's `autonomy` limits (`autonomous_turns_v1`) |
 | `history_write` (experimental) | [`app.request thread/rewrite`](history.md#durable-transcript-rewriting-history_rewrite_v1) on the current thread and threads the mod started (`history_rewrite_v1`) |
 | `history_persist` | [`history_persist` interceptors](history.md#store-time-history-rewriting-history_persist_v1), which see and may replace every stored history text (`history_persist_v1`) |
@@ -92,14 +92,9 @@ expire.
 
 ### Who can issue or widen a grant
 
-Two parties can issue a grant or widen its capabilities or scope:
-
-- The user, by trusting the package's exact content and scope. The user trusts in the TUI trust dialog, with
-  `omd-mod trust` or `trust-all`, or through the [`trust` entry](packaging.md#package-requests) of an install or
-  update they confirm. With the [authority broker](protected-authority.md#authenticating-changes) deployed, the
-  broker authenticates each change.
-- An administrator, through a [managed `packages` entry](administrator-policy.md#managed-packages-entries): the policy
-  is the grant.
+Only the user can issue a grant or widen its capabilities or scope, by trusting the package's exact content and
+scope. The user trusts in the TUI trust dialog, with `omd-mod trust` or `trust-all`, or through the
+[`trust` entry](packaging.md#package-requests) of an install or update they confirm.
 
 A package's install scripts, rendering, services, dependencies and model text can't issue or widen a grant.
 
@@ -110,8 +105,6 @@ A package's install scripts, rendering, services, dependencies and model text ca
 | `capability_denied: NAME` | A call or registration needs a capability the package wasn't trusted with. |
 | `grant_expired: NAME` | An authority grant passed its `--expires` time or was revoked. |
 | `capability_withheld: NAMESPACE` | An [admission policy](admission-and-interception.md#admission-and-api-policy-admission_api_policy_v1) withheld the namespace. |
-| `managed_capability_denied` | An [administrator policy](administrator-policy.md#policy-controls-and-refusals) `capabilities` list withholds the capability. |
-| `grant_not_brokered` | The broker doesn't store the same grant for the selection ([Protected authority](protected-authority.md#what-the-broker-protects)). |
 | `invalid_os_access`, `invalid_approves`, `invalid_http_access`, `invalid_fs_access`, `invalid_mcp_servers` | The manifest declares an authority grant without its scope field or prerequisites ([Authority grants](authority-grants.md)). |
 
 ## Capability by operation

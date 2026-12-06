@@ -21,11 +21,7 @@ impl ToolContributor for Mods {
         })
     }
 
-    fn tools(
-        &self,
-        _: &ExtensionData,
-        thread: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    fn tools(&self, _: &ExtensionData, thread: &ExtensionData) -> Vec<Arc<dyn ToolExecutor>> {
         let Some(lead) = thread.get::<Lead>().filter(|lead| lead.owner == "lead") else {
             return Vec::new();
         };
@@ -40,7 +36,7 @@ impl ToolContributor for Mods {
         _: &ExtensionData,
         thread: &ExtensionData,
         step_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         let selected = clients::for_store(step_store).or_else(|| clients::for_store(thread));
         let this = selected.as_deref().unwrap_or(self);
         let Some(lead) = thread.get::<Lead>().filter(|lead| lead.owner == "lead") else {
@@ -75,7 +71,7 @@ impl Mods {
         &self,
         lead: Arc<Lead>,
         tools: Vec<(String, u64, ModTool)>,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         tools
             .into_iter()
             .filter_map(|(id, generation, definition)| {
@@ -88,8 +84,7 @@ impl Mods {
                     generation,
                     definition,
                     parameters,
-                })
-                    as Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>)
+                }) as Arc<dyn ToolExecutor>)
             })
             .collect()
     }
@@ -112,7 +107,7 @@ impl Tool {
     }
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for Tool {
+impl ToolExecutor for Tool {
     fn tool_name(&self) -> ToolName {
         ToolName::plain(self.name())
     }
@@ -140,10 +135,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for Tool {
         codex_tools::ToolSearchInfo::from_tool_spec(self.spec(), source)
     }
 
-    fn handle<'a>(&'a self, call: ToolCall<'call>) -> ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
         Box::pin(async move {
             let payload: Value = serde_json::from_str(call.function_arguments()?)
                 .map_err(|e| FunctionCallError::RespondToModel(e.to_string()))?;
@@ -154,8 +146,8 @@ impl<'call> ToolExecutor<ToolCall<'call>> for Tool {
                 self.definition.name.clone(),
                 self.generation,
             );
-            let cancelled = Arc::new(AtomicBool::new(false));
-            let _cancellation = Cancellation(cancelled.clone());
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             let (label, tool_name) = (self.label(), self.name());
             core.views.progress(&core.host, &label, "Running");
             let (views, host_info, progress_label) =
@@ -167,7 +159,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for Tool {
                 let _thread = codex_omd::StateThread::enter(Some(thread));
                 let poisoned = || std::io::Error::other("mod runtime poisoned");
                 let facts = facts(&*runtime.lock().map_err(|_| poisoned())?);
-                let active = || !flag.load(Ordering::Acquire);
+                let active = || !flag.is_cancelled();
                 let mut host =
                     |caller: &str, request| forward(&requests, &facts, caller, request, &active);
                 let mut progress =
@@ -234,11 +226,8 @@ impl<'call> ToolExecutor<ToolCall<'call>> for Tool {
                     core.views
                         .finish(&core.host, &self.id, &tool_name, &label, "failed");
                     core.agents.cleanup_owned(&self.id, generation).await;
-                    core.services.cleanup_owned(&self.id, generation).await;
-                    self.lead
-                        .session
-                        .processes
-                        .cleanup_owned(&self.id, generation);
+                    core.services.cleanup_owned(&self.id).await;
+                    self.lead.session.processes.cleanup_owned(&self.id);
                     super::access::release_servers(&self.lead, generation, Some(&self.id)).await;
                     Err(FunctionCallError::RespondToModel(error))
                 }

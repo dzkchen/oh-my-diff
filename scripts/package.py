@@ -74,8 +74,7 @@ def archive_payload(artifact_dir, destination):
         {"schema": 1, "version": record["version"], "target": record["target"], "upstream_tag": record["upstream_tag"],
          "mod_api": record["mod_api"], "node": record["node"], "archive": destination.name,
          "sha256": packed["sha256"], "bytes": packed["bytes"],
-         "artifacts": {name: details["sha256"] for name, details in record["artifacts"].items()}
-         | {"authority_broker.py": support.digest(ROOT / "scripts/authority_broker.py")}}, indent=2, sort_keys=True) + "\n")
+         "artifacts": {name: details["sha256"] for name, details in record["artifacts"].items()}}, indent=2, sort_keys=True) + "\n")
     return {**packed, "manifest": str(destination.with_name(RELEASE_MANIFEST))}
 
 
@@ -140,6 +139,8 @@ def install_payload(payload, args):
         command.append("--attach-store")
     if getattr(args, "previous", None):
         command += ["--previous", args.previous]
+    if getattr(args, "defer_store", False):
+        command.append("--defer-store")
     environment = os.environ.copy()
     environment["PATH"] = str(Path(upstream["path"]).parent) + os.pathsep + environment.get("PATH", "")
     support.run(command, cwd=payload, env=environment, capture=False)
@@ -164,6 +165,7 @@ def main():
     install.add_argument("--store", type=Path, required=True)
     install.add_argument("--node", type=Path, help="Node.js for omd-mod-author and route setup (default: node on PATH)")
     install.add_argument("--attach-store", action="store_true")
+    install.add_argument("--defer-store", action="store_true", help="leave the attached mod store unchanged until store-sync")
     args = parser.parse_args()
     if args.command == "install" and args.archive and not args.sha256:
         parser.error("--archive needs --sha256")

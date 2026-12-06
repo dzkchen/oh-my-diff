@@ -7,9 +7,119 @@ use std::process::Stdio;
 use std::time::Duration;
 
 const BUDGET: Duration = Duration::from_secs(2);
+static POOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    POOL.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[test]
+fn teardown_joins_both_readers_with_writers_still_open() {
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::sync::mpsc;
+
+    for (completed, hold_stdout, hold_stderr) in [
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let (stdout, mut stdout_writer) = std::io::pipe().unwrap();
+        let (stderr, mut stderr_writer) = std::io::pipe().unwrap();
+        let (wake, shutdown) = UnixStream::pair().unwrap();
+        let duplicate_shutdown = shutdown.try_clone().unwrap();
+        let output = super::RunnerOutput::new(
+            OwnedFd::from(stdout).into(),
+            OwnedFd::from(stderr).into(),
+            wake,
+            shutdown,
+        );
+        if completed {
+            stdout_writer.write_all(b"result\n").unwrap();
+            assert_eq!(output.lines.recv_timeout(BUDGET).unwrap(), b"result\n");
+        } else {
+            stdout_writer.write_all(b"unfinished").unwrap();
+        }
+        let diagnostic = b"Reached heap limit; heap out of memory".repeat(40);
+        stderr_writer.write_all(&diagnostic).unwrap();
+        let stdout_writer = hold_stdout.then_some(stdout_writer);
+        let stderr_writer = hold_stderr.then_some(stderr_writer);
+        let (sent, received) = mpsc::channel();
+        let joined = std::thread::spawn(move || sent.send(output.finish()));
+        let result = received.recv_timeout(BUDGET);
+        drop((stdout_writer, stderr_writer, duplicate_shutdown));
+        joined.join().unwrap().unwrap();
+        assert_eq!(result.unwrap(), &diagnostic[..super::DIAGNOSTIC_BYTES]);
+    }
+}
+
+#[test]
+fn concurrent_inspections_keep_admitted_runners_for_the_first_callback() {
+    let _pool = serial();
+    use crate::ModHost;
+    use crate::ModOpenOptions;
+    use crate::ModStore;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = ModStore::create(root.join("store")).unwrap();
+    let ids = ["first", "second", "third", "fourth", "rejected"];
+    for id in ids {
+        let path = root.join(id);
+        std::fs::create_dir(&path).unwrap();
+        let mut manifest = json!({"schema":1,"id":id,"version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":["terminal"]});
+        if id == "rejected" {
+            manifest["requires"] = json!(["missing"]);
+        }
+        std::fs::write(path.join("mod.json"), manifest.to_string()).unwrap();
+        std::fs::write(
+            path.join("index.ts"),
+            format!("export default api => api.on('terminal', () => ({{ status: ['{id}'] }}));"),
+        )
+        .unwrap();
+        let inspected = ModStore::inspect_package(&path).unwrap();
+        store
+            .trust(
+                path.clone(),
+                inspected["sha256"].as_str().unwrap(),
+                vec!["terminal".into()],
+                "user",
+            )
+            .unwrap();
+        store.enable(&path, true).unwrap();
+    }
+    let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
+    let keys = ids.map(|id| {
+        format!(
+            "runner:{}",
+            host.loaded[id].request_metadata.get().unwrap().1
+        )
+    });
+    let pids = || {
+        WARM.lock()
+            .unwrap()
+            .iter()
+            .filter(|runner| keys.contains(&runner.key))
+            .map(|runner| (runner.key.clone(), runner.child.id()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let inspected = pids();
+    assert_eq!(inspected.len(), 4);
+    assert!(!inspected.contains_key(&keys[4]));
+    let view = host.terminal_view(json!({"event":"draw","ledger":null}), || true);
+    assert!(view.diagnostics.is_empty(), "{:?}", view.diagnostics);
+    assert_eq!(view.contributors.len(), 4);
+    assert_eq!(pids(), inspected);
+    for key in keys {
+        super::invalidate_warm(&key);
+    }
+}
 
 #[test]
 fn mounted_component_refreshes_background_activation_identity() {
+    let _pool = serial();
     let mut request = json!({
         "source": "export default api => { const job = api.background('refresh', value => value); api.component('status', {view: () => ({type: 'text', text: job.get().status})}); };",
         "filename": "/fixture/jobs/index.ts", "api": crate::MOD_API_VERSION,
@@ -29,7 +139,7 @@ fn mounted_component_refreshes_background_activation_identity() {
             None,
             BUDGET,
             &|| true,
-            &|_| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
         .unwrap();
@@ -40,6 +150,7 @@ fn mounted_component_refreshes_background_activation_identity() {
 
 #[test]
 fn reused_process_resets_callback_globals_and_reloads_source() {
+    let _pool = serial();
     let mut request = json!({"source":"let count = 0; export default api => api.command('count', () => { globalThis.marker = (globalThis.marker ?? 0) + 1; Array.prototype.marker = (Array.prototype.marker ?? 0) + 1; return { count: ++count, marker: globalThis.marker, intrinsic: [].marker, state: api.state.get() }; });",
         "filename":"/fixture/fresh/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands", "store"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -52,7 +163,7 @@ fn reused_process_resets_callback_globals_and_reloads_source() {
             None,
             BUDGET,
             &|| true,
-            &|_| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
         .unwrap();
@@ -70,7 +181,7 @@ fn reused_process_resets_callback_globals_and_reloads_source() {
         None,
         BUDGET,
         &|| started.elapsed() < Duration::from_millis(100),
-        &|_| true,
+        super::Retention::Callback(&|_| true),
         &mut |_| unreachable!(),
     )
     .unwrap_err();
@@ -90,7 +201,7 @@ fn reused_process_resets_callback_globals_and_reloads_source() {
         None,
         BUDGET,
         &|| true,
-        &|_| true,
+        super::Retention::Callback(&|_| true),
         &mut |_| unreachable!(),
     )
     .unwrap();
@@ -103,6 +214,7 @@ fn reused_process_resets_callback_globals_and_reloads_source() {
 
 #[test]
 fn reused_process_resends_changed_package_fields_and_replaces_a_runner_that_died_idle() {
+    let _pool = serial();
     let mut request = json!({"source":"export default api => api.command('v', () => 1);",
         "filename":"/fixture/kept/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -114,7 +226,7 @@ fn reused_process_resends_changed_package_fields_and_replaces_a_runner_that_died
             None,
             BUDGET,
             &|| true,
-            &|_| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
         .unwrap()["value"]
@@ -156,6 +268,7 @@ fn watchdog_kill(key: &str) {
 
 #[test]
 fn a_render_runner_killed_idle_by_the_watchdog_fails_the_next_render_once() {
+    let _pool = serial();
     let input = json!({"component":"tool_call"});
     let request = json!({"source":"export default api => api.intercept('render', () => ({ ok: true }));",
         "filename":"/fixture/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["terminal"],
@@ -169,7 +282,7 @@ fn a_render_runner_killed_idle_by_the_watchdog_fails_the_next_render_once() {
             None,
             BUDGET,
             &|| true,
-            &|_| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
     };
@@ -182,7 +295,62 @@ fn a_render_runner_killed_idle_by_the_watchdog_fails_the_next_render_once() {
 }
 
 #[test]
+fn render_runners_fit_every_rendering_package_without_respawning() {
+    let _pool = serial();
+    let input = json!({"component":"tool_call"});
+    let request = json!({"source":"export default api => api.intercept('render', () => ({ ok: true }));",
+        "filename":"/fixture/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["terminal"],
+        "surface":{"events":{},"replacements":[],"middleware":[],"intercept":{"render":"terminal"},"state":"store","contracts":"contracts"},
+        "state":null,"settings":{},"event":"intercept","name":"0","serve":true,"hook_budget_ms":1000,
+        "payload":{"surface":"render","input":input,"original":input,"origin":{"caller":"engine"}}});
+    super::size_pools(
+        u64::MAX,
+        Some(super::PoolSize {
+            callbacks: 0,
+            renders: 6,
+        }),
+    );
+    let keys = (0..6)
+        .map(|n| format!("render-pool-{n}"))
+        .collect::<Vec<_>>();
+    let render = |key: &str| {
+        evaluate_warm(
+            key,
+            &request,
+            None,
+            BUDGET,
+            &|| true,
+            super::Retention::Callback(&|_| true),
+            &mut |_| unreachable!(),
+        )
+        .unwrap();
+    };
+    let pids = || {
+        WARM.lock()
+            .unwrap()
+            .iter()
+            .filter(|runner| keys.contains(&runner.key))
+            .map(|runner| (runner.key.clone(), runner.child.id()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    for key in &keys {
+        render(key);
+    }
+    let first = pids();
+    assert_eq!(first.len(), 6);
+    for key in &keys {
+        render(key);
+    }
+    assert_eq!(pids(), first);
+    super::size_pools(u64::MAX, None);
+    for key in &keys {
+        super::invalidate_warm(key);
+    }
+}
+
+#[test]
 fn reused_process_keeps_each_packages_authority_and_host_identity() {
+    let _pool = serial();
     let mut request = json!({"source":"export default api => { if (globalThis.activated) throw new Error('activation_leaked'); globalThis.activated = true; api.command('identity', () => { let writable = true; try { api.state.set(1); } catch { writable = false; } return {settings:api.settings, package:api.package.id, writable, caller:api.host.call('identity')}; }); };",
         "filename":"/fixture/a/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands","store"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -204,7 +372,7 @@ fn reused_process_keeps_each_packages_authority_and_host_identity() {
                 None,
                 BUDGET,
                 &|| true,
-                &|_| true,
+                super::Retention::Callback(&|_| true),
                 &mut |frame| {
                     assert_eq!(event, "command");
                     assert_eq!(frame["call"]["operation"], "identity");
@@ -230,7 +398,49 @@ fn reused_process_keeps_each_packages_authority_and_host_identity() {
 }
 
 #[test]
+fn a_host_call_batch_is_one_exchange_answered_in_order() {
+    let request = json!({"source":"export default api => api.command('batch', () => { const [first, second] = api.host.tryCallAll([['first', 1], ['second', null]]); let refused = ''; try { api.host.tryCallAll([]); } catch (error) { refused = error.message; } return {first, second, refused, single: api.host.tryCallAll([['third', 3]])}; });",
+        "filename":"/fixture/batch/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
+        "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
+        "state":null,"settings":{},"event":"command","name":"batch","hook_budget_ms":1000,"payload":null});
+    let mut frames = Vec::new();
+    let reply = super::evaluate(&request, None, BUDGET, &|| true, &mut |frame| {
+        frames.push(frame.clone());
+        let answer = |call: &serde_json::Value| match call["operation"].as_str() {
+            Some("second") => json!({"error":"denied"}),
+            _ => json!({"value":call["arguments"]}),
+        };
+        Ok(match frame["call_batch"].as_array() {
+            Some(calls) => calls.iter().map(answer).collect(),
+            None => answer(&frame["call"]),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|frame| frame["call_batch"].clone())
+            .collect::<Vec<_>>(),
+        [
+            json!([{"operation":"first","arguments":1},{"operation":"second","arguments":null}]),
+            json!(null)
+        ]
+    );
+    assert_eq!(
+        frames[1]["call"],
+        json!({"operation":"third","arguments":3})
+    );
+    assert_eq!(
+        reply["value"],
+        json!({"first":{"ok":true,"value":1},"second":{"ok":false,"error":"denied"},
+            "refused":"invalid_host_call_batch: 1-16 calls","single":[{"ok":true,"value":3}]})
+    );
+    assert_eq!(reply["calls"].as_array().map(Vec::len), Some(3));
+}
+
+#[test]
 fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
+    let _pool = serial();
     let mut request = json!({"source":"export default api => api.command('fill', () => { const buffers = []; for (let i = 0; i < 1024; i++) buffers.push(new Uint8Array(1 << 20).fill(1)); return buffers.length; });",
         "filename":"/fixture/memory/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -242,7 +452,7 @@ fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
             None,
             Duration::from_secs(5),
             &|| true,
-            &|_| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
     };
@@ -266,6 +476,7 @@ fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
 
 #[test]
 fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
+    let _pool = serial();
     for mutation in [
         "api.on('terminal', () => {})",
         "api.middleware('approval', () => {})",
@@ -285,7 +496,7 @@ fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
             None,
             BUDGET,
             &|| true,
-            &|_| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
         .unwrap_err();
@@ -315,7 +526,7 @@ fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
         None,
         BUDGET,
         &|| true,
-        &|_| true,
+        super::Retention::Callback(&|_| true),
         &mut |_| unreachable!(),
     )
     .unwrap();
@@ -334,7 +545,7 @@ fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
         None,
         BUDGET,
         &|| false,
-        &|_| true,
+        super::Retention::Callback(&|_| true),
         &mut |_| unreachable!(),
     )
     .unwrap_err();

@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::fs;
 use std::io;
@@ -42,10 +43,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
 
-type Key = (String, u64, String);
+type Key = (String, String, String);
 type Session = Arc<Mutex<ManagedProcess>>;
 type WriteRequest = (Vec<Value>, mpsc::SyncSender<Result<(), String>>);
 
+const FRAME_BYTES: usize = 4 * 1024 * 1024;
 const INPUT_MESSAGES: usize = 128;
 const INPUT_BYTES: usize = 256 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -227,6 +229,7 @@ pub(super) struct ManagedProcesses {
 pub(super) struct ProcessOwner<'a> {
     pub thread: Option<&'a str>,
     pub id: &'a str,
+    pub source: &'a str,
     pub generation: u64,
     pub repository: &'a Path,
     pub policy: &'a FileSystemSandboxPolicy,
@@ -271,6 +274,18 @@ impl ManagedProcess {
         }
         Ok(unsafe { info.si_pid() } != 0)
     }
+
+    fn settle(&mut self) -> Result<(bool, Option<Instant>), String> {
+        let exited = self.exited().map_err(|error| error.to_string())?;
+        if exited && self.exited_at.is_none() {
+            self.exited_at = Some(Instant::now());
+        }
+        Ok((
+            exited,
+            self.exited_at
+                .map(|exited_at| exited_at + Duration::from_secs(1)),
+        ))
+    }
 }
 
 /// Blocks until the leader has exited, without reaping it; fails once something else has.
@@ -288,6 +303,12 @@ fn wait_for_exit(pid: u32) -> io::Result<()> {
     }
 }
 
+fn terminate(child: &mut Child) {
+    let _ = kill_process_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn kill_group_if_alive(group: u32, reaped: &Mutex<bool>) {
     let reaped = reaped.lock().unwrap_or_else(PoisonError::into_inner);
     if !*reaped {
@@ -298,9 +319,7 @@ fn kill_group_if_alive(group: u32, reaped: &Mutex<bool>) {
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
         let mut reaped = self.reaped.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = kill_process_group(self.child.id());
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        terminate(&mut self.child);
         *reaped = true;
         drop(reaped);
         let _ = fs::remove_dir_all(&self.scratch);
@@ -406,7 +425,7 @@ fn read_framed(reader: &mut impl BufRead, framing: Framing) -> io::Result<Value>
     loop {
         let read = reader
             .by_ref()
-            .take(4 * 1024 * 1024 + 1)
+            .take(FRAME_BYTES as u64 + 1)
             .read_until(b'\n', &mut line)?;
         if read == 0 {
             return Err(io::Error::new(
@@ -414,7 +433,7 @@ fn read_framed(reader: &mut impl BufRead, framing: Framing) -> io::Result<Value>
                 "process_stopped",
             ));
         }
-        if line.len() > 4 * 1024 * 1024 {
+        if line.len() > FRAME_BYTES {
             return Err(io::Error::other("process message length invalid"));
         }
         if line.iter().all(u8::is_ascii_whitespace) {
@@ -519,7 +538,7 @@ fn send_framed(stdin: &mut impl Write, message: &Value, framing: Framing) -> Res
     if framing == Framing::Raw {
         let text = message
             .as_str()
-            .filter(|text| text.len() <= 4 * 1024 * 1024)
+            .filter(|text| text.len() <= FRAME_BYTES)
             .ok_or("process_message_invalid_or_too_large")?;
         stdin
             .write_all(text.as_bytes())
@@ -527,7 +546,7 @@ fn send_framed(stdin: &mut impl Write, message: &Value, framing: Framing) -> Res
         return stdin.flush().map_err(|error| error.to_string());
     }
     let mut bytes = serde_json::to_vec(message).map_err(|error| error.to_string())?;
-    if bytes.len() > 4 * 1024 * 1024 || !message.is_object() {
+    if bytes.len() > FRAME_BYTES || !message.is_object() {
         return Err("process_message_invalid_or_too_large".into());
     }
     bytes.push(b'\n');
@@ -567,7 +586,7 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
         }
     }
     let length = length
-        .filter(|value| *value <= 4 * 1024 * 1024)
+        .filter(|value| *value <= FRAME_BYTES)
         .ok_or_else(|| io::Error::other("process message length invalid"))?;
     let mut bytes = vec![0_u8; length];
     reader.read_exact(&mut bytes)?;
@@ -576,7 +595,7 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
 
 fn send_message(stdin: &mut impl Write, message: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(message).map_err(|error| error.to_string())?;
-    if bytes.len() > 4 * 1024 * 1024 || !message.is_object() {
+    if bytes.len() > FRAME_BYTES || !message.is_object() {
         return Err("process_message_invalid_or_too_large".into());
     }
     write!(stdin, "Content-Length: {}\r\n\r\n", bytes.len()).map_err(|error| error.to_string())?;
@@ -610,7 +629,7 @@ pub(crate) fn seatbelt_command(
                 args: args.to_vec(),
                 cwd: cwd.clone(),
                 env: Default::default(),
-                managed_network,
+                managed_network: managed_network.map(Into::into),
                 additional_permissions: None,
             },
             permissions,
@@ -695,15 +714,21 @@ impl ManagedProcesses {
         Some(!process.exited().ok()?)
     }
 
-    pub fn cleanup_stale(&self, generation: u64) {
+    pub fn cleanup_stale(&self, sources: &BTreeMap<String, String>, authorized: &BTreeSet<String>) {
         if let Ok(mut records) = self.records.lock() {
-            records.retain(|(_, current, _), _| *current == generation);
+            records.retain(|(owner, source, _), process| {
+                sources.get(owner) == Some(source)
+                    && (authorized.contains(owner)
+                        || process
+                            .try_lock()
+                            .map_or(true, |process| !process.unrestricted))
+            });
         }
     }
 
-    pub fn cleanup_owned(&self, id: &str, generation: u64) {
+    pub fn cleanup_owned(&self, id: &str) {
         if let Ok(mut records) = self.records.lock() {
-            records.retain(|(owner, current, _), _| owner != id || *current != generation);
+            records.retain(|(owner, _, _), _| owner != id);
         }
     }
 
@@ -739,17 +764,7 @@ impl ManagedProcesses {
         arguments: Value,
         active: impl Fn() -> bool,
     ) -> Result<Value, String> {
-        let ProcessOwner {
-            thread,
-            id,
-            generation,
-            repository,
-            policy,
-            protected,
-            os_access,
-            blit,
-            environment,
-        } = owner;
+        let repository = owner.repository;
         if !active()
             || !repository.is_absolute()
             || repository
@@ -760,498 +775,8 @@ impl ManagedProcesses {
             return Err("managed_process_inactive_or_repository_invalid".into());
         }
         match operation {
-            "process.which" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Input {
-                    names: Vec<String>,
-                    sandbox: Option<String>,
-                }
-                let input: Input =
-                    serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-                if input.names.is_empty() || input.names.len() > 8 {
-                    return Err("process_candidate_limit".into());
-                }
-                let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
-                let found = input
-                    .names
-                    .iter()
-                    .filter_map(|name| {
-                        let path = match unrestricted {
-                            Some(access) => {
-                                codex_omd::host::unrestricted_program(access, name, repository)
-                                    .ok()?
-                            }
-                            None => program(name, repository)?,
-                        };
-                        let metadata = fs::metadata(&path).ok()?;
-                        if metadata.len() > 128 * 1024 * 1024 {
-                            return None;
-                        }
-                        let sha256 = codex_omd::host::program_hash(&path).ok()?;
-                        Some(json!({"name":name,"path":path,"sha256":sha256}))
-                    })
-                    .collect::<Vec<_>>();
-                Ok(json!({"found":found}))
-            }
-            "process.start" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Input {
-                    session: String,
-                    name: String,
-                    path: PathBuf,
-                    sha256: String,
-                    #[serde(default)]
-                    arguments: Vec<String>,
-                    #[serde(default)]
-                    environment: BTreeMap<String, Option<String>>,
-                    #[serde(default)]
-                    framing: Option<String>,
-                    #[serde(default)]
-                    network: Option<String>,
-                    #[serde(default)]
-                    notify: Vec<String>,
-                    #[serde(default)]
-                    sandbox: Option<String>,
-                    #[serde(default)]
-                    raster: Option<String>,
-                    #[serde(default)]
-                    keys: Option<String>,
-                    #[serde(default)]
-                    pixels: bool,
-                    #[serde(default)]
-                    stdin: Option<String>,
-                }
-                let mut input: Input =
-                    serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-                let component = |id: &String| {
-                    !id.is_empty()
-                        && id.len() <= 128
-                        && id.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric()
-                                || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
-                        })
-                };
-                let raster = match (&input.raster, &input.keys) {
-                    (None, None) if !input.pixels => None,
-                    (Some(raster), keys)
-                        if input.framing.as_deref() == Some("ndjson")
-                            && input.stdin.is_none()
-                            && component(raster)
-                            && keys
-                                .as_ref()
-                                .is_none_or(|keys| component(keys) && keys != raster) =>
-                    {
-                        Some((
-                            raster.clone(),
-                            keys.clone(),
-                            blit.cloned().ok_or("capability_denied: terminal")?,
-                        ))
-                    }
-                    _ => return Err("process_raster_invalid".into()),
-                };
-                if input.sandbox.as_deref() == Some("none") && input.network.is_some() {
-                    return Err("process_unrestricted_network_comes_from_os_access".into());
-                }
-                let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
-                if input.notify.len() > 2
-                    || input
-                        .notify
-                        .iter()
-                        .any(|kind| !matches!(kind.as_str(), "output" | "exit"))
-                {
-                    return Err("process_notify_invalid".into());
-                }
-                let notify_output = input.notify.iter().any(|kind| kind == "output");
-                let notify_exit = input.notify.iter().any(|kind| kind == "exit");
-                if input.session.is_empty()
-                    || input.session.len() > 64
-                    || !input
-                        .session
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-                    || input.arguments.len() > 16
-                    || input.arguments.iter().map(String::len).sum::<usize>() > 4096
-                    || input.environment.len() > 8
-                    || input.environment.iter().any(|(key, value)| {
-                        key.is_empty()
-                            || key.len() > 64
-                            || !key.bytes().all(|byte| {
-                                byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
-                            })
-                            || codex_omd::host::RESERVED_EXEC_ENVIRONMENT.contains(&key.as_str())
-                            || codex_omd::host::RESERVED_EXEC_PREFIXES
-                                .iter()
-                                .any(|prefix| key.starts_with(prefix))
-                            || key == "XDG_CACHE_HOME"
-                            || value.as_ref().is_some_and(|value| {
-                                value.len() > 1024
-                                    || value
-                                        .bytes()
-                                        .any(|byte| byte == 0 || byte == b'\n' || byte == b'\r')
-                            })
-                    })
-                    || !matches!(
-                        input.framing.as_deref(),
-                        None | Some("content-length") | Some("ndjson") | Some("raw")
-                    )
-                    || !matches!(
-                        input.network.as_deref(),
-                        None | Some("none") | Some("loopback")
-                    )
-                    || !matches!(input.stdin.as_deref(), None | Some("null"))
-                    || match unrestricted {
-                        Some(access) => {
-                            codex_omd::host::unrestricted_program(access, &input.name, repository)?
-                                != input.path
-                        }
-                        None => {
-                            program(&input.name, repository).as_ref() != Some(&input.path)
-                                || input
-                                    .path
-                                    .canonicalize()
-                                    .map_err(|error| error.to_string())?
-                                    != input.path
-                        }
-                    }
-                {
-                    return Err("process_program_or_arguments_invalid".into());
-                }
-                if let Some(environment) = environment {
-                    codex_omd::host::validate_environment(environment)?;
-                    for (name, value) in environment {
-                        input
-                            .environment
-                            .entry(name.clone())
-                            .or_insert_with(|| Some(value.clone()));
-                    }
-                }
-                let metadata = fs::metadata(&input.path).map_err(|error| error.to_string())?;
-                if !metadata.is_file()
-                    || metadata.len() > 128 * 1024 * 1024
-                    || codex_omd::host::program_hash(&input.path)? != input.sha256
-                {
-                    return Err("process_executable_changed".into());
-                }
-                let key = (id.to_owned(), generation, input.session.clone());
-                let admitted = |records: &BTreeMap<Key, Session>| {
-                    !records.contains_key(&key)
-                        && records.len() < 8
-                        && records.keys().filter(|(owner, _, _)| owner == id).count() < 5
-                };
-                if !admitted(
-                    &*self
-                        .records
-                        .lock()
-                        .map_err(|_| "process_records_poisoned")?,
-                ) {
-                    return Err("process_session_limit_or_duplicate".into());
-                }
-                static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let scratch = std::env::temp_dir().join(format!(
-                    "omd-process-{}-{}-{}",
-                    std::process::id(),
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_err(|error| error.to_string())?
-                        .as_nanos(),
-                    STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                ));
-                fs::create_dir(&scratch).map_err(|error| error.to_string())?;
-                fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).map_err(
-                    |error| {
-                        let _ = fs::remove_dir(&scratch);
-                        error.to_string()
-                    },
-                )?;
-                let launched = (|| {
-                    let framing = match input.framing.as_deref() {
-                        Some("ndjson") => Framing::Ndjson,
-                        Some("raw") => Framing::Raw,
-                        _ => Framing::ContentLength,
-                    };
-                    let arguments = input.arguments.into_iter().map(|argument| {
-                        argument.replace("{process.home}", &scratch.to_string_lossy())
-                    });
-                    let mut command = match unrestricted {
-                        Some(access) => {
-                            let mut command =
-                                codex_omd::host::unrestricted_command(access, &input.path, &[])?;
-                            command.args(arguments);
-                            command
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        None => {
-                            let _ = (policy, protected);
-                            return Err("managed_process_requires_native_sandbox".into());
-                        }
-                        #[cfg(target_os = "macos")]
-                        None => {
-                            let scope = read_policy(policy, &scratch)?;
-                            let loopback_network = input.network.as_deref() == Some("loopback");
-                            let mut command = vec![input.path.to_string_lossy().into_owned()];
-                            command.extend(arguments);
-                            let loopback = loopback_network.then(|| ManagedNetworkSandboxContext {
-                                allow_local_binding: true,
-                                ..Default::default()
-                            });
-                            let permissions =
-                                codex_protocol::models::PermissionProfile::from_runtime_permissions(
-                                    &scope,
-                                    NetworkSandboxPolicy::Restricted,
-                                );
-                            let mut argv = seatbelt_command(
-                                codex_sandboxing::SandboxManager::new(),
-                                &permissions,
-                                command,
-                                repository,
-                                loopback,
-                            )?;
-                            if argv.first().map(String::as_str)
-                                != Some(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
-                                || argv.get(1).map(String::as_str) != Some("-p")
-                                || argv.len() < 3
-                            {
-                                return Err("managed_process_requires_native_sandbox".into());
-                            }
-                            codex_omd::host::deny_protected(&mut argv[2], protected)?;
-                            let mut command = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE);
-                            command
-                                .args(&argv[1..])
-                                .env_clear()
-                                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                                .env("HOME", &scratch);
-                            command
-                        }
-                    };
-                    command
-                        .env("TMPDIR", &scratch)
-                        .env("XDG_CACHE_HOME", &scratch)
-                        .env("PYTHONDONTWRITEBYTECODE", "1");
-                    for (name, value) in &input.environment {
-                        match value {
-                            Some(value) => {
-                                command.env(name, value);
-                            }
-                            None => {
-                                command.env_remove(name);
-                            }
-                        }
-                    }
-                    let mut child = command
-                        .current_dir(repository)
-                        .stdin(if input.stdin.is_some() {
-                            Stdio::null()
-                        } else {
-                            Stdio::piped()
-                        })
-                        .stdout(Stdio::piped())
-                        .stderr(if framing == Framing::Raw {
-                            Stdio::piped()
-                        } else {
-                            Stdio::null()
-                        })
-                        .process_group(0)
-                        .spawn()
-                        .map_err(|error| error.to_string())?;
-                    let stderr = child.stderr.take();
-                    let stdin = child.stdin.take();
-                    let Some(stdout) = child.stdout.take() else {
-                        let _ = kill_process_group(child.id());
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err("process_stdio_missing".into());
-                    };
-                    let (writer_sender, writer_receiver) = mpsc::sync_channel::<WriteRequest>(1);
-                    if let Some(mut stdin) = stdin {
-                        std::thread::spawn(move || {
-                            while let Ok((messages, reply)) = writer_receiver.recv() {
-                                let result = messages.iter().try_for_each(|message| {
-                                    send_framed(&mut stdin, message, framing)
-                                });
-                                let failed = result.is_err();
-                                let _ = reply.send(result);
-                                if failed {
-                                    break;
-                                }
-                            }
-                        });
-                    }
-                    let (sender, receiver) = mpsc::sync_channel(128);
-                    let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                    let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                    let group = child.id();
-                    let reaped = Arc::new(Mutex::new(false));
-                    let frames = raster.as_ref().map(|(key, _, sink)| {
-                        let reaped = reaped.clone();
-                        blit_worker(key.clone(), sink.clone(), alive.clone(), move || {
-                            kill_group_if_alive(group, &reaped)
-                        })
-                    });
-                    let mut binding = raster.as_ref().map(|(key, keys, _)| {
-                        let sink = input_sink(writer_sender.clone(), group, reaped.clone());
-                        let mut components =
-                            vec![(key.clone(), codex_omd::process_raster::Role::Raster)];
-                        components.extend(
-                            keys.iter()
-                                .map(|keys| (keys.clone(), codex_omd::process_raster::Role::Keys)),
-                        );
-                        let binding = codex_omd::process_raster::Binding::prepare(
-                            thread,
-                            id,
-                            components,
-                            sink.clone(),
-                        );
-                        (binding, sink)
-                    });
-                    if let Some((binding, sink)) = &mut binding {
-                        if input.pixels {
-                            let initialized = binding
-                                .pixels(&scratch.join("pixels.raw"), Some(generation))
-                                .and_then(|message| {
-                                    sink(message)
-                                        .then_some(())
-                                        .ok_or("process_pixels_init_failed".to_owned())
-                                });
-                            if let Err(error) = initialized {
-                                let _ = kill_process_group(child.id());
-                                let _ = child.kill();
-                                let _ = child.wait();
-                                return Err(error);
-                            }
-                        }
-                        binding.publish();
-                    }
-                    let notifier = self.notifier.get().cloned();
-                    let (owner, session) = (id.to_owned(), input.session.clone());
-                    let mut readers: Vec<Reader> = if framing == Framing::Raw {
-                        let mut stdout = RawReader::new(stdout, "stdout");
-                        let mut readers: Vec<Reader> = vec![Box::new(move || stdout.read_chunk())];
-                        if let Some(stderr) = stderr {
-                            let mut stderr = RawReader::new(stderr, "stderr");
-                            readers.push(Box::new(move || stderr.read_chunk()));
-                        }
-                        readers
-                    } else {
-                        let mut reader = BufReader::new(stdout);
-                        vec![Box::new(move || read_framed(&mut reader, framing))]
-                    };
-                    let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
-                    let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    if let Some(notifier) = notifier.clone() {
-                        let (announced, owner, session, reaped) = (
-                            announced,
-                            owner.clone(),
-                            session.clone(),
-                            Arc::clone(&reaped),
-                        );
-                        std::thread::spawn(move || {
-                            if wait_for_exit(group).is_ok()
-                                && !*reaped.lock().unwrap_or_else(PoisonError::into_inner)
-                                && !announced.swap(true, std::sync::atomic::Ordering::AcqRel)
-                            {
-                                notifier(ProcessNotice {
-                                    owner,
-                                    session,
-                                    output_bytes: None,
-                                    exited: true,
-                                    deliver: notify_exit,
-                                });
-                            }
-                        });
-                    }
-                    let mut frames = frames;
-                    for mut next in readers.drain(..) {
-                        let (sender, frames, alive, open) =
-                            (sender.clone(), frames.take(), alive.clone(), open.clone());
-                        let (notifier, owner, session) =
-                            (notifier.clone(), owner.clone(), session.clone());
-                        let reader_reaped = Arc::clone(&reaped);
-                        let queued = Arc::clone(&queued);
-                        std::thread::spawn(move || {
-                            loop {
-                                let result = next();
-                                if let (Some(frames), Ok(message)) = (&frames, &result)
-                                    && let Some(image) = message.get("blit")
-                                {
-                                    frames.offer(image.clone());
-                                    continue;
-                                }
-                                let terminal = result.is_err();
-                                if let Err(error) = &result
-                                    && error.kind() != io::ErrorKind::UnexpectedEof
-                                {
-                                    kill_group_if_alive(group, &reader_reaped);
-                                }
-                                if terminal
-                                    && open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) > 1
-                                {
-                                    break;
-                                }
-                                let size = result.as_ref().map_or(0, |message| {
-                                    serde_json::to_vec(message).map_or(0, |bytes| bytes.len())
-                                });
-                                while queued.load(std::sync::atomic::Ordering::Acquire) != 0
-                                    && queued.load(std::sync::atomic::Ordering::Acquire) + size
-                                        > QUEUED_BYTES
-                                    && !*reader_reaped
-                                        .lock()
-                                        .unwrap_or_else(PoisonError::into_inner)
-                                {
-                                    std::thread::sleep(Duration::from_millis(5));
-                                }
-                                queued.fetch_add(size, std::sync::atomic::Ordering::AcqRel);
-                                let bytes = (result.is_ok() && notify_output).then_some(size);
-                                if sender.send(result).is_err() || terminal {
-                                    alive.store(false, std::sync::atomic::Ordering::Release);
-                                    break;
-                                }
-                                if let (Some(notifier), Some(bytes)) = (&notifier, bytes) {
-                                    notifier(ProcessNotice {
-                                        owner: owner.clone(),
-                                        session: session.clone(),
-                                        output_bytes: Some(bytes),
-                                        exited: false,
-                                        deliver: true,
-                                    });
-                                }
-                            }
-                        });
-                    }
-                    Ok::<_, String>(ManagedProcess {
-                        child,
-                        unrestricted: unrestricted.is_some(),
-                        sender: writer_sender,
-                        receiver,
-                        queued,
-                        pending: None,
-                        exited_at: None,
-                        stdin: input.stdin.is_none(),
-                        scratch: scratch.clone(),
-                        last_used: Instant::now(),
-                        reaped,
-                        _raster: binding.map(|(binding, _)| binding),
-                    })
-                })();
-                match launched {
-                    Ok(process) => {
-                        let mut records = self
-                            .records
-                            .lock()
-                            .map_err(|_| "process_records_poisoned")?;
-                        if !admitted(&records) {
-                            return Err("process_session_limit_or_duplicate".into());
-                        }
-                        records.insert(key.clone(), Arc::new(Mutex::new(process)));
-                        Ok(json!({"session":input.session,"running":true}))
-                    }
-                    Err(error) => {
-                        let _ = fs::remove_dir_all(scratch);
-                        Err(error)
-                    }
-                }
-            }
+            "process.which" => which(owner, arguments),
+            "process.start" => self.start(owner, arguments),
             "process.exchange" | "process.status" | "process.stop" => {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -1264,142 +789,665 @@ impl ManagedProcesses {
                 }
                 let input: Input =
                     serde_json::from_value(arguments).map_err(|error| error.to_string())?;
-                let key = (id.to_owned(), generation, input.session.clone());
-                if operation == "process.stop" {
-                    let stopped = self
-                        .records
-                        .lock()
-                        .map_err(|_| "process_records_poisoned")?
-                        .remove(&key);
-                    return Ok(json!({"stopped":stopped.is_some()}));
+                let key = (owner.id.to_owned(), owner.source.to_owned(), input.session);
+                match operation {
+                    "process.stop" => self.stop(&key),
+                    "process.status" => self.status(&key, owner.os_access),
+                    _ => self.exchange(&key, owner.os_access, input.send, input.wait_ms, active),
                 }
-                let session = self.session(&key)?;
-                let mut process = session.lock().map_err(|_| "process_session_poisoned")?;
-                if process.unrestricted && os_access.is_none() {
-                    drop(process);
-                    self.remove(&key, &session);
-                    return Err("grant_expired: os".into());
-                }
-                let exited = process.exited().map_err(|error| error.to_string())?;
-                if exited && process.exited_at.is_none() {
-                    process.exited_at = Some(Instant::now());
-                }
-                let grace = process
-                    .exited_at
-                    .map(|exited_at| exited_at + Duration::from_secs(1));
-                if operation == "process.status" {
-                    let queued = !exited
-                        || match process
-                            .pending
-                            .take()
-                            .map_or_else(|| process.receiver.try_recv(), Ok)
-                        {
-                            Ok(next) => {
-                                let output = next.is_ok();
-                                process.pending = Some(next);
-                                output
-                            }
-                            Err(mpsc::TryRecvError::Empty) => {
-                                grace.is_some_and(|grace| Instant::now() < grace)
-                            }
-                            Err(mpsc::TryRecvError::Disconnected) => false,
-                        };
-                    if !queued {
-                        self.remove(&key, &session);
-                        return Err("process_stopped".into());
-                    }
-                    return Ok(
-                        json!({"session":input.session,"running":true,"idle_ms":process.last_used.elapsed().as_millis()}),
-                    );
-                }
-                if input.send.len() > 32 || input.wait_ms > 10_000 {
-                    return Err("process_exchange_limit".into());
-                }
-                if !input.send.is_empty() && !process.stdin {
-                    return Err("process_stdin_null".into());
-                }
-                if !input.send.is_empty()
-                    && !exited
-                    && let Err(error) = write_until(
-                        &process.sender,
-                        input.send,
-                        Instant::now() + EXCHANGE_WRITE_TIMEOUT,
-                        &active,
-                    )
-                {
-                    kill_group_if_alive(process.child.id(), &process.reaped);
-                    self.remove(&key, &session);
-                    return Err(error);
-                }
-                process.last_used = Instant::now();
-                let deadline = Instant::now() + Duration::from_millis(input.wait_ms);
-                let deadline = grace.map_or(deadline, |grace| deadline.max(grace));
-                let mut messages = Vec::new();
-                let mut bytes = 1_usize;
-                while messages.len() < 64 {
-                    if !active() {
-                        self.remove(&key, &session);
-                        return Err("process_cancelled".into());
-                    }
-                    let next = if let Some(next) = process.pending.take() {
-                        Ok(next)
-                    } else if messages.is_empty() && Instant::now() < deadline {
-                        process.receiver.recv_timeout(
-                            deadline
-                                .saturating_duration_since(Instant::now())
-                                .min(Duration::from_millis(50)),
-                        )
-                    } else {
-                        process.receiver.try_recv().map_err(|error| match error {
-                            mpsc::TryRecvError::Empty => mpsc::RecvTimeoutError::Timeout,
-                            mpsc::TryRecvError::Disconnected => {
-                                mpsc::RecvTimeoutError::Disconnected
-                            }
-                        })
-                    };
-                    match next {
-                        Ok(Ok(message)) => {
-                            let size = serde_json::to_vec(&message)
-                                .map_err(|error| error.to_string())?
-                                .len();
-                            if !messages.is_empty() && bytes + size + 1 > EXCHANGE_BYTES {
-                                process.pending = Some(Ok(message));
-                                break;
-                            }
-                            bytes += size + 1;
-                            process
-                                .queued
-                                .fetch_sub(size, std::sync::atomic::Ordering::AcqRel);
-                            messages.push(message);
-                        }
-                        Ok(Err(error)) if !messages.is_empty() => {
-                            process.pending = Some(Err(error));
-                            break;
-                        }
-                        Ok(Err(error)) => {
-                            self.remove(&key, &session);
-                            return Err(error.to_string());
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            self.remove(&key, &session);
-                            return Err("process_stopped".into());
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) if !messages.is_empty() => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                            if exited {
-                                self.remove(&key, &session);
-                                return Err("process_stopped".into());
-                            }
-                            break;
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    }
-                }
-                Ok(json!({"session":input.session,"messages":messages,"running":true}))
             }
             _ => Err("unsupported_process_operation".into()),
         }
     }
+
+    fn start(&self, owner: ProcessOwner, arguments: Value) -> Result<Value, String> {
+        let ProcessOwner {
+            thread,
+            id,
+            source,
+            generation,
+            repository,
+            policy,
+            protected,
+            os_access,
+            blit,
+            environment,
+        } = owner;
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            session: String,
+            name: String,
+            path: PathBuf,
+            sha256: String,
+            #[serde(default)]
+            arguments: Vec<String>,
+            #[serde(default)]
+            environment: BTreeMap<String, Option<String>>,
+            #[serde(default)]
+            framing: Option<String>,
+            #[serde(default)]
+            network: Option<String>,
+            #[serde(default)]
+            notify: Vec<String>,
+            #[serde(default)]
+            sandbox: Option<String>,
+            #[serde(default)]
+            raster: Option<String>,
+            #[serde(default)]
+            keys: Option<String>,
+            #[serde(default)]
+            pixels: bool,
+            #[serde(default)]
+            stdin: Option<String>,
+        }
+        let mut input: Input =
+            serde_json::from_value(arguments).map_err(|error| error.to_string())?;
+        let component = |id: &String| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
+                })
+        };
+        let raster = match (&input.raster, &input.keys) {
+            (None, None) if !input.pixels => None,
+            (Some(raster), keys)
+                if input.framing.as_deref() == Some("ndjson")
+                    && input.stdin.is_none()
+                    && component(raster)
+                    && keys
+                        .as_ref()
+                        .is_none_or(|keys| component(keys) && keys != raster) =>
+            {
+                Some((
+                    raster.clone(),
+                    keys.clone(),
+                    blit.cloned().ok_or("capability_denied: terminal")?,
+                ))
+            }
+            _ => return Err("process_raster_invalid".into()),
+        };
+        if input.sandbox.as_deref() == Some("none") && input.network.is_some() {
+            return Err("process_unrestricted_network_comes_from_os_access".into());
+        }
+        let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
+        if input.notify.len() > 2
+            || input
+                .notify
+                .iter()
+                .any(|kind| !matches!(kind.as_str(), "output" | "exit"))
+        {
+            return Err("process_notify_invalid".into());
+        }
+        let notify_output = input.notify.iter().any(|kind| kind == "output");
+        let notify_exit = input.notify.iter().any(|kind| kind == "exit");
+        if input.session.is_empty()
+            || input.session.len() > 64
+            || !input
+                .session
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            || input.arguments.len() > 16
+            || input.arguments.iter().map(String::len).sum::<usize>() > 4096
+            || input.environment.len() > 8
+            || input.environment.iter().any(|(key, value)| {
+                key.is_empty()
+                    || key.len() > 64
+                    || !key.bytes().all(|byte| {
+                        byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
+                    || codex_omd::host::RESERVED_EXEC_ENVIRONMENT.contains(&key.as_str())
+                    || codex_omd::host::RESERVED_EXEC_PREFIXES
+                        .iter()
+                        .any(|prefix| key.starts_with(prefix))
+                    || key == "XDG_CACHE_HOME"
+                    || value.as_ref().is_some_and(|value| {
+                        value.len() > 1024
+                            || value
+                                .bytes()
+                                .any(|byte| byte == 0 || byte == b'\n' || byte == b'\r')
+                    })
+            })
+            || !matches!(
+                input.framing.as_deref(),
+                None | Some("content-length") | Some("ndjson") | Some("raw")
+            )
+            || !matches!(
+                input.network.as_deref(),
+                None | Some("none") | Some("loopback")
+            )
+            || !matches!(input.stdin.as_deref(), None | Some("null"))
+            || match unrestricted {
+                Some(access) => {
+                    codex_omd::host::unrestricted_program(access, &input.name, repository)?
+                        != input.path
+                }
+                None => {
+                    program(&input.name, repository).as_ref() != Some(&input.path)
+                        || input
+                            .path
+                            .canonicalize()
+                            .map_err(|error| error.to_string())?
+                            != input.path
+                }
+            }
+        {
+            return Err("process_program_or_arguments_invalid".into());
+        }
+        if let Some(environment) = environment {
+            codex_omd::host::validate_environment(environment)?;
+            for (name, value) in environment {
+                input
+                    .environment
+                    .entry(name.clone())
+                    .or_insert_with(|| Some(value.clone()));
+            }
+        }
+        let metadata = fs::metadata(&input.path).map_err(|error| error.to_string())?;
+        if !metadata.is_file()
+            || metadata.len() > 128 * 1024 * 1024
+            || codex_omd::host::program_hash(&input.path)? != input.sha256
+        {
+            return Err("process_executable_changed".into());
+        }
+        let key = (id.to_owned(), source.to_owned(), input.session.clone());
+        let admitted = |records: &BTreeMap<Key, Session>| {
+            !records.contains_key(&key)
+                && records.len() < 8
+                && records.keys().filter(|(owner, _, _)| owner == id).count() < 5
+        };
+        if !admitted(
+            &*self
+                .records
+                .lock()
+                .map_err(|_| "process_records_poisoned")?,
+        ) {
+            return Err("process_session_limit_or_duplicate".into());
+        }
+        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let scratch = std::env::temp_dir().join(format!(
+            "omd-process-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|error| error.to_string())?
+                .as_nanos(),
+            STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        fs::create_dir(&scratch).map_err(|error| error.to_string())?;
+        fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).map_err(|error| {
+            let _ = fs::remove_dir(&scratch);
+            error.to_string()
+        })?;
+        let launched = (|| {
+            let framing = match input.framing.as_deref() {
+                Some("ndjson") => Framing::Ndjson,
+                Some("raw") => Framing::Raw,
+                _ => Framing::ContentLength,
+            };
+            let arguments = input
+                .arguments
+                .into_iter()
+                .map(|argument| argument.replace("{process.home}", &scratch.to_string_lossy()));
+            let mut command = match unrestricted {
+                Some(access) => {
+                    let mut command =
+                        codex_omd::host::unrestricted_command(access, &input.path, &[])?;
+                    command.args(arguments);
+                    command
+                }
+                #[cfg(not(target_os = "macos"))]
+                None => {
+                    let _ = (policy, protected);
+                    return Err("managed_process_requires_native_sandbox".into());
+                }
+                #[cfg(target_os = "macos")]
+                None => {
+                    let scope = read_policy(policy, &scratch)?;
+                    let loopback_network = input.network.as_deref() == Some("loopback");
+                    let mut command = vec![input.path.to_string_lossy().into_owned()];
+                    command.extend(arguments);
+                    let loopback = loopback_network.then(|| ManagedNetworkSandboxContext {
+                        allow_local_binding: true,
+                        ..Default::default()
+                    });
+                    let permissions =
+                        codex_protocol::models::PermissionProfile::from_runtime_permissions(
+                            &scope,
+                            NetworkSandboxPolicy::Restricted,
+                        );
+                    let mut argv = seatbelt_command(
+                        codex_sandboxing::SandboxManager::new(),
+                        &permissions,
+                        command,
+                        repository,
+                        loopback,
+                    )?;
+                    if argv.first().map(String::as_str) != Some(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
+                        || argv.get(1).map(String::as_str) != Some("-p")
+                        || argv.len() < 3
+                    {
+                        return Err("managed_process_requires_native_sandbox".into());
+                    }
+                    codex_omd::host::deny_protected(&mut argv[2], protected)?;
+                    let mut command = Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE);
+                    command
+                        .args(&argv[1..])
+                        .env_clear()
+                        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                        .env("HOME", &scratch);
+                    command
+                }
+            };
+            command
+                .env("TMPDIR", &scratch)
+                .env("XDG_CACHE_HOME", &scratch)
+                .env("PYTHONDONTWRITEBYTECODE", "1");
+            for (name, value) in &input.environment {
+                match value {
+                    Some(value) => {
+                        command.env(name, value);
+                    }
+                    None => {
+                        command.env_remove(name);
+                    }
+                }
+            }
+            let mut child = command
+                .current_dir(repository)
+                .stdin(if input.stdin.is_some() {
+                    Stdio::null()
+                } else {
+                    Stdio::piped()
+                })
+                .stdout(Stdio::piped())
+                .stderr(if framing == Framing::Raw {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .process_group(0)
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            let stderr = child.stderr.take();
+            let stdin = child.stdin.take();
+            let Some(stdout) = child.stdout.take() else {
+                terminate(&mut child);
+                return Err("process_stdio_missing".into());
+            };
+            let (writer_sender, writer_receiver) = mpsc::sync_channel::<WriteRequest>(1);
+            if let Some(mut stdin) = stdin {
+                std::thread::spawn(move || {
+                    while let Ok((messages, reply)) = writer_receiver.recv() {
+                        let result = messages
+                            .iter()
+                            .try_for_each(|message| send_framed(&mut stdin, message, framing));
+                        let failed = result.is_err();
+                        let _ = reply.send(result);
+                        if failed {
+                            break;
+                        }
+                    }
+                });
+            }
+            let (sender, receiver) = mpsc::sync_channel(128);
+            let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let group = child.id();
+            let reaped = Arc::new(Mutex::new(false));
+            let frames = raster.as_ref().map(|(key, _, sink)| {
+                let reaped = reaped.clone();
+                blit_worker(key.clone(), sink.clone(), alive.clone(), move || {
+                    kill_group_if_alive(group, &reaped)
+                })
+            });
+            let mut binding = raster.as_ref().map(|(key, keys, _)| {
+                let sink = input_sink(writer_sender.clone(), group, reaped.clone());
+                let mut components = vec![(key.clone(), codex_omd::process_raster::Role::Raster)];
+                components.extend(
+                    keys.iter()
+                        .map(|keys| (keys.clone(), codex_omd::process_raster::Role::Keys)),
+                );
+                let binding = codex_omd::process_raster::Binding::prepare(
+                    thread,
+                    id,
+                    components,
+                    sink.clone(),
+                );
+                (binding, sink)
+            });
+            if let Some((binding, sink)) = &mut binding {
+                if input.pixels {
+                    let initialized = binding
+                        .pixels(&scratch.join("pixels.raw"), Some(generation))
+                        .and_then(|message| {
+                            sink(message)
+                                .then_some(())
+                                .ok_or("process_pixels_init_failed".to_owned())
+                        });
+                    if let Err(error) = initialized {
+                        terminate(&mut child);
+                        return Err(error);
+                    }
+                }
+                binding.publish();
+            }
+            let notifier = self.notifier.get().cloned();
+            let (owner, session) = (id.to_owned(), input.session.clone());
+            let mut readers: Vec<Reader> = if framing == Framing::Raw {
+                let mut stdout = RawReader::new(stdout, "stdout");
+                let mut readers: Vec<Reader> = vec![Box::new(move || stdout.read_chunk())];
+                if let Some(stderr) = stderr {
+                    let mut stderr = RawReader::new(stderr, "stderr");
+                    readers.push(Box::new(move || stderr.read_chunk()));
+                }
+                readers
+            } else {
+                let mut reader = BufReader::new(stdout);
+                vec![Box::new(move || read_framed(&mut reader, framing))]
+            };
+            let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
+            let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            if let Some(notifier) = notifier.clone() {
+                let (announced, owner, session, reaped) = (
+                    announced,
+                    owner.clone(),
+                    session.clone(),
+                    Arc::clone(&reaped),
+                );
+                std::thread::spawn(move || {
+                    if wait_for_exit(group).is_ok()
+                        && !*reaped.lock().unwrap_or_else(PoisonError::into_inner)
+                        && !announced.swap(true, std::sync::atomic::Ordering::AcqRel)
+                    {
+                        notifier(ProcessNotice {
+                            owner,
+                            session,
+                            output_bytes: None,
+                            exited: true,
+                            deliver: notify_exit,
+                        });
+                    }
+                });
+            }
+            let mut frames = frames;
+            for mut next in readers.drain(..) {
+                let (sender, frames, alive, open) =
+                    (sender.clone(), frames.take(), alive.clone(), open.clone());
+                let (notifier, owner, session) = (notifier.clone(), owner.clone(), session.clone());
+                let reader_reaped = Arc::clone(&reaped);
+                let queued = Arc::clone(&queued);
+                std::thread::spawn(move || {
+                    loop {
+                        let result = next();
+                        if let (Some(frames), Ok(message)) = (&frames, &result)
+                            && let Some(image) = message.get("blit")
+                        {
+                            frames.offer(image.clone());
+                            continue;
+                        }
+                        let terminal = result.is_err();
+                        if let Err(error) = &result
+                            && error.kind() != io::ErrorKind::UnexpectedEof
+                        {
+                            kill_group_if_alive(group, &reader_reaped);
+                        }
+                        if terminal && open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) > 1 {
+                            break;
+                        }
+                        let size = result.as_ref().map_or(0, |message| {
+                            serde_json::to_vec(message).map_or(0, |bytes| bytes.len())
+                        });
+                        while queued.load(std::sync::atomic::Ordering::Acquire) != 0
+                            && queued.load(std::sync::atomic::Ordering::Acquire) + size
+                                > QUEUED_BYTES
+                            && !*reader_reaped.lock().unwrap_or_else(PoisonError::into_inner)
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        queued.fetch_add(size, std::sync::atomic::Ordering::AcqRel);
+                        let bytes = (result.is_ok() && notify_output).then_some(size);
+                        if sender.send(result).is_err() || terminal {
+                            alive.store(false, std::sync::atomic::Ordering::Release);
+                            break;
+                        }
+                        if let (Some(notifier), Some(bytes)) = (&notifier, bytes) {
+                            notifier(ProcessNotice {
+                                owner: owner.clone(),
+                                session: session.clone(),
+                                output_bytes: Some(bytes),
+                                exited: false,
+                                deliver: true,
+                            });
+                        }
+                    }
+                });
+            }
+            Ok::<_, String>(ManagedProcess {
+                child,
+                unrestricted: unrestricted.is_some(),
+                sender: writer_sender,
+                receiver,
+                queued,
+                pending: None,
+                exited_at: None,
+                stdin: input.stdin.is_none(),
+                scratch: scratch.clone(),
+                last_used: Instant::now(),
+                reaped,
+                _raster: binding.map(|(binding, _)| binding),
+            })
+        })();
+        match launched {
+            Ok(process) => {
+                let mut records = self
+                    .records
+                    .lock()
+                    .map_err(|_| "process_records_poisoned")?;
+                if !admitted(&records) {
+                    return Err("process_session_limit_or_duplicate".into());
+                }
+                records.insert(key.clone(), Arc::new(Mutex::new(process)));
+                Ok(json!({"session":input.session,"running":true}))
+            }
+            Err(error) => {
+                let _ = fs::remove_dir_all(scratch);
+                Err(error)
+            }
+        }
+    }
+
+    fn stop(&self, key: &Key) -> Result<Value, String> {
+        let stopped = self
+            .records
+            .lock()
+            .map_err(|_| "process_records_poisoned")?
+            .remove(key);
+        Ok(json!({"stopped":stopped.is_some()}))
+    }
+
+    fn granted(
+        &self,
+        key: &Key,
+        os_access: Option<&codex_omd::ModOsAccess>,
+    ) -> Result<Session, String> {
+        let session = self.session(key)?;
+        let expired = session
+            .lock()
+            .map_err(|_| "process_session_poisoned")?
+            .unrestricted
+            && os_access.is_none();
+        if expired {
+            self.remove(key, &session);
+            return Err("grant_expired: os".into());
+        }
+        Ok(session)
+    }
+
+    fn status(
+        &self,
+        key: &Key,
+        os_access: Option<&codex_omd::ModOsAccess>,
+    ) -> Result<Value, String> {
+        let session = self.granted(key, os_access)?;
+        let mut process = session.lock().map_err(|_| "process_session_poisoned")?;
+        let (exited, grace) = process.settle()?;
+        let queued = !exited
+            || match process
+                .pending
+                .take()
+                .map_or_else(|| process.receiver.try_recv(), Ok)
+            {
+                Ok(next) => {
+                    let output = next.is_ok();
+                    process.pending = Some(next);
+                    output
+                }
+                Err(mpsc::TryRecvError::Empty) => grace.is_some_and(|grace| Instant::now() < grace),
+                Err(mpsc::TryRecvError::Disconnected) => false,
+            };
+        if !queued {
+            self.remove(key, &session);
+            return Err("process_stopped".into());
+        }
+        Ok(
+            json!({"session":key.2,"running":true,"idle_ms":process.last_used.elapsed().as_millis()}),
+        )
+    }
+
+    fn exchange(
+        &self,
+        key: &Key,
+        os_access: Option<&codex_omd::ModOsAccess>,
+        send: Vec<Value>,
+        wait_ms: u64,
+        active: impl Fn() -> bool,
+    ) -> Result<Value, String> {
+        let session = self.granted(key, os_access)?;
+        let mut process = session.lock().map_err(|_| "process_session_poisoned")?;
+        let (exited, grace) = process.settle()?;
+        if send.len() > 32 || wait_ms > 10_000 {
+            return Err("process_exchange_limit".into());
+        }
+        if !send.is_empty() && !process.stdin {
+            return Err("process_stdin_null".into());
+        }
+        if !send.is_empty()
+            && !exited
+            && let Err(error) = write_until(
+                &process.sender,
+                send,
+                Instant::now() + EXCHANGE_WRITE_TIMEOUT,
+                &active,
+            )
+        {
+            kill_group_if_alive(process.child.id(), &process.reaped);
+            self.remove(key, &session);
+            return Err(error);
+        }
+        process.last_used = Instant::now();
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
+        let deadline = grace.map_or(deadline, |grace| deadline.max(grace));
+        let mut messages = Vec::new();
+        let mut bytes = 1_usize;
+        while messages.len() < 64 {
+            if !active() {
+                self.remove(key, &session);
+                return Err("process_cancelled".into());
+            }
+            let next = if let Some(next) = process.pending.take() {
+                Ok(next)
+            } else if messages.is_empty() && Instant::now() < deadline {
+                process.receiver.recv_timeout(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(50)),
+                )
+            } else {
+                process.receiver.try_recv().map_err(|error| match error {
+                    mpsc::TryRecvError::Empty => mpsc::RecvTimeoutError::Timeout,
+                    mpsc::TryRecvError::Disconnected => mpsc::RecvTimeoutError::Disconnected,
+                })
+            };
+            match next {
+                Ok(Ok(message)) => {
+                    let size = serde_json::to_vec(&message)
+                        .map_err(|error| error.to_string())?
+                        .len();
+                    if !messages.is_empty() && bytes + size + 1 > EXCHANGE_BYTES {
+                        process.pending = Some(Ok(message));
+                        break;
+                    }
+                    bytes += size + 1;
+                    process
+                        .queued
+                        .fetch_sub(size, std::sync::atomic::Ordering::AcqRel);
+                    messages.push(message);
+                }
+                Ok(Err(error)) if !messages.is_empty() => {
+                    process.pending = Some(Err(error));
+                    break;
+                }
+                Ok(Err(error)) => {
+                    self.remove(key, &session);
+                    return Err(error.to_string());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    self.remove(key, &session);
+                    return Err("process_stopped".into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) if !messages.is_empty() => break,
+                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                    if exited {
+                        self.remove(key, &session);
+                        return Err("process_stopped".into());
+                    }
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            }
+        }
+        Ok(json!({"session":key.2,"messages":messages,"running":true}))
+    }
+}
+
+fn which(owner: ProcessOwner, arguments: Value) -> Result<Value, String> {
+    let ProcessOwner {
+        repository,
+        os_access,
+        ..
+    } = owner;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        names: Vec<String>,
+        sandbox: Option<String>,
+    }
+    let input: Input = serde_json::from_value(arguments).map_err(|error| error.to_string())?;
+    if input.names.is_empty() || input.names.len() > 8 {
+        return Err("process_candidate_limit".into());
+    }
+    let unrestricted = unrestricted_access(input.sandbox.as_deref(), os_access)?;
+    let found = input
+        .names
+        .iter()
+        .filter_map(|name| {
+            let path = match unrestricted {
+                Some(access) => {
+                    codex_omd::host::unrestricted_program(access, name, repository).ok()?
+                }
+                None => program(name, repository)?,
+            };
+            let metadata = fs::metadata(&path).ok()?;
+            if metadata.len() > 128 * 1024 * 1024 {
+                return None;
+            }
+            let sha256 = codex_omd::host::program_hash(&path).ok()?;
+            Some(json!({"name":name,"path":path,"sha256":sha256}))
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"found":found}))
 }
 
 fn unrestricted_access<'a>(
@@ -1529,6 +1577,7 @@ mod tests {
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -1551,7 +1600,7 @@ mod tests {
             .unwrap();
         assert_eq!(started["running"], true);
         let scratch = processes
-            .session(&("fixture".into(), 1, "framed".into()))
+            .session(&("fixture".into(), "source".into(), "framed".into()))
             .unwrap()
             .lock()
             .unwrap()
@@ -1597,6 +1646,7 @@ mod tests {
         let owner = ProcessOwner {
             thread: None,
             id: "raw-sandbox",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -1682,6 +1732,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             ProcessOwner {
                 thread: None,
                 id: "fixture",
+                source: "source",
                 generation: 1,
                 repository: &self.repository,
                 policy: &self.policy,
@@ -1722,10 +1773,30 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     }
 
     #[test]
+    fn a_reload_stops_only_the_sessions_whose_owner_changed() {
+        let fixture = Fixture::new();
+        fixture.start("kept", "read line", json!({})).unwrap();
+        let sources = |source: &str| BTreeMap::from([("fixture".to_owned(), source.to_owned())]);
+        let authorized = BTreeSet::from(["fixture".to_owned()]);
+        fixture
+            .processes
+            .cleanup_stale(&sources("source"), &BTreeSet::new());
+        assert_eq!(fixture.processes.running("fixture", "kept"), Some(true));
+        fixture
+            .processes
+            .cleanup_stale(&sources("edited"), &authorized);
+        assert_eq!(fixture.processes.running("fixture", "kept"), None);
+    }
+
+    #[test]
     fn liveness_releases_registry_before_waiting_for_process() {
         let fixture = Arc::new(Fixture::new());
         fixture.start("locked", "read line", json!({})).unwrap();
-        let key = ("fixture".to_owned(), 1, "locked".to_owned());
+        let key = (
+            "fixture".to_owned(),
+            "source".to_owned(),
+            "locked".to_owned(),
+        );
         let session = fixture.processes.session(&key).unwrap();
         let held = session.lock().unwrap();
         let count = Arc::strong_count(&session);
@@ -2033,6 +2104,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -2154,6 +2226,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -2226,6 +2299,12 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!alive(), "revoking the grant kills the whole process group");
+        start(owner, "lapsed").unwrap();
+        let sources = BTreeMap::from([("fixture".to_owned(), "source".to_owned())]);
+        processes.cleanup_stale(&sources, &BTreeSet::from(["fixture".to_owned()]));
+        assert_eq!(processes.running("fixture", "lapsed"), Some(true));
+        processes.cleanup_stale(&sources, &BTreeSet::new());
+        assert_eq!(processes.running("fixture", "lapsed"), None);
     }
 
     #[test]
@@ -2391,6 +2470,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -2443,6 +2523,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -2471,6 +2552,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,
@@ -2565,6 +2647,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
+            source: "source",
             generation: 1,
             repository: &repository,
             policy: &policy,

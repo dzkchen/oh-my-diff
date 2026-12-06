@@ -1,6 +1,6 @@
 [package]
 name = "codex-omd-extension"
-version = "0.172.0"
+version = "0.174.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -37,6 +37,7 @@ reqwest = { workspace = true, features = ["blocking", "rustls-tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "process", "time", "sync"] }
+tokio-util = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 codex-file-system = { workspace = true }

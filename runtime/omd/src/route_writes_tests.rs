@@ -25,7 +25,7 @@ fn store() -> (tempfile::TempDir, std::path::PathBuf, String, String) {
     set_host_check(check);
     let temp = tempfile::tempdir().unwrap();
     let store = temp.path().canonicalize().unwrap();
-    let profiles = CredentialProfiles::local(&store).unwrap();
+    let profiles = CredentialProfiles::open(&store).unwrap();
     let work = profiles.create("work", "chatgpt", None, None).unwrap().id;
     let home = profiles.create("home", "chatgpt", None, None).unwrap().id;
     std::fs::write(

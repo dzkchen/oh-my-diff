@@ -73,7 +73,7 @@ impl Mods {
                 "context_window": input.context_window, "hard": input.hard},
             "items": items.len(), "history": history::compaction_view(items),
             "summary_prompt": input.summary_prompt});
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let (reached, at_executor) = tokio::sync::oneshot::channel::<Value>();
         let (settled, results) = std::sync::mpsc::channel::<Value>();
         let (flag, mut reached) = (cancelled.clone(), Some(reached));
@@ -87,7 +87,7 @@ impl Mods {
                 .send(effective)
                 .map_err(|_| std::io::Error::other("compaction_stopped"))?;
             loop {
-                if flag.load(Ordering::Acquire) {
+                if flag.is_cancelled() {
                     return Err(std::io::Error::other("callback_cancelled"));
                 }
                 match results.recv_timeout(std::time::Duration::from_millis(20)) {
@@ -117,7 +117,7 @@ impl Mods {
             let (views, host) = (self.views.clone(), self.host.clone());
             let settle: CompactionSettle = Box::new(move |done: CompactionSettled| {
                 Box::pin(async move {
-                    let _cancel_on_drop = Cancellation(cancelled);
+                    let _cancel_on_drop = cancelled.drop_guard();
                     let executed = json!({"summary": done.summary,
                         "history": history::compaction_view(&done.history),
                         "usage": done.usage.and_then(|usage| serde_json::to_value(usage).ok()),

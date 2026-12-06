@@ -97,12 +97,16 @@ fn installed(codex_home: &Path) -> io::Result<Vec<(String, String, String, PathB
 }
 
 pub fn components(store: &ModStore, codex_home: &Path) -> io::Result<Value> {
+    let installed = installed(codex_home)?;
+    if installed.is_empty() {
+        return Ok(json!({"components": []}));
+    }
     let status = store.selection_status()?;
     let selections = status["selections"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let components = installed(codex_home)?
+    let components = installed
         .into_iter()
         .map(|(plugin, marketplace, version, root)| {
             let inspected = root.canonicalize().and_then(|root| inspect(&root));

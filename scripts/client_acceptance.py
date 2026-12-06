@@ -34,9 +34,8 @@ def reply(body, count):
     return [{"type": "message", "id": f"m{count}", "role": "assistant", "content": [{"type": "output_text", "text": "FIXTURE_DONE"}]}]
 
 
-def store_with(manager, store, mods, init=True):
-    if init:
-        call([manager, "init", store], ROOT)
+def store_with(manager, store, mods):
+    call([manager, "init", store], ROOT)
     for directory in mods:
         inspected = json.loads(call([manager, "inspect", directory], ROOT).stdout)
         call([manager, "trust", store, directory, inspected["sha256"], ",".join(inspected["manifest"]["capabilities"])], ROOT)
@@ -89,7 +88,9 @@ def driver(mode, url, repo, env, answer):
 def launch_client(tui, store):
     launched = store / "state-external_client.json"
     before = json.loads(launched.read_text())["value"].get("picked")
-    assert tui.command("/external_client:launch", "first run for this mod"), "first-run prompt for node"
+    tui.keys(b"\x15")
+    tui.type("/external_client:launch")
+    tui.pump(1.0)
     tui.keys(b"\r")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and json.loads(launched.read_text())["value"].get("picked") == before:
@@ -144,8 +145,6 @@ def main():
             (mods / "approval_desk/index.ts").write_text(desk_source.replace("label: 'Approvals'", "label: 'Approvals v2'"))
         elif need in ("disable_desk", "enable_desk"):
             call([manager, need.removesuffix("_desk"), store, mods / "approval_desk"], ROOT)
-        elif need == "trust_source":
-            store_with(manager, store, [mods / "approval_desk"], init=False)
         elif need == "restart_host":
             host.stop()
             host.start()

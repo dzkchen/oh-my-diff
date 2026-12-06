@@ -2,20 +2,21 @@ use super::Result;
 use super::code_cache::CacheRoot;
 use super::code_cache::CodeCache;
 use super::failure;
+use crate::host::Child;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Child;
-use std::process::ChildStdin;
-use std::process::ChildStdout;
 use std::process::Command;
-use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -64,7 +65,7 @@ const IDLE_AFTER: Duration = Duration::from_secs(5);
 /// Stops a runner, reporting whether the memory watchdog had already killed it.
 fn stop(mut child: Child) -> bool {
     let exceeded = untrack(child.id());
-    let _ = child.kill();
+    child.kill();
     let _ = child.wait();
     exceeded
 }
@@ -215,17 +216,12 @@ fn reap() {
 
 fn spawn() -> Result<Child> {
     let runner = runner_path()?;
-    super::store::check_runner(&runner)?;
-    let child = sandboxed(&runner)?
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let child = crate::host::spawn_child(&sandboxed(&runner)?, true, false)?;
     track(&child);
     Ok(child)
 }
 
-fn runner() -> Result<Child> {
+fn runner(event: &Value) -> Result<Child> {
     let mut spares = SPARES.lock().map_err(|_| failure("mod_runner_poisoned"))?;
     let busy = spares.1.is_some_and(|last| last.elapsed() < IDLE_AFTER);
     spares.1 = Some(Instant::now());
@@ -233,12 +229,13 @@ fn runner() -> Result<Child> {
         stop(child);
     }
     let warm = (!spares.0.is_empty()).then(|| spares.0.remove(0));
-    while spares.0.len() < if busy { BUSY_RUNNERS } else { 1 } {
+    while event != "inspect" && spares.0.len() < if busy { BUSY_RUNNERS } else { 1 } {
         match spawn() {
             Ok(child) => spares.0.push(child),
             Err(_) => break,
         }
     }
+    drop(spares);
     reap();
     warm.map_or_else(spawn, Ok)
 }
@@ -296,7 +293,111 @@ pub(super) fn kept_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
     request_line(&line)
 }
 
-fn lines(stdout: ChildStdout) -> (mpsc::Receiver<Vec<u8>>, std::thread::JoinHandle<()>) {
+const DIAGNOSTIC_BYTES: usize = 769;
+
+struct RunnerPipe<R> {
+    pipe: R,
+    shutdown: Arc<UnixStream>,
+    remaining_after_shutdown: usize,
+}
+
+impl<R: AsFd + Read> Read for RunnerPipe<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use rustix::event::{PollFd, PollFlags, poll};
+        let mut fds = [
+            PollFd::new(&self.pipe, PollFlags::IN),
+            PollFd::new(&*self.shutdown, PollFlags::IN),
+        ];
+        loop {
+            match poll(&mut fds, None) {
+                Err(rustix::io::Errno::INTR) => continue,
+                result => {
+                    result?;
+                    break;
+                }
+            }
+        }
+        if fds[1].revents().is_empty() {
+            return self.pipe.read(buf);
+        }
+        if self.remaining_after_shutdown == 0 || fds[0].revents().is_empty() {
+            return Ok(0);
+        }
+        let limit = buf.len().min(self.remaining_after_shutdown);
+        let count = self.pipe.read(&mut buf[..limit])?;
+        self.remaining_after_shutdown -= count;
+        Ok(count)
+    }
+}
+
+struct RunnerOutput {
+    shutdown: UnixStream,
+    lines: mpsc::Receiver<Vec<u8>>,
+    reader: std::thread::JoinHandle<()>,
+    errors: std::thread::JoinHandle<Vec<u8>>,
+}
+
+impl RunnerOutput {
+    fn new(stdout: File, stderr: File, wake: UnixStream, shutdown: UnixStream) -> Self {
+        let wake = Arc::new(wake);
+        let (lines, reader) = lines(RunnerPipe {
+            pipe: stdout,
+            shutdown: wake.clone(),
+            remaining_after_shutdown: 0,
+        });
+        let errors = std::thread::spawn(move || {
+            let mut pipe = RunnerPipe {
+                pipe: stderr,
+                shutdown: wake,
+                remaining_after_shutdown: DIAGNOSTIC_BYTES,
+            };
+            let mut output = Vec::new();
+            let mut chunk = [0; 1024];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(count) => output
+                        .extend_from_slice(&chunk[..count.min(DIAGNOSTIC_BYTES - output.len())]),
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            output
+        });
+        Self {
+            shutdown,
+            lines,
+            reader,
+            errors,
+        }
+    }
+
+    fn finish(self) -> Vec<u8> {
+        let _ = self.shutdown.shutdown(std::net::Shutdown::Write);
+        let _ = self.reader.join();
+        self.errors.join().unwrap_or_default()
+    }
+}
+
+fn start_runner(event: &Value) -> Result<(Child, File, RunnerOutput)> {
+    let (wake, shutdown) = UnixStream::pair()?;
+    let mut child = runner(event)?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        stop(child);
+        return Err(failure("missing_runner_pipe"));
+    };
+    Ok((
+        child,
+        stdin,
+        RunnerOutput::new(stdout, stderr, wake, shutdown),
+    ))
+}
+
+fn lines(
+    stdout: impl Read + Send + 'static,
+) -> (mpsc::Receiver<Vec<u8>>, std::thread::JoinHandle<()>) {
     let (sender, lines) = mpsc::channel();
     let reader = std::thread::spawn(move || {
         let mut stdout = BufReader::new(stdout);
@@ -323,7 +424,7 @@ const RUNNER_START: Duration = Duration::from_secs(10);
 
 #[allow(clippy::too_many_arguments)]
 fn converse(
-    stdin: &mut ChildStdin,
+    stdin: &mut File,
     lines: &mpsc::Receiver<Vec<u8>>,
     bytes: &[u8],
     cache: Option<&CodeCache>,
@@ -356,7 +457,7 @@ fn converse(
             break Err(failure("output_limit"));
         }
         let frame = match serde_json::from_slice::<Value>(&line) {
-            Ok(frame) if frame.get("call").is_some() => frame,
+            Ok(frame) if frame.get("call").is_some() || frame.get("call_batch").is_some() => frame,
             Ok(frame) if frame == serde_json::json!({"ready": true}) => {
                 deadline = budgeted();
                 continue;
@@ -388,10 +489,8 @@ fn converse(
 struct Warm {
     key: String,
     child: Child,
-    stdin: ChildStdin,
-    lines: mpsc::Receiver<Vec<u8>>,
-    reader: std::thread::JoinHandle<()>,
-    errors: std::thread::JoinHandle<Vec<u8>>,
+    stdin: File,
+    output: RunnerOutput,
     used: Instant,
     serve: bool,
     session: bool,
@@ -416,8 +515,7 @@ impl Warm {
             mounted.remove(&(owner.clone(), self.key.clone()));
         }
         let exceeded = stop(self.child);
-        let _ = self.reader.join();
-        (self.errors.join().unwrap_or_default(), exceeded)
+        (self.output.finish(), exceeded)
     }
 
     /// Stops a failed runner; a watchdog kill outranks the failure it caused.
@@ -586,9 +684,49 @@ static STEPPING: (Mutex<BTreeSet<String>>, Condvar) = (Mutex::new(BTreeSet::new(
 const WARM_RUNNERS: usize = 4;
 const PINNED_RUNNERS: usize = 4;
 const REUSED_RUNNERS: usize = 2;
-const MAX_REUSED_RUNNERS: usize = 16;
-static REUSED_POOL: Mutex<BTreeMap<u64, usize>> = Mutex::new(BTreeMap::new());
+const MAX_POOLED_RUNNERS: usize = 16;
+static POOL_SIZES: Mutex<BTreeMap<u64, PoolSize>> = Mutex::new(BTreeMap::new());
 const WARM_IDLE: Duration = Duration::from_secs(60);
+
+static PENDING_INSPECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(super) struct InspectedRunner(Option<Box<Warm>>);
+
+impl InspectedRunner {
+    fn hold(runner: Warm) -> Option<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if PENDING_INSPECTIONS
+            .try_update(Relaxed, Relaxed, |n| {
+                (n < MAX_POOLED_RUNNERS).then_some(n + 1)
+            })
+            .is_err()
+        {
+            runner.stop();
+            return None;
+        }
+        Some(Self(Some(Box::new(runner))))
+    }
+
+    pub(super) fn publish(mut self) {
+        if let Some(runner) = self.0.take() {
+            pool(*runner);
+        }
+    }
+}
+
+impl Drop for InspectedRunner {
+    fn drop(&mut self) {
+        if let Some(runner) = self.0.take() {
+            runner.stop();
+        }
+        PENDING_INSPECTIONS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub(super) enum Retention<'a> {
+    Callback(&'a dyn Fn(&Value) -> bool),
+    Inspection(&'a mut Option<InspectedRunner>),
+}
 
 static SESSION_KEYS: Mutex<std::collections::BTreeSet<String>> =
     Mutex::new(std::collections::BTreeSet::new());
@@ -668,37 +806,13 @@ fn mount(owner: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
-fn warm_runner(key: &str, serve: bool) -> Result<Warm> {
-    let mut child = runner()?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| failure("missing_stderr"))?;
-    let errors = std::thread::spawn(move || {
-        let mut stderr = stderr;
-        let mut output = Vec::new();
-        let mut chunk = [0; 1024];
-        while let Ok(count) = stderr.read(&mut chunk) {
-            if count == 0 {
-                break;
-            }
-            output.extend_from_slice(&chunk[..count.min(769 - output.len())]);
-        }
-        output
-    });
-    let stdin = child.stdin.take().ok_or_else(|| failure("missing_stdin"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| failure("missing_stdout"))?;
-    let (lines, reader) = lines(stdout);
+fn warm_runner(key: &str, serve: bool, event: &Value) -> Result<Warm> {
+    let (child, stdin, output) = start_runner(event)?;
     Ok(Warm {
         key: key.to_owned(),
         child,
         stdin,
-        lines,
-        reader,
-        errors,
+        output,
         used: Instant::now(),
         serve,
         session: false,
@@ -716,7 +830,7 @@ pub(super) fn evaluate_warm<R>(
     cache_root: Option<&CacheRoot>,
     budget: Duration,
     active: &dyn Fn() -> bool,
-    reusable: &dyn Fn(&Value) -> bool,
+    retention: Retention<'_>,
     host: &mut dyn FnMut(Value) -> Result<Value>,
 ) -> Result<Value>
 where
@@ -810,7 +924,7 @@ where
             if let Some(owner) = &pinned {
                 mount(owner, key)?;
             }
-            let mut warm = match warm_runner(key, request["serve"] == true) {
+            let mut warm = match warm_runner(key, request["serve"] == true, &request["event"]) {
                 Ok(warm) => warm,
                 Err(error) => {
                     if let (Some(owner), Ok(mut mounted)) = (&pinned, MOUNTED.lock()) {
@@ -829,7 +943,7 @@ where
     warm.kept = kept;
     let (output, _) = converse(
         &mut warm.stdin,
-        &warm.lines,
+        &warm.output.lines,
         &bytes,
         cache.as_ref(),
         fresh,
@@ -843,10 +957,12 @@ where
             return Err(memory_failure());
         }
         Ok(Some(value)) if value.get("error").is_none() => {
-            if reusable(&value) {
-                pool(warm);
-            } else {
-                warm.stop();
+            match retention {
+                Retention::Inspection(slot) => *slot = InspectedRunner::hold(warm),
+                Retention::Callback(reusable) if reusable(&value) => pool(warm),
+                Retention::Callback(_) => {
+                    warm.stop();
+                }
             }
             return Ok(value);
         }
@@ -859,26 +975,31 @@ where
     Err(warm.fail(error))
 }
 
-/// Keeps one warm callback runner per active package that takes non-render callbacks; every host in the process shares the pool, so it fits the host with the most such packages (`None` forgets a host).
-pub(super) fn size_reused_pool(host: u64, packages: Option<usize>) {
-    let mut sizes = REUSED_POOL.lock().unwrap_or_else(PoisonError::into_inner);
-    match packages {
-        Some(count) => sizes.insert(host, count),
+/// Packages in one host that take non-render callbacks and that render.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PoolSize {
+    pub(super) callbacks: usize,
+    pub(super) renders: usize,
+}
+
+/// Keeps one warm runner per active package for callbacks and one for renders; every host in the process shares the pools, so each fits the host with the most such packages (`None` forgets a host).
+pub(super) fn size_pools(host: u64, size: Option<PoolSize>) {
+    let mut sizes = POOL_SIZES.lock().unwrap_or_else(PoisonError::into_inner);
+    match size {
+        Some(size) => sizes.insert(host, size),
         None => sizes.remove(&host),
     };
 }
 
-fn reused_pool() -> usize {
-    reused_size(&REUSED_POOL.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
-fn reused_size(sizes: &BTreeMap<u64, usize>) -> usize {
-    sizes
+fn pool_size(packages: fn(&PoolSize) -> usize, least: usize) -> usize {
+    POOL_SIZES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
         .values()
+        .map(packages)
         .max()
-        .copied()
         .unwrap_or_default()
-        .clamp(REUSED_RUNNERS, MAX_REUSED_RUNNERS)
+        .clamp(least, MAX_POOLED_RUNNERS)
 }
 
 fn retire_warm(retire: impl FnMut(&mut Warm) -> bool) -> Vec<Warm> {
@@ -905,8 +1026,8 @@ fn pool(mut runner: Warm) {
     }
     let size = match kind {
         (_, Some(_)) => usize::MAX,
-        (true, None) => WARM_RUNNERS,
-        (false, None) => reused_pool(),
+        (true, None) => pool_size(|size| size.renders, WARM_RUNNERS),
+        (false, None) => pool_size(|size| size.callbacks, REUSED_RUNNERS),
     };
     let evicted = match WARM.lock() {
         Ok(mut runners) => {
@@ -986,25 +1107,10 @@ where
 {
     let cache = cache.and_then(|root| CodeCache::open(root, request));
     let bytes = offer(cache.as_ref(), request_line(request)?);
-    let mut child = runner()?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| failure("missing_stderr"))?;
-    let errors = std::thread::spawn(move || {
-        let mut output = Vec::new();
-        let _ = stderr.take(769).read_to_end(&mut output);
-        output
-    });
-    let mut stdin = child.stdin.take().ok_or_else(|| failure("missing_stdin"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| failure("missing_stdout"))?;
-    let (lines, reader) = lines(stdout);
+    let (mut child, mut stdin, pipes) = start_runner(&request["event"])?;
     let (output, deadline) = converse(
         &mut stdin,
-        &lines,
+        &pipes.lines,
         &bytes,
         cache.as_ref(),
         true,
@@ -1020,10 +1126,9 @@ where
         }
     }
     let exceeded = untrack(child.id());
-    let _ = child.kill();
+    child.kill();
     let status = child.wait();
-    let _ = reader.join();
-    let errors = errors.join().unwrap_or_default();
+    let errors = pipes.finish();
     if exceeded || overran {
         return Err(memory_failure());
     }

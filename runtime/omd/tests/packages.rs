@@ -84,6 +84,47 @@ fn request(path: &Path, capabilities: &[&str]) -> ModInstallRequest {
 }
 
 #[test]
+fn plugin_components_read_selections_only_for_installed_components() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let store = store(&temp);
+    let plugin = home.join("plugins/cache/local/fixture/1.0.0");
+    let descriptor = plugin.join(".codex-plugin");
+    std::fs::create_dir_all(&descriptor).unwrap();
+    let package = mod_package(&plugin, "fixture_mod", "1.0.0", &[], json!([]));
+    let inspected = ModStore::inspect_package(&package).unwrap();
+    let hash = inspected["sha256"].as_str().unwrap();
+    std::fs::write(
+        descriptor.join("omd.json"),
+        json!({"schema":1, "component":"fixture_mod", "sha256":hash}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        "[plugins.'fixture@local']\nenabled = true",
+    )
+    .unwrap();
+    store.trust(package.clone(), hash, vec![], "user").unwrap();
+    store.enable(&package, true).unwrap();
+    let components = || codex_omd::plugin_component::components(&store, &home);
+    let row = &components().unwrap()["components"][0];
+    assert_eq!(row["id"], "fixture_mod");
+    assert_eq!(row["installed"], true);
+    assert_eq!(row["enabled"], true);
+
+    std::fs::write(store.root().join("mods.json"), "invalid").unwrap();
+    assert!(components().is_err());
+    std::fs::write(
+        home.join("config.toml"),
+        "[plugins.'fixture@local']\nenabled = false",
+    )
+    .unwrap();
+    assert_eq!(components().unwrap(), json!({"components":[]}));
+    std::fs::write(home.join("config.toml"), "[").unwrap();
+    assert!(components().is_err());
+}
+
+#[test]
 fn local_updates_preview_preserve_edits_settings_and_rollback() {
     let temp = TempDir::new().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -128,13 +169,8 @@ fn local_updates_preview_preserve_edits_settings_and_rollback() {
     let mut untrusted: serde_json::Value = serde_json::from_slice(&original_config).unwrap();
     untrusted["mods"][0]["sha256"] = json!("untrusted");
     std::fs::write(&config_path, serde_json::to_vec_pretty(&untrusted).unwrap()).unwrap();
-    assert!(
-        store
-            .package_enable("fixture")
-            .unwrap_err()
-            .to_string()
-            .contains("source_changed")
-    );
+    store.package_enable("fixture").unwrap();
+    store.package_disable("fixture").unwrap();
     std::fs::write(&config_path, original_config).unwrap();
     store.package_enable("fixture").unwrap();
     assert_eq!(
@@ -166,7 +202,7 @@ fn local_updates_preview_preserve_edits_settings_and_rollback() {
         store.selection_status().unwrap()["selections"][0]["error"]
             .as_str()
             .unwrap()
-            .contains("source_changed")
+            .contains("capability_denied")
     );
     store.package_disable("fixture").unwrap();
     assert!(
@@ -174,7 +210,7 @@ fn local_updates_preview_preserve_edits_settings_and_rollback() {
             .package_enable("fixture")
             .unwrap_err()
             .to_string()
-            .contains("source_changed")
+            .contains("state_migration_required")
     );
     let selected = store.configuration().unwrap().mods[0].path.clone();
     store.require(&selected).unwrap();
@@ -236,9 +272,6 @@ fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
         "history_path",
         "active_cache",
         "active_path",
-        "managed_current",
-        "managed_previous",
-        "unreadable_managed",
         "indexed_source",
         "digest_symlink",
         "package_symlink",
@@ -307,22 +340,6 @@ fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
                 std::fs::write(
                     root.join("store/packages.lock.json"),
                     serde_json::to_vec(&lock).unwrap(),
-                )
-                .unwrap();
-            }
-            "unreadable_managed" => {
-                std::fs::write(root.join("store/managed.json"), "{broken").unwrap();
-            }
-            "managed_current" | "managed_previous" => {
-                let generation = json!({"generation":1,"policy_sha256":"fixture","packages":[{"id":"fixture","version":"1.0.0","sha256":oldest.integrity,"path":oldest.cache_path}]});
-                let deployment = if protection == "managed_previous" {
-                    json!({"generation":2,"policy_sha256":"fixture","packages":[],"previous":generation})
-                } else {
-                    generation
-                };
-                std::fs::write(
-                    root.join("store/managed.json"),
-                    serde_json::to_vec(&deployment).unwrap(),
                 )
                 .unwrap();
             }
@@ -1766,11 +1783,17 @@ fn mods_update_reviews_a_trusted_copy_again_after_its_source_changes_or_is_revok
     };
 
     std::fs::write(package.join("main.ts"), "export default () => { }\n").unwrap();
+    assert!(omd(&["list"]).contains("fixture 1.0.0 user on (selection)\n"));
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(package.join("mod.json")).unwrap()).unwrap();
+    manifest["capabilities"] = json!(["commands", "store"]);
+    std::fs::write(
+        package.join("mod.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
     let listed = omd(&["list"]);
-    assert!(
-        listed.contains("source_changed: fixture changed after it was trusted; review it in /omd or run omd mods update fixture\n"),
-        "{listed}"
-    );
+    assert!(listed.contains("capability_denied: fixture\n"), "{listed}");
     store.enable(&package, false).unwrap();
     let refused = store.enable(&package, true).unwrap_err().to_string();
     assert!(
@@ -1874,17 +1897,17 @@ fn approving_a_revoked_npm_package_again_keeps_its_pinned_version_offline() {
 }
 
 #[test]
-fn reinstalling_an_enabled_folder_mod_does_not_say_it_is_off() {
+fn installing_a_folder_mod_turns_it_on_unless_off_is_passed() {
     let temp = TempDir::new().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = root.join("store");
     ModStore::create(store.clone()).unwrap();
     let folder = package.to_str().unwrap();
-    let installed = omd_cli_install(&store, folder);
+    let installed = omd_cli_install(&store, &[folder, "--off"]);
     assert!(installed.contains("It is off"), "{installed}");
-    omd_cli(&store, &["enable", "fixture", "--yes"]);
-    let reinstalled = omd_cli_install(&store, folder);
+    assert!(!omd_cli(&store, &["list"]).contains("fixture 1.0.0 user on"));
+    let reinstalled = omd_cli_install(&store, &[folder]);
     assert!(
         reinstalled.contains("Installed fixture (user).") && !reinstalled.contains("It is off"),
         "{reinstalled}"
@@ -1892,9 +1915,10 @@ fn reinstalling_an_enabled_folder_mod_does_not_say_it_is_off() {
     assert!(omd_cli(&store, &["list"]).contains("fixture 1.0.0 user on"));
 }
 
-fn omd_cli_install(store: &Path, folder: &str) -> String {
+fn omd_cli_install(store: &Path, arguments: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_omd"))
-        .args(["install", folder, "--yes"])
+        .args(["install", "--yes"])
+        .args(arguments)
         .env(codex_omd::MOD_STORE_ENV, store)
         .output()
         .unwrap();
@@ -1953,5 +1977,41 @@ fn updating_a_mod_installed_at_another_scope_names_that_scope() {
     assert!(
         refused.contains("fixture is installed at scope project; pass --scope project"),
         "{refused}"
+    );
+}
+
+#[test]
+fn edited_user_folder_reenables_without_retrust_but_new_secrets_do_not() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let package = mod_package(&root, "fixture", "1.0.0", &["commands", "exec"], json!([]));
+    let store = store(&temp);
+    let install = request(&package, &["commands", "exec"]);
+    let plan = store.package_plan(install.clone()).unwrap();
+    let original = store.package_apply(install, &plan.confirmation).unwrap();
+    store.package_enable("fixture").unwrap();
+    std::fs::write(package.join("main.ts"), "export default () => {};\n").unwrap();
+    store.package_disable("fixture").unwrap();
+    let enabled = store.package_enable("fixture").unwrap();
+    assert_eq!(
+        enabled.packages["fixture"].integrity,
+        original.packages["fixture"].integrity
+    );
+    store
+        .save_configuration(&package, &Default::default(), Some(false), None, "fixture")
+        .unwrap();
+    store
+        .save_configuration(&package, &Default::default(), Some(true), None, "fixture")
+        .unwrap();
+    edit_manifest(&package, |manifest| {
+        manifest["exec_environment"] = json!(["API_KEY"]);
+    });
+    store.package_disable("fixture").unwrap();
+    assert!(
+        store
+            .package_enable("fixture")
+            .unwrap_err()
+            .to_string()
+            .contains("secret_environment_requires_explicit_trust")
     );
 }

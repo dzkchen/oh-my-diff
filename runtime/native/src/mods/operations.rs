@@ -21,14 +21,14 @@ pub(super) async fn data_call(
     authority: WorkspaceAuthority,
     caller: &Caller<'_>,
     request: ModHostCall,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
 ) -> Result<Value, String> {
     let mut hosts = data_hosts(lead, authority);
     let (id, source) = (caller.id.to_owned(), caller.source.to_owned());
     tokio::task::spawn_blocking(move || {
         hosts
             .call(&id, &source, &request.operation, request.arguments, || {
-                !cancelled.load(Ordering::Acquire)
+                !cancelled.is_cancelled()
             })
             .map_err(|error| error.to_string())
     })
@@ -321,7 +321,7 @@ pub(super) async fn dispatch(
     caller: Caller<'_>,
     call: Option<&ToolCall<'_>>,
     request: ModHostCall,
-    cancelled: &Arc<AtomicBool>,
+    cancelled: &CancellationToken,
 ) -> Result<Value, String> {
     dispatch_with_policy(core, lead, caller, call, request, cancelled, None).await
 }
@@ -332,7 +332,7 @@ pub(super) async fn dispatch_with_policy(
     caller: Caller<'_>,
     call: Option<&ToolCall<'_>>,
     request: ModHostCall,
-    cancelled: &Arc<AtomicBool>,
+    cancelled: &CancellationToken,
     policy: Option<&codex_protocol::models::PermissionProfile>,
 ) -> Result<Value, String> {
     let id = caller.id.to_owned();
@@ -354,7 +354,7 @@ async fn run(
     caller: Caller<'_>,
     call: Option<&ToolCall<'_>>,
     request: ModHostCall,
-    cancelled: &Arc<AtomicBool>,
+    cancelled: &CancellationToken,
     policy: Option<&codex_protocol::models::PermissionProfile>,
 ) -> Result<Value, String> {
     let host = &lead.host;
@@ -370,7 +370,7 @@ async fn run(
     }
     let active = {
         let cancelled = cancelled.clone();
-        move || !cancelled.load(Ordering::Acquire)
+        move || !cancelled.is_cancelled()
     };
     if codex_omd::host::served(&operation) {
         if operation == "exec.run" && request.arguments.get("snapshot").is_some() {
@@ -502,7 +502,11 @@ async fn run(
         crate::generic_host::process_request_allowed(caller.grants.as_ref(), &request)?;
         let authority = authority(lead, call).await?;
         let processes = lead.session.processes.clone();
-        let (id, generation) = (caller.id.to_owned(), caller.generation);
+        let (id, source, generation) = (
+            caller.id.to_owned(),
+            caller.source.to_owned(),
+            caller.generation,
+        );
         let started = (operation == "process.start").then(|| request.arguments.clone());
         let protected = host.protected_paths();
         let os_access = caller
@@ -526,6 +530,11 @@ async fn run(
                     &authority.repository,
                     &store,
                     &id,
+                    &|path| {
+                        authority
+                            .policy
+                            .can_write_local_path_with_cwd(path, &authority.repository)
+                    },
                     &active,
                 )?;
             }
@@ -533,6 +542,7 @@ async fn run(
                 crate::managed_process::ProcessOwner {
                     thread: Some(&thread),
                     id: &id,
+                    source: &source,
                     generation,
                     repository: &authority.repository,
                     policy: &authority.policy,
@@ -615,7 +625,14 @@ async fn run(
     if operation.starts_with("providers.") || operation.starts_with("sidecars.") {
         return core
             .services
-            .call(&core.runtime, lead, caller.id, caller.generation, request)
+            .call(
+                &core.runtime,
+                lead,
+                caller.id,
+                caller.source,
+                caller.generation,
+                request,
+            )
             .await;
     }
     match operation.as_str() {
@@ -741,7 +758,7 @@ async fn run(
                 .get_thread(lead.thread)
                 .await
                 .map_err(|error| error.to_string())?;
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err("callback_cancelled".into());
             }
             let accepted = tokio::select! {
@@ -749,7 +766,7 @@ async fn run(
                 result = thread.interrupt_if_no_pending_input(&input.turn_id) => {
                     result.map_err(|error| error.to_string())?
                 }
-                () = super::agents::until_cancelled(cancelled) => {
+                () = cancelled.cancelled() => {
                     return Err("callback_cancelled".into());
                 }
             };
@@ -787,6 +804,7 @@ fn trust_start(
     repository: &std::path::Path,
     store: &std::path::Path,
     id: &str,
+    writable: &dyn Fn(&std::path::Path) -> bool,
     active: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let (Some(name), Some(path), Some(sha256)) = (
@@ -803,7 +821,7 @@ fn trust_start(
     if codex_omd::host::program_hash(path).ok().as_deref() != Some(sha256) {
         return Err("process_executable_changed".to_owned());
     }
-    if !codex_omd::program_trust::ensure(store, id, path, sha256, active)? {
+    if !codex_omd::program_trust::ensure(store, id, path, sha256, repository, writable, active)? {
         return Err("process_program_declined".to_owned());
     }
     Ok(())
@@ -856,6 +874,7 @@ mod tests {
                 repository.path(),
                 store.path(),
                 "m",
+                &|_| true,
                 &|| true,
             )
         };

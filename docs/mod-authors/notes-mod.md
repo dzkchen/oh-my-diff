@@ -148,16 +148,9 @@ The test sets `max_notes` to 2, adds three notes and checks that only the last t
 pnpm test
 ```
 
-It exits with status 0 and prints each step's value, starting with:
-
-```json
-"value": {
-  "saved": "one",
-  "count": 1
-}
-```
-
-If a step fails, the report names the step and the line in `index.ts`.
+It exits with status 0 and prints each step's value as JSON; `pnpm test --summary` prints
+`test: 5 passed, 0 failed (5 scenario steps)` instead. If a step fails, `pnpm test` names the step, and for a thrown
+error the line in `index.ts`.
 
 ## 5. Try it against a scratch store
 

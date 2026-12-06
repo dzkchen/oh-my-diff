@@ -6,7 +6,7 @@ Start with the contents below; the [glossary](glossary.md) defines the terms the
 
 ## Version
 
-This reference matches `@oh-my-diff/mod-api` and host API `1.0.0` and Codex `0.172.0`.
+This reference matches `@oh-my-diff/mod-api` and host API `1.0.0` and Codex `0.174.0`.
 `omd-mod status` reports the OMD release as `host.omd`. A package's `compatibility.releases` is matched against that
 version. The host loads only mods for this API version. [`api.d.ts`](../api.d.ts) is the complete typed surface.
 
@@ -36,6 +36,7 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 
 | Page | Covers |
 | --- | --- |
+| [The common path](common-path.md) | The five members most mods need (`command`, `tool`, `state`, `settings`, `on`) in one mod, the alternatives, and option naming |
 | [Authoring](authoring.md) | Author commands, generated declarations, TypeScript tests, `mod.test.json`, watch, JSX, diagnostics, the cost report |
 | [Packaging](packaging.md) | Package commands, requests, sources, npm, indexes, manifests and `codex_config`, `packages.*` controls, package assets (`api.assets.read`), enablement, rollback, the security log |
 | [Settings](settings.md) | `settings.write`, settings schema defaults, the settings file, manifest `environment` |
@@ -60,7 +61,7 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 | [Running commands](running-commands.md) | `exec.run` arguments, sandbox, limits, results, output artifacts, guards, runs against a snapshot |
 | [Workspace files](workspace-files.md) | Workspace reads, lists and transactions, renames, `workspace_change`, `workspace.watch`, snapshots |
 | [State and storage](state-and-storage.md) | `store.*`, evidence and binary evidence, SVG assets, `api.state`, `api.uiState`, `state_scope`, migration, reactive state |
-| [Managed processes](managed-processes.md) | `process.*`, framing, raw streams, process environment, notifications, adapters, kernels, `api.host.tryCall` |
+| [Managed processes](managed-processes.md) | `process.*`, framing, raw streams, process environment, notifications, adapters, kernels, `api.host.tryCall` and `tryCallAll` |
 | [Events and lifecycle](events-and-lifecycle.md) | Every event, channels, timers, `api.time`, lifecycle events, `api.hook` and classic hooks |
 | [Contracts and receipts](contracts.md) | Contract documents and selection, `receipts.submit`, gates, the finding ledger, restrictions |
 | [Agents](agents.md) | `agents.spawn`, handles, parent history, failures, native subagents, definitions, `agent_spawn`, inventory, `workspace.integrate` |
@@ -89,12 +90,11 @@ The pages are grouped by area. A heading that ends with a name in parentheses, s
 | [Graphics](graphics.md) | `image`, `terminal.image_sample`, rasters, `terminal.blit`, the underlay, raster processes, pixel buffers |
 | [Terminal operations](terminal-operations.md) | `terminal.*` operations, selection and clipboard, terminal identity, the `terminal` event `client` |
 
-### Protected authority and managed deployment
+### Protected authority
 
 | Page | Covers |
 | --- | --- |
-| [Protected authority (macOS)](protected-authority.md) | The authority broker, what it protects, its trust boundary, pinning and reset |
-| [Administrator policy and managed deployment](administrator-policy.md) | The policy file, controls and refusals, managed packages, `package-sync`, recovery |
+| [Protected authority (macOS)](protected-authority.md) | The trust model, what OMD protects, and what a same-user process can still do |
 
 ### Plugins and external clients
 

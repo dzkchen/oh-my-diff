@@ -41,7 +41,7 @@ Each mod's README in [`mods/first-party`](../mods/first-party) lists its setting
 ## Experimental
 
 These haven't been tested fully yet, so no install profile installs them. Install one from Available in `/mods`, then
-turn it on there (from a shell: `omd install ID`, then `omd mods enable ID`). [Support](support.md#versions) lists the Node versions.
+turn it on there (from a shell, `omd install ID` does both). [Support](support.md#versions) lists the Node versions.
 
 | Mod | What it does | What it needs |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ turn it on there (from a shell: `omd install ID`, then `omd mods enable ID`). [S
 | [`omd_git`](../mods/first-party/omd_git/README.md) | A lazygit-style Git panel in the workspace dock: stage files and hunks, branches, commits, stash, push and pull; `/git` | `omd_workspace` turned on and `git` on your `PATH` |
 | [`omd_files`](../mods/first-party/omd_files/README.md) | A file manager in the workspace dock with parent, current-folder and preview columns, tabs, search, frequently used files and file operations; `/files` | `omd_workspace` turned on; `omd_frecency` for the jump list |
 | [`omd_plan_removal`](../mods/first-party/omd_plan_removal/README.md) | Removes `/plan` and plan mode, also for apps that connect to Codex such as T3 Code | |
-| [`omd_awake`](../mods/first-party/omd_awake/README.md) | `/awake` keeps the Mac awake during turns and subagent work, including with the lid closed, then releases the hold. Replaces Codex's Prevent sleep while running | macOS; lid-closed needs the authority broker (`omd-package broker install`) |
+| [`omd_awake`](../mods/first-party/omd_awake/README.md) | `/awake` replaces Codex's Prevent sleep while running: keeps the Mac awake while turns or subagents run, and lets it sleep once they finish | macOS |
 | [`omd_verify_stop`](../mods/first-party/omd_verify_stop/README.md) | When the agent stops after editing code without a passing test or check, asks it once to verify, and once more to fix a failed check | The autonomous grant |
 | [`omd_edit_guard`](../mods/first-party/omd_edit_guard/README.md) | Syntax-checks each file an edit or shell command changes and tells the model at once when the edit broke it (Python, JSON, JavaScript, shell, Ruby, PHP, Go) | The checker on the sandbox's `PATH` |
 | [`omd_loop_guard`](../mods/first-party/omd_loop_guard/README.md) | Tells the agent when a tool call keeps returning the same error or output, so it changes approach instead of looping | |
@@ -83,8 +83,8 @@ to 31%) with no measurable change in pass rate. The pilot used one model on 43 t
 
 ## Ports
 
-No install profile installs these. Install one from Available in `/mods`, then turn it on there (from a shell:
-`omd install ID`, then `omd mods enable ID`). Their READMEs are in [`mods/ports`](../mods/ports).
+No install profile installs these. Install one from Available in `/mods`, then turn it on there (from a shell,
+`omd install ID` does both). Their READMEs are in [`mods/ports`](../mods/ports).
 
 | Mod | What it does |
 | --- | --- |

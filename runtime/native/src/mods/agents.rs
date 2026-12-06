@@ -647,7 +647,6 @@ mod history_tests {
                 message: "é".repeat(2048),
                 codex_error_info: code,
                 misalignment: None,
-                rejected_audio_file_ids: Vec::new(),
             };
             let failure = classify_error(&error.codex_error_info, &error.message);
             assert_eq!(failure["category"], category);
@@ -664,7 +663,6 @@ mod history_tests {
                     .into(),
             codex_error_info: Some(Kind::Other),
             misalignment: None,
-            rejected_audio_file_ids: Vec::new(),
         };
         assert_eq!(
             classify_error(&disconnected.codex_error_info, &disconnected.message)["category"],
@@ -744,7 +742,8 @@ impl Notifier {
                 Ok(runtime) if runtime.registered(&mod_id, "agent_end") => facts(&runtime),
                 _ => return,
             };
-            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancelled = CancellationToken::new();
+            let _cancellation = cancelled.clone().drop_guard();
             if let Err(error) = codex_omd::invoke_shared(
                 &notifier.runtime,
                 &mod_id,
@@ -1540,7 +1539,7 @@ impl Agents {
         lead: &Lead,
         caller: &operations::Caller<'_>,
         arguments: Value,
-        cancelled: &Arc<AtomicBool>,
+        cancelled: &CancellationToken,
     ) -> Result<Value, String> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -1548,7 +1547,7 @@ impl Agents {
             call_ids: Option<Vec<String>>,
         }
         let input: Input = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err("history_capture_cancelled".into());
         }
         lead.session
@@ -1582,7 +1581,7 @@ impl Agents {
         ))
         .await
         .map_err(|e| e.to_string())??;
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err("history_capture_cancelled".into());
         }
         Ok(json!({"evidence":evidence,"provenance":provenance}))
@@ -1608,7 +1607,7 @@ impl Agents {
         lead: &Lead,
         caller: &operations::Caller<'_>,
         mut arguments: Value,
-        cancelled: &Arc<AtomicBool>,
+        cancelled: &CancellationToken,
         environment: Arc<codex_omd::host::Environment>,
         mut authority: crate::workspace_operations::WorkspaceAuthority,
         policy: Option<codex_protocol::models::PermissionProfile>,
@@ -1659,7 +1658,7 @@ impl Agents {
         let cancelled = cancelled.clone();
         let candidate = reference.sha256.clone();
         let (result, evidence) = tokio::task::spawn_blocking(move || {
-            let active = || !cancelled.load(Ordering::Acquire) && session.task.check_active().is_ok();
+            let active = || !cancelled.is_cancelled() && session.task.check_active().is_ok();
             if !active() { return Err("snapshot_execution_cancelled".to_owned()); }
             std::fs::create_dir_all(&session.scratch).map_err(|e| e.to_string())?;
             if session.scratch.canonicalize().map_err(|e| e.to_string())? != session.scratch {
@@ -1730,7 +1729,7 @@ impl Agents {
         lead: &Lead,
         caller: &operations::Caller<'_>,
         value: Value,
-        cancelled: &Arc<AtomicBool>,
+        cancelled: &CancellationToken,
     ) -> Result<Value, String> {
         let input: snapshots::Capture = serde_json::from_value(value).map_err(|e| e.to_string())?;
         let (snapshot, digest) = self.capture(lead, caller, &input, cancelled).await?;
@@ -1745,7 +1744,7 @@ impl Agents {
         lead: &Lead,
         caller: &operations::Caller<'_>,
         value: Value,
-        cancelled: &Arc<AtomicBool>,
+        cancelled: &CancellationToken,
     ) -> Result<Value, String> {
         let input: snapshots::Capture = serde_json::from_value(value).map_err(|e| e.to_string())?;
         let (_, digest) = self.capture(lead, caller, &input, cancelled).await?;
@@ -1757,12 +1756,12 @@ impl Agents {
         lead: &Lead,
         caller: &operations::Caller<'_>,
         input: &snapshots::Capture,
-        cancelled: &Arc<AtomicBool>,
+        cancelled: &CancellationToken,
     ) -> Result<(codex_omd::Snapshot, String), String> {
         let authority = crate::workspace_operations::WorkspaceAuthority::for_lead(lead).await?;
         let protected = lead.host.protected_paths();
         let task = lead.session.task.clone();
-        let active = || !cancelled.load(Ordering::Acquire) && task.check_active().is_ok();
+        let active = || !cancelled.is_cancelled() && task.check_active().is_ok();
         if !active() {
             return Err("snapshot_cancelled".into());
         }
@@ -1810,7 +1809,7 @@ impl Agents {
             let task = task.clone();
             tokio::task::spawn_blocking(move || {
                 snapshots::capture(&authority, &protected, &approved, limit, &|| {
-                    !cancelled.load(Ordering::Acquire) && task.check_active().is_ok()
+                    !cancelled.is_cancelled() && task.check_active().is_ok()
                 })
             })
             .await
@@ -2052,7 +2051,7 @@ impl Agents {
         lead: &Lead,
         caller: &operations::Caller<'_>,
         request: codex_omd::ModHostCall,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<Value, String> {
         lead.session
             .task
@@ -2168,7 +2167,7 @@ impl Agents {
                     drop(agent);
                     tokio::select! {
                         _ = tokio::time::timeout(deadline, wait_finished(&slot, Agent::finished)) => (),
-                        () = until_cancelled(cancelled) => {
+                        () = cancelled.cancelled() => {
                             waiter.done(false).await;
                             return Err("callback_cancelled".into());
                         }
@@ -2320,7 +2319,7 @@ impl Agents {
         else {
             let route = core
                 .services
-                .route(caller.id, caller.generation, &request.route)
+                .route(caller.id, caller.source, &request.route)
                 .await?;
             unchanged_model(request, &route)?;
             return Ok((route, false));
@@ -2353,7 +2352,7 @@ impl Agents {
         caller: &operations::Caller<'_>,
         fork: bool,
         value: Value,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<Value, String> {
         let started = std::time::Instant::now();
         let request: Complete = serde_json::from_value(value).map_err(|e| e.to_string())?;
@@ -2463,7 +2462,7 @@ impl Agents {
         if let Some(job) = &mut agent.job {
             let waited = tokio::select! {
                 result = tokio::time::timeout(deadline, job) => result.map_err(|_| "model_complete_timeout"),
-                () = until_cancelled(cancelled) => Err("callback_cancelled"),
+                () = cancelled.cancelled() => Err("callback_cancelled"),
             };
             match waited {
                 Ok(result) => {
@@ -3196,12 +3195,6 @@ impl Agents {
 async fn wait_finished<T>(slot: &tokio::sync::Mutex<T>, finished: impl Fn(&T) -> bool) {
     while !finished(&*slot.lock().await) {
         tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-}
-
-pub(super) async fn until_cancelled(cancelled: &AtomicBool) {
-    while !cancelled.load(Ordering::Acquire) {
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
