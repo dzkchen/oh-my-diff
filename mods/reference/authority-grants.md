@@ -31,7 +31,8 @@ Requires the `os` and `exec` capabilities. `os` without `os_access`, or the reve
 - A program is `*`, a bare name resolved on `PATH` outside the
   [repository](state-and-storage.md#session-directory-and-repository), or an absolute path.
 - A program inside the repository runs only when its absolute path is listed.
-- With `network: false`, unsandboxed runs use a profile that denies IP networking only.
+- With `network: false`, unsandboxed runs use a profile that denies IP networking only. On Linux a seccomp filter
+  denies every socket except Unix sockets and sets `no_new_privs`.
 - Unsandboxed `exec.run`, `process.start` and `terminal.pty` ask once per mod and binary for programs in the
   repository, temporary roots or other agent-writable paths, and again when the binary's hash changes. A callback outside a command waits for
   the answer. System and Homebrew programs outside those roots need only the mod's `os_access` allow-list.

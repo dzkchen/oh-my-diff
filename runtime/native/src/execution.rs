@@ -209,6 +209,7 @@ pub(super) fn isolated(
     ]
     .into_iter()
     .map(PathBuf::from)
+    .chain(git().parent().map(Path::to_path_buf))
     .filter(|p| p.exists());
     let allowed_reads: Vec<_> = reads
         .iter()
@@ -275,7 +276,7 @@ pub(super) fn isolated(
         ("PATH".into(), path),
         ("HOME".into(), root.display().to_string()),
         ("TMPDIR".into(), root.join(".omd-tmp").display().to_string()),
-        ("LANG".into(), "en_US.UTF-8".into()),
+        ("LANG".into(), LANG.into()),
         ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
         ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
     ]);
@@ -301,6 +302,42 @@ pub(super) fn isolated(
 }
 
 const ONE_SHOT: Duration = Duration::from_secs(300);
+#[cfg(target_os = "macos")]
+const LANG: &str = "en_US.UTF-8";
+#[cfg(not(target_os = "macos"))]
+const LANG: &str = "C.UTF-8";
+
+#[cfg(target_os = "macos")]
+fn git() -> PathBuf {
+    PathBuf::from("/Library/Developer/CommandLineTools/usr/bin/git")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn git() -> PathBuf {
+    std::env::var_os("PATH")
+        .iter()
+        .flat_map(std::env::split_paths)
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/git"))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn sandboxed_argv(config: &Config, argv: Vec<String>) -> Result<Vec<String>, String> {
+    let profile = config.permissions.effective_permission_profile();
+    let network = if profile.network_sandbox_policy().is_enabled() {
+        codex_omd_sandbox::Network::All
+    } else {
+        codex_omd_sandbox::Network::None
+    };
+    let policy = crate::sandbox::linux_policy(
+        &profile.file_system_sandbox_policy(),
+        config.cwd.as_path(),
+        &[],
+        network,
+    )?;
+    crate::sandbox::linux_argv(&policy, argv)
+}
 
 pub(super) async fn command(
     task: &Task,
@@ -314,9 +351,19 @@ pub(super) async fn command(
     if remaining.is_zero() {
         return Err("task deadline exceeded".into());
     }
+    #[cfg(target_os = "linux")]
+    let (command, profile) = (
+        sandboxed_argv(config, argv.clone())?,
+        PermissionProfile::from_runtime_permissions(
+            &FileSystemSandboxPolicy::unrestricted(),
+            NetworkSandboxPolicy::Enabled,
+        ),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (command, profile) = (argv.clone(), config.permissions.effective_permission_profile());
     let result = process_exec_tool_call(
         ExecParams {
-            command: argv.clone(),
+            command,
             cwd: config.cwd.clone(),
             expiration: ExecExpiration::Timeout(remaining.min(limit)),
             capture_policy: ExecCapturePolicy::Controlled {
@@ -331,7 +378,7 @@ pub(super) async fn command(
             arg0: None,
             file_system_helper_sandbox: config.permissions.file_system_helper_sandbox,
         },
-        &config.permissions.effective_permission_profile(),
+        &profile,
         &config.cwd,
         config.permissions.workspace_roots(),
         &config.codex_linux_sandbox_exe,
@@ -356,7 +403,7 @@ pub(super) async fn all_paths(
         output_bytes,
         config,
         vec![
-            "/Library/Developer/CommandLineTools/usr/bin/git".into(),
+            git().display().to_string(),
             "-c".into(),
             "core.fsmonitor=false".into(),
             "-c".into(),
@@ -451,16 +498,13 @@ pub(super) async fn apply_candidate(
     candidate
         .write_new(&delta.join("b"), bytes)
         .map_err(error)?;
+    let program = git().display().to_string();
     let git = |args: &[&str]| {
-        [
-            "/Library/Developer/CommandLineTools/usr/bin/git",
-            "-c",
-            "core.fsmonitor=false",
-        ]
-        .iter()
-        .chain(args)
-        .map(|arg| (*arg).to_owned())
-        .collect::<Vec<String>>()
+        [program.as_str(), "-c", "core.fsmonitor=false"]
+            .iter()
+            .chain(args)
+            .map(|arg| (*arg).to_owned())
+            .collect::<Vec<String>>()
     };
     let diff = command(
         task,

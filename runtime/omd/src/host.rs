@@ -142,6 +142,10 @@ pub fn codex_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
 }
 
+pub fn protected_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
+    extra.iter().cloned().chain(credential_paths()).collect()
+}
+
 fn credential_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     codex_home()
@@ -786,8 +790,8 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     let path = Path::new(name);
     if path.is_absolute() {
         let canonical = path.canonicalize().ok()?;
-        return (canonical == path
-            && canonical.is_file()
+        return (canonical.is_file()
+            && !crate::agent_writable(path, repository)
             && !crate::agent_writable(&canonical, repository))
         .then_some(canonical);
     }
@@ -869,6 +873,18 @@ fn unrestricted_command_from(
 ) -> Result<Command, String> {
     let mut command = if access.network {
         Command::new(program)
+    } else if cfg!(target_os = "linux") {
+        let argv = codex_omd_sandbox::Policy {
+            network: codex_omd_sandbox::Network::Unix,
+            ..Default::default()
+        }
+        .wrap(
+            &codex_omd_sandbox::helper()?,
+            vec![program.display().to_string()],
+        )?;
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        command
     } else if !cfg!(target_os = "macos") {
         return Err("exec_sandbox_unavailable".to_owned());
     } else {
@@ -2195,6 +2211,14 @@ mod installation_tests {
         let resolve = |program: &Path| resolve_program(program.to_str().unwrap(), &launch);
         assert_eq!(resolve(&planted), None);
         assert_eq!(resolve(&outside), Some(outside.clone()));
+        let [link, planted_link, into_launch] =
+            [root.join("link"), launch.join("link"), root.join("into")];
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
+        std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
+        assert_eq!(resolve(&link), Some(outside.clone()));
+        assert_eq!(resolve(&planted_link), None);
+        assert_eq!(resolve(&into_launch), None);
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(resolve(&outside), None);
     }

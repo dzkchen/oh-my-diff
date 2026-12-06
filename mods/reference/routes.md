@@ -278,6 +278,10 @@ Sidecars, [provider services](#provider-services) and [request helpers](#request
 service grant. The host launches each one from a private, read-only snapshot of the package's loaded entrypoint and
 assets, with their relative paths preserved. Original package paths are denied to the child.
 
+On Linux each one, one-shot or long-running, runs under `omd-sandbox`
+([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)) with its grant's paths. A grant with network
+access has no socket restriction; otherwise the service has no network.
+
 A grant may include `code_roots`. Each entry maps a canonical dependency directory to the SHA-256 of its sorted JSON
 `[relativePath, kind, value]` rows. `kind` is `file` with a content SHA-256 or `link` with an internal relative
 target. Verified bytes are copied without reopening the source. `OMD_SERVICE_ROOT` names the snapshot root, under

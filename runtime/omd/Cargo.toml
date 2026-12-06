@@ -23,6 +23,7 @@ codex-utils-sleep-inhibitor = { workspace = true }
 codex-features = { workspace = true }
 codex-core-plugin-common = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
+codex-omd-sandbox = { workspace = true }
 unicode-width = "=0.2.1"
 
 [lints]

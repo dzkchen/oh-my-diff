@@ -227,8 +227,9 @@ turned off in a running host comes back with `/omd` > Reload mods.
 
 ## Runner environment
 
-Each runner process gives mod code the globals below and has the memory limits after them. The manifest
-`environment` field that allows `crypto` is described in [Settings](settings.md#manifest-environment).
+Each runner process gives mod code the globals below and has the memory limits and, on Linux, the sandbox after
+them. The manifest `environment` field that allows `crypto` is described in
+[Settings](settings.md#manifest-environment).
 
 ### Text encoding and `crypto`
 
@@ -267,3 +268,17 @@ ids and versions with plain string and digit comparisons.
 
 Each runner process has a 64 MiB V8 old-space limit, and the host kills a runner whose physical memory
 (ArrayBuffers and other off-heap data included) passes 512 MiB. Either fails the callback with `mod_out_of_memory`.
+On Linux the host measures the runner's lifetime peak resident memory (`VmHWM`) minus its file-backed pages
+(`RssFile`), so the limit means the same as the peak physical footprint macOS reports.
+
+### Runner sandbox on Linux
+
+On Linux `omd-runner` locks itself down at the start of `main`, before it starts any thread:
+
+- Landlock leaves only `/proc/<own pid>`, `/sys/devices/system/cpu`, `/dev/urandom`, `/dev/random` and `/dev/null`
+  readable.
+- seccomp denies every socket, `exec`, new processes (`clone` without `CLONE_THREAD`) and signals to other
+  processes, plus the system calls the [command sandbox](running-commands.md#the-sandbox-on-linux) denies.
+- `PR_SET_DUMPABLE` and `RLIMIT_CORE` are set to 0.
+
+If it can't apply these, the runner fails closed with `runner_sandbox_unavailable`.

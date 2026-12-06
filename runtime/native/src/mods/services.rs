@@ -958,15 +958,9 @@ impl Services {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-async fn request_output(_config: &Config, _command: Vec<String>) -> Result<Value, String> {
-    Err("service_sandbox_unavailable".into())
-}
-
 #[cfg(target_os = "macos")]
-async fn request_output(config: &Config, command: Vec<String>) -> Result<Value, String> {
+fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, String> {
     use codex_sandboxing::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     let profile = config.permissions.effective_permission_profile();
     let argv = crate::managed_process::seatbelt_command(
         codex_sandboxing::SandboxManager::new(),
@@ -978,7 +972,23 @@ async fn request_output(config: &Config, command: Vec<String>) -> Result<Value, 
     if argv.first().map(String::as_str) != Some(MACOS_PATH_TO_SEATBELT_EXECUTABLE) {
         return Err("service_sandbox_unavailable".into());
     }
-    let mut child = tokio::process::Command::new(MACOS_PATH_TO_SEATBELT_EXECUTABLE)
+    Ok(argv)
+}
+
+#[cfg(target_os = "linux")]
+fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, String> {
+    execution::sandboxed_argv(config, command)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn request_argv(_config: &Config, _command: Vec<String>) -> Result<Vec<String>, String> {
+    Err("service_sandbox_unavailable".into())
+}
+
+async fn request_output(config: &Config, command: Vec<String>) -> Result<Value, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    let argv = request_argv(config, command)?;
+    let mut child = tokio::process::Command::new(&argv[0])
         .args(&argv[1..])
         .current_dir(&config.cwd)
         .env_clear()
@@ -1121,12 +1131,20 @@ mod tests {
     async fn endpoint_handoff_reads_only_the_granted_file() {
         let home = tempfile::tempdir().unwrap();
         let repository = tempfile::tempdir().unwrap();
-        let user_temp = std::process::Command::new("/usr/bin/getconf")
-            .arg("DARWIN_USER_TEMP_DIR")
-            .output()
-            .unwrap()
-            .stdout;
-        let store = tempfile::tempdir_in(String::from_utf8(user_temp).unwrap().trim()).unwrap();
+        #[cfg(target_os = "macos")]
+        let user_temp = String::from_utf8(
+            std::process::Command::new("/usr/bin/getconf")
+                .arg("DARWIN_USER_TEMP_DIR")
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        #[cfg(not(target_os = "macos"))]
+        let user_temp = std::env::temp_dir();
+        let store = tempfile::tempdir_in(user_temp).unwrap();
         let root = repository.path().canonicalize().unwrap();
         let store = store.path().canonicalize().unwrap();
         let endpoint = store.join("pane.json");

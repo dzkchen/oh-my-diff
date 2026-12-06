@@ -242,7 +242,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 ```
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
-session sandbox, without network, with a scratch `HOME`.
+session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
+([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
 
 `start` accepts:
 

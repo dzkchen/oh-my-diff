@@ -51,7 +51,7 @@ it.
 | Capability | A name in `mod.json` `capabilities` that allows one group of host operations, events and registrations. See [Capabilities](reference/capabilities.md). |
 | Permission | The user-facing word for a capability. The user docs say permission; the reference says capability. |
 | Authority grant | A capability that gives a mod authority beyond its sandbox, such as `os`, `http` or `approve`. Its scope is declared in the manifest and covered by the trust digest. It can expire and be revoked. See [Authority grants](reference/authority-grants.md). |
-| Sandbox | Two meanings. The session sandbox is the one Codex runs the agent's commands in. `exec.run` uses it too, and an `os` grant runs listed programs outside it (`sandbox: "none"`, see [Running commands](reference/running-commands.md#execrun-with-sandbox-none)). The runner sandbox is the macOS sandbox profile every `omd-runner` process runs under. It denies by default, so a runner can't write files and has no network ([Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md#the-sandbox)). |
+| Sandbox | Two meanings. The session sandbox is the one Codex runs the agent's commands in. `exec.run` uses it too, and an `os` grant runs listed programs outside it (`sandbox: "none"`, see [Running commands](reference/running-commands.md#execrun-with-sandbox-none)). The runner sandbox is the macOS sandbox profile every `omd-runner` process runs under; on Linux the runner locks itself down with Landlock and seccomp ([Runner sandbox on Linux](reference/host-model.md#runner-sandbox-on-linux)). It denies by default, so a runner can't write files and has no network ([Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md#the-sandbox)). |
 | Grant | Used alone, the set of capabilities and secret environment a user trusted for one selection. Other uses always carry a qualifier: authority grant, service grant, route grant file. |
 | Service grant | An entry in `host.json` `services` that lets a mod run a sidecar or provider service, with its program, network, credentials and route. See [Routes](reference/routes.md#provider-services). |
 | Route grant file | A JSON file an operator writes and a route's `grant` names by path and SHA-256, binding the route to a repository, provider, model and URL. See [Routes](reference/routes.md#route-grant-files). |
@@ -354,8 +354,9 @@ turned off in a running host comes back with `/omd` > Reload mods.
 
 ### Runner environment
 
-Each runner process gives mod code the globals below and has the memory limits after them. The manifest
-`environment` field that allows `crypto` is described in [Settings](reference/settings.md#manifest-environment).
+Each runner process gives mod code the globals below and has the memory limits and, on Linux, the sandbox after
+them. The manifest `environment` field that allows `crypto` is described in
+[Settings](reference/settings.md#manifest-environment).
 
 #### Text encoding and `crypto`
 
@@ -394,6 +395,20 @@ ids and versions with plain string and digit comparisons.
 
 Each runner process has a 64 MiB V8 old-space limit, and the host kills a runner whose physical memory
 (ArrayBuffers and other off-heap data included) passes 512 MiB. Either fails the callback with `mod_out_of_memory`.
+On Linux the host measures the runner's lifetime peak resident memory (`VmHWM`) minus its file-backed pages
+(`RssFile`), so the limit means the same as the peak physical footprint macOS reports.
+
+#### Runner sandbox on Linux
+
+On Linux `omd-runner` locks itself down at the start of `main`, before it starts any thread:
+
+- Landlock leaves only `/proc/<own pid>`, `/sys/devices/system/cpu`, `/dev/urandom`, `/dev/random` and `/dev/null`
+  readable.
+- seccomp denies every socket, `exec`, new processes (`clone` without `CLONE_THREAD`) and signals to other
+  processes, plus the system calls the [command sandbox](reference/running-commands.md#the-sandbox-on-linux) denies.
+- `PR_SET_DUMPABLE` and `RLIMIT_CORE` are set to 0.
+
+If it can't apply these, the runner fails closed with `runner_sandbox_unavailable`.
 
 ## Limits
 
@@ -2320,7 +2335,8 @@ Requires the `os` and `exec` capabilities. `os` without `os_access`, or the reve
 - A program is `*`, a bare name resolved on `PATH` outside the
   [repository](reference/state-and-storage.md#session-directory-and-repository), or an absolute path.
 - A program inside the repository runs only when its absolute path is listed.
-- With `network: false`, unsandboxed runs use a profile that denies IP networking only.
+- With `network: false`, unsandboxed runs use a profile that denies IP networking only. On Linux a seccomp filter
+  denies every socket except Unix sockets and sets `no_new_privs`.
 - Unsandboxed `exec.run`, `process.start` and `terminal.pty` ask once per mod and binary for programs in the
   repository, temporary roots or other agent-writable paths, and again when the binary's hash changes. A callback outside a command waits for
   the answer. System and Homebrew programs outside those roots need only the mod's `os_access` allow-list.
@@ -3749,6 +3765,7 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | `exec_concurrency_limit` | The mod already runs 4 commands |
 | `exec_output_artifact_limit` | Stdout exceeds the capture limit with `output_artifact: true` |
 | `exec_cancelled` | The call was cancelled; the host killed the process group |
+| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)) |
 | `capability_denied: <capability>` | `write`, `network`, `unix_sockets` or `sandbox: "none"` without its capability |
 
 #### `exec.run` example
@@ -3761,8 +3778,9 @@ if (run.exit_code !== 0) throw new Error(run.stderr);
 #### `exec.run` program, working directory and environment
 
 - A bare program name resolves on `PATH` outside the
-  [repository](reference/state-and-storage.md#session-directory-and-repository). An absolute path must be canonical and outside it.
-  `sha256` pins the resolved file.
+  [repository](reference/state-and-storage.md#session-directory-and-repository). An absolute path must be outside it. A
+  symbolic link, such as `/bin/sh` on a Linux system with a merged `/usr`, resolves to its target when neither the
+  link nor the target is in the repository. `sha256` pins the resolved file.
 - `cwd` is repository-relative.
 - The environment starts empty except `PATH`, a private `HOME`/`TMPDIR`, `TERM=dumb`, locale variables, the
   declared [`exec_environment` names](reference/authority-grants.md#exec_environment-names) and `env` entries limited to
@@ -3804,6 +3822,37 @@ may connect to. It needs the `unix_sockets` capability (experimental).
   call fails with `exec_socket_unavailable`.
 - The mod never supplies the path and no IP network is added.
 
+#### The sandbox on Linux
+
+On Linux the host runs each sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`: `exec.run`,
+`process.start`, `terminal.pty`, mod commands, buttons and keybindings, and
+[services](reference/routes.md#service-launch-snapshots).
+`omd-sandbox` ships beside `codex` and `omd-runner`. It applies Landlock, seccomp and `no_new_privs` to itself and
+then runs the program, so the process group, cancellation and terminal job control behave as on macOS. It needs
+Landlock (Linux 5.13) and seccomp user notification (Linux 5.0), and uses no setuid helper. Without them the call
+fails closed with `sandbox_unavailable: <reason>`. The program sees `OMD_SANDBOX` naming the layers in force, such
+as `landlock-6 seccomp mounts`.
+
+- Files: as on macOS, the command can read everything except protected and credential paths, and writes only to its
+  write roots and its private `HOME` and `TMPDIR`. Landlock can't take a right back below a granted directory, so the
+  host grants the directories around a protected path instead of their common parent. The command can list those
+  parent directories, which shows entry names but not contents. A symbolic link into a protected path is refused.
+- Read-only paths inside a write root (`.git`, `.codex`, `.agents`) and protected paths there use a private user and
+  mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. `OMD_SANDBOX`
+  ends in `mounts` when this layer ran.
+- Where unprivileged user namespaces are blocked, as under Docker's default seccomp profile or on Ubuntu 23.10 and
+  later without an AppArmor profile that allows them, the host splits the write root the same way. Existing files
+  and subdirectories stay writable, but the command can't create an entry directly in the top level of a write root
+  that contains `.git`.
+- System calls: seccomp denies `ptrace`, `process_vm_readv` and `process_vm_writev`, `io_uring`, `bpf`,
+  `perf_event_open`, `userfaultfd`, the kernel keyring calls (`keyctl`, `add_key`, `request_key`), the `mount`
+  family, `kexec` and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. Below Landlock ABI 3 it also denies
+  truncating a path, and below ABI 5 it allows only terminal and file ioctls on devices. From ABI 6, signals reach
+  only processes in the same sandbox.
+- Network: without a network grant the command can create no socket except a Unix stream or seqpacket socket pair,
+  and `connect` and `bind` are denied, so the session D-Bus bus, keyring, `gpg-agent` and display sockets are
+  unreachable. From Landlock ABI 4, Landlock also denies TCP.
+
 #### `exec.run` with `sandbox: "none"`
 
 With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` without the session sandbox.
@@ -3820,6 +3869,8 @@ With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` with
   API exists.
 - Limits, timeouts, cancellation and process-group teardown are unchanged.
 - `network`, `unix_sockets`, `guards`, `required_access` and `snapshot` need the sandbox.
+- On Linux, with `os_access.network: false`, the program runs under `omd-sandbox` with a seccomp filter that denies
+  every socket except Unix sockets, as on macOS. `no_new_privs` is set, so a setuid program gains no privileges.
 
 The child runs as the user: it can read every user-readable file (including secret files such as `~/.ssh` or
 `~/.codex/auth.json`), change mod stores and control files and start processes the host does not supervise. The host
@@ -4500,6 +4551,9 @@ These rules set what a started process can see and reach.
   restricted.
 - The host terminates the started process's whole process group. Each process gets an owner-only scratch directory,
   and a sandboxed process starts with a cleared host environment.
+- On Linux a sandboxed process runs under `omd-sandbox`, as described in
+  [The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux). An unsandboxed process with
+  `os_access.network: false` runs under it with only the socket filter.
 
 With the `os` grant, `sandbox: "none"` starts a listed program (`path` and `sha256` still pinned) with the same
 environment rules as [unsandboxed `exec.run`](reference/running-commands.md#execrun-with-sandbox-none); `network` comes from
@@ -6121,6 +6175,10 @@ sidecar last started.
 Sidecars, [provider services](#provider-services) and [request helpers](#request-helper-supervision) start from a
 service grant. The host launches each one from a private, read-only snapshot of the package's loaded entrypoint and
 assets, with their relative paths preserved. Original package paths are denied to the child.
+
+On Linux each one, one-shot or long-running, runs under `omd-sandbox`
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)) with its grant's paths. A grant with network
+access has no socket restriction; otherwise the service has no network.
 
 A grant may include `code_roots`. Each entry maps a canonical dependency directory to the SHA-256 of its sorted JSON
 `[relativePath, kind, value]` rows. `kind` is `file` with a content SHA-256 or `link` with an internal relative
@@ -8293,7 +8351,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 ```
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
-session sandbox, without network, with a scratch `HOME`.
+session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
 
 `start` accepts:
 

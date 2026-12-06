@@ -144,6 +144,9 @@ These rules set what a started process can see and reach.
   restricted.
 - The host terminates the started process's whole process group. Each process gets an owner-only scratch directory,
   and a sandboxed process starts with a cleared host environment.
+- On Linux a sandboxed process runs under `omd-sandbox`, as described in
+  [The sandbox on Linux](running-commands.md#the-sandbox-on-linux). An unsandboxed process with
+  `os_access.network: false` runs under it with only the socket filter.
 
 With the `os` grant, `sandbox: "none"` starts a listed program (`path` and `sha256` still pinned) with the same
 environment rules as [unsandboxed `exec.run`](running-commands.md#execrun-with-sandbox-none); `network` comes from
