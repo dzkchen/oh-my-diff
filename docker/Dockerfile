@@ -1,5 +1,5 @@
 # Linux build and test environment. Docker's default seccomp profile blocks unprivileged user namespaces, so
-# sandbox tests that need them run the sandbox's fallback here.
+# sandbox tests run the sandbox's fallback layer here and socket grants fail closed.
 # Build it from a clone: a linked worktree's `.git` file points outside the image, so Git-backed checks fail.
 FROM debian:trixie-slim
 

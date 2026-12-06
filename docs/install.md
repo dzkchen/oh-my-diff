@@ -5,9 +5,11 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 
 ## Before you begin
 
-- An Apple Silicon Mac. Other platforms are unsupported, and the installer refuses them.
+- An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64) as a preview. [Linux (preview)](#linux-preview) lists
+  what Linux needs and what has been tested. The installer refuses Intel Macs and other platforms.
 - Codex 0.174 (any 0.174.x). Don't update Codex until OMD supports the new version.
-- A native arm64 Python 3.12 or later. macOS ships 3.9, and the installer skips it and any Intel (Rosetta) Python.
+- Python 3.12 or later. On a Mac it must be a native arm64 Python: macOS ships 3.9, and the installer skips it and any
+  Intel (Rosetta) Python.
 - Kitty, Ghostty, WezTerm or Orca's terminal. Other terminals aren't tested ([Support](support.md#terminals)).
 
 If Codex is missing or on another version, the installer stops before installing anything (it leaves only an empty
@@ -115,6 +117,46 @@ release was withdrawn, it adds `VERSION was withdrawn` and, when one helps, the 
 
 Then open a new terminal, run `codex` in any folder and type `/mods`. The `/mods` screen lists your installed mods and
 which ones are on. Esc closes it; if you typed a search, the first Esc clears the search.
+
+## Linux (preview)
+
+Linux support is a preview. OMD builds static binaries for `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`, and its tests pass on Linux. No Linux release has been published yet, so the install
+command above works on Linux only once one is. The
+[compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists the kernels,
+distributions and containers that were tested, and what wasn't.
+
+Linux needs:
+
+- Linux 5.13 or later with `landlock` in the kernel's `lsm=` list, for Landlock.
+- seccomp user notification (Linux 5.0 or later).
+- `ssh-keygen` from the OpenSSH client, to verify the release signature.
+- Python 3.12 or later.
+
+To check a machine, run `omd doctor` (`omd-package doctor`). Its `sandbox` line prints what `omd-sandbox --status`
+reports: the sandbox layers this machine supports. On Ubuntu its `namespaces` line says whether AppArmor restricts
+user namespaces. In `codex`, `/status` shows the layers too.
+
+The sandbox that runs mod commands gives each environment one of three layers:
+
+- Full: Landlock, seccomp, and private mounts, terminals and processes (its own process namespace and `/proc`). It
+  needs unprivileged user namespaces.
+- Mounts only: Landlock, seccomp, and private mounts and terminals, but the command can see the user's other
+  processes. Containers that mask `/proc` get this layer.
+- Fallback: Landlock and seccomp without user namespaces. Docker's default seccomp profile gives this layer, and so
+  does Ubuntu 23.10 and later (`kernel.apparmor_restrict_unprivileged_userns=1`) unless
+  `omd-package sandbox enable-namespaces` installed the AppArmor profile above. The command can't create entries at
+  the top of the workspace, can't open terminals, and can see the user's other processes.
+
+`network: "loopback"` and `unix_sockets` grants need `process_vm_readv` and `pidfd_getfd`. Under Docker's default
+seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, a command with such a grant fails instead of
+running with less confinement.
+
+In a disposable container that can't run the sandbox, such as one under gVisor or on a kernel without Landlock, the
+operator can turn the sandbox's confinement off. See
+[Container boundary mode](../mods/reference/running-commands.md#container-boundary-mode-linux).
+
+Some mods have limits on Linux; the [included mods](collection.md) page and each mod's README name them.
 
 ## Update
 

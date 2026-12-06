@@ -58,7 +58,9 @@ installed OMD at that version is needed; see [Run your checkout](docs/contributi
 
 ### Linux
 
-Contributors can build and test on Ubuntu 24.04, Debian 13 or an OrbStack machine on a Mac (Linux 5.13 or later).
+Linux is a preview platform; the [compatibility matrix](mods/conformance/COMPATIBILITY.md#linux-environments-tested)
+lists what was tested. Contributors can build and test on Ubuntu 24.04, Debian 13 or an OrbStack machine on a Mac
+(Linux 5.13 or later).
 Install the build packages and rustup, run `mise install` and install pnpm with corepack, then clone the repository
 inside the machine. Build the scratch tree with `build.py`, then run the Rust, mod and Python tests against its
 binaries:

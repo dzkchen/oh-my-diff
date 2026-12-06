@@ -240,8 +240,8 @@ and a file that matches neither hash is refused.
 
 ## Build on Linux
 
-OMD releases support only Apple Silicon macOS, but the host, runner and Linux sandbox build and pass their tests on
-Linux 5.13 or later. Use Ubuntu 24.04, Debian 13, an [OrbStack](https://orbstack.dev) machine on a Mac or the
+Linux is a preview platform, and no Linux release has been published yet. The host, runner and Linux sandbox build
+and pass their tests on Linux 5.13 or later. Use Ubuntu 24.04, Debian 13, an [OrbStack](https://orbstack.dev) machine on a Mac or the
 [Docker image](#build-in-docker).
 
 To create an OrbStack machine and open a shell in it:

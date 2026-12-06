@@ -107,7 +107,8 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
-Linux and Intel macOS are unsupported, and the installer refuses them.
+Linux (x86_64 and aarch64) is a preview; [Linux environments tested](#linux-environments-tested) lists what was
+tested there. Intel macOS is unsupported, and the installer refuses it.
 
 Not tested:
 
@@ -116,3 +117,52 @@ Not tested:
 - Upgrading from an earlier OMD release.
 - Artifact reading and code execution together in one live task.
 - Every combination of mods, plugins and options.
+
+## Linux environments tested
+
+These results are from 2026-12-06. [Linux (preview)](../../docs/install.md#linux-preview) lists the requirements and
+explains the sandbox layers.
+
+OMD builds static musl binaries for `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`, packed as
+`oh-my-diff-VERSION-TARGET.tar.xz` with `omd-release-TARGET.json`. The aarch64 release binaries were built and run
+on Alpine 3.25 and Debian. The x86_64 binaries were built only in CI, on `ubuntu-24.04`.
+
+In an Ubuntu 24.04 OrbStack machine, these pass: the `codex-omd`, `codex-omd-extension` and `codex-omd-sandbox`
+crate tests, `mise run mods:test` (772 of 773, one skipped), the Python suite (244 tests),
+`mod_host_check --scenarios` and the client acceptance. The TUI's mod and `/status` tests compile. Landlock ABIs 1 to
+6 were tested by forcing the ABI with `OMD_SANDBOX_ABI`.
+
+The Docker rows ran the sandbox suite in seven userlands: Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 45, Rocky
+Linux 9.9 and Alpine 3.25.
+
+| Environment | Kernel / Landlock ABI | Layer | Socket grants | Result |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04 in an OrbStack machine, aarch64 | 7.2.12 / 10 | Full | Work | The suites above pass |
+| Ubuntu 24.04 on WSL2, x86_64 | 6.18.58.1 / 7, Yama `ptrace_scope` 1 | Full | Work | Sandbox suite passes |
+| Docker, default profile | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each userland |
+| Docker, `--security-opt seccomp=unconfined` | 7.2 / 10 | Mounts only: private mounts and terminals, processes visible | Work | 10 of 10 pass in each userland |
+| Docker, `--privileged` | 7.2 / 10 | Full | Work | 10 of 10 pass in each userland |
+| Docker, as a non-root user | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each userland |
+| Harbor's `docker` environment (Docker's default profile) | Host kernel | Fallback | Refused (fail closed) | Works |
+
+Not tested on Linux:
+
+- Real terminals: GNOME Terminal, Konsole, Alacritty, foot, Kitty, Ghostty and WezTerm, on Wayland or X11. Only PTY
+  job-control tests and the headless client acceptance cover terminals.
+- Installing or updating from a published Linux release. None has been published.
+- Building the x86_64 release binaries outside CI.
+- The full `codex-tui` test suite.
+- Arch Linux, which has no arm64 image.
+- Harbor's `daytona`, `e2b` and `modal` environments.
+
+Known limitations on Linux:
+
+- Socket grants (`network: "loopback"`, `unix_sockets`) need `process_vm_readv` and `pidfd_getfd`. Under Docker's
+  default seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, they fail closed.
+- Docker's default seccomp profile, and Ubuntu 23.10 and later without the profile from
+  `omd-package sandbox enable-namespaces`, give only the fallback layer.
+- `omd_claude_cli`: bare `/claude login` can't use Claude Code's default login, because
+  `~/.claude/.credentials.json` is a protected path.
+- `omd_git`: push and pull can't reach the Secret Service keyring.
+- `omd_awake`: a hold needs `systemd-inhibit` or `gnome-session-inhibit`.
+- `omd_cursor`: the Cursor SDK's own sandbox is off.

@@ -1,12 +1,18 @@
 # Support
 
-OMD supports Apple Silicon macOS. Only the current release receives security fixes.
+OMD supports Apple Silicon macOS, and Linux (x86_64 and aarch64) as a preview. Only the current release receives
+security fixes.
 These docs describe the `main` branch, which can be ahead of the current release.
 
 ## Platforms
 
-OMD runs only on Apple Silicon macOS. Linux and Intel Macs are unsupported: the installer refuses them, and the mod
-host needs the macOS sandbox (Seatbelt) to run mods.
+OMD runs on Apple Silicon macOS. Linux on x86_64 and aarch64 is a preview: OMD builds and its tests pass there, but
+no Linux release has been published and no Linux terminal has been tried by hand. The installer refuses Intel Macs
+and other platforms.
+
+On macOS the host runs mods under the macOS sandbox (Seatbelt). On Linux it uses Landlock and seccomp;
+[Linux (preview)](install.md#linux-preview) lists the requirements and the
+[compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists what was tested.
 
 ## Versions
 
@@ -30,7 +36,7 @@ and what is tested.
 
 Supported terminals are Kitty, Ghostty, WezTerm and Orca's terminal. Images use Kitty graphics in Kitty and Ghostty,
 and inline images in Orca and WezTerm. Other terminals aren't tested; the host falls back to half-block cells or
-text.
+text. On Linux, terminals are checked only by automated tests so far, not by hand.
 
 ## Mod API stability
 
