@@ -24,7 +24,7 @@ from scripts.release_signing import MODS_NAMESPACE, SIGNING_NAMESPACE, verified
 from scripts.release import REPOSITORY, rollback as withdraw
 
 MAX_DOWNLOAD_BYTES = 300_000_000
-WORK = Path(os.environ.get("OMD_NIGHTLY_ROOT", "/private/tmp/omd-nightly"))
+WORK = Path(os.environ.get("OMD_NIGHTLY_ROOT", str(support.scratch_root() / "omd-nightly")))
 TREE = "nightly"
 CRATES = ["codex-omd", "codex-omd-runner", "codex-omd-extension", "codex-tui", "codex-core-plugins", "codex-git-utils"]
 HELPERS = ["codex-omd-runner", "codex-rmcp-client", "codex-cli", "codex-code-mode-host", "codex-message-board-mcp"]
@@ -139,7 +139,7 @@ def run_step(step):
     log = WORK / "logs" / (re.sub(r"\W+", "-", step.name) + ".log")
     started = time.monotonic()
     with log.open("w") as output:
-        status = subprocess.run(step.argv, cwd=build.ROOT, env=os.environ | {"TMPDIR": "/private/tmp/"} | step.env,
+        status = subprocess.run(step.argv, cwd=build.ROOT, env=os.environ | {"TMPDIR": f"{support.scratch_root()}/"} | step.env,
                                 stdout=output, stderr=subprocess.STDOUT).returncode
     text = log.read_text(errors="replace")
     if step.check:
@@ -288,7 +288,7 @@ def upstream_codex(tag, directory):
 
 def update_acceptance(archive, version, upstream):
     archive, upstream = archive.resolve(), upstream.resolve()
-    with tempfile.TemporaryDirectory(prefix="omd-nightly-update-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-nightly-update-", dir=support.scratch_root()) as temporary:
         base = Path(temporary)
         home = base / "home"
         home.mkdir()
@@ -342,7 +342,7 @@ def update_acceptance(archive, version, upstream):
 def smoke(version, dry_run=False):
     download = f"https://github.com/{REPOSITORY}/releases/download/v{version}"
     fetch = ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3"]
-    with tempfile.TemporaryDirectory(prefix="omd-release-smoke-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-release-smoke-", dir=support.scratch_root()) as temporary:
         base = Path(temporary).resolve()
         for name in ("omd-release.json", "omd-release.json.sig", "install.sh"):
             support.output([*fetch, f"{download}/{name}", "--output", base / name])
@@ -385,7 +385,7 @@ def smoke(version, dry_run=False):
 
 def archive_acceptance(archive, upstream):
     archive, upstream = archive.resolve(), upstream.resolve()
-    with tempfile.TemporaryDirectory(prefix="omd-nightly-install-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-nightly-install-", dir=support.scratch_root()) as temporary:
         base = Path(temporary)
         home = base / "home"
         home.mkdir()

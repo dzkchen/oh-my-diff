@@ -1267,7 +1267,7 @@ enabled = true
     @unittest.skipUnless(os.environ.get("OMD_TEST_MOD_BIN"), "set OMD_TEST_MOD_BIN for native offline coverage")
     def test_service_import_enable_requires_its_provider_in_isolated_store(self):
         manager = Path(os.environ["OMD_TEST_MOD_BIN"]).resolve()
-        with tempfile.TemporaryDirectory(prefix="omd-profile-selection-", dir="/private/tmp") as temporary:
+        with tempfile.TemporaryDirectory(prefix="omd-profile-selection-", dir=profiles.support.scratch_root()) as temporary:
             base = Path(temporary)
             store = base / "store"
             profiles.invoke(manager, "init", store)
@@ -1310,7 +1310,7 @@ enabled = true
                 self.assertIsNone(result["packages"][0]["error"])
 
     def test_omd_mini_reopens_the_thread_its_switch_request_names(self):
-        with tempfile.TemporaryDirectory(prefix="omd-mini-", dir="/private/tmp") as temporary:
+        with tempfile.TemporaryDirectory(prefix="omd-mini-", dir=profiles.support.scratch_root()) as temporary:
             base = Path(temporary)
             log, exported = base / "runs.log", base / "export.json"
             (base / "codex").write_text(

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { constants } from 'node:fs';
 import { chmod, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -23,17 +23,46 @@ async function json(path, fallback) {
   try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
 }
 
-// O_EXLOCK (macOS open(2)) takes the flock the host holds on store.lock while it writes host.json; Node has no flock.
-const O_EXLOCK = 0x20;
-export async function updateHost(store, change) {
-  let lock;
-  for (const deadline = Date.now() + 5000; !lock;) {
-    try { lock = await open(join(store, 'store.lock'), constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_EXLOCK, 0o600); }
-    catch (error) {
-      if (error.code !== 'EAGAIN' || Date.now() > deadline) throw new Error(`host_config_locked: ${error.code}`);
-      await new Promise(done => setTimeout(done, 20));
+// macOS takes the host's flock(2) on store.lock with O_EXLOCK; elsewhere a flock(1) child holds it until its stdin closes.
+async function tryLock(path) {
+  if (process.platform === 'darwin') {
+    try {
+      const lock = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK | 0x20, 0o600);
+      return () => lock.close();
+    } catch (error) {
+      if (error.code === 'EAGAIN') return null;
+      throw new Error(`host_config_locked: ${error.code}`);
     }
   }
+  try { await (await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)).close(); }
+  catch (error) { throw new Error(`host_config_locked: ${error.code}`); }
+  const child = spawn('flock', ['-xn', path, 'sh', '-c', 'echo locked; read _'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => {});
+  const state = await new Promise(done => {
+    child.once('error', error => done(error.code === 'ENOENT' ? 'flock_missing' : error.code));
+    child.stdout.once('data', () => done('locked'));
+    child.once('close', code => done(code === 1 ? 'busy' : `flock_exit_${code}`));
+  });
+  if (state === 'busy') return null;
+  if (state !== 'locked') throw new Error(`host_config_locked: ${state}`);
+  return () => new Promise(done => {
+    if (child.exitCode !== null) return done();
+    child.once('close', done);
+    child.stdin.end();
+  });
+}
+
+async function lockStore(store) {
+  for (const deadline = Date.now() + 5000;;) {
+    const release = await tryLock(join(store, 'store.lock'));
+    if (release) return release;
+    if (Date.now() > deadline) throw new Error('host_config_locked: EAGAIN');
+    await new Promise(done => setTimeout(done, 20));
+  }
+}
+
+export async function updateHost(store, change) {
+  const release = await lockStore(store);
   try {
     const path = join(store, 'host.json');
     const host = await json(path, {});
@@ -42,7 +71,7 @@ export async function updateHost(store, change) {
     await writeFile(temp, `${JSON.stringify(host, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     try { await rename(temp, path); } catch (error) { await rm(temp, { force: true }); throw error; }
     return result;
-  } finally { await lock.close(); }
+  } finally { await release(); }
 }
 
 export function catalogEntry(profile, bundled, index) {

@@ -45,7 +45,7 @@ def archive_payload(artifact_dir, destination):
         raise ValueError("package archive already exists")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".omd-package-", dir=destination.parent) as publication, \
-            tempfile.TemporaryDirectory(prefix="omd-package-stage-", dir="/private/tmp") as temporary:
+            tempfile.TemporaryDirectory(prefix="omd-package-stage-", dir=support.scratch_root()) as temporary:
         payload = Path(temporary) / "payload"
         payload.mkdir()
         copy_sources(payload)
@@ -117,7 +117,7 @@ def verified_payload(payload):
 def install_archive(args):
     if getattr(args, "payload", None):
         return install_payload(verified_payload(Path(args.payload).resolve()), args)
-    with tempfile.TemporaryDirectory(prefix="omd-package-install-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-package-install-", dir=support.scratch_root()) as temporary:
         install_payload(checked_extract(Path(args.archive).resolve(), args.sha256, Path(temporary)), args)
 
 

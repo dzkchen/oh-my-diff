@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.apply_runtime_patch import git_blob_digests
 from scripts import dev_run as dev_session
-from scripts import release_artifacts
+from scripts import install_support, release_artifacts
 
-TMP = Path(os.environ.get("OMD_WORK_ROOT", "/private/tmp"))
+TMP = Path(os.environ.get("OMD_WORK_ROOT", install_support.scratch_root()))
 SCRATCH = Path(os.environ.get("OMD_SCRATCH_REPO", TMP / "omd-cache/codex"))
 V8 = Path(os.environ.get("OMD_V8_DIR", TMP / "omd-cache/v8"))
 CHECK = ["check", "--locked", "-p", "codex-cli", "-p", "codex-exec", "-p", "codex-omd", "-p", "codex-omd-runner",
@@ -167,7 +167,11 @@ def test_runner(work, cargo_args, env, output):
     scope = [arg for index, arg in enumerate(cargo_args) if arg == "-p" or cargo_args[index - 1] == "-p"]
     if "codex-omd-runner" not in scope:
         scope += ["-p", "codex-omd-runner"]
-    status = subprocess.run(["cargo", "build", *flags, *scope, "--bin", "omd-runner"], cwd=work / "codex/codex-rs", env=env,
+    bins = ["--bin", "omd-runner"]
+    if sys.platform == "linux" and (work / "codex/codex-rs/omd/sandbox").is_dir():
+        scope += ["-p", "codex-omd-sandbox"] * ("codex-omd-sandbox" not in scope)
+        bins += ["--bin", "omd-sandbox"]
+    status = subprocess.run(["cargo", "build", *flags, *scope, *bins], cwd=work / "codex/codex-rs", env=env,
                             stdout=output, stderr=subprocess.STDOUT).returncode
     link = work / "target" / profile / "deps/omd-runner"
     if status == 0 and not link.exists():

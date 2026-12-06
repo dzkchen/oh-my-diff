@@ -5,7 +5,8 @@ copies by hand. For the directory contents, see [runtime/README.md](../../runtim
 
 ## Before you start
 
-- The setup in [CONTRIBUTING.md](../../CONTRIBUTING.md#set-up): an Apple Silicon Mac with mise, pnpm and Python 3.12 or later.
+- The setup in [CONTRIBUTING.md](../../CONTRIBUTING.md#set-up): an Apple Silicon Mac with mise, pnpm and Python
+  3.12 or later, or a Linux machine set up as in [Build on Linux](#build-on-linux).
 - [rustup](https://rustup.rs). The scratch tree's `rust-toolchain.toml` installs the pinned Rust (`rust_toolchain` in
   `upstream.lock.json`) on first use.
 - 15–20 GB of disk for each build target. A first test build takes a few minutes.
@@ -29,8 +30,9 @@ change back with `build.py sync`.
 mise run dev:setup NAME
 ```
 
-`dev:setup` creates `/private/tmp/omd-bNAME/codex`, applies the patch and fetches its verified V8 prebuilt. Running
-it again preserves the existing tree and reuses downloads whose checksums match. If you only need the source,
+`dev:setup` creates `WORK/omd-bNAME/codex`, applies the patch and fetches its verified V8 prebuilt. `WORK` on this
+page is `OMD_WORK_ROOT` (default `/private/tmp` on macOS, the system temp directory elsewhere). Running it again
+preserves the existing tree and reuses downloads whose checksums match. If you only need the source,
 use `python3 .github/scripts/build.py setup NAME` to skip the V8 download.
 
 Reuse the same name for repeated edits: Cargo keeps that tree's incremental output. `setup` does not refresh an
@@ -39,8 +41,7 @@ tree's patch with your checkout's in place, so the next build recompiles only th
 leaves a tree alone when the tree has native edits that are in no patch, so `sync` your edits first. After a change
 to the upstream pin, use a new name. Keep each tree and target exclusive to one active build.
 
-- The build target is `/private/tmp/omd-bNAME/target`. Set `OMD_WORK_ROOT` to use another directory instead of
-  `/private/tmp`.
+- The build target is `WORK/omd-bNAME/target`.
 - The tree's `mods/` is a link to your checkout, so edits to mods there are ordinary edits.
 - The tree's `normalized<version>` tag is the pinned upstream source without the patch. On Codex `0.174.0` it is
   `normalized1740`. List it with `git -C TREE tag -l 'normalized*'` and compare a path with
@@ -71,7 +72,7 @@ mise run dev:build NAME
 ```
 
 `dev:check` takes one or more Cargo package names and does not compile tests. `dev:build` requires V8 and builds
-`codex`, `omd-runner`, `codex-code-mode-host` and `omd-mod` together in `/private/tmp/omd-bNAME/target/debug`.
+`codex`, `omd-runner`, `codex-code-mode-host` and `omd-mod` together in `WORK/omd-bNAME/target/debug`.
 Both tasks print the log path, elapsed time, a summary and the exit status. Logs are `logs/dev-check.log` and
 `logs/dev-build.log` under the scratch tree and are overwritten on each run. Cargo also writes an HTML timing
 report to `target/cargo-timings/cargo-timing.html`; the log records its path. Compare repeated builds in the
@@ -91,14 +92,14 @@ mise run dev:run NAME --enable omd_claude_cli -- --model gpt-6.1-terra
 starts that `codex` on the first-party mods in your checkout. Arguments after `--` go to `codex`. The first build
 of a tree compiles everything; later runs take seconds unless Rust changed.
 
-- The session uses its own mod store, `/private/tmp/omd-bNAME/store`, so your installed OMD and its mods are
+- The session uses its own mod store, `WORK/omd-bNAME/store`, so your installed OMD and its mods are
   untouched. It shares your Codex sign-in, `CODEX_HOME` and state database.
 - The store holds a copy of each first-party mod's shipped files in `sources/`, as an installation does. Every
   mod is trusted. The profile's default mods except `omd_update` start on; turn others on with `--enable ID` or in
   `/mods`. Your choices persist between runs, and a mod your checkout no longer has is removed from the store.
 - Save a mod file and the session loads it at the next turn, without a restart. A `mod.json` error or a missing file
-  keeps the last copy, with the reason in `/private/tmp/omd-bNAME/logs/dev-run-mods.log`; other load errors, such as
-  a TypeScript error, show in the session.
+  keeps the last copy, with the reason in `WORK/omd-bNAME/logs/dev-run-mods.log`; other load errors, such as a
+  TypeScript error, show in the session.
 - A native edit in the tree needs a restart: quit and run `dev:run` again.
 
 To test someone's pull request, check it out in a separate worktree, so your own branch and uncommitted work stay
@@ -118,19 +119,18 @@ For mod and SDK tests, build just the mod engine and runner:
 
 ```sh
 mise run dev:mods NAME
-OMD_TEST_RUNNER=/private/tmp/omd-bNAME/target/debug/omd-runner \
-OMD_MOD_BIN=/private/tmp/omd-bNAME/target/debug/omd-mod mise run mods:test
+OMD_TEST_RUNNER=WORK/omd-bNAME/target/debug/omd-runner \
+OMD_MOD_BIN=WORK/omd-bNAME/target/debug/omd-mod mise run mods:test
 ```
 
 `dev:mods` builds `omd-mod` and `omd-runner` together and writes `logs/dev-mods.log` and a timing report. It skips
 the terminal app and code-mode host. The two environment variables select these binaries even if another version
-is installed or another scratch tree was built more recently. Replace `/private/tmp` with `OMD_WORK_ROOT` if you
-set it. To run the host integration check with this build, use
-`python3 scripts/mod_host_check.py --omd-mod /private/tmp/omd-bNAME/target/debug/omd-mod`.
+is installed or another scratch tree was built more recently. To run the host integration check with this build,
+use `python3 scripts/mod_host_check.py --omd-mod WORK/omd-bNAME/target/debug/omd-mod`.
 
 For other Cargo commands, use `build.py cargo`. It sets the same target and environment. For `test` and `nextest`
-it first builds `omd-runner` and links it beside the test binaries, where hosts look for it. `LOG` is a log file
-path: the full output goes there and a summary goes to the terminal.
+it first builds `omd-runner` and links it beside the test binaries, where hosts look for it. On Linux it also builds
+`omd-sandbox`. `LOG` is a log file path: the full output goes there and a summary goes to the terminal.
 
 ```sh
 python3 .github/scripts/build.py cargo NAME LOG test --locked -p CRATE FILTER
@@ -194,8 +194,7 @@ commands from the repository root; the wrapper runs Cargo in your scratch tree:
    ```
 
 4. For cross-crate changes or before integration, the compile check a pull request runs, `cargo check --tests`
-   of the crates it compiles. Its log is
-   `/private/tmp/omd-bNAME/logs/check.log`:
+   of the crates it compiles. Its log is `WORK/omd-bNAME/logs/check.log`:
 
    ```sh
    python3 .github/scripts/build.py check NAME
@@ -241,18 +240,59 @@ and a file that matches neither hash is refused.
 
 ## Build on Linux
 
-`docker/Dockerfile` gives a Debian environment with the pinned Rust, Node, Python and pnpm, for building and testing
-without a Mac. OMD itself supports only Apple Silicon macOS, and the mod host runs mods only there. Build the image
-from a clone, not a linked worktree: a worktree's `.git` file points outside the image, so Git-backed checks fail.
+OMD releases support only Apple Silicon macOS, but the host, runner and Linux sandbox build and pass their tests on
+Linux 5.13 or later. Use Ubuntu 24.04, Debian 13, an [OrbStack](https://orbstack.dev) machine on a Mac or the
+[Docker image](#build-in-docker).
+
+To create an OrbStack machine and open a shell in it:
+
+```sh
+orb create ubuntu:noble omd-linux
+orb -m omd-linux
+```
+
+Inside the machine, install the build packages:
+
+```sh
+sudo apt install build-essential pkg-config libcap-dev libssl-dev libasound2-dev clang cmake strace python3 git curl
+```
+
+Then install [rustup](https://rustup.rs) with the `rust_toolchain` from `upstream.lock.json`, run `mise install`, and
+install pnpm with `corepack install -g pnpm@VERSION`, using the version in `mods/package.json`. Clone the repository
+inside the machine, not as a linked worktree: a worktree's `.git` file points outside the machine.
+
+Build and test from the repository root. `WORK` is the system temp directory unless you set `OMD_WORK_ROOT`:
+
+```sh
+python3 .github/scripts/build.py dev-setup NAME
+python3 .github/scripts/build.py cargo NAME LOG test -p codex-omd -p codex-omd-extension -p codex-omd-sandbox
+python3 .github/scripts/build.py dev-mods NAME
+OMD_TEST_RUNNER=WORK/omd-bNAME/target/debug/omd-runner \
+OMD_MOD_BIN=WORK/omd-bNAME/target/debug/omd-mod mise run mods:test
+OMD_SANDBOX_BIN=WORK/omd-bNAME/target/debug/omd-sandbox python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+- `build.py cargo` builds `omd-sandbox`, the helper that runs every sandboxed mod command on Linux, with
+  `omd-runner` before `test` or `nextest`.
+- `OMD_SANDBOX_BIN` names that helper and turns on `tests/test_linux_sandbox.py`, a job-control test of a shell in a
+  sandboxed PTY. Without it the test is skipped.
+- `OMD_SANDBOX_ABI=N` makes the runner use Landlock ABI `N` when it is lower than the kernel's, so tests can check
+  the fallbacks for older kernels.
+
+### Build in Docker
+
+`docker/Dockerfile` gives a Debian environment with the pinned Rust, Node, Python and pnpm. Build the image from a
+clone, not a linked worktree, for the same reason.
 
 ```sh
 docker build -f docker/Dockerfile -t oh-my-diff .
 docker run --rm -it -v omd-work:/home/omd/work oh-my-diff
 ```
 
-Inside the container, run the `build.py` commands on this page. The work root is `/home/omd/work`, kept in the
-`omd-work` volume. Rebuild the image after you change the checkout. The binaries build, and the Python,
-`mods:check` and most `mods:test` checks pass there. Tests that start a mod runner fail by design.
+Inside the container, run the commands above. The work root is `/home/omd/work`, kept in the `omd-work` volume.
+Rebuild the image after you change the checkout. Docker's default seccomp profile blocks unprivileged user
+namespaces, so sandbox tests that need them run the sandbox's fallback, described in
+[Running commands](../../mods/reference/running-commands.md#the-sandbox-on-linux).
 
 ## build.py commands
 

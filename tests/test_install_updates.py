@@ -19,7 +19,7 @@ import urllib.error
 import unittest
 from unittest.mock import patch
 
-
+from scripts import install_support
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,7 +84,7 @@ class UpdateSelection(unittest.TestCase):
 
     def setUp(self):
         self.module = installer()
-        self.temporary = tempfile.TemporaryDirectory(prefix="omd-update-test-", dir="/private/tmp")
+        self.temporary = tempfile.TemporaryDirectory(prefix="omd-update-test-", dir=install_support.scratch_root())
         self.root = Path(self.temporary.name).resolve()
         self.current = self.root / "releases" / ("0" * 32)
         store = self.root / "stores/platform"
@@ -108,7 +108,7 @@ class UpdateSelection(unittest.TestCase):
         self.module.user_mods = lambda record, store, mod_api: []
         self.module.node_binary = lambda *arguments: Path("/usr/bin/true")
         self.module.upstream_binary = self.upstream
-        self.home = Path(tempfile.mkdtemp(prefix="omd-home-", dir="/private/tmp")).resolve()
+        self.home = Path(tempfile.mkdtemp(prefix="omd-home-", dir=install_support.scratch_root())).resolve()
         self.addCleanup(shutil.rmtree, self.home, True)
         patch.dict(os.environ, {"HOME": str(self.home)}).start()
         self.addCleanup(patch.stopall)

@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeSync, constants, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { callback } from '../../../tests/mod_runner.mjs';
+import { callback, holdStoreLock } from '../../../tests/mod_runner.mjs';
 import { CLI_MINIMUM, cliSupported, translateRequest, responseEvents } from './index.ts';
 import { discover, publishable } from './setup.mjs';
-import { Capture, Relay, accountLogins, checkCli, cliEnv, extraUsageAllowed, limitHeaders, runClaude, upstreamFailure, withCachedHistory, withoutCliContext } from './transport.mjs';
+import { Capture, Relay, accountLogins, checkCli, cliEnv, extraUsageAllowed, limitHeaders, runClaude, scratchRoot, upstreamFailure, withCachedHistory, withoutCliContext } from './transport.mjs';
 
 const CLI_VERSION = `${CLI_MINIMUM} (Claude Code)`;
 
@@ -89,7 +89,7 @@ const entry = { slug: model, model, cli: model, efforts: [], thinking: false, wi
 const run = (claude, signal = new AbortController().signal, translated = null) => runClaude(prompt, entry, claude, signal, () => {}, { translated }).then(() => null, error => error);
 
 test('cancelling at any point before the CLI starts never launches it and leaves nothing behind', async () => {
-  const scratch = async () => (await readdir('/private/tmp')).filter(name => name.startsWith('omd-claude-'));
+  const scratch = async () => (await readdir(await scratchRoot())).filter(name => name.startsWith('omd-claude-'));
   const root = await fakeCli('#!/bin/sh\ntouch "$(dirname "$0")/launched"\n');
   const before = new Set(await scratch());
   try {
@@ -539,9 +539,9 @@ else if (argv[0] === 'auth') {
     assert.ok((await stat(retryDir)).isDirectory());
     assert.match(setup('retry', 'subscription', retryDir).stderr, /claude_ai_subscription_login_required/);
     await assert.rejects(stat(retryDir));
-    const held = openSync(join(store, 'store.lock'), constants.O_WRONLY | constants.O_CREAT | 0x20);
+    const release = await holdStoreLock(store);
     const locked = setup('crew', 'api', join(store, 'routes/claude/accounts/crew'));
-    closeSync(held);
+    await release();
     assert.match(locked.stderr, /host_config_locked/);
     await assert.rejects(stat(join(store, 'routes/claude/accounts/crew')));
     assert.match(await readFile(join(root, 'auth.log'), 'utf8'), new RegExp(`logout ${join(store, 'routes/claude/accounts/crew')}\n$`));

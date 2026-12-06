@@ -183,7 +183,7 @@ sign-ins stay in `~/.local/share/oh-my-diff/stores`.
 root stay. OMD's named Claude accounts are signed out with `claude auth logout` before their directories and Keychain
 items are removed; your shared/default Claude Code login stays. Keep the Claude CLI installed until this finishes.
 If sign-out fails, purge stops and keeps the account directories for retry. Cursor's private agent data and cache
-under `/private/tmp/omd-cursor-UID` are removed too.
+under `omd-cursor-UID` in the system temp directory (`/private/tmp` on macOS) are removed too.
 
 An empty `releases` folder and the installer coordination lock can remain; keeping the lock prevents an
 already waiting installer from racing another installation.

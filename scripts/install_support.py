@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -54,6 +55,10 @@ def catalog(document):
 
 def output(arguments, cwd=None, env=None):
     return run(arguments, cwd=cwd, env=env).stdout.strip()
+
+
+def scratch_root():
+    return Path("/private/tmp") if sys.platform == "darwin" else Path(tempfile.gettempdir()).resolve()
 
 
 def resolved(path):
