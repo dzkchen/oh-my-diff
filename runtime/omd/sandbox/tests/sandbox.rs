@@ -117,7 +117,7 @@ fn confined_children_reach_only_their_grants_at_every_abi() {
         let layers = verdicts.get("layers").cloned().unwrap_or_default();
         assert!(layers.starts_with(&format!("landlock-{abi},seccomp")), "{output}");
         assert_eq!(allowed("write_project_root"), layers.contains(",mounts"), "abi {abi}: {output}");
-        assert_eq!(layers.ends_with(",pids"), layers.contains(",mounts"), "abi {abi}: {output}");
+        assert!(!layers.ends_with(",pids") || layers.contains(",mounts"), "abi {abi}: {output}");
         for name in [
             "read_key", "read_key_link", "write_git", "write_home", "write_shm", "tcp", "udp",
             "unix_connect", "keyctl", "ptrace",

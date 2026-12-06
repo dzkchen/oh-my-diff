@@ -98478,10 +98478,10 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/approvals.rs b/codex-rs/ext/omd/src/mods/expansion/approvals.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5b4fef8452f53a49e4ff051ea6c7d3d4657e1b3
+index 0000000000000000000000000000000000000000..16148de055bbafdf7580c37fbe5e65897ded2db1
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/approvals.rs
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,336 @@
 +use super::*;
 +use codex_extension_api::ApprovalGate;
 +use codex_extension_api::ApprovalGateContributor;
@@ -98519,6 +98519,7 @@ index 0000000000000000000000000000000000000000..b5b4fef8452f53a49e4ff051ea6c7d3d
 +            && !pattern.contains('/')
 +            && name
 +                .and_then(|name| codex_omd::host::resolve_program(name, repository))
++                .and_then(|resolved| resolved.canonicalize().ok())
 +                .is_some_and(|resolved| path.canonicalize().is_ok_and(|real| real == resolved))
 +}
 +
@@ -111529,10 +111530,10 @@ index 0000000000000000000000000000000000000000..55293893121ed871bb6d1b0a3d85c4b9
 +}
 diff --git a/codex-rs/ext/omd/src/mods/services.rs b/codex-rs/ext/omd/src/mods/services.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..db43824ca296f94c0924396ebd875b383205cd99
+index 0000000000000000000000000000000000000000..1c4624a5ff7a87982222533d9729894f8dd774c2
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/services.rs
-@@ -0,0 +1,1195 @@
+@@ -0,0 +1,1212 @@
 +use super::*;
 +use codex_protocol::models::PermissionProfile;
 +use codex_protocol::models::PermissionProfileSnapshot;
@@ -112512,7 +112513,24 @@ index 0000000000000000000000000000000000000000..db43824ca296f94c0924396ebd875b38
 +
 +#[cfg(target_os = "linux")]
 +fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, String> {
-+    execution::sandboxed_argv(config, command)
++    let profile = config.permissions.effective_permission_profile();
++    let network = if profile.network_sandbox_policy().is_enabled() {
++        codex_omd_sandbox::Network::All
++    } else {
++        codex_omd_sandbox::Network::None
++    };
++    let mut policy = crate::sandbox::linux_policy(&profile.file_system_sandbox_policy(), config.cwd.as_path(), &[], network)?;
++    let scratch: Vec<std::path::PathBuf> = crate::sandbox::PROCESS_SCRATCH
++        .iter()
++        .filter_map(|path| std::path::Path::new(path).canonicalize().ok())
++        .collect();
++    let granted = policy.read.iter().filter(|path| {
++        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
++        scratch.iter().any(|root| path.starts_with(root))
++    });
++    policy.read_only.extend(granted.cloned().collect::<Vec<_>>());
++    policy.write.extend(scratch);
++    crate::sandbox::linux_argv(&policy, command)
 +}
 +
 +#[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -112678,7 +112696,7 @@ index 0000000000000000000000000000000000000000..db43824ca296f94c0924396ebd875b38
 +        .trim()
 +        .to_owned();
 +        #[cfg(not(target_os = "macos"))]
-+        let user_temp = std::env::temp_dir();
++        let user_temp = std::env::current_dir().unwrap();
 +        let store = tempfile::tempdir_in(user_temp).unwrap();
 +        let root = repository.path().canonicalize().unwrap();
 +        let store = store.path().canonicalize().unwrap();
@@ -113950,10 +113968,10 @@ index 0000000000000000000000000000000000000000..7e559741d54adf81cd31237b38810328
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox.rs b/codex-rs/ext/omd/src/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ee1b9e4475516dbfac65f20c015ac4a1613cd29e
+index 0000000000000000000000000000000000000000..59e9d1097e0164ba088be589fed1dfa15bde255f
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox.rs
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,132 @@
 +use codex_protocol::permissions::FileSystemAccessMode;
 +use codex_protocol::permissions::FileSystemPath;
 +use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -114074,6 +114092,10 @@ index 0000000000000000000000000000000000000000..ee1b9e4475516dbfac65f20c015ac4a1
 +        ..codex_omd_sandbox::Policy::default()
 +    })
 +}
++
++/// The shared temporary directories upstream's macOS process profile lets a provider service write.
++#[cfg(target_os = "linux")]
++pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
 +
 +#[cfg(target_os = "linux")]
 +pub fn linux_argv(policy: &codex_omd_sandbox::Policy, argv: Vec<String>) -> Result<Vec<String>, String> {
@@ -121119,10 +121141,10 @@ index 0000000000000000000000000000000000000000..7753fc46206b24027a96d0694669d427
 +}
 diff --git a/codex-rs/omd/sandbox/src/linux.rs b/codex-rs/omd/sandbox/src/linux.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dce5cf2cf8e77b9d068b8dcc4c6894f4eae51c21
+index 0000000000000000000000000000000000000000..a7484edc84b94bbefda0798288a0355695329985
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/linux.rs
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,819 @@
 +use crate::Network;
 +use crate::Policy;
 +use crate::landlock;
@@ -121729,6 +121751,7 @@ index 0000000000000000000000000000000000000000..dce5cf2cf8e77b9d068b8dcc4c6894f4
 +pub fn summary() -> String {
 +    match probe() {
 +        Ok(abi) if pids_work() => format!("Landlock {abi}, seccomp, private mounts, terminals and processes"),
++        Ok(abi) if namespaces_work() => format!("Landlock {abi}, seccomp, private mounts and terminals; other processes stay visible"),
 +        Ok(abi) => format!("Landlock {abi}, seccomp; no user namespaces, so the weaker fallback layer"),
 +        Err(error) => format!("unavailable: {error}"),
 +    }
@@ -122914,7 +122937,7 @@ index 0000000000000000000000000000000000000000..6b716505bc6498ff635ff26100804b72
 +}
 diff --git a/codex-rs/omd/sandbox/tests/sandbox.rs b/codex-rs/omd/sandbox/tests/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c2449d9be824abffedd9d58ed418a77fe54bbd12
+index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca46f8fc55
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/sandbox.rs
 @@ -0,0 +1,538 @@
@@ -123037,7 +123060,7 @@ index 0000000000000000000000000000000000000000..c2449d9be824abffedd9d58ed418a77f
 +        let layers = verdicts.get("layers").cloned().unwrap_or_default();
 +        assert!(layers.starts_with(&format!("landlock-{abi},seccomp")), "{output}");
 +        assert_eq!(allowed("write_project_root"), layers.contains(",mounts"), "abi {abi}: {output}");
-+        assert_eq!(layers.ends_with(",pids"), layers.contains(",mounts"), "abi {abi}: {output}");
++        assert!(!layers.ends_with(",pids") || layers.contains(",mounts"), "abi {abi}: {output}");
 +        for name in [
 +            "read_key", "read_key_link", "write_git", "write_home", "write_shm", "tcp", "udp",
 +            "unix_connect", "keyctl", "ptrace",
@@ -136880,10 +136903,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8585d20de513948042f3dc8c98fa595cda1d58d4
+index 0000000000000000000000000000000000000000..2e525d41b225a7af1b288467fa70115f9d5a8fc2
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2350 @@
+@@ -0,0 +1,2353 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -137697,13 +137720,17 @@ index 0000000000000000000000000000000000000000..8585d20de513948042f3dc8c98fa595c
 +}
 +
 +pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
++    let launchable = |path: &Path| {
++        let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
++        let canonical = launch.canonicalize().ok()?;
++        (canonical.is_file()
++            && !crate::agent_writable(&launch, repository)
++            && !crate::agent_writable(&canonical, repository))
++        .then_some(launch)
++    };
 +    let path = Path::new(name);
 +    if path.is_absolute() {
-+        let canonical = path.canonicalize().ok()?;
-+        return (canonical.is_file()
-+            && !crate::agent_writable(path, repository)
-+            && !crate::agent_writable(&canonical, repository))
-+        .then_some(canonical);
++        return launchable(path);
 +    }
 +    if name.is_empty()
 +        || name.len() > 64
@@ -137713,10 +137740,9 @@ index 0000000000000000000000000000000000000000..8585d20de513948042f3dc8c98fa595c
 +    {
 +        return None;
 +    }
-+    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|directory| {
-+        let candidate = directory.join(name).canonicalize().ok()?;
-+        (candidate.is_file() && !crate::agent_writable(&candidate, repository)).then_some(candidate)
-+    })
++    std::env::split_paths(&std::env::var_os("PATH")?)
++        .filter(|directory| directory.is_absolute())
++        .find_map(|directory| launchable(&directory.join(name)))
 +}
 +
 +/// The agent can write the repository, so programs there need an `os_access` path; outside links run as the link so multicall shims dispatch.
@@ -139126,7 +139152,7 @@ index 0000000000000000000000000000000000000000..8585d20de513948042f3dc8c98fa595c
 +        std::os::unix::fs::symlink(&outside, &link).unwrap();
 +        std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
 +        std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
-+        assert_eq!(resolve(&link), Some(outside.clone()));
++        assert_eq!(resolve(&link), Some(link.clone()));
 +        assert_eq!(resolve(&planted_link), None);
 +        assert_eq!(resolve(&into_launch), None);
 +        fs::create_dir(root.join(".git")).unwrap();

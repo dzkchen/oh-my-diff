@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.174.0.patch",
-    "sha256": "2024c0bd200cb767a0cad9ba17af724538fa3018732a17b84ab7c6a6410c8061"
+    "sha256": "ecdfc6b53faf7075c964db958406822e1da79d918939dc9990eed7d8be886cc1"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1379,7 +1379,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion/approvals.rs": {
       "before": null,
-      "after": "0f6252312110f3c3e4fef28172298aff8c24d491611738405184b59d315d8007"
+      "after": "5301aa1b04bd6db81dde5a54e10a5f1b54348cb526f970baad4ad42ab131bf93"
     },
     "codex-rs/ext/omd/src/mods/expansion/delivery.rs": {
       "before": null,
@@ -1443,7 +1443,7 @@
     },
     "codex-rs/ext/omd/src/mods/services.rs": {
       "before": null,
-      "after": "3166cd6252912b6ac1592009e9f5893c39c96220ce9abc43269ae645d83aa506"
+      "after": "b357ec06a62d68048891794db4133ed47ceab944f63972623697a9f880bb7d2e"
     },
     "codex-rs/ext/omd/src/mods/snapshots.rs": {
       "before": null,
@@ -1459,7 +1459,7 @@
     },
     "codex-rs/ext/omd/src/sandbox.rs": {
       "before": null,
-      "after": "954600dda94e77a0be6cb39771faa71f73f269a90843c8f49901eda9eff339b9"
+      "after": "c6e1a2549c3950a6593284bf82234a5f3265a07079bdcabb90875cc39b723fac"
     },
     "codex-rs/ext/omd/src/workspace_operations.rs": {
       "before": null,
@@ -1639,7 +1639,7 @@
     },
     "codex-rs/omd/sandbox/src/linux.rs": {
       "before": null,
-      "after": "519ef9a40c2922c22531329720afc7f3d393937c5d9dd4280765e2d0793b273a"
+      "after": "168bfb99987d93d7395fd31cae709083b3aedc84d9a932933db49db812ba43eb"
     },
     "codex-rs/omd/sandbox/src/linux_tests.rs": {
       "before": null,
@@ -1659,7 +1659,7 @@
     },
     "codex-rs/omd/sandbox/tests/sandbox.rs": {
       "before": null,
-      "after": "c3dd5c487aad3ad58aa5cc6abc2a4e4e81b458fac7b42c7becc6bec7e2b0fd8a"
+      "after": "3110180d30359c043f890ce15d1c9b2450bada6c0661fc9c04c2eec0cee9df23"
     },
     "codex-rs/omd/src/admission.rs": {
       "before": null,
@@ -1767,7 +1767,7 @@
     },
     "codex-rs/omd/src/host.rs": {
       "before": null,
-      "after": "8002c176cd7876a6a1ccfa06b2fe5ec725637a8f93ce489e58891ff3264690e6"
+      "after": "8c6185b0a1b70330d9b3dca9bacdd4609044c403f0445a3bed22541778d8a263"
     },
     "codex-rs/omd/src/host/environment.rs": {
       "before": null,

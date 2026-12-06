@@ -977,7 +977,24 @@ fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, St
 
 #[cfg(target_os = "linux")]
 fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, String> {
-    execution::sandboxed_argv(config, command)
+    let profile = config.permissions.effective_permission_profile();
+    let network = if profile.network_sandbox_policy().is_enabled() {
+        codex_omd_sandbox::Network::All
+    } else {
+        codex_omd_sandbox::Network::None
+    };
+    let mut policy = crate::sandbox::linux_policy(&profile.file_system_sandbox_policy(), config.cwd.as_path(), &[], network)?;
+    let scratch: Vec<std::path::PathBuf> = crate::sandbox::PROCESS_SCRATCH
+        .iter()
+        .filter_map(|path| std::path::Path::new(path).canonicalize().ok())
+        .collect();
+    let granted = policy.read.iter().filter(|path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        scratch.iter().any(|root| path.starts_with(root))
+    });
+    policy.read_only.extend(granted.cloned().collect::<Vec<_>>());
+    policy.write.extend(scratch);
+    crate::sandbox::linux_argv(&policy, command)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -1143,7 +1160,7 @@ mod tests {
         .trim()
         .to_owned();
         #[cfg(not(target_os = "macos"))]
-        let user_temp = std::env::temp_dir();
+        let user_temp = std::env::current_dir().unwrap();
         let store = tempfile::tempdir_in(user_temp).unwrap();
         let root = repository.path().canonicalize().unwrap();
         let store = store.path().canonicalize().unwrap();

@@ -119,6 +119,10 @@ pub fn linux_policy(
     })
 }
 
+/// The shared temporary directories upstream's macOS process profile lets a provider service write.
+#[cfg(target_os = "linux")]
+pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
+
 #[cfg(target_os = "linux")]
 pub fn linux_argv(policy: &codex_omd_sandbox::Policy, argv: Vec<String>) -> Result<Vec<String>, String> {
     if !policy.container_boundary {

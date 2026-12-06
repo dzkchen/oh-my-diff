@@ -604,6 +604,7 @@ pub struct Enforced {
 pub fn summary() -> String {
     match probe() {
         Ok(abi) if pids_work() => format!("Landlock {abi}, seccomp, private mounts, terminals and processes"),
+        Ok(abi) if namespaces_work() => format!("Landlock {abi}, seccomp, private mounts and terminals; other processes stay visible"),
         Ok(abi) => format!("Landlock {abi}, seccomp; no user namespaces, so the weaker fallback layer"),
         Err(error) => format!("unavailable: {error}"),
     }

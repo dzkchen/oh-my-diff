@@ -811,13 +811,17 @@ impl Drop for Scratch {
 }
 
 pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
+    let launchable = |path: &Path| {
+        let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+        let canonical = launch.canonicalize().ok()?;
+        (canonical.is_file()
+            && !crate::agent_writable(&launch, repository)
+            && !crate::agent_writable(&canonical, repository))
+        .then_some(launch)
+    };
     let path = Path::new(name);
     if path.is_absolute() {
-        let canonical = path.canonicalize().ok()?;
-        return (canonical.is_file()
-            && !crate::agent_writable(path, repository)
-            && !crate::agent_writable(&canonical, repository))
-        .then_some(canonical);
+        return launchable(path);
     }
     if name.is_empty()
         || name.len() > 64
@@ -827,10 +831,9 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|directory| {
-        let candidate = directory.join(name).canonicalize().ok()?;
-        (candidate.is_file() && !crate::agent_writable(&candidate, repository)).then_some(candidate)
-    })
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .find_map(|directory| launchable(&directory.join(name)))
 }
 
 /// The agent can write the repository, so programs there need an `os_access` path; outside links run as the link so multicall shims dispatch.
@@ -2240,7 +2243,7 @@ mod installation_tests {
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
         std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
-        assert_eq!(resolve(&link), Some(outside.clone()));
+        assert_eq!(resolve(&link), Some(link.clone()));
         assert_eq!(resolve(&planted_link), None);
         assert_eq!(resolve(&into_launch), None);
         fs::create_dir(root.join(".git")).unwrap();
