@@ -145,10 +145,17 @@ Linux 9.9 and Alpine 3.25.
 | Docker, as a non-root user | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each userland |
 | Harbor's `docker` environment (Docker's default profile) | Host kernel | Fallback | Refused (fail closed) | Works |
 
+Terminals walked on 2026-12-06 with the OMD+ and OMD Core profiles installed from a locally signed aarch64 package
+(Ubuntu 24.04, software rendering, synthetic input): xterm, kitty, Alacritty, GNOME Terminal, Konsole, WezTerm and
+Ghostty under X11, and foot and kitty under Wayland (sway). Each reached typeable input, rendered `/status`, `/mods`
+and the status line, survived a resize and exited cleanly. With synthetic input, kitty, Alacritty, Ghostty and foot
+delivered Enter, Tab and Backspace twice; the pinned upstream Codex does the same, and it wasn't checked with a
+physical keyboard.
+
 Not tested on Linux:
 
-- Real terminals: GNOME Terminal, Konsole, Alacritty, foot, Kitty, Ghostty and WezTerm, on Wayland or X11. Only PTY
-  job-control tests and the headless client acceptance cover terminals.
+- Physical keyboards, IME, mouse, graphics protocols, tmux and screen in those terminals.
+
 - Installing or updating from a published Linux release. None has been published. A locally built and signed
   aarch64 package installed with `install.sh` for both profiles in fresh Ubuntu 24.04, Debian 13 and Alpine 3.25
   containers, `codex` reached typeable input, and a manifest signed with another key or an archive with the wrong
