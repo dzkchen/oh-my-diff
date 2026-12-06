@@ -77,7 +77,7 @@ const clip = (text: string, max: number) => {
   }
   return `${kept}…`;
 };
-export const count = (n: number) => n < 1000 ? String(Math.round(n)) : n < 1e6 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`;
+export const count = (n: number) => { const r = Math.round(n); return r < 1000 ? String(r) : r < 9_950 ? `${(r / 1e3).toFixed(1)}k` : r < 999_500 ? `${Math.round(r / 1e3)}k` : `${(r / 1e6).toFixed(1)}M`; };
 export const usd = (value: number) => `$${value < 10 ? value.toFixed(2) : value.toFixed(1)}`;
 export const span = (ms: number) => {
   const minutes = Math.max(0, Math.round(ms / 60000));

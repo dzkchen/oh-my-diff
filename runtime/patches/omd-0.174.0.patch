@@ -75561,10 +75561,10 @@ index 0000000000000000000000000000000000000000..fcf885d7d1a3d61731acb51b07990de5
 +workspace = true
 diff --git a/codex-rs/ext/omd/src/accounting.rs b/codex-rs/ext/omd/src/accounting.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8809ebb8c0cf83f0793507e6bd313edf2c8554b3
+index 0000000000000000000000000000000000000000..494ead02f662091086aa288c54babb0c157206be
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/accounting.rs
-@@ -0,0 +1,2652 @@
+@@ -0,0 +1,2656 @@
 +use crate::mods::intercept::settled_by;
 +use codex_api::request_observer::ResponseAttempt;
 +use codex_api::request_observer::ResponseObserver;
@@ -75743,7 +75743,8 @@ index 0000000000000000000000000000000000000000..8809ebb8c0cf83f0793507e6bd313edf
 +    match through.as_u64() {
 +        Some(block) => {
 +            let block = usize::try_from(block).ok()?;
-+            (block + 1 < items[user]["content"].as_array()?.len()).then_some((user, block))
++            (block < items[user]["content"].as_array()?.len().saturating_sub(1))
++                .then_some((user, block))
 +        }
 +        None => {
 +            let item = items[..user]
@@ -76015,6 +76016,7 @@ index 0000000000000000000000000000000000000000..8809ebb8c0cf83f0793507e6bd313edf
 +            state.retries.remove(thread);
 +            state.fingerprints.remove(thread);
 +        }
++        codex_omd::model_request::forget_queued_sections(thread);
 +    }
 +
 +    pub fn take_responses(&self, thread: &str) -> Vec<Value> {
@@ -76950,8 +76952,10 @@ index 0000000000000000000000000000000000000000..8809ebb8c0cf83f0793507e6bd313edf
 +            .as_ref()
 +            .and_then(|through| cache_breakpoint(&value["input"], through))
 +        {
-+            let mut prefix = value["input"].as_array().cloned().unwrap_or_default();
-+            prefix.truncate(item + 1);
++            let mut prefix = value["input"]
++                .as_array()
++                .map(|items| items[..=item].to_vec())
++                .unwrap_or_default();
 +            if let Some(content) = prefix[item]["content"].as_array_mut() {
 +                content.truncate(part + 1);
 +            }
@@ -99051,10 +99055,10 @@ index 0000000000000000000000000000000000000000..b5b4fef8452f53a49e4ff051ea6c7d3d
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/delivery.rs b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..72c79c8f647de8d9b4689873fd32b0bfd9fd1d47
+index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284bb253cd4
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
-@@ -0,0 +1,767 @@
+@@ -0,0 +1,800 @@
 +use super::*;
 +use crate::managed_process::ProcessNotice;
 +
@@ -99123,6 +99127,39 @@ index 0000000000000000000000000000000000000000..72c79c8f647de8d9b4689873fd32b0bf
 +            && session == last_session
 +        {
 +            *total = total.saturating_add(*bytes);
++            admitted = true;
++        } else if let (
++            Pending::Watch {
++                thread,
++                owner,
++                watch,
++                paths,
++                include_ignored,
++            },
++            Some(Pending::Watch {
++                thread: last_thread,
++                owner: last_owner,
++                watch: last_watch,
++                paths: last_paths,
++                include_ignored: last_include_ignored,
++            }),
++        ) = (&pending, queue.back_mut())
++            && thread == last_thread
++            && include_ignored == last_include_ignored
++            && owner == last_owner
++            && watch == last_watch
++            && last_paths.len()
++                + paths
++                    .iter()
++                    .filter(|path| !last_paths.contains(path))
++                    .count()
++                <= super::activity::MAX_CHANGES
++        {
++            for path in paths {
++                if !last_paths.contains(path) {
++                    last_paths.push(path.clone());
++                }
++            }
 +            admitted = true;
 +        } else if queue.len() < 1024 {
 +            queue.push_back(pending);
@@ -100545,10 +100582,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0bc271cf44ab1cfa8e078d6998578b1cdd1aee36
+index 0000000000000000000000000000000000000000..209552cb04639bed2d2734a716e5cd139243a2fb
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,7918 @@
+@@ -0,0 +1,7948 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
@@ -103098,6 +103135,36 @@ index 0000000000000000000000000000000000000000..0bc271cf44ab1cfa8e078d6998578b1c
 +    assert!(
 +        matches!(delivery::next_pending(&state, now + std::time::Duration::from_millis(16)), Some(delivery::Pending::Timer { key, .. }) if key == "two")
 +    );
++}
++
++#[test]
++fn watch_batches_coalesce_so_a_busy_watch_cannot_crowd_out_process_exits() {
++    let state = State::default();
++    let thread = ThreadId::new();
++    for index in 0..1100 {
++        delivery::push(
++            &state,
++            delivery::Pending::Watch {
++                thread,
++                owner: "a".into(),
++                watch: "w".into(),
++                paths: vec![format!("{}.txt", index % 100)],
++                include_ignored: false,
++            },
++        );
++    }
++    assert!(delivery::push(
++        &state,
++        delivery::Pending::Process {
++            thread,
++            owner: "a".into(),
++            session: "s".into(),
++            bytes: None,
++        },
++    ));
++    let pending = state.pending.lock().unwrap();
++    assert_eq!(pending.len(), 2);
++    assert!(matches!(&pending[0], delivery::Pending::Watch { paths, .. } if paths.len() == 100));
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -113628,7 +113695,7 @@ index 0000000000000000000000000000000000000000..5367cedeccabe779aa420e095b3d4682
 +}
 diff --git a/codex-rs/ext/omd/src/mods/tools.rs b/codex-rs/ext/omd/src/mods/tools.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b6fd4f3d40a124beebbf5a7a9197a69c56fb4bf
+index 0000000000000000000000000000000000000000..3c27212857f2f2494261df544ae4971da17ff82c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/tools.rs
 @@ -0,0 +1,237 @@
@@ -113783,7 +113850,6 @@ index 0000000000000000000000000000000000000000..8b6fd4f3d40a124beebbf5a7a9197a69
 +            let cancelled = CancellationToken::new();
 +            let _cancellation = cancelled.clone().drop_guard();
 +            let (label, tool_name) = (self.label(), self.name());
-+            core.views.progress(&core.host, &label, "Running");
 +            let (views, host_info, progress_label) =
 +                (core.views.clone(), core.host.clone(), label.clone());
 +            let (requests, mut receiver) = tokio::sync::mpsc::channel::<HostRequest>(1);
@@ -113791,6 +113857,7 @@ index 0000000000000000000000000000000000000000..8b6fd4f3d40a124beebbf5a7a9197a69
 +            let thread = self.lead.thread.to_string();
 +            let job = tokio::task::spawn_blocking(move || {
 +                let _thread = codex_omd::StateThread::enter(Some(thread));
++                views.progress(&host_info, &progress_label, "Running");
 +                let poisoned = || std::io::Error::other("mod runtime poisoned");
 +                let facts = facts(&*runtime.lock().map_err(|_| poisoned())?);
 +                let active = || !flag.is_cancelled();
@@ -113871,10 +113938,10 @@ index 0000000000000000000000000000000000000000..8b6fd4f3d40a124beebbf5a7a9197a69
 +}
 diff --git a/codex-rs/ext/omd/src/mods/view.rs b/codex-rs/ext/omd/src/mods/view.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7e559741d54adf81cd31237b3881032881b365a0
+index 0000000000000000000000000000000000000000..91695341c081b30ee3cfce0edbf524e1390ec645
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/view.rs
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,289 @@
 +use super::*;
 +use codex_omd::ModActivity;
 +use codex_omd::ModPanel;
@@ -114003,11 +114070,13 @@ index 0000000000000000000000000000000000000000..7e559741d54adf81cd31237b38810328
 +            .map(|(_, diagnostic)| diagnostic.clone())
 +            .collect();
 +        state.snapshot.diagnostics = state.diagnostics.values().take(16).cloned().collect();
-+        if self.persist {
-+            let _ = owner.persist_json("mod-view.json", &state.snapshot);
-+        }
-+        if let Ok(mut published) = self.published.lock() {
++        let changed = self.published.lock().is_ok_and(|mut published| {
++            let changed = published.as_deref() != Some(&state.snapshot);
 +            *published = Some(Arc::new(state.snapshot.clone()));
++            changed
++        });
++        if self.persist && changed {
++            let _ = owner.persist_json("mod-view.json", &state.snapshot);
 +        }
 +        super::clients::reconcile(self, &state.snapshot);
 +        codex_omd::client_surface::redraw();
@@ -119550,10 +119619,10 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a04f343ce5
+index 0000000000000000000000000000000000000000..52b0f74110a82bed949b7f9ded1cb0af3d5f525c
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1168 @@
+@@ -0,0 +1,1177 @@
 +mod crypto;
 +
 +use serde_json::Map;
@@ -119564,6 +119633,7 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +use std::collections::VecDeque;
 +use std::io::BufRead;
 +use std::io::Write;
++use std::rc::Rc;
 +use std::sync::Arc;
 +use std::sync::Condvar;
 +use std::sync::Mutex;
@@ -119584,8 +119654,8 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +static STARTED: OnceLock<Instant> = OnceLock::new();
 +
 +struct Compiled {
-+    code: String,
-+    data: Vec<u8>,
++    code: Rc<str>,
++    data: Rc<[u8]>,
 +}
 +
 +/// The fields a reused runner holds, with the request text and assets JSON they add to each callback.
@@ -119918,29 +119988,35 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +    identifier: &str,
 +    typescript: bool,
 +) -> Option<v8::Local<'s, v8::Module>> {
-+    let key = format!("{typescript}:{source}");
-+    let cached = CACHE.with_borrow(|(entries, ..)| {
-+        entries
-+            .get(&key)
-+            .map(|entry| (entry.code.clone(), entry.data.clone()))
++    let mut digest = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
++    digest.update(format!("{typescript}:").as_bytes());
++    digest.update(source.as_bytes());
++    let key = digest
++        .finish()
++        .as_ref()
++        .iter()
++        .map(|byte| format!("{byte:02x}"))
++        .collect::<String>();
++    let cached = CACHE.with_borrow_mut(|(entries, order, _)| {
++        let entry = entries.get(&key)?;
++        if let Some(index) = order.iter().position(|held| *held == key) {
++            order.remove(index);
++            order.push_back(key.clone());
++        }
++        Some((Rc::clone(&entry.code), Rc::clone(&entry.data)))
 +    });
 +    // The host lists every module it keeps: stored bytecode where it holds some, `null` otherwise.
 +    let (offered, stored) = OFFERED
 +        .with_borrow(|offered| {
 +            use base64::Engine as _;
-+            let offered = offered.as_ref()?;
-+            let name = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, key.as_bytes())
-+                .as_ref()
-+                .iter()
-+                .map(|byte| format!("{byte:02x}"))
-+                .collect::<String>();
-+            let data = offered.get(&name)?["data"]
-+                .as_str()
-+                .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
-+            Some((name, data))
++            let entry = offered.as_ref()?.get(&key)?;
++            let data = cached.is_none().then(|| entry["data"].as_str()).flatten();
++            let data =
++                data.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
++            Some((key.clone(), data))
 +        })
 +        .unzip();
-+    let stored = stored.flatten().filter(|_| cached.is_none());
++    let stored = stored.flatten();
 +    let from_store = stored.is_some();
 +    let (code, data) = match cached {
 +        Some(entry) => entry,
@@ -119966,7 +120042,7 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +            } else {
 +                source.to_owned()
 +            };
-+            (code, stored.unwrap_or_default())
++            (Rc::from(code), Rc::from(stored.unwrap_or_default()))
 +        }
 +    };
 +    let text = string(scope, &code);
@@ -120060,11 +120136,11 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +}
 +
 +/// Remembers fresh bytecode in this runner and, when the host asked for this module, reports it to be kept.
-+fn record(offered: Option<String>, key: String, code: String, data: &[u8]) {
++fn record(offered: Option<String>, key: String, code: Rc<str>, data: &[u8]) {
 +    if let Some(name) = offered {
 +        keep(name, data);
 +    }
-+    remember(key, code, data.to_vec());
++    remember(key, code, Rc::from(data));
 +}
 +
 +fn keep(name: String, data: &[u8]) {
@@ -120085,18 +120161,22 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +    }
 +}
 +
-+fn remember(key: String, code: String, data: Vec<u8>) {
-+    let bytes = key.len() + code.len() + data.len();
++fn remember(key: String, code: Rc<str>, data: Rc<[u8]>) {
++    let bytes = code.len() + data.len();
 +    if bytes > CACHE_LIMIT {
 +        return;
 +    }
 +    CACHE.with_borrow_mut(|(entries, order, total)| {
++        if let Some(entry) = entries.remove(&key) {
++            *total -= entry.code.len() + entry.data.len();
++            order.retain(|held| *held != key);
++        }
 +        while *total + bytes > CACHE_LIMIT {
 +            let Some(oldest) = order.pop_front() else {
 +                break;
 +            };
 +            if let Some(entry) = entries.remove(&oldest) {
-+                *total -= oldest.len() + entry.code.len() + entry.data.len();
++                *total -= entry.code.len() + entry.data.len();
 +            }
 +        }
 +        order.push_back(key.clone());
@@ -120642,7 +120722,6 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +            continue;
 +        }
 +        let reused = request["kept"].is_array();
-+        let fresh;
 +        let assets = if let Some(names) = request["kept"].as_array().cloned() {
 +            let Some(held) = &mut kept else { break };
 +            if held.names.as_ref() != Some(&names) {
@@ -120677,8 +120756,7 @@ index 0000000000000000000000000000000000000000..8c1d0ea8fc0f1d8afaef78b6b23622a0
 +                    assets: String::new(),
 +                });
 +            }
-+            fresh = request["assets"].to_string();
-+            fresh.as_str()
++            "null"
 +        };
 +        let Some(prepared) = spare.take() else {
 +            eprintln!("mod_runner_failed: context");
@@ -126677,10 +126755,10 @@ index 0000000000000000000000000000000000000000..7bb237d477f358be5f3aa768f5962a26
 +}
 diff --git a/codex-rs/omd/src/blob_store.rs b/codex-rs/omd/src/blob_store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..911b861c95ae19a705551f566c490e386e8e1820
+index 0000000000000000000000000000000000000000..4604f2e4b94442f3a3864ec0491e4d9ca6217c89
 --- /dev/null
 +++ b/codex-rs/omd/src/blob_store.rs
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,548 @@
 +use crate::resource_data::{RESOURCE_BYTES, RESOURCE_RECORDS, ResourceStore};
 +use base64::Engine;
 +use base64::engine::general_purpose::STANDARD;
@@ -126889,15 +126967,14 @@ index 0000000000000000000000000000000000000000..911b861c95ae19a705551f566c490e38
 +    }
 +    // Only blobs that records hold count against the limit: evicting records cannot free the rest, which go once settled.
 +    let mut held = 0u64;
-+    if let Some((newest, _)) = records.last() {
-+        let settled = std::time::SystemTime::now() - ORPHAN_GRACE;
-+        for (modified, path, size) in bins {
-+            let digest = path.file_stem().and_then(|stem| stem.to_str());
-+            if digest.is_some_and(|digest| live.contains_key(digest)) {
-+                held += size;
-+            } else if modified < *newest && modified < settled {
-+                let _ = fs::remove_file(&path);
-+            }
++    let newest = records.last().map(|(modified, _)| *modified);
++    let settled = std::time::SystemTime::now() - ORPHAN_GRACE;
++    for (modified, path, size) in bins {
++        let digest = path.file_stem().and_then(|stem| stem.to_str());
++        if digest.is_some_and(|digest| live.contains_key(digest)) {
++            held += size;
++        } else if modified < settled && newest.is_none_or(|newest| modified < newest) {
++            let _ = fs::remove_file(&path);
 +        }
 +    }
 +    let by_count = if records.len() > ROTATING_RECORDS {
@@ -126905,7 +126982,11 @@ index 0000000000000000000000000000000000000000..911b861c95ae19a705551f566c490e38
 +    } else {
 +        0
 +    };
-+    for (index, (_, path)) in records.iter().enumerate().take(records.len() - 1) {
++    for (index, (_, path)) in records
++        .iter()
++        .enumerate()
++        .take(records.len().saturating_sub(1))
++    {
 +        if index >= by_count && held <= limit {
 +            break;
 +        }
@@ -136979,10 +137060,10 @@ index 0000000000000000000000000000000000000000..cde03e640c2a6b0352d1217bd1b40abc
 +}
 diff --git a/codex-rs/omd/src/model_request.rs b/codex-rs/omd/src/model_request.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f9b4f648b9903604ce7705cba9f6c18c03ef47c
+index 0000000000000000000000000000000000000000..596d38bde61af6469f5470bee0adde2d02b43360
 --- /dev/null
 +++ b/codex-rs/omd/src/model_request.rs
-@@ -0,0 +1,1167 @@
+@@ -0,0 +1,1174 @@
 +use serde_json::Value;
 +use serde_json::json;
 +use std::collections::BTreeMap;
@@ -138134,6 +138215,13 @@ index 0000000000000000000000000000000000000000..5f9b4f648b9903604ce7705cba9f6c18
 +    }
 +    queue.sent = (request_id.to_owned(), carried.to_vec());
 +    queue.delivered = false;
++}
++
++pub fn forget_queued_sections(thread: &str) {
++    QUEUED
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner)
++        .remove(thread);
 +}
 +
 +pub fn queued_sections_delivered(thread: &str, request_id: &str) {
@@ -147991,10 +148079,10 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +}
 diff --git a/codex-rs/omd/src/mods/chain.rs b/codex-rs/omd/src/mods/chain.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f0d73326c66561627682efb9f492e03828fd23c
+index 0000000000000000000000000000000000000000..e678031e1874c57f91585c622d23d7bb682fe3c7
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/chain.rs
-@@ -0,0 +1,1990 @@
+@@ -0,0 +1,2001 @@
 +use super::*;
 +use std::time::Duration;
 +
@@ -148134,11 +148222,11 @@ index 0000000000000000000000000000000000000000..7f0d73326c66561627682efb9f492e03
 +fn may_match(matcher: &Value, value: &Value) -> bool {
 +    match (matcher, value) {
 +        (Value::Array(alternatives), _) => alternatives.iter().any(|item| may_match(item, value)),
++        (Value::Object(object), _) if object.contains_key("$not") => true,
 +        (_, Value::Array(items)) => items.iter().any(|item| may_match(matcher, item)),
 +        (Value::Object(object), _) if object.contains_key("$regex") => {
 +            !value.is_object() && !value.is_null()
 +        }
-+        (Value::Object(object), _) if object.contains_key("$not") => true,
 +        (Value::Object(object), Value::String(text)) if object.contains_key("$glob") => {
 +            object["$glob"]
 +                .as_str()
@@ -148146,7 +148234,7 @@ index 0000000000000000000000000000000000000000..7f0d73326c66561627682efb9f492e03
 +        }
 +        (Value::Object(object), Value::Object(value)) => object
 +            .iter()
-+            .all(|(key, item)| value.get(key).is_some_and(|value| may_match(item, value))),
++            .all(|(key, item)| may_match(item, value.get(key).unwrap_or(&Value::Null))),
 +        (Value::Object(_), _) => false,
 +        (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
 +        _ => matcher == value,
@@ -149984,19 +150072,29 @@ index 0000000000000000000000000000000000000000..7f0d73326c66561627682efb9f492e03
 +        ));
 +        assert_eq!(host.interceptor_matchers("render"), None);
 +    }
++
++    #[test]
++    fn negated_matchers_pass_empty_and_missing_values() {
++        let matcher = json!({"paths": {"$not": "a.md"}});
++        assert!(interceptor_may_match(&matcher, &json!({"paths": []})));
++        assert!(interceptor_may_match(&matcher, &json!({})));
++        assert!(!interceptor_may_match(
++            &json!({"paths": "a.md"}),
++            &json!({})
++        ));
++    }
 +}
 diff --git a/codex-rs/omd/src/mods/code_cache.rs b/codex-rs/omd/src/mods/code_cache.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..29ab066f7019bc8216ab009616d6fb1106dd5f55
+index 0000000000000000000000000000000000000000..2cf529e2bce84093fb43f937c30b4699ce00022e
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/code_cache.rs
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,248 @@
 +//! V8 bytecode of package modules kept across runner processes, by module source and runner build.
 +//!
 +//! Entries hold bytecode only: the runner always compiles the request's trusted source, so the cache can't supply code.
 +
 +use super::Result;
-+use serde_json::Map;
 +use serde_json::Value;
 +use serde_json::json;
 +use sha2::Digest;
@@ -150085,27 +150183,34 @@ index 0000000000000000000000000000000000000000..29ab066f7019bc8216ab009616d6fb11
 +    /// The line offering a fresh runner the intact cached bytecode within `budget` bytes. It lists every expected
 +    /// module (`null` where none is cached), so the runner reports exactly those it compiles fresh.
 +    pub(super) fn line(&self, budget: usize) -> Option<Vec<u8>> {
-+        let mut entries = Map::new();
++        let mut line = br#"{"code_cache":{"#.to_vec();
 +        // `{"code_cache":{}}` plus a newline, then per entry its quoted name, colon and comma.
 +        let mut size = 20;
 +        for name in &self.expected {
 +            let cached = self
 +                .read(name)
-+                .filter(|entry| size + entry.to_string().len() + name.len() + 4 <= budget);
-+            size += cached.as_ref().map_or(4, |entry| entry.to_string().len()) + name.len() + 4;
-+            entries.insert(name.clone(), cached.unwrap_or(Value::Null));
++                .filter(|body| size + body.len() + name.len() + 4 <= budget);
++            let body = cached.as_deref().unwrap_or(b"null");
++            size += body.len() + name.len() + 4;
++            if line.len() > 15 {
++                line.push(b',');
++            }
++            serde_json::to_writer(&mut line, name).ok()?;
++            line.push(b':');
++            line.extend_from_slice(body);
 +        }
-+        let mut line = serde_json::to_vec(&json!({"code_cache": entries})).ok()?;
-+        line.push(b'\n');
++        line.extend_from_slice(b"}}\n");
 +        Some(line)
 +    }
 +
-+    /// An intact entry: its SHA-256 then a JSON body holding the bytecode.
-+    fn read(&self, name: &str) -> Option<Value> {
-+        let bytes = std::fs::read(self.directory.join(name)).ok()?;
++    /// The body of an intact entry: its SHA-256 then a JSON body holding the bytecode.
++    fn read(&self, name: &str) -> Option<Vec<u8>> {
++        let mut bytes = std::fs::read(self.directory.join(name)).ok()?;
 +        let (sum, body) = bytes.split_at_checked(32)?;
-+        let entry = serde_json::from_slice::<Value>(body).ok()?;
-+        (Sha256::digest(body).as_slice() == sum && entry["data"].is_string()).then_some(entry)
++        let intact = Sha256::digest(body).as_slice() == sum
++            && !body.contains(&b'\n')
++            && serde_json::from_slice::<Value>(body).ok()?["data"].is_string();
++        intact.then(|| bytes.split_off(32))
 +    }
 +
 +    /// Keeps bytecode the runner compiled for this request; anything else it reports is ignored.
@@ -155540,10 +155645,10 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d135d33e8b88d4a6e3340b94364eb63b92daf95
+index 0000000000000000000000000000000000000000..520c67c063069484d9da486f4054e7ef90377706
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
-@@ -0,0 +1,1156 @@
+@@ -0,0 +1,1195 @@
 +use super::Result;
 +use super::code_cache::CacheRoot;
 +use super::code_cache::CodeCache;
@@ -155566,6 +155671,9 @@ index 0000000000000000000000000000000000000000..4d135d33e8b88d4a6e3340b94364eb63
 +use std::sync::Condvar;
 +use std::sync::Mutex;
 +use std::sync::PoisonError;
++use std::sync::atomic::AtomicBool;
++use std::sync::atomic::AtomicU64;
++use std::sync::atomic::Ordering;
 +use std::sync::mpsc;
 +use std::time::Duration;
 +use std::time::Instant;
@@ -155604,6 +155712,8 @@ index 0000000000000000000000000000000000000000..4d135d33e8b88d4a6e3340b94364eb63
 +type Spares = (Vec<Child>, Option<Instant>);
 +
 +static SPARES: Mutex<Spares> = Mutex::new((Vec::new(), None));
++static REFILLING: AtomicBool = AtomicBool::new(false);
++static SPARE_EPOCH: AtomicU64 = AtomicU64::new(0);
 +const RESULT_LINE_BYTES: usize = 1_048_576;
 +const BUSY_RUNNERS: usize = 3;
 +const IDLE_AFTER: Duration = Duration::from_secs(5);
@@ -155768,21 +155878,47 @@ index 0000000000000000000000000000000000000000..4d135d33e8b88d4a6e3340b94364eb63
 +}
 +
 +fn runner(event: &Value) -> Result<Child> {
-+    let mut spares = SPARES.lock().map_err(|_| failure("mod_runner_poisoned"))?;
-+    let busy = spares.1.is_some_and(|last| last.elapsed() < IDLE_AFTER);
-+    spares.1 = Some(Instant::now());
-+    for child in spares.0.extract_if(.., exited) {
-+        stop(child);
-+    }
-+    let warm = (!spares.0.is_empty()).then(|| spares.0.remove(0));
-+    while event != "inspect" && spares.0.len() < if busy { BUSY_RUNNERS } else { 1 } {
-+        match spawn() {
-+            Ok(child) => spares.0.push(child),
-+            Err(_) => break,
++    let (warm, wanted, missing) = {
++        let mut spares = SPARES.lock().map_err(|_| failure("mod_runner_poisoned"))?;
++        let busy = spares.1.is_some_and(|last| last.elapsed() < IDLE_AFTER);
++        spares.1 = Some(Instant::now());
++        for child in spares.0.extract_if(.., exited) {
++            stop(child);
++        }
++        let warm = (!spares.0.is_empty()).then(|| spares.0.remove(0));
++        let wanted = match (event == "inspect", busy) {
++            (true, _) => 0,
++            (false, true) => BUSY_RUNNERS,
++            (false, false) => 1,
++        };
++        (warm, wanted, wanted.saturating_sub(spares.0.len()))
++    };
++    reap();
++    if missing > 0 && !REFILLING.swap(true, Ordering::AcqRel) {
++        let epoch = SPARE_EPOCH.load(Ordering::Acquire);
++        let refill = std::thread::Builder::new().spawn(move || {
++            for _ in 0..missing {
++                if SPARE_EPOCH.load(Ordering::Acquire) != epoch {
++                    break;
++                }
++                let Ok(child) = spawn() else {
++                    break;
++                };
++                let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
++                if spares.0.len() < wanted && SPARE_EPOCH.load(Ordering::Acquire) == epoch {
++                    spares.0.push(child);
++                } else {
++                    drop(spares);
++                    stop(child);
++                    break;
++                }
++            }
++            REFILLING.store(false, Ordering::Release);
++        });
++        if refill.is_err() {
++            REFILLING.store(false, Ordering::Release);
 +        }
 +    }
-+    drop(spares);
-+    reap();
 +    warm.map_or_else(spawn, Ok)
 +}
 +
@@ -156077,7 +156213,11 @@ index 0000000000000000000000000000000000000000..4d135d33e8b88d4a6e3340b94364eb63
 +    for runner in retire_warm(|runner| !runner.session && runner.pinned.is_none()) {
 +        runner.stop();
 +    }
-+    let spares = std::mem::take(&mut SPARES.lock().unwrap_or_else(PoisonError::into_inner).0);
++    let spares = {
++        let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
++        SPARE_EPOCH.fetch_add(1, Ordering::AcqRel);
++        std::mem::take(&mut spares.0)
++    };
 +    for child in spares {
 +        stop(child);
 +    }
@@ -156096,7 +156236,11 @@ index 0000000000000000000000000000000000000000..4d135d33e8b88d4a6e3340b94364eb63
 +    for runner in retire_warm(|_| true) {
 +        runner.stop();
 +    }
-+    let spares = std::mem::take(&mut SPARES.lock().unwrap_or_else(PoisonError::into_inner).0);
++    let spares = {
++        let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
++        SPARE_EPOCH.fetch_add(1, Ordering::AcqRel);
++        std::mem::take(&mut spares.0)
++    };
 +    for child in spares {
 +        stop(child);
 +    }

@@ -67,6 +67,39 @@ pub(super) fn push(state: &State, pending: Pending) -> bool {
         {
             *total = total.saturating_add(*bytes);
             admitted = true;
+        } else if let (
+            Pending::Watch {
+                thread,
+                owner,
+                watch,
+                paths,
+                include_ignored,
+            },
+            Some(Pending::Watch {
+                thread: last_thread,
+                owner: last_owner,
+                watch: last_watch,
+                paths: last_paths,
+                include_ignored: last_include_ignored,
+            }),
+        ) = (&pending, queue.back_mut())
+            && thread == last_thread
+            && include_ignored == last_include_ignored
+            && owner == last_owner
+            && watch == last_watch
+            && last_paths.len()
+                + paths
+                    .iter()
+                    .filter(|path| !last_paths.contains(path))
+                    .count()
+                <= super::activity::MAX_CHANGES
+        {
+            for path in paths {
+                if !last_paths.contains(path) {
+                    last_paths.push(path.clone());
+                }
+            }
+            admitted = true;
         } else if queue.len() < 1024 {
             queue.push_back(pending);
             admitted = true;
