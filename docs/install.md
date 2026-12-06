@@ -63,6 +63,13 @@ your shell's startup file (`~/.zshrc`, `~/.bash_profile` or `~/.config/fish/conf
 `# >>> oh my diff >>>` and `# <<< oh my diff <<<`, which `omd uninstall` removes. Answer `n`, or install without a
 terminal, and it prints the line to add instead.
 
+On Linux, the installer uses the XDG base directories instead of fixed folders. It keeps OMD in
+`$XDG_DATA_HOME/oh-my-diff` (default `~/.local/share/oh-my-diff`), puts commands in `$XDG_BIN_HOME` (default
+`~/.local/bin`) and unpacks downloads under `$XDG_CACHE_HOME/oh-my-diff` (default `~/.cache/oh-my-diff`). It
+adds the `PATH` block to `~/.bashrc`, `~/.zshrc` or `$XDG_CONFIG_HOME/fish/conf.d/oh-my-diff.fish` (default
+`~/.config/fish/conf.d/oh-my-diff.fish`), and `omd uninstall` deletes that fish file. A relative XDG value is ignored.
+`CODEX_HOME` stays `~/.codex`, and `--root` and `--bin-dir` still override these folders.
+
 To check it worked, run:
 
 ```sh

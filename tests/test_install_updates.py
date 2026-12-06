@@ -112,7 +112,7 @@ class UpdateSelection(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         patch.dict(os.environ, {"HOME": str(self.home)}).start()
         self.addCleanup(patch.stopall)
-        for name in ("SHELL", "ZDOTDIR", "XDG_CONFIG_HOME"):
+        for name in ("SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_BIN_HOME", "XDG_CACHE_HOME"):
             os.environ.pop(name, None)
 
     def tearDown(self):
@@ -353,6 +353,7 @@ class UpdateSelection(unittest.TestCase):
             with self.subTest(path=path), patch.dict(os.environ, {"PATH": path}):
                 self.assertEqual(self.module.shadowing_codex(bin_dir), expected)
 
+    @patch("sys.platform", "darwin")
     def test_path_setup_asks_once_edits_one_marked_block_and_uninstall_removes_it(self):
         other, bin_dir, elsewhere = self.root / "other", self.root / "bin", self.root / "elsewhere"
         for directory in (other, bin_dir, elsewhere):
@@ -392,6 +393,7 @@ class UpdateSelection(unittest.TestCase):
         with patch.dict(os.environ, {"PATH": str(other), "SHELL": "/bin/tcsh"}), self.terminal("\n"):
             self.assertEqual(self.module.path_plan(args)["write"], False)
 
+    @patch("sys.platform", "darwin")
     def test_bash_keeps_its_existing_startup_file_and_odd_folders_are_quoted(self):
         (self.home / ".profile").write_text("export LANG=C\n")
         with patch.dict(os.environ, {"SHELL": "/bin/bash"}):
@@ -400,6 +402,51 @@ class UpdateSelection(unittest.TestCase):
         self.assertEqual(self.module.path_line(odd, self.home / ".zshrc"), "export PATH='/opt/it'\"'\"'s $HOME':\"$PATH\"")
         script = f"{self.module.path_line(odd, self.home / '.zshrc')}; printf %s \"${{PATH%%:*}}\""
         self.assertEqual(subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True).stdout, str(odd))
+
+    def test_linux_keeps_omd_folders_under_the_xdg_directories_and_macos_ignores_them(self):
+        data, bin_home, cache, config = (self.root / name for name in ("data", "bin-home", "cache", "config"))
+        xdg = {"XDG_DATA_HOME": str(data), "XDG_BIN_HOME": str(bin_home), "XDG_CACHE_HOME": str(cache), "XDG_CONFIG_HOME": str(config)}
+        with patch.dict(os.environ, xdg), patch("sys.platform", "linux"):
+            self.assertEqual((self.module.default_root(), self.module.default_bin_dir()), (data / "oh-my-diff", bin_home))
+            self.assertEqual(self.module.shell_profiles(), {"zsh": self.home / ".zshrc", "bash": self.home / ".bashrc",
+                                                            "fish": config / "fish/conf.d/oh-my-diff.fish"})
+            with self.module.staging("omd-test-") as staged:
+                self.assertEqual(Path(staged).parent, cache / "oh-my-diff")
+        with patch.dict(os.environ, {name: "relative" for name in xdg}), patch("sys.platform", "linux"):
+            self.assertEqual((self.module.default_root(), self.module.default_bin_dir()),
+                             (self.home / ".local/share/oh-my-diff", self.home / ".local/bin"))
+            self.assertEqual(self.module.shell_profiles()["fish"], self.home / ".config/fish/conf.d/oh-my-diff.fish")
+            with self.module.staging("omd-test-") as staged:
+                self.assertEqual(Path(staged).parent, self.home / ".cache/oh-my-diff")
+        with patch.dict(os.environ, xdg), patch("sys.platform", "darwin"):
+            self.assertEqual((self.module.default_root(), self.module.default_bin_dir()),
+                             (self.home / ".local/share/oh-my-diff", self.home / ".local/bin"))
+            self.assertEqual(self.module.shell_profiles(), {"zsh": self.home / ".zshrc", "bash": self.home / ".bash_profile",
+                                                            "fish": config / "fish/config.fish"})
+            with self.module.staging("omd-test-") as staged:
+                self.assertEqual(Path(staged).parent.resolve(), Path(tempfile.gettempdir()).resolve())
+
+    def test_linux_path_setup_uses_bashrc_and_a_fish_file_that_uninstall_deletes(self):
+        other, bin_dir = self.root / "other", self.root / "bin"
+        for directory in (other, bin_dir):
+            directory.mkdir()
+        (other / "codex").write_text("#!/bin/sh\n")
+        (other / "codex").chmod(0o755)
+        args = types.SimpleNamespace(bin_dir=bin_dir)
+        (self.home / ".bash_profile").write_text("export LANG=C\n")
+        for shell, profile, line in (("bash", self.home / ".bashrc", f'export PATH={bin_dir}:"$PATH"'),
+                                     ("zsh", self.home / ".zshrc", f'export PATH={bin_dir}:"$PATH"'),
+                                     ("fish", self.home / ".config/fish/conf.d/oh-my-diff.fish", f"fish_add_path --global --move --path {bin_dir}")):
+            with self.subTest(shell=shell), patch.dict(os.environ, {"PATH": str(other), "SHELL": f"/bin/{shell}"}), patch("sys.platform", "linux"):
+                with self.terminal("y\n"):
+                    plan = self.module.path_plan(args)
+                self.assertEqual((plan["write"], plan["profile"]), (True, profile))
+                self.assertTrue(self.module.add_path(bin_dir, profile))
+                self.assertEqual(profile.read_text().count(line), 1)
+                self.assertEqual(self.module.remove_path(bin_dir), [str(profile)])
+                self.assertEqual(profile.exists(), shell != "fish")
+                self.assertEqual(profile.read_text() if profile.exists() else "", "")
+        self.assertEqual((self.home / ".bash_profile").read_text(), "export LANG=C\n")
 
     def test_path_setup_does_not_ask_when_omd_comes_first_and_a_missing_profile_is_created(self):
         bin_dir = self.root / "bin"
@@ -989,6 +1036,38 @@ class UpdateSelection(unittest.TestCase):
                 self.assertEqual(store.exists(), existing)
                 self.assertFalse((root / "update/journal.json").exists())
 
+    def test_sessions_read_process_names_from_proc_on_linux_without_running_ps(self):
+        (self.root / "sessions").mkdir()
+        proc = self.root / "proc"
+        for pid, name in {"1": "codex\n", "3": "vim\n", "4": "vim\n"}.items():
+            (proc / pid).mkdir(parents=True)
+            (proc / pid / "comm").write_text(name)
+        for pid in ("1", "2", "3", "4"):
+            (self.root / "sessions" / pid).write_text(f"release-{pid}")
+        os.utime(self.root / "sessions/3", (0, 0))
+        with patch("sys.platform", "linux"), patch.object(self.module, "PROC", proc), \
+                patch.object(self.module.subprocess, "run", side_effect=AssertionError("ps must not run")):
+            self.assertEqual(self.module.sessions(self.root, None), {1: "release-1", 4: "release-4"})
+        self.assertEqual(sorted(path.name for path in (self.root / "sessions").iterdir()), ["1", "4"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads the kernel's /proc")
+    def test_sessions_name_a_real_linux_process_from_proc(self):
+        (self.root / "sessions").mkdir()
+        (self.root / "bin").mkdir()
+        (self.root / "bin/codex").symlink_to(shutil.which("sleep"))
+        running = subprocess.Popen([self.root / "bin/codex", "60"])
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        finished = subprocess.Popen(["true"])
+        finished.wait()
+        for pid in (running.pid, finished.pid):
+            marker = self.root / "sessions" / str(pid)
+            marker.write_text(f"release-{pid}")
+            os.utime(marker, (0, 0))
+        self.assertEqual(self.module.sessions(self.root, None), {running.pid: f"release-{running.pid}"})
+        self.assertEqual([path.name for path in (self.root / "sessions").iterdir()], [str(running.pid)])
+
+    @patch("sys.platform", "darwin")
     def test_sessions_count_codex_processes_and_collect_drops_unlinked_objects(self):
         (self.root / "sessions").mkdir()
         listing = {"1": "/x/artifacts/codex", "2": "codex", "3": "vim", "4": "vim", "5": ""}

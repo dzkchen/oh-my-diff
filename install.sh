@@ -435,9 +435,40 @@ def shadowing_codex(bin_dir):
 
 
 BASH_PROFILES = (".bash_profile", ".bash_login", ".profile")
+PROC = Path("/proc")
+
+
+def on_linux():
+    return sys.platform.startswith("linux")
+
+
+def xdg(name, fallback):
+    value = os.environ.get(name, "")
+    return Path(value) if Path(value).is_absolute() else Path.home() / fallback
+
+
+def default_root():
+    return (xdg("XDG_DATA_HOME", ".local/share") if on_linux() else Path.home() / ".local/share") / "oh-my-diff"
+
+
+def default_bin_dir():
+    return xdg("XDG_BIN_HOME", ".local/bin") if on_linux() else Path.home() / ".local/bin"
+
+
+def staging(prefix):
+    folder = xdg("XDG_CACHE_HOME", ".cache") / "oh-my-diff" if on_linux() else None
+    try:
+        if folder:
+            folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        folder = None
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=folder)
 
 
 def shell_profiles():
+    if on_linux():
+        return {"zsh": Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc", "bash": Path.home() / ".bashrc",
+                "fish": xdg("XDG_CONFIG_HOME", ".config") / "fish/conf.d/oh-my-diff.fish"}
     bash = next((Path.home() / name for name in BASH_PROFILES if (Path.home() / name).exists()), Path.home() / BASH_PROFILES[0])
     return {"zsh": Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc", "bash": bash,
             "fish": Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "fish/config.fish"}
@@ -501,7 +532,11 @@ def remove_path(bin_dir):
     for profile in sorted(candidates):
         if has_path(bin_dir, profile):
             try:
-                profile.write_text(profile.read_text().replace(path_block(bin_dir, profile), ""))
+                remaining = profile.read_text().replace(path_block(bin_dir, profile), "")
+                if on_linux() and profile.name == "oh-my-diff.fish" and not remaining.strip():
+                    profile.unlink()
+                else:
+                    profile.write_text(remaining)
             except (OSError, ValueError):
                 continue
             changed.append(str(profile))
@@ -572,7 +607,7 @@ def install(args, root, current, damage=None):
             fail("download cancelled")
         if shown.is_set():
             download_progress(copied, total)
-    with tempfile.TemporaryDirectory(prefix="omd-https-install-") as temporary, ThreadPoolExecutor(1) as pool:
+    with staging("omd-https-install-") as temporary, ThreadPoolExecutor(1) as pool:
         archive = Path(temporary) / "package.tar.xz"
         downloading = pool.submit(download, url, expected, archive, progress, stopped)
         try:
@@ -679,7 +714,7 @@ def transaction(args, root, current, archive, url, expected, profile, upstream, 
         upstream = upstream | {"path": str(retain(root, Path(upstream["path"])))}
     previous = receipt(current) if current else {}
     releases_url = release_source(args.releases_url or previous.get("releases_url") or RELEASES_URL)
-    with tempfile.TemporaryDirectory(prefix="omd-https-install-") as temporary:
+    with staging("omd-https-install-") as temporary:
         pending("Unpacking")
         payload = extract(archive, Path(temporary) / "unpacked")
         step("Unpacked package")
@@ -1029,13 +1064,22 @@ def text(value, limit):
     return value[:limit] if isinstance(value, str) else ""
 
 
+def process_name(pid):
+    if on_linux():
+        try:
+            return (PROC / str(pid) / "comm").read_text().strip()
+        except OSError:
+            return ""
+    return subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+
 def sessions(root, own):
     live = {}
     for marker in (root / "sessions").iterdir() if (root / "sessions").is_dir() else ():
         pid = int(marker.name) if marker.name.isdigit() else 0
         if not pid or pid == own:
             continue
-        name = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        name = process_name(pid)
         if name and (Path(name).name == "codex" or time.time() - marker.stat().st_mtime < 60):
             try:
                 live[pid] = marker.read_text().strip()
@@ -1461,7 +1505,7 @@ def apply_mods(args, root, current, mods):
                 and manifest.get("sha256") == mods["sha256"] and manifest.get("omd") == installation(root, current)[1]["version"]):
             fail("the mod bundle manifest no longer verifies for this installation; run omd update check")
         upstream = Path(upstream_binary(args, current)["path"])
-        with tempfile.TemporaryDirectory(prefix="omd-mods-") as temporary:
+        with staging("omd-mods-") as temporary:
             if not (archive := staged(root, mods)):
                 archive = Path(temporary) / "bundle.tar.xz"
                 download(mods["url"], mods["sha256"], archive)
@@ -1869,7 +1913,7 @@ def main():
     parser.add_argument("--yes", action="store_true", help="answer yes to prompts: update despite incompatible mods, replace or remove a damaged installation")
     parser.add_argument("--json", action="store_true", help="print the result as JSON instead of text")
     parser.add_argument("--upstream", type=Path)
-    parser.add_argument("--root", type=Path, default=Path.home() / ".local/share/oh-my-diff")
+    parser.add_argument("--root", type=Path, default=default_root())
     parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--purge", action="store_true", help="with uninstall, also remove OMD mod data and saved sign-ins; Codex data stays")
     parser.add_argument("--session", type=int, help=argparse.SUPPRESS)
@@ -1888,7 +1932,7 @@ def main():
     if damage and not (args.bin_dir or recorded) and args.command in ("install", "uninstall"):
         fail(f"The installation is damaged ({damage}) and no receipt names its command folder; pass --bin-dir with the folder "
              "that holds OMD's codex link, such as ~/.local/bin.")
-    args.bin_dir = Path(args.bin_dir or recorded or Path.home() / ".local/bin").expanduser().resolve()
+    args.bin_dir = Path(args.bin_dir or recorded or default_bin_dir()).expanduser().resolve()
     if root == Path(root.anchor) or args.bin_dir == Path(args.bin_dir.anchor):
         fail("installation paths must not be filesystem roots")
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser().resolve()
