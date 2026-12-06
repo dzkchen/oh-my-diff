@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createNet } from 'node:net';
 import { constants } from 'node:fs';
-import { access, chmod, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, access, chmod, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -250,6 +250,12 @@ async function setup(name, action, login) {
       ...accounts.flatMap(account => account.config_dir ?? [])]) {
       try { const real = await realpath(path); if (!readPaths.includes(real)) readPaths.push(real); } catch {}
     }
+    const writePaths = [];
+    if (process.platform === 'linux') {
+      for (const path of [join(home, '.claude/.credentials.json'), ...accounts.flatMap(account => account.config_dir ? [join(account.config_dir, '.credentials.json')] : [])]) {
+        try { const real = await realpath(path); if ((await lstat(real)).isFile() && !writePaths.includes(real)) writePaths.push(real); } catch {}
+      }
+    }
     const route = account => ({ name: routeName(account.name), roles: ['lead'], provider: PROVIDER, model: account.default, reasoning_effort: 'high',
       responses_url: `${url}/responses`, rates: rates(account.billing, widest([account])) });
     host.schema = 1;
@@ -261,7 +267,7 @@ async function setup(name, action, login) {
     host.services = [...(host.services ?? []).filter(grant => grant.id !== 'claude_cli'), ...accounts.length ? [{
       id: 'claude_cli', mod_id: PROVIDER, program: node, program_sha256: programSha,
       arguments: [join(mod, 'transport.mjs'), 'serve', routePath, home, username],
-      secrets: { OMD_CLAUDE_LOCAL_TOKEN: 'claude_local_token' }, network: true, read_paths: readPaths,
+      secrets: { OMD_CLAUDE_LOCAL_TOKEN: 'claude_local_token' }, network: true, read_paths: readPaths, ...writePaths.length ? { write_paths: writePaths } : {},
       route: { ...route(accounts[0]), rates: rates(accounts.some(account => account.billing === 'api') ? 'api' : 'subscription', widest(accounts)) } }] : []];
     latest = { port, claude, accounts };
   };

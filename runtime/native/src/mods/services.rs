@@ -28,6 +28,8 @@ pub(crate) struct Grant {
     #[serde(default)]
     read_paths: Vec<PathBuf>,
     #[serde(default)]
+    write_paths: Vec<PathBuf>,
+    #[serde(default)]
     requests: bool,
     #[serde(default)]
     read_hashes: BTreeMap<PathBuf, String>,
@@ -571,6 +573,16 @@ impl Services {
         if grant.read_paths.len() > 16 {
             return Err("service_read_path_limit".into());
         }
+        let routes = host.root.join("routes");
+        let writable = |path: &PathBuf| {
+            path.is_absolute()
+                && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+                && !path.starts_with(&parent.codex_home)
+                && (!path.starts_with(&host.root) || path.starts_with(&routes))
+        };
+        if grant.write_paths.len() > 4 || !grant.write_paths.iter().all(writable) {
+            return Err("service_write_path_invalid".into());
+        }
         let mut reads = host.config.toolchain_reads.clone();
         reads.push(grant.program.clone());
         let supervisor = std::env::current_exe()
@@ -579,11 +591,15 @@ impl Services {
             .map_err(|e| e.to_string())?;
         reads.push(supervisor.clone());
         reads.extend(grant.read_paths.iter().cloned());
+        reads.extend(grant.write_paths.iter().cloned());
         reads.push(snapshot.path().to_path_buf());
+        let named_file = |path: &PathBuf| {
+            path.is_file() && (grant.read_paths.contains(path) || grant.write_paths.contains(path))
+        };
         let mut denied = host
             .protected_paths()
             .into_iter()
-            .filter(|path| *path != host.root)
+            .filter(|path| *path != host.root && !named_file(path))
             .collect::<Vec<_>>();
         denied.extend(code_roots);
         let mut parent = (*parent).clone();
@@ -624,6 +640,25 @@ impl Services {
             .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::legacy(scope))
             .map_err(|e| e.to_string())?;
         let mut config = execution::isolated(&parent, &host.repository, &reads, &denied, false)?;
+        if !grant.write_paths.is_empty() {
+            let profile = config.permissions.effective_permission_profile();
+            let mut files = profile.file_system_sandbox_policy();
+            for path in &grant.write_paths {
+                let path = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(path)
+                    .map_err(|e| e.to_string())?;
+                files.entries.push(codex_protocol::permissions::FileSystemSandboxEntry::new(
+                    FileSystemPath::Path {
+                        path: codex_utils_path_uri::PathUri::from_abs_path(&path),
+                    },
+                    FileSystemAccessMode::Write,
+                ));
+            }
+            let profile = PermissionProfile::from_runtime_permissions(&files, profile.network_sandbox_policy());
+            config
+                .permissions
+                .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::legacy(profile))
+                .map_err(|e| e.to_string())?;
+        }
         if grant.network {
             let service_profile = config.permissions.effective_permission_profile();
             let profile = codex_protocol::models::PermissionProfile::from_runtime_permissions(
@@ -993,6 +1028,14 @@ fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, St
         scratch.iter().any(|root| path.starts_with(root))
     });
     policy.read_only.extend(granted.cloned().collect::<Vec<_>>());
+    let named: Vec<std::path::PathBuf> = policy
+        .write
+        .iter()
+        .chain(&policy.read)
+        .filter(|path| path.is_file())
+        .cloned()
+        .collect();
+    policy.protected.retain(|path| !named.contains(path));
     policy.write.extend(scratch);
     crate::sandbox::linux_argv(&policy, command)
 }

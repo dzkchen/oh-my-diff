@@ -161,8 +161,6 @@ Known limitations on Linux:
   default seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, they fail closed.
 - Docker's default seccomp profile, and Ubuntu 23.10 and later without the profile from
   `omd-package sandbox enable-namespaces`, give only the fallback layer.
-- `omd_claude_cli`: bare `/claude login` can't use Claude Code's default login, because
-  `~/.claude/.credentials.json` is a protected path.
 - `omd_git`: push and pull can't reach the Secret Service keyring.
 - `omd_awake`: a hold needs `systemd-inhibit` or `gnome-session-inhibit`.
 - `omd_cursor`: the Cursor SDK's own sandbox is off.

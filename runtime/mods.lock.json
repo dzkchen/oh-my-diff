@@ -136,11 +136,11 @@
         "handoff.mjs": "e5039961e425a8948594f42bb399b349486cd1b3150651d0489d44891e45d219",
         "index.ts": "e41ac2fdf0016495df16b4e203e02a34032998d68625302691c80b014c574077",
         "mod.json": "120a046596af0506eba2ea80eadfaf32e0d76860048379ea7900f3620c2751c4",
-        "setup.mjs": "294c3e4f640610cacd77bd0cf9b3a898cc9b199a510ade7ad975e7e8839acaba",
+        "setup.mjs": "ea083a8d955c0de008095dfb12b7b3dabf40ef485a61ad35e8217e5104bef5b0",
         "transport.mjs": "2e8dd9ca0d0b587ef20df5324851a798e026970ac9115c714ded757c88e411cd"
       },
       "id": "omd_claude_cli",
-      "package_sha256": "fc43b7fe66eaa31493609a1b51840c407ea1a83adfd9c96c74d37d1f96de1cef",
+      "package_sha256": "fdf93431a95b4691c12ec24c8b4e3a54021a5a0e1b549fa17dfd0def9c0c1b77",
       "source": "mods/first-party/omd_claude_cli",
       "version": "1.0.4"
     },
