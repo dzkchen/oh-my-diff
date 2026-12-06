@@ -4,8 +4,9 @@ Runs [lazygit](https://github.com/jesseduffield/lazygit), a terminal Git interfa
 
 ## Turn it on
 
-Install lazygit first, following the [installation guide](https://github.com/jesseduffield/lazygit#installation)
-(Homebrew: `brew install lazygit`). Without it `/lazygit` says so. Then turn on `omd_lazygit` in `/mods`, or run:
+Install lazygit first with your package manager or the
+[installation guide](https://github.com/jesseduffield/lazygit#installation). Without it `/lazygit` says so. Then turn
+on `omd_lazygit` in `/mods`, or run:
 
 ```sh
 omd install omd_lazygit

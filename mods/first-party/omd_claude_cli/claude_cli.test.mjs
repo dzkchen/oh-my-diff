@@ -790,7 +790,7 @@ test('login runs as a background process that says the sign-in link once and rep
   } finally { rmSync(root, { recursive: true, force: true }); }
   const refused = (version, error) => modEvent('channel', { channel: 'omd_claude_cli/login', data: { billing: 'subscription', account: 'default' } }, null, call =>
     call.operation === 'exec.run' ? (error ? (() => { throw new Error(error); })() : { exit_code: 0, stdout: JSON.stringify({ version, auth: [] }), stderr: '' }) : answer()(call));
-  for (const [version, error, text] of [[null, null, /install\.sh/], ['2.1.306 (Claude Code)', null, /claude update/], [null, 'exec_program_unavailable', /brew install node/]]) {
+  for (const [version, error, text] of [[null, null, /install\.sh/], ['2.1.306 (Claude Code)', null, /claude update/], [null, 'exec_program_unavailable', /package manager or from nodejs\.org/]]) {
     const run = refused(version, error);
     assert.equal(run.calls.some(call => call.operation === 'process.start'), false);
     assert.match(notices(run.calls).at(-1), text);

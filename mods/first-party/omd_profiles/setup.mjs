@@ -10,6 +10,7 @@ import { PROVIDER, profileEntry, profilesOf, routeFor, serviceFor } from './prof
 
 const source = dirname(fileURLToPath(import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const MACOS_READS = process.platform === 'darwin' ? ['/System', '/usr/lib', '/private/etc/ssl', '/etc/ssl'] : [];
 
 async function unusedPort() {
   const server = createServer();
@@ -111,7 +112,7 @@ async function write(store, mod, profiles, allowance, { routePath, tokenPath, pr
   const node = await realpath(process.execPath);
   const programSha = sha(await readFile(node));
   const readPaths = [join(await realpath(store), 'host.json')];
-  for (const path of [mod, resolve(dirname(node), '..'), '/System', '/usr/lib', '/private/etc/ssl', '/etc/ssl']) {
+  for (const path of [mod, resolve(dirname(node), '..'), ...MACOS_READS]) {
     try { const real = await realpath(path); if (!readPaths.includes(real)) readPaths.push(real); } catch {}
   }
   const ordered = [...profiles.filter(profile => profile.name === fallback), ...profiles.filter(profile => profile.name !== fallback)];

@@ -7,7 +7,7 @@ const SITE = 'omd_lazygit/main';
 const ID = 'omd_lazygit_terminal';
 const PANEL = 'lazygit';
 const EDIT = 'omd-edit:';
-const HINT = 'Install it: https://github.com/jesseduffield/lazygit#installation (Homebrew: brew install lazygit).';
+const HINT = 'Install it with your package manager, or see https://github.com/jesseduffield/lazygit#installation.';
 const tell = (path: string, suffix: string, args: string) => `f=${path}; case "$f" in /*) ;; *) f="$PWD/$f";; esac; printf '\\033]9;${EDIT}%s:${suffix}\\007' "$f"${args} > /dev/tty`;
 const CONFIG = JSON.stringify({ os: { edit: tell('{{filename}}', '', ''), editAtLine: tell('{{filename}}', '%s', ' {{line}}'), openDirInEditor: tell('{{dir}}', '', ''), editInTerminal: false } });
 const IDLE = 'lazygit is not running in this thread; /lazygit starts it.';

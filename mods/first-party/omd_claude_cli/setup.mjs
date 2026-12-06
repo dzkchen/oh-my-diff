@@ -12,6 +12,9 @@ import { accountEnv, checkCli, cliArgs, cliEnv, eventQueue } from './transport.m
 
 const source = dirname(fileURLToPath(import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const MACOS_READS = process.platform === 'darwin' ? ['/System', '/usr/lib', '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld',
+  '/System/Volumes/Preboot/Cryptexes/OS/usr/lib'] : [];
+const HOMEBREW = process.platform === 'darwin' ? '/opt/homebrew' : '/home/linuxbrew/.linuxbrew';
 
 async function unusedPort() {
   const server = createNet();
@@ -193,7 +196,7 @@ async function setup(name, action, login) {
     if (!known) throw new Error(`claude_account_unknown: ${name}`);
     if (known.config_dir && await owned(known.config_dir).catch(() => false)) {
       signedOut = signOut(await findCli().catch(() => null), known.config_dir);
-      if (!signedOut) throw new Error(`claude_sign_out_failed: ${name} and its sign-in were kept; check Claude CLI and Keychain access, then retry /claude remove ${name}`);
+      if (!signedOut) throw new Error(`claude_sign_out_failed: ${name} and its sign-in were kept; check the Claude CLI and its saved sign-in, then retry /claude remove ${name}`);
       await rm(known.config_dir, { recursive: true, force: true });
     }
   } else if (action !== 'refresh') {
@@ -201,7 +204,7 @@ async function setup(name, action, login) {
     const config = name === 'default' ? null : login || join(directory, 'accounts', name);
     if (config && !known) discard = async () => {
       if (await owned(config).catch(() => false) && !signOut(await findCli().catch(() => null), config)) {
-        throw new Error(`claude_sign_out_failed: ${name}'s sign-in directory was kept; check Claude CLI and Keychain access, then retry /claude login ${action === 'api' ? 'api ' : ''}${name}`);
+        throw new Error(`claude_sign_out_failed: ${name}'s sign-in directory was kept; check the Claude CLI and its saved sign-in, then retry /claude login ${action === 'api' ? 'api ' : ''}${name}`);
       }
       await rm(join(directory, 'accounts', name), { recursive: true, force: true });
     };
@@ -242,9 +245,9 @@ async function setup(name, action, login) {
     const port = current.port ?? await unusedPort();
     const url = `http://127.0.0.1:${port}/v1`;
     const readPaths = [];
-    for (const path of [mod, directory, join(store, 'mods.json'), ...claude ? [claude, dirname(claude)] : [], resolve(dirname(node), '..'), '/opt/homebrew',
-      join(home, '.claude'), join(home, '.claude.json'), join(home, 'Library/Keychains'), '/System', '/usr/lib',
-      '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld', '/System/Volumes/Preboot/Cryptexes/OS/usr/lib', ...accounts.flatMap(account => account.config_dir ?? [])]) {
+    for (const path of [mod, directory, join(store, 'mods.json'), ...claude ? [claude, dirname(claude)] : [], resolve(dirname(node), '..'), HOMEBREW,
+      join(home, '.claude'), join(home, '.claude.json'), ...process.platform === 'darwin' ? [join(home, 'Library/Keychains')] : [], ...MACOS_READS,
+      ...accounts.flatMap(account => account.config_dir ?? [])]) {
       try { const real = await realpath(path); if (!readPaths.includes(real)) readPaths.push(real); } catch {}
     }
     const route = account => ({ name: routeName(account.name), roles: ['lead'], provider: PROVIDER, model: account.default, reasoning_effort: 'high',

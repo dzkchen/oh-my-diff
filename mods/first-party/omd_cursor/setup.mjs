@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, open, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACCOUNT, accountRoute as label } from './index.ts';
@@ -11,6 +11,8 @@ import { SDK_VERSION, loadSdk, privateDirectory } from './transport.mjs';
 
 const source = dirname(fileURLToPath(import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const MACOS_READS = process.platform === 'darwin' ? ['/System', '/usr/lib', '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld',
+  '/System/Volumes/Preboot/Cryptexes/OS/usr/lib'] : [];
 const WINDOW = 200_000;
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 const LINK = 'OMD_CURSOR_LINK';
@@ -217,7 +219,7 @@ async function finish(sdk, credential, { name, mod, store, directory, entry, cod
 }
 
 async function prepare(directory) {
-  const data = join(process.platform === 'darwin' ? '/private/tmp' : await realpath(tmpdir()), `omd-cursor-${userInfo().uid}`);
+  const data = join(await realpath(process.platform === 'darwin' ? '/private/tmp' : '/tmp'), `omd-cursor-${userInfo().uid}`);
   await privateDirectory(data);
   const routePath = join(directory, 'route.json');
   const tokenPath = join(directory, 'local-token');
@@ -243,8 +245,7 @@ function check(others, accounts) {
 async function write({ mod, store, directory, entry, codeRoot, accounts, data, routePath, tokenPath, port }) {
   const node = await realpath(process.execPath);
   const readPaths = [];
-  for (const path of [mod, directory, resolve(dirname(node), '..'), '/System', '/usr/lib',
-    '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld', '/System/Volumes/Preboot/Cryptexes/OS/usr/lib']) {
+  for (const path of [mod, directory, resolve(dirname(node), '..'), ...MACOS_READS]) {
     try { const real = await realpath(path); if (!readPaths.includes(real)) readPaths.push(real); } catch {}
   }
   const url = `http://127.0.0.1:${port}/v1`;

@@ -460,7 +460,7 @@ test('/profile add opens one picker; accounts sign in through their own mods and
   answers.length = 0;
   answers.push('gpt-6.1-sol');
   setup = [new Error('exec_program_unavailable')];
-  assert.match(invoke(state, 'command', 'add api_key key2', 'profile').value.display, /brew install node/);
+  assert.match(invoke(state, 'command', 'add api_key key2', 'profile').value.display, /package manager or from nodejs\.org/);
   assert.equal(answers.length, 0);
   answers.push('gpt-6.1-sol', '272000', '1.25:10', '5', 'accepted');
   setup = [catalogued, { exit_code: 0, stdout: 'not json', stderr: '' }];
