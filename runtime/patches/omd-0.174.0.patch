@@ -100667,10 +100667,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..209552cb04639bed2d2734a716e5cd139243a2fb
+index 0000000000000000000000000000000000000000..220f6e0d61f8cae310753e0b6f0d327f92dded77
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,7948 @@
+@@ -0,0 +1,7953 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
@@ -101361,12 +101361,17 @@ index 0000000000000000000000000000000000000000..209552cb04639bed2d2734a716e5cd13
 +    })
 +    .unwrap();
 +    assert_eq!(value["values"]["FIXTURE_VALUE"]["value"], "scoped");
-+    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > scoped-policy-proof"], "write": true});
++    std::fs::create_dir_all(fixture.lead.host.repository.join("proof")).unwrap();
++    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > proof/scoped-policy-proof"], "write": true});
 +    let result = call(&source, "exec.run", write.clone()).unwrap();
 +    assert_eq!(result["exit_code"], 0);
-+    let proof = fixture.lead.host.repository.join("scoped-policy-proof");
++    let proof = fixture
++        .lead
++        .host
++        .repository
++        .join("proof/scoped-policy-proof");
 +    assert_eq!(std::fs::read_to_string(&proof).unwrap(), "forbidden");
-+    std::fs::remove_file(&proof).unwrap();
++    std::fs::remove_dir_all(proof.parent().unwrap()).unwrap();
 +    let policy =
 +        serde_json::to_value(codex_protocol::models::PermissionProfile::read_only()).unwrap();
 +    let read = codex_omd::host::session_call(
