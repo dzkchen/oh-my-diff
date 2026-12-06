@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import platform
 import re
 from pathlib import Path
 import shlex
@@ -17,7 +18,17 @@ PLUGIN_SCHEMA = 1
 PLUGIN_PRODUCT = "oh-my-diff-bundled-plugin-v1"
 
 
+MACOS_TARGET = "aarch64-apple-darwin"
+TARGETS = {("darwin", "arm64"): MACOS_TARGET,
+           ("linux", "x86_64"): "x86_64-unknown-linux-musl", ("linux", "amd64"): "x86_64-unknown-linux-musl",
+           ("linux", "aarch64"): "aarch64-unknown-linux-musl", ("linux", "arm64"): "aarch64-unknown-linux-musl"}
+UNSUPPORTED = "this installer supports Apple Silicon macOS and 64-bit Linux (x86_64 or aarch64)"
+NPM_PLATFORMS = {MACOS_TARGET: "darwin-arm64", "x86_64-unknown-linux-musl": "linux-x64", "aarch64-unknown-linux-musl": "linux-arm64"}
 DIGESTS = {}
+
+
+def host_target():
+    return TARGETS.get(("linux" if sys.platform.startswith("linux") else sys.platform, platform.machine().lower()))
 
 
 def digest(path):

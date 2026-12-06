@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import platform
 import re
 import shlex
 import shutil
@@ -480,10 +479,13 @@ def identity(binary):
 
 
 def upstream_search_path(binary):
+    target = support.host_target()
+    if not target:
+        return None
     package = Path(binary).parent.parent
-    vendor = Path("vendor/aarch64-apple-darwin")
-    for root in (package, package / vendor, package / "node_modules/@openai/codex-darwin-arm64" / vendor,
-                 package.parent / "codex-darwin-arm64" / vendor):
+    vendor = Path("vendor") / target
+    npm = f"codex-{support.NPM_PLATFORMS[target]}"
+    for root in (package, package / vendor, package / "node_modules/@openai" / npm / vendor, package.parent / npm / vendor):
         try:
             folder = root / json.loads((root / "codex-package.json").read_text())["pathDir"]
         except (OSError, ValueError, KeyError, TypeError):
@@ -633,7 +635,8 @@ class Damaged(ValueError):
 def check(record, bin_dir):
     binary = Path(record["binary"]["installed_path"])
     manager = Path(record["manager"]["installed_path"])
-    for details in (record["binary"], record["code_mode_host"], record["runner"], record["manager"], *record.get("tools", {}).values()):
+    for details in (record["binary"], record["code_mode_host"], record["runner"], *([record["sandbox"]] if "sandbox" in record else []),
+                    record["manager"], *record.get("tools", {}).values()):
         if not unchanged(details):
             raise Damaged(f"managed artifact changed: {details['installed_path']}")
     for name, details in record["launcher_stamps"].items():
@@ -789,6 +792,14 @@ def doctor_checks(prefix, bin_dir):
     except (OSError, subprocess.SubprocessError) as error:
         problem = f"the mod runner doesn't start: {error}"
     add("runner", "fail" if problem else "ok", problem or "the mod runner starts", reinstall if problem else None)
+    if "sandbox" in record:
+        try:
+            helper = subprocess.run([record["sandbox"]["installed_path"], "--status"], stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=60)
+            problem = None if helper.returncode == 0 else f"the sandbox helper exits {helper.returncode}: {(helper.stderr or helper.stdout).strip()[:200]}"
+        except (OSError, subprocess.SubprocessError) as error:
+            problem = f"the sandbox helper doesn't start: {error}"
+        add("sandbox", "fail" if problem else "ok", problem or (helper.stdout.strip() or "the sandbox helper starts"), reinstall if problem else None)
     if update:
         root = Path(update["root"])
         try:
@@ -1124,8 +1135,8 @@ def store_sync(prefix, bin_dir, discard=False):
 
 def install(args):
     prefix, bin_dir, store = paths(args.prefix, args.bin_dir, args.store)
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise ValueError("this installer supports Apple Silicon macOS")
+    if not support.host_target():
+        raise ValueError(support.UNSUPPORTED)
     if prefix.exists() or any((bin_dir / name).exists() or (bin_dir / name).is_symlink() for name in LAUNCHERS):
         raise ValueError("managed prefix or launcher already exists")
     if store.exists() != args.attach_store:
@@ -1151,6 +1162,10 @@ def install(args):
     runner = Path(binary["path"]).parent / "omd-runner"
     if not runner.is_file() or support.digest(runner) != release["artifacts"]["omd-runner"]["sha256"]:
         raise ValueError("mod runner beside the Codex binary differs from the release lock")
+    sandbox = Path(binary["path"]).parent / "omd-sandbox" if support.host_target() != support.MACOS_TARGET else None
+    if sandbox and (not sandbox.is_file()
+                    or support.digest(sandbox) != release["artifacts"].get("omd-sandbox", {}).get("sha256")):
+        raise ValueError("sandbox helper beside the Codex binary differs from the release lock")
     manager = support.resolved(args.manager)
     node = support.resolved(args.node) if args.node else None
     if not manager.is_file() or not os.access(manager, os.X_OK):
@@ -1177,9 +1192,10 @@ def install(args):
         artifacts = prefix / "artifacts"
         artifacts.mkdir()
         for source, name in ((Path(binary["path"]), "codex"), (code_mode_host, "codex-code-mode-host"),
-                             (runner, "omd-runner"), (manager, "omd-mod")):
+                             (runner, "omd-runner"), (manager, "omd-mod"), *([(sandbox, "omd-sandbox")] if sandbox else [])):
             shutil.copy2(source, artifacts / name)
-        for command in (["codex", "--version"], ["codex-code-mode-host", "--help"], ["omd-runner"]):
+        for command in (["codex", "--version"], ["codex-code-mode-host", "--help"], ["omd-runner"],
+                        *([["omd-sandbox", "--status"]] if sandbox else [])):
             subprocess.run([artifacts / command[0], *command[1:]], stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
                            check=True)
         author_root = prefix / "author"
@@ -1241,6 +1257,7 @@ def install(args):
                   "binary": {**binary, **stamped(artifacts / "codex")},
                   "code_mode_host": stamped(artifacts / "codex-code-mode-host"),
                   "runner": stamped(artifacts / "omd-runner"),
+                  **({"sandbox": stamped(artifacts / "omd-sandbox")} if sandbox else {}),
                   "manager": stamped(installed_manager),
                   "author": {"archive_sha256": support.digest(author_archive),
                              "node": str(node) if node else None, "files": author_files,
@@ -1433,6 +1450,8 @@ def uninstall(prefix, bin_dir, purge=False):
                Path(record["code_mode_host"]["installed_path"]),
                Path(record["runner"]["installed_path"]),
                Path(record["manager"]["installed_path"])}
+    if "sandbox" in record:
+        managed.add(Path(record["sandbox"]["installed_path"]))
     managed.update(Path(details["installed_path"]) for details in record.get("tools", {}).values())
     managed.update(prefix / name for name in record["author"]["files"])
     managed.update(prefix / "management" / name for name in record["management"]["files"])

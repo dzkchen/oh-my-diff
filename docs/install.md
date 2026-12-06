@@ -70,6 +70,16 @@ adds the `PATH` block to `~/.bashrc`, `~/.zshrc` or `$XDG_CONFIG_HOME/fish/conf.
 `~/.config/fish/conf.d/oh-my-diff.fish`), and `omd uninstall` deletes that fish file. A relative XDG value is ignored.
 `CODEX_HOME` stays `~/.codex`, and `--root` and `--bin-dir` still override these folders.
 
+On Linux, the installer also checks the machine before it downloads anything. It needs `ssh-keygen` to verify the
+release signature and prints your distribution's command for the OpenSSH client (such as `sudo apt install
+openssh-client`) when it is missing. It also needs a kernel with Landlock (Linux 5.13 or later, with `landlock` in
+the kernel's `lsm=` list) and seccomp user notification (Linux 5.0 or later) for the sandbox that runs mod commands.
+When either is missing, the installer stops and says how to turn it on, for example which `lsm=` value to add and
+that you must reboot. When unprivileged user namespaces are blocked, as under Docker's default seccomp profile or by
+`kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 23.10 and later, the installer only warns: the sandbox uses
+a weaker layer, and the warning names the setting that turns user namespaces on. A Linux release publishes its own
+signed manifest, `omd-release-TARGET.json`, beside the archive for that target.
+
 To check it worked, run:
 
 ```sh

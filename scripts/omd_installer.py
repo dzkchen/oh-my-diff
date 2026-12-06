@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import time
 import urllib.error
@@ -37,7 +38,44 @@ MODS_MANIFEST = "omd-mods.json"
 MODS_NAMESPACE = "oh-my-diff-mods"
 MODS_MARKER = ".mods-applying.json"
 RELEASE_HOSTS = ("api.github.com", "localhost", "127.0.0.1")
-TARGET = "aarch64-apple-darwin"
+MACOS_TARGET = "aarch64-apple-darwin"
+TARGETS = {("darwin", "arm64"): MACOS_TARGET,
+           ("linux", "x86_64"): "x86_64-unknown-linux-musl", ("linux", "amd64"): "x86_64-unknown-linux-musl",
+           ("linux", "aarch64"): "aarch64-unknown-linux-musl", ("linux", "arm64"): "aarch64-unknown-linux-musl"}
+SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin"
+OS_RELEASE = ("/etc/os-release", "/usr/lib/os-release")
+LSM_LIST = Path("/sys/kernel/security/lsm")
+PROC_SYS = Path("/proc/sys")
+SECCOMP_SYSCALLS = {"x86_64": 317, "aarch64": 277}
+LANDLOCK_CREATE_RULESET = 444
+LANDLOCK_CREATE_RULESET_VERSION = 1
+SECCOMP_GET_ACTION_AVAIL = 2
+SECCOMP_RET_USER_NOTIF = 0x7FC00000
+PR_GET_SECCOMP = 21
+OPENSSH_INSTALL = {"debian": "apt install openssh-client", "ubuntu": "apt install openssh-client",
+                   "fedora": "dnf install openssh-clients", "rhel": "dnf install openssh-clients", "centos": "dnf install openssh-clients",
+                   "alpine": "apk add openssh-keygen", "arch": "pacman -S openssh",
+                   "suse": "zypper install openssh-clients", "opensuse": "zypper install openssh-clients"}
+USERNS_PROBE = """import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+uid, gid = os.getuid(), os.getgid()
+NEWUSER_NEWNS, REC_PRIVATE, BIND_REC = 0x10020000, 0x4000 | 0x40000, 0x1000 | 0x4000
+
+
+def mount(source, flags):
+    return libc.mount(source, b"/", None, ctypes.c_ulong(flags), None) == 0
+
+
+def write(path, text):
+    with open(path, "w") as handle:
+        handle.write(text)
+    return True
+
+
+ok = (libc.unshare(NEWUSER_NEWNS) == 0 and write("/proc/self/setgroups", "deny") and write("/proc/self/uid_map", f"{uid} {uid} 1")
+      and write("/proc/self/gid_map", f"{gid} {gid} 1") and mount(None, REC_PRIVATE) and mount(b"/", BIND_REC))
+raise SystemExit(0 if ok else 1)
+"""
 UPDATE_MOD = "omd_update"
 CADENCES = {"daily": 86_400, "weekly": 604_800}
 POLICY = {"checks": ("on", "off"), "auto": ("off", "on"), "channel": ("stable", "prerelease", "nightly"), "cadence": ("daily", "weekly")}
@@ -101,7 +139,7 @@ def banner(manifest):
     version = f" {manifest['version']}" if manifest else ""
     minor = minor_of(manifest) if manifest else UPSTREAM_MINOR
     side = (paint(f"oh my diff{version}", "1") + paint(" · beta", "2"),
-            paint(f"Codex {minor} with TypeScript mods", "2"), paint("Apple Silicon macOS", "2"))
+            paint(f"Codex {minor} with TypeScript mods", "2"), paint(platform_label(), "2"))
     say()
     for mark, text in zip(MARK if UNICODE else MARK_ASCII, side):
         say(f"  {paint('+', '36')} {paint(mark, '1')}   {text}")
@@ -410,6 +448,138 @@ def on_linux():
     return sys.platform.startswith("linux")
 
 
+def host_target():
+    return TARGETS.get(("linux" if on_linux() else sys.platform, platform.machine().lower()))
+
+
+def current_target():
+    found = host_target()
+    if not found:
+        fail(f"Oh My Diff supports Apple Silicon macOS and 64-bit Linux (x86_64 or aarch64); this is {platform.system()} {platform.machine()}.")
+    return found
+
+
+def platform_label():
+    found = host_target()
+    if not found:
+        return "Apple Silicon macOS and 64-bit Linux"
+    return "Apple Silicon macOS" if found == MACOS_TARGET else f"Linux {found.split('-')[0]}"
+
+
+def release_asset(target):
+    return RELEASE_MANIFEST if target == MACOS_TARGET else f"omd-release-{target}.json"
+
+
+def distro_ids():
+    for name in OS_RELEASE:
+        try:
+            lines = Path(name).read_text().splitlines()
+        except OSError:
+            continue
+        values = dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+        return [word for key in ("ID", "ID_LIKE") for item in shlex.split(values.get(key, "")) for word in item.split()]
+    return []
+
+
+def as_root(command):
+    return command if os.geteuid() == 0 else f"sudo {command}"
+
+
+def ssh_keygen():
+    if host_target() == MACOS_TARGET:
+        return "/usr/bin/ssh-keygen"
+    found = shutil.which("ssh-keygen", path=SYSTEM_PATH) or shutil.which("ssh-keygen")
+    if found:
+        return found
+    command = next((OPENSSH_INSTALL[item] for item in distro_ids() if item in OPENSSH_INSTALL), None)
+    fail("ssh-keygen is missing, and Oh My Diff needs it to verify the release signature. "
+         + (f"Install the OpenSSH client:\n\n      {as_root(command)}\n\n    " if command
+            else "Install your distribution's OpenSSH client package, which provides ssh-keygen, ")
+         + "then run the installer again.")
+
+
+def sandbox_probe():
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    abi = libc.syscall(LANDLOCK_CREATE_RULESET, None, 0, LANDLOCK_CREATE_RULESET_VERSION)
+    landlock = abi if abi >= 1 else -ctypes.get_errno()
+    action = ctypes.c_uint32(SECCOMP_RET_USER_NOTIF)
+    number = SECCOMP_SYSCALLS.get(os.uname().machine)
+    if libc.prctl(PR_GET_SECCOMP, 0, 0, 0, 0) < 0 or number is None:
+        notification = -errno.ENOSYS
+    else:
+        notification = 0 if libc.syscall(number, SECCOMP_GET_ACTION_AVAIL, 0, ctypes.byref(action)) == 0 else -ctypes.get_errno()
+    try:
+        namespaces = subprocess.run([sys.executable, "-I", "-c", USERNS_PROBE], capture_output=True, timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        namespaces = False
+    return {"landlock": landlock, "notification": notification, "namespaces": namespaces}
+
+
+def sysctl(name):
+    try:
+        return (PROC_SYS / name.replace(".", "/")).read_text().strip()
+    except OSError:
+        return None
+
+
+def lsm_line():
+    try:
+        listed = [item for item in LSM_LIST.read_text().strip().split(",") if item not in ("capability", "landlock")]
+    except OSError:
+        listed = []
+    return "lsm=" + ",".join(["landlock", *listed]) if listed else "lsm=landlock,<the modules listed by: cat /sys/kernel/security/lsm>"
+
+
+def landlock_problem(code):
+    release = os.uname().release
+    if code == -errno.ENOSYS:
+        return (f"Landlock is missing: Linux {release} has none (it needs Linux 5.13 or later built with CONFIG_SECURITY_LANDLOCK). "
+                "Install a newer kernel, then reboot.")
+    if code == -errno.EOPNOTSUPP:
+        ids = distro_ids()
+        fix = (as_root(f'grubby --update-kernel=ALL --args="{lsm_line()}"') if {"fedora", "rhel", "centos"} & set(ids)
+                else f"add {lsm_line()} to GRUB_CMDLINE_LINUX in /etc/default/grub and run {as_root('update-grub')}"
+                if {"debian", "ubuntu"} & set(ids) else f"add {lsm_line()} to your boot loader's kernel command line")
+        return f"Landlock is built into Linux {release} but turned off. Enable it in the kernel's lsm list: {fix}. Then reboot."
+    return (f"Landlock is blocked here ({os.strerror(-code)}). A container's seccomp profile can hide it: run the installer on the host, "
+            "or allow landlock_create_ruleset, landlock_add_rule and landlock_restrict_self in the container's seccomp profile.")
+
+
+def notification_problem(code):
+    return (f"seccomp user notification is unavailable ({os.strerror(-code)}). It needs Linux 5.0 or later, and a container's seccomp "
+            "profile can block it: run the installer on the host, or allow the seccomp system call in the container's seccomp profile.")
+
+
+def namespace_note():
+    if sysctl("kernel.apparmor_restrict_unprivileged_userns") == "1":
+        why = ("kernel.apparmor_restrict_unprivileged_userns=1 (Ubuntu 23.10 and later) lets a program use user namespaces only when an "
+               "AppArmor profile allows it. To allow them for everyone, run "
+               f"{as_root('sysctl -w kernel.apparmor_restrict_unprivileged_userns=0')} and put the same setting in a file under /etc/sysctl.d.")
+    elif sysctl("kernel.unprivileged_userns_clone") == "0":
+        why = f"kernel.unprivileged_userns_clone=0 turns them off. Run {as_root('sysctl -w kernel.unprivileged_userns_clone=1')}."
+    elif sysctl("user.max_user_namespaces") == "0":
+        why = f"user.max_user_namespaces=0 turns them off. Run {as_root('sysctl -w user.max_user_namespaces=15000')}."
+    else:
+        why = ("A container's seccomp profile blocks them (Docker's default does). Run the installer on the host, or use a profile that "
+               "allows unshare and clone with CLONE_NEWUSER.")
+    return ("Unprivileged user namespaces don't work here, so the sandbox falls back to a weaker layer: a mod command can't create entries "
+            "directly in the top folder of a workspace that holds .git, and programs that open terminals, such as tmux or script, fail "
+            f"inside it. {why}")
+
+
+def sandbox_preflight():
+    found = sandbox_probe()
+    problems = [problem(found[key]) for key, problem in (("landlock", landlock_problem), ("notification", notification_problem)) if found[key] < 0]
+    if problems:
+        fail("The Linux sandbox can't run here, so Oh My Diff can't run mod commands safely; nothing was installed.\n"
+             + "\n".join(textwrap.fill(problem, 100, initial_indent="    - ", subsequent_indent="      ") for problem in problems))
+    step("Sandbox", f"Landlock {found['landlock']}, seccomp notifications" + (", user namespaces" if found["namespaces"] else ""))
+    if not found["namespaces"]:
+        step("User namespaces", "unavailable", "!")
+        say(textwrap.fill(namespace_note(), 100, initial_indent="      ", subsequent_indent="      "))
+
+
 def xdg(name, fallback):
     value = os.environ.get(name, "")
     return Path(value) if Path(value).is_absolute() else Path.home() / fallback
@@ -549,10 +719,11 @@ def replace_anyway(args, problem, action):
 def install(args, root, current, damage=None):
     if bool(args.asset_url) != bool(args.asset_sha256):
         fail("Pass --asset-url and --asset-sha256 together; nothing was installed.")
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
-        fail("Oh My Diff supports Apple Silicon macOS only.")
+    target = current_target()
     if damage:
         replace_anyway(args, damage, "Replace it")
+    if target != MACOS_TARGET:
+        ssh_keygen()
     url, expected = args.asset_url, args.asset_sha256
     carried = policy(installation(root, current)[2]) if current else {}
     channel = args.channel or (policy(installation(root, current)[2])["channel"] if current else "stable")
@@ -564,10 +735,12 @@ def install(args, root, current, damage=None):
         if not newest:
             fail(f"No Oh My Diff {channel} release is published yet; nothing was installed.")
         manifest = release_manifest(newest)
-        if manifest["target"] != TARGET:
+        if manifest["target"] != target:
             fail(f"release is built for {manifest['target']}")
         url, expected = manifest["url"], manifest["sha256"]
     banner(manifest)
+    if target != MACOS_TARGET:
+        sandbox_preflight()
     stopped, shown = threading.Event(), threading.Event()
 
     def progress(copied, total):
@@ -1118,7 +1291,7 @@ def release_entry(item):
     if not version_key(version) or item.get("draft"):
         return None
     assets = {asset.get("name"): asset for asset in item.get("assets") or [] if isinstance(asset, dict)}
-    if RELEASE_MANIFEST in assets:
+    if release_asset(current_target()) in assets:
         return {"version": version, "prerelease": bool(item.get("prerelease")), "notes": text(item.get("body"), 1500),
                 "page": text(item.get("html_url"), 300), "assets": assets}
 
@@ -1146,7 +1319,7 @@ def signed(body, signature, namespace=SIGNING_NAMESPACE):
         signers, detached = Path(temporary) / "signers", Path(temporary) / "manifest.sig"
         signers.write_text("".join(f'release namespaces="{namespace}" {key}\n' for key in RELEASE_KEYS))
         detached.write_bytes(signature)
-        return subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", signers, "-I", "release",
+        return subprocess.run([ssh_keygen(), "-Y", "verify", "-f", signers, "-I", "release",
                                "-n", namespace, "-s", detached], input=body, capture_output=True).returncode == 0
 
 
@@ -1171,7 +1344,7 @@ def signed_record(label, assets, manifest, namespace, valid):
 
 def release_manifest(release):
     record, located = signed_record(
-        f"release {release['version']}", release["assets"], RELEASE_MANIFEST, SIGNING_NAMESPACE,
+        f"release {release['version']}", release["assets"], release_asset(current_target()), SIGNING_NAMESPACE,
         lambda record: record.get("version") == release["version"] and isinstance(record.get("artifacts"), dict)
         and all(isinstance(record.get(name), str) for name in ("target", "upstream_tag", "mod_api")))
     return {key: record[key] for key in ("version", "target", "upstream_tag", "mod_api", "sha256")} | located
@@ -1304,7 +1477,7 @@ def save(root, **changes):
 
 
 def blockers(args, current, manifest):
-    reasons = [] if manifest["target"] == TARGET else [f"built for {manifest['target']}"]
+    reasons = [] if manifest["target"] == current_target() else [f"built for {manifest['target']}"]
     try:
         upstream_binary(args, current, minor_of(manifest))
     except (OSError, ValueError) as error:
@@ -1865,7 +2038,7 @@ def main():
         fail("Python 3.12 or newer is required for verified archive extraction")
     parser = Parser(
         prog="install.sh",
-        description="Install, update and roll back Oh My Diff on Apple Silicon macOS",
+        description=f"Install, update and roll back Oh My Diff on {platform_label()}",
         epilog="omd update [now|status|check|enable|disable|rollback], omd update checks on|off, "
                "omd update channel stable|prerelease|nightly, omd update cadence daily|weekly, omd update pin VERSION|none")
     parser.add_argument("command", nargs="?", choices=("install", "status", "rollback", "uninstall", "update", "tick", "launch"),

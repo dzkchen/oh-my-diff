@@ -115,21 +115,46 @@ class ProfileModeTests(unittest.TestCase):
         self.assertIn("-c features.daemon_auto_start=false", profiles.selected_text(record).splitlines()[-1])
 
     def test_the_upstream_package_search_folder_is_found_for_homebrew_and_npm_layouts(self):
+        for target, npm in (("aarch64-apple-darwin", "darwin-arm64"), ("x86_64-unknown-linux-musl", "linux-x64"),
+                            ("aarch64-unknown-linux-musl", "linux-arm64")):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(profiles.support, "host_target", return_value=target):
+                base = Path(temporary).resolve()
+                vendor = f"vendor/{target}"
+                layouts = {"Caskroom/codex/0.167.1": "bin/codex",
+                           f"npm/@openai/codex/node_modules/@openai/codex-{npm}/" + vendor: "../../../../../bin/codex.js",
+                           f"pnpm/@openai/codex-{npm}/" + vendor: "../../../codex/bin/codex.js"}
+                for root, binary in layouts.items():
+                    package = base / root
+                    (package / "codex-path").mkdir(parents=True)
+                    (package / "codex-path/rg").write_text("")
+                    (package / "codex-package.json").write_text(json.dumps({"pathDir": "codex-path"}))
+                    self.assertEqual(profiles.upstream_search_path((package / binary).resolve()), str(package / "codex-path"))
+                (base / "Caskroom/codex/0.167.1/codex-path/rg").unlink()
+                self.assertIsNone(profiles.upstream_search_path(base / "Caskroom/codex/0.167.1/bin/codex"))
+                self.assertIsNone(profiles.upstream_search_path(base / "elsewhere/bin/codex"))
+
+    def test_the_upstream_package_search_ignores_another_targets_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary).resolve()
-            vendor = "vendor/aarch64-apple-darwin"
-            layouts = {"Caskroom/codex/0.167.1": "bin/codex",
-                       "npm/@openai/codex/node_modules/@openai/codex-darwin-arm64/" + vendor: "../../../../../bin/codex.js",
-                       "pnpm/@openai/codex-darwin-arm64/" + vendor: "../../../codex/bin/codex.js"}
-            for root, binary in layouts.items():
-                package = base / root
-                (package / "codex-path").mkdir(parents=True)
-                (package / "codex-path/rg").write_text("")
-                (package / "codex-package.json").write_text(json.dumps({"pathDir": "codex-path"}))
-                self.assertEqual(profiles.upstream_search_path((package / binary).resolve()), str(package / "codex-path"))
-            (base / "Caskroom/codex/0.167.1/codex-path/rg").unlink()
-            self.assertIsNone(profiles.upstream_search_path(base / "Caskroom/codex/0.167.1/bin/codex"))
-            self.assertIsNone(profiles.upstream_search_path(base / "elsewhere/bin/codex"))
+            package = Path(temporary).resolve() / "npm/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl"
+            (package / "codex-path").mkdir(parents=True)
+            (package / "codex-path/rg").write_text("")
+            (package / "codex-package.json").write_text(json.dumps({"pathDir": "codex-path"}))
+            binary = (package / "../../../../../bin/codex.js").resolve()
+            for target, expected in (("x86_64-unknown-linux-musl", str(package / "codex-path")), ("aarch64-unknown-linux-musl", None),
+                                     ("aarch64-apple-darwin", None), (None, None)):
+                with self.subTest(target=target), patch.object(profiles.support, "host_target", return_value=target):
+                    self.assertEqual(profiles.upstream_search_path(binary), expected)
+
+    def test_install_refuses_a_system_or_machine_outside_the_targets(self):
+        for system, machine in (("darwin", "x86_64"), ("linux", "riscv64"), ("win32", "AMD64")):
+            with self.subTest(system=system, machine=machine), tempfile.TemporaryDirectory() as temporary, \
+                    patch("sys.platform", system), patch("platform.machine", return_value=machine):
+                base = Path(temporary)
+                args = argparse.Namespace(prefix=base / "prefix", bin_dir=base / "bin", store=base / "store")
+                with self.assertRaisesRegex(ValueError, r"^this installer supports Apple Silicon macOS and 64-bit Linux \(x86_64 or aarch64\)$"):
+                    profiles.install(args)
+                self.assertEqual(list(base.iterdir()), [])
 
     def test_the_launcher_appends_the_upstream_search_folder_to_path(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -389,6 +414,48 @@ class ProfileModeTests(unittest.TestCase):
             self.assertFalse(prefix.exists())
             self.assertFalse(store.exists())
             self.assertEqual((home / "config.toml").read_text(), 'model = "user-model"\n')
+
+    def test_a_recorded_sandbox_helper_is_checked_doctored_and_removed_with_the_install(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix, bin_dir, record = installed_fixture(Path(temporary).resolve())
+            helper = prefix / "sandbox"
+            helper.write_text("#!/bin/sh\necho sandbox ok\n")
+            helper.chmod(0o755)
+            record |= {"prefix": str(prefix), "sandbox": profiles.stamped(helper)}
+            for key in ("binary", "code_mode_host", "runner", "manager"):
+                record[key].update(profiles.stamped(Path(record[key]["installed_path"])))
+            for details in record["tools"].values():
+                details.update(profiles.stamped(Path(details["installed_path"])))
+            record["launcher_stamps"] = {name: profiles.stamped(bin_dir / name) for name in profiles.LAUNCHERS}
+            with patch.object(profiles, "selected_text", return_value=(bin_dir / "codex").read_text()):
+                profiles.check(record, bin_dir)
+                helper.write_text("changed!!")
+                with self.assertRaisesRegex(profiles.Damaged, "managed artifact changed: .*sandbox"):
+                    profiles.check(record, bin_dir)
+            helper.write_text("#!/bin/sh\necho sandbox ok\n")
+            record["sandbox"] = profiles.stamped(helper)
+            doctored = record | {"profile": "full", "version": "1.0.0", "activation": {"selection": "full"}}
+            with patch.object(profiles, "load", return_value=doctored), patch.object(profiles, "check"), \
+                    patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
+                    patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
+                    patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "x", "")):
+                checks = {item["check"]: item for item in profiles.doctor_checks(prefix, bin_dir)}
+                self.assertEqual((checks["sandbox"]["status"], checks["sandbox"]["detail"]), ("ok", "x"))
+            with patch.object(profiles, "load", return_value=doctored), patch.object(profiles, "check"), \
+                    patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
+                    patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
+                    patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 1 if command[0] == str(helper) else 0, "", "no landlock")):
+                checks = {item["check"]: item for item in profiles.doctor_checks(prefix, bin_dir)}
+                self.assertEqual((checks["sandbox"]["status"], checks["sandbox"]["detail"]), ("fail", "the sandbox helper exits 1: no landlock"))
+            with contextlib.ExitStack() as stack:
+                for item in uninstalling(record):
+                    stack.enter_context(item)
+                helper.unlink()
+                with self.assertRaisesRegex(ValueError, "missing managed files: .*sandbox"):
+                    profiles.uninstall(prefix, bin_dir)
+                helper.write_text("restored")
+                profiles.uninstall(prefix, bin_dir)
+            self.assertFalse(prefix.exists())
 
     def test_uninstall_purge_refuses_shared_codex_state_before_removal(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -848,8 +915,7 @@ enabled = true
                     else:
                         (bin_dir / name).write_text("user launcher")
                     args = argparse.Namespace(prefix=base / "prefix", bin_dir=bin_dir, store=base / "store")
-                    with patch.object(profiles.platform, "system", return_value="Darwin"), \
-                            patch.object(profiles.platform, "machine", return_value="arm64"), \
+                    with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
                             self.assertRaisesRegex(ValueError, "launcher already exists"):
                         profiles.install(args)
                     self.assertEqual(sorted(path.name for path in base.iterdir()), ["bin"])
@@ -1129,11 +1195,26 @@ enabled = true
         self.assertEqual(commands, [("selection-status",), ("package-disable", "omd_advisor")])
 
     def test_a_deferred_install_leaves_the_store_unchanged_until_a_sync_or_recovery_applies_it(self):
+        self.deferred_install("aarch64-apple-darwin")
+
+    def test_a_linux_install_requires_copies_and_records_the_sandbox_helper(self):
+        for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
+            with self.subTest(target=target):
+                self.deferred_install(target)
+
+    def test_a_linux_install_refuses_a_missing_or_different_sandbox_helper(self):
+        for sandbox in ("missing", "wrong"):
+            with self.subTest(sandbox=sandbox):
+                self.deferred_install("x86_64-unknown-linux-musl", sandbox)
+
+    def deferred_install(self, target, sandbox="ok"):
+        linux = target != "aarch64-apple-darwin"
+        names = ("codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract", *(("omd-sandbox",) if linux else ()))
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             artifacts, store, previous = base / "artifacts", base / "store", base / "previous"
             artifacts.mkdir()
-            for name in ("codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract"):
+            for name in names:
                 (artifacts / name).write_text("#!/bin/sh\nexit 0\n")
                 (artifacts / name).chmod(0o755)
             author = base / "mod-api.tgz"
@@ -1153,9 +1234,12 @@ enabled = true
             locked = profiles.support.mods_lock()
             manifest = json.loads((ROOT / "runtime/patches/manifest.json").read_text())["patch"]
             digest = profiles.support.digest
-            release = {"version": "9.9.9", "artifacts": {name: {"sha256": digest(artifacts / name)} for name in (
-                "codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract")} | {
+            release = {"version": "9.9.9", "artifacts": {name: {"sha256": digest(artifacts / name)} for name in names} | {
                 "mod-api.tgz": {"sha256": digest(author)}}}
+            if sandbox == "wrong":
+                release["artifacts"]["omd-sandbox"] = {"sha256": "0" * 64}
+            if sandbox == "missing":
+                (artifacts / "omd-sandbox").unlink()
             commands = []
 
             def invoke(_manager, command, target, *arguments):
@@ -1173,14 +1257,18 @@ enabled = true
                                       attach_store=True, previous=previous, defer_store=True)
             before = snapshot()
             with patch.dict(os.environ, {"CODEX_HOME": str(base / "codex-home")}), \
-                    patch.object(profiles.platform, "system", return_value="Darwin"), \
-                    patch.object(profiles.platform, "machine", return_value="arm64"), \
+                    patch.object(profiles.support, "host_target", return_value=target), \
                     patch.object(profiles.support, "digest", side_effect=lambda path: manifest["sha256"] if Path(path) == ROOT / manifest["path"] else digest(path)), \
                     patch.object(profiles.mods_lock, "build", return_value=locked), \
                     patch.object(profiles, "release_lock", return_value=release), \
                     patch.object(profiles, "identity", side_effect=lambda path: {"path": str(path), "sha256": digest(Path(path)), "version": "codex-cli 0"}), \
                     patch.object(profiles.shutil, "which", return_value=str(artifacts / "codex")), \
                     patch.object(profiles, "invoke", side_effect=invoke):
+                if sandbox != "ok":
+                    with self.assertRaisesRegex(ValueError, "^sandbox helper beside the Codex binary differs from the release lock$"):
+                        profiles.install(args)
+                    self.assertEqual(sorted(path.name for path in base.iterdir() if path.name in ("prefix", "bin")), [])
+                    return
                 profiles.install(args)
                 self.assertEqual(snapshot(), before)
                 self.assertLessEqual(set(commands), {"status", "selection-status"})
@@ -1190,6 +1278,12 @@ enabled = true
                 profiles.reconcile(prefix, base / "bin")
             self.assertNotIn("store_pending", profiles.load(prefix))
             self.assertIn("trust-all", commands)
+            record = profiles.load(prefix)
+            self.assertEqual("sandbox" in record, linux)
+            self.assertEqual((prefix / "artifacts/omd-sandbox").is_file(), linux)
+            if linux:
+                self.assertEqual(record["sandbox"]["installed_path"], str(prefix / "artifacts/omd-sandbox"))
+                self.assertEqual(record["sandbox"]["sha256"], digest(artifacts / "omd-sandbox"))
             self.assertEqual({path.name for path in (store / "sources").iterdir() if path.is_dir()}, set(profiles.PLATFORM_PACKAGES))
             self.assertNotEqual((store / "sources/omd_logo/index.ts").read_text(), "old logo")
             self.assertIn("omd_logo", json.loads((store / "package-index.json").read_text())["packages"])
