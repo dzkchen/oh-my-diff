@@ -573,12 +573,20 @@ impl Services {
         if grant.read_paths.len() > 16 {
             return Err("service_read_path_limit".into());
         }
-        let routes = host.root.join("routes");
+        let canonical = |path: &Path| path.canonicalize().ok();
+        let codex_home = canonical(parent.codex_home.as_path());
+        let root = canonical(&host.root);
+        let routes = root.as_ref().map(|root| root.join("routes").join(&grant.mod_id));
+        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[]).iter().filter_map(|path| canonical(path)).collect();
+        let protected: Vec<PathBuf> = host.protected_paths().iter().filter_map(|path| canonical(path)).collect();
         let writable = |path: &PathBuf| {
-            path.is_absolute()
-                && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
-                && !path.starts_with(&parent.codex_home)
-                && (!path.starts_with(&host.root) || path.starts_with(&routes))
+            use std::os::unix::fs::MetadataExt;
+            canonical(path).as_ref() == Some(path)
+                && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
+                && codex_home.as_ref().is_some_and(|home| !path.starts_with(home))
+                && (root.as_ref().is_some_and(|root| !path.starts_with(root))
+                    || routes.as_ref().is_some_and(|routes| path.starts_with(routes)))
+                && (!protected.contains(path) || credentials.contains(path))
         };
         if grant.write_paths.len() > 4 || !grant.write_paths.iter().all(writable) {
             return Err("service_write_path_invalid".into());
@@ -593,9 +601,7 @@ impl Services {
         reads.extend(grant.read_paths.iter().cloned());
         reads.extend(grant.write_paths.iter().cloned());
         reads.push(snapshot.path().to_path_buf());
-        let named_file = |path: &PathBuf| {
-            path.is_file() && (grant.read_paths.contains(path) || grant.write_paths.contains(path))
-        };
+        let named_file = |path: &PathBuf| canonical(path).is_some_and(|path| grant.write_paths.contains(&path));
         let mut denied = host
             .protected_paths()
             .into_iter()
@@ -1012,32 +1018,7 @@ fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, St
 
 #[cfg(target_os = "linux")]
 fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, String> {
-    let profile = config.permissions.effective_permission_profile();
-    let network = if profile.network_sandbox_policy().is_enabled() {
-        codex_omd_sandbox::Network::All
-    } else {
-        codex_omd_sandbox::Network::None
-    };
-    let mut policy = crate::sandbox::linux_policy(&profile.file_system_sandbox_policy(), config.cwd.as_path(), &[], network)?;
-    let scratch: Vec<std::path::PathBuf> = crate::sandbox::PROCESS_SCRATCH
-        .iter()
-        .filter_map(|path| std::path::Path::new(path).canonicalize().ok())
-        .collect();
-    let granted = policy.read.iter().filter(|path| {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        scratch.iter().any(|root| path.starts_with(root))
-    });
-    policy.read_only.extend(granted.cloned().collect::<Vec<_>>());
-    let named: Vec<std::path::PathBuf> = policy
-        .write
-        .iter()
-        .chain(&policy.read)
-        .filter(|path| path.is_file())
-        .cloned()
-        .collect();
-    policy.protected.retain(|path| !named.contains(path));
-    policy.write.extend(scratch);
-    crate::sandbox::linux_argv(&policy, command)
+    execution::sandboxed_argv(config, command)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

@@ -229,6 +229,7 @@ fn signal_mask() -> libc::sigset_t {
         for signal in FORWARDED {
             libc::sigaddset(mask.as_mut_ptr(), *signal);
         }
+        libc::sigaddset(mask.as_mut_ptr(), libc::SIGIO);
         mask.assume_init()
     }
 }
@@ -251,15 +252,18 @@ fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
     loop {
         loop {
             let mut status = 0;
-            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG | libc::WUNTRACED) };
             if pid <= 0 {
                 break;
             }
             if pid == child {
-                let bytes = status.to_ne_bytes();
+                let stopped = libc::WIFSTOPPED(status);
+                let record = [i32::from(stopped), status];
                 unsafe {
-                    libc::write(report, bytes.as_ptr().cast(), bytes.len());
-                    libc::_exit(0);
+                    libc::write(report, record.as_ptr().cast(), std::mem::size_of_val(&record));
+                }
+                if !stopped {
+                    unsafe { libc::_exit(0) };
                 }
             }
         }
@@ -286,9 +290,23 @@ fn fail(message: String) -> ! {
     std::process::exit(126)
 }
 
+/// Reads the init's next record: whether the program stopped, and its wait status.
+fn record(report: i32) -> Option<(bool, i32)> {
+    let mut record = [0i32; 2];
+    let size = std::mem::size_of_val(&record);
+    (unsafe { libc::read(report, record.as_mut_ptr().cast(), size) } == size as isize).then_some((record[0] != 0, record[1]))
+}
+
 fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, report: i32) -> ! {
     let mut placeholders = Some(placeholders);
     let group = unsafe { libc::getpgrp() };
+    let mut reported = None;
+    if report >= 0 {
+        unsafe {
+            libc::fcntl(report, libc::F_SETOWN, libc::getpid());
+            libc::fcntl(report, libc::F_SETFL, libc::O_ASYNC | libc::O_NONBLOCK);
+        }
+    }
     loop {
         loop {
             let mut status = 0;
@@ -305,20 +323,33 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, repor
                 }
                 continue;
             }
-            let mut reported = [0u8; 4];
-            let status = if report >= 0
-                && unsafe { libc::read(report, reported.as_mut_ptr().cast(), 4) } == 4
-            {
-                i32::from_ne_bytes(reported)
-            } else {
-                status
-            };
+            if report >= 0 {
+                unsafe { libc::fcntl(report, libc::F_SETFL, 0) };
+                while reported.is_none() {
+                    match record(report) {
+                        Some((false, last)) => reported = Some(last),
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+            }
+            let status = reported.unwrap_or(status);
             end_descendants();
             release(placeholders.take().unwrap_or_default());
             mirror(status);
         }
         let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
         let signal = unsafe { libc::sigwaitinfo(mask, info.as_mut_ptr()) };
+        if signal == libc::SIGIO {
+            while let Some((stopped, last)) = record(report) {
+                if !stopped {
+                    reported = Some(last);
+                } else if unsafe { libc::getpgid(child) } == group {
+                    unsafe { libc::raise(libc::SIGSTOP) };
+                }
+            }
+            continue;
+        }
         if signal <= 0 || signal == libc::SIGCHLD {
             continue;
         }

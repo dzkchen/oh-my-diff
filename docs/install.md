@@ -91,11 +91,16 @@ omd-package sandbox enable-namespaces
 ```
 
 It is optional and changes the system, so it prints the profile and the exact commands first and asks before it runs
-them with `sudo` (`--yes` skips the question). It writes `/etc/apparmor.d/oh-my-diff-sandbox`, which attaches to
-`releases/*/prefix/artifacts/omd-sandbox` under your OMD folder and so covers every installed generation, then loads it
-with `apparmor_parser -r`. `omd-package sandbox disable-namespaces` unloads and deletes the profile. `omd doctor`
-reports whether the restriction is set and whether the profile matches this installation. `omd uninstall` removes the
-profile with the last installation when `sudo` works without a prompt; otherwise it prints the two commands to run.
+them with `sudo` (`--yes` skips the question). It copies `omd-sandbox` to the root-owned
+`/usr/local/libexec/oh-my-diff/omd-sandbox`, writes `/etc/apparmor.d/oh-my-diff-sandbox`, which attaches only to that
+copy, and loads the profile with `apparmor_parser -r`. The profile doesn't attach to anything in your OMD folder, so a
+program running as you can't gain user namespaces by writing a binary there. Oh My Diff uses the system copy while it is
+byte-identical to the helper of the installed release. After an update changes the helper, run the command again to
+refresh the copy; the installer and `omd update` print a note when the copy differs, and until then the sandbox uses
+its weaker layer. `omd-package sandbox disable-namespaces` unloads and deletes the profile and the copy. `omd doctor`
+reports whether the restriction is set, whether the profile is installed and whether the copy matches this
+installation. `omd uninstall` removes the profile and the copy with the last installation when `sudo` works without a
+prompt; otherwise it prints the commands to run.
 
 To check it worked, run:
 
@@ -145,8 +150,9 @@ The sandbox that runs mod commands gives each environment one of three layers:
   processes. Containers that mask `/proc` get this layer.
 - Fallback: Landlock and seccomp without user namespaces. Docker's default seccomp profile gives this layer, and so
   does Ubuntu 23.10 and later (`kernel.apparmor_restrict_unprivileged_userns=1`) unless
-  `omd-package sandbox enable-namespaces` installed the AppArmor profile above. The command can't create entries at
-  the top of the workspace, can't open terminals, and can see the user's other processes.
+  `omd-package sandbox enable-namespaces` installed the AppArmor profile and the root-owned helper copy above. The
+  command can't create entries at the top of the workspace, can't open terminals, and can see the user's other
+  processes.
 
 `network: "loopback"` and `unix_sockets` grants need `process_vm_readv` and `pidfd_getfd`. Under Docker's default
 seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, a command with such a grant fails instead of

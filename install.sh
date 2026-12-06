@@ -87,6 +87,8 @@ OS_RELEASE = ("/etc/os-release", "/usr/lib/os-release")
 LSM_LIST = Path("/sys/kernel/security/lsm")
 PROC_SYS = Path("/proc/sys")
 APPARMOR_PROFILE = Path("/etc/apparmor.d/oh-my-diff-sandbox")
+SYSTEM_HELPER = Path("/usr/local/libexec/oh-my-diff/omd-sandbox")
+STALE_HELPER = "The system copy of the sandbox helper is out of date; run omd-package sandbox enable-namespaces to refresh it."
 SECCOMP_SYSCALLS = {"x86_64": 317, "aarch64": 277}
 LANDLOCK_CREATE_RULESET = 444
 LANDLOCK_CREATE_RULESET_VERSION = 1
@@ -596,7 +598,7 @@ def namespace_note():
     if sysctl("kernel.apparmor_restrict_unprivileged_userns") == "1":
         why = ("kernel.apparmor_restrict_unprivileged_userns=1 (Ubuntu 23.10 and later) lets a program use user namespaces only when an "
                "AppArmor profile allows it. After the install, run omd-package sandbox enable-namespaces: it asks before it uses sudo to add "
-               "a profile that lets only the Oh My Diff sandbox helper create user namespaces, as Ubuntu allows for bwrap.")
+               "a root-owned copy of the Oh My Diff sandbox helper and a profile that lets only that copy create user namespaces, as Ubuntu allows for bwrap.")
     elif sysctl("kernel.unprivileged_userns_clone") == "0":
         why = f"kernel.unprivileged_userns_clone=0 turns them off. Run {as_root('sysctl -w kernel.unprivileged_userns_clone=1')}."
     elif sysctl("user.max_user_namespaces") == "0":
@@ -839,6 +841,8 @@ def installed(result):
         step("Moved aside", moved, "!")
     if result["store_sync_pending"]:
         step("Mod changes waiting", "they apply when codex starts with no other OMD session open", "!")
+    if result.get("system_helper_stale"):
+        step("Sandbox helper", "the system copy is out of date; run omd-package sandbox enable-namespaces", "!")
     if added := result.get("path_added_to"):
         step("Added to PATH", tilde(added))
     say()
@@ -964,7 +968,18 @@ def transaction(args, root, current, archive, url, expected, profile, upstream, 
         return {"installed": profile, "profile_label": PROFILE_LABELS[profile], "version": record["version"],
                 "active": str(generation), "previous": str(current) if current else None, "changes": installed.get("changes"),
                 "upstream": upstream["path"], "bin_dir": str(args.bin_dir), "store_sync_pending": deferred,
-                "moved_aside": [f"{path} -> {path}.before-omd" for path in displaced]}
+                "moved_aside": [f"{path} -> {path}.before-omd" for path in displaced],
+                **({"system_helper_stale": True} if stale_system_helper(generation) else {})}
+
+
+def stale_system_helper(generation):
+    helper = generation / "prefix/artifacts/omd-sandbox"
+    if not APPARMOR_PROFILE.is_file() or not helper.is_file():
+        return False
+    try:
+        return digest(SYSTEM_HELPER) != digest(helper)
+    except OSError:
+        return True
 
 
 def prune(root, current, args):
@@ -1164,7 +1179,7 @@ def uninstall(args, root, bin_dir, current, damage=None):
     restored = bin_dir / "codex" if upstream.parent == root / "upstream" else upstream
     result = uninstalled(root, bin_dir, purge) | {"restored_upstream": str(restored)}
     if APPARMOR_PROFILE.is_file():
-        result["sandbox_profile_left"] = f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm {APPARMOR_PROFILE}"
+        result["sandbox_profile_left"] = f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
     report(args, result, uninstall_text(result))
 
 
@@ -1964,7 +1979,8 @@ def launch(args, root, current):
     except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
         print(f"Oh My Diff update failed; {record['version']} stays installed: {error}", file=sys.stderr)
         return
-    print(f"Oh My Diff {ready} is installed." + (f" {STORE_SYNC_PENDING}" if result["store_sync_pending"] else ""), file=sys.stderr)
+    print(f"Oh My Diff {ready} is installed." + (f" {STORE_SYNC_PENDING}" if result["store_sync_pending"] else "")
+          + (f" {STALE_HELPER}" if result.get("system_helper_stale") else ""), file=sys.stderr)
 
 
 def latest_summary(status):
@@ -2026,7 +2042,8 @@ def update_text(action, result):
         return "\n".join(lines or ["Updated the mod directory."])
     if "active" in result:
         return "\n".join([f"Oh My Diff {result['version']} ({result['profile_label']}) is installed. Restart codex to use it.",
-                          *([STORE_SYNC_PENDING] if result.get("store_sync_pending") else []), *change_lines(result["changes"])])
+                          *([STORE_SYNC_PENDING] if result.get("store_sync_pending") else []),
+                          *([STALE_HELPER] if result.get("system_helper_stale") else []), *change_lines(result["changes"])])
     return f"Oh My Diff {result['installed']}: " + (
         "up to date" if result["up_to_date"] else
         f"the check failed: {result['error']}")

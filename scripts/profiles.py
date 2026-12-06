@@ -37,6 +37,7 @@ STORE_SYNC_PENDING = "This release's first-party mod changes apply the next time
 DAMAGED_EXIT = 3
 ROUTES = {"profiles": "omd_profiles"}
 APPARMOR_PROFILE = Path("/etc/apparmor.d/oh-my-diff-sandbox")
+SYSTEM_HELPER = Path("/usr/local/libexec/oh-my-diff/omd-sandbox")
 APPARMOR_RESTRICT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 APPARMOR_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
 ENABLE_NAMESPACES = "omd-package sandbox enable-namespaces"
@@ -805,12 +806,13 @@ def doctor_checks(prefix, bin_dir):
             installed = None
         if not restricted:
             add("namespaces", "ok", "AppArmor doesn't restrict unprivileged user namespaces")
-        elif installed == sandbox_profile(prefix):
-            add("namespaces", "ok", f"AppArmor restricts user namespaces; {APPARMOR_PROFILE} lets the sandbox helper create them")
+        elif installed == sandbox_profile() and system_helper_current(prefix):
+            add("namespaces", "ok", f"AppArmor restricts user namespaces; {APPARMOR_PROFILE} lets {SYSTEM_HELPER} create them")
         else:
             add("namespaces", "warn",
                 "kernel.apparmor_restrict_unprivileged_userns=1 and "
-                + ("the profile is for another install location" if installed else "no AppArmor profile allows the sandbox helper")
+                + ("the system copy of the sandbox helper is out of date" if installed == sandbox_profile()
+                   else "the installed profile isn't the one this version writes" if installed else "no AppArmor profile allows the sandbox helper")
                 + ", so the sandbox uses its weaker layer", ENABLE_NAMESPACES)
     if "sandbox" in record:
         try:
@@ -852,26 +854,20 @@ def doctor_checks(prefix, bin_dir):
     return checks
 
 
-def apparmor_escape(path):
-    if "\n" in str(path):
-        raise ValueError("an installation path with a newline can't go in an AppArmor profile")
-    return re.sub(r'([\\"*?\[\]{}^])', r"\\\1", str(path))
+def system_helper_current(prefix):
+    try:
+        return SYSTEM_HELPER.read_bytes() == (prefix / "artifacts/omd-sandbox").read_bytes()
+    except OSError:
+        return False
 
 
-def sandbox_attachment(prefix):
-    prefix = support.resolved(prefix)
-    if prefix.name == "prefix" and prefix.parent.parent.name == "releases":
-        return f'"{apparmor_escape(prefix.parent.parent)}/*/prefix/artifacts/omd-sandbox"'
-    return f'"{apparmor_escape(prefix / "artifacts/omd-sandbox")}"'
-
-
-def sandbox_profile(prefix):
+def sandbox_profile():
     return ("abi <abi/4.0>,\ninclude <tunables/global>\n\n"
-            f"profile oh-my-diff-sandbox {sandbox_attachment(prefix)} flags=(unconfined) {{\n"
+            f'profile oh-my-diff-sandbox "{SYSTEM_HELPER}" flags=(unconfined) {{\n'
             "  userns,\n\n  include if exists <local/oh-my-diff-sandbox>\n}\n")
 
 
-def namespace_plan(staged, enable, quiet=False):
+def namespace_plan(staged, source, enable, quiet=False):
     parser = shutil.which("apparmor_parser", path=APPARMOR_PATH)
     if not parser:
         raise ValueError("apparmor_parser isn't installed; this step is for systems that use AppArmor, such as Ubuntu")
@@ -883,8 +879,9 @@ def namespace_plan(staged, enable, quiet=False):
         raise ValueError("sudo isn't installed; run this command as root")
     target = str(APPARMOR_PROFILE)
     if enable:
-        return [[*sudo, "install", "-m", "0644", "-o", "root", "-g", "root", str(staged), target], [*sudo, parser, "-r", target]]
-    return [[*sudo, parser, "-R", target], [*sudo, "rm", "-f", target]]
+        return [[*sudo, "install", "-D", "-m", "0755", "-o", "root", "-g", "root", str(source), str(SYSTEM_HELPER)],
+                [*sudo, "install", "-m", "0644", "-o", "root", "-g", "root", str(staged), target], [*sudo, parser, "-r", target]]
+    return [[*sudo, parser, "-R", target], [*sudo, "rm", "-f", target], [*sudo, "rm", "-f", str(SYSTEM_HELPER)]]
 
 
 def run_plan(plan):
@@ -898,24 +895,36 @@ def sandbox_namespaces(prefix, enable, yes):
     if support.host_target() in (None, support.MACOS_TARGET):
         raise ValueError("user namespace profiles are for Linux with AppArmor")
     if enable:
-        if "sandbox" not in load(prefix):
+        record = load(prefix)
+        if "sandbox" not in record:
             raise ValueError("this installation has no sandbox helper")
-        text = sandbox_profile(prefix)
-    elif not APPARMOR_PROFILE.is_file():
+        source = prefix / "artifacts/omd-sandbox"
+        if not source.is_file():
+            raise ValueError(f"{source} is missing; reinstall Oh My Diff")
+        text = sandbox_profile()
+    elif not APPARMOR_PROFILE.is_file() and not SYSTEM_HELPER.is_file():
         return {"profile": str(APPARMOR_PROFILE), "installed": False}
     with tempfile.TemporaryDirectory(prefix="omd-apparmor-") as folder:
         staged = Path(folder) / "oh-my-diff-sandbox"
         if enable:
             staged.write_text(text)
-        plan = namespace_plan(staged, enable)
+        plan = namespace_plan(staged, source if enable else None, enable)
         if enable:
-            print(f"This writes {APPARMOR_PROFILE} so that only the Oh My Diff sandbox helper can create user namespaces:\n\n{text}", file=sys.stderr)
+            print(f"This copies the sandbox helper to {SYSTEM_HELPER}, where only root can change it, and writes {APPARMOR_PROFILE} so that "
+                  f"only that copy can create user namespaces. Oh My Diff uses the copy while it matches the helper of the installed release; "
+                  f"after an update, run this again to refresh it.\n\n{text}", file=sys.stderr)
         print("Commands:\n" + "".join(f"  {shlex.join(command)}\n" for command in plan), file=sys.stderr)
         if not yes:
             if not sys.stdin.isatty():
                 raise ValueError("pass --yes to run these commands without a prompt")
             if input("Run them? [y/N] ").strip().lower() not in ("y", "yes"):
                 raise ValueError("Cancelled; nothing changed.")
+        if enable:
+            run_plan(plan[:1])
+            if support.digest(SYSTEM_HELPER) != record["sandbox"]["sha256"]:
+                run_plan([[*plan[0][:plan[0].index("install")], "rm", "-f", str(SYSTEM_HELPER)]])
+                raise ValueError("the sandbox helper changed while it was copied; nothing was enabled. Reinstall Oh My Diff, then try again")
+            plan = plan[1:]
         run_plan(plan)
     return {"profile": str(APPARMOR_PROFILE), "installed": enable}
 
@@ -923,7 +932,7 @@ def sandbox_namespaces(prefix, enable, yes):
 def drop_namespace_profile(prefix, record):
     managed = prefix.name == "prefix" and prefix.parent.parent.name == "releases"
     try:
-        if "sandbox" not in record or APPARMOR_PROFILE.read_text() != sandbox_profile(prefix):
+        if "sandbox" not in record or APPARMOR_PROFILE.read_text() != sandbox_profile():
             return None
     except OSError:
         return None
@@ -934,10 +943,10 @@ def drop_namespace_profile(prefix, record):
 
 def remove_namespace_profile():
     try:
-        run_plan(namespace_plan(None, False, quiet=True))
+        run_plan(namespace_plan(None, None, False, quiet=True))
         return None
     except (OSError, ValueError, subprocess.SubprocessError):
-        return f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm {APPARMOR_PROFILE}"
+        return f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
 
 
 def doctor(prefix, bin_dir, codex_args, as_json):

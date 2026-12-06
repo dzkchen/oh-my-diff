@@ -618,8 +618,10 @@ fn boundary(policy: &Policy) -> Result<Enforced, String> {
     unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
     let network = if policy.loopback || !policy.unix_sockets.is_empty() { Network::All } else { policy.network };
     let rules = filter_rules(6, &Policy { network, ..Policy::default() }, false);
-    if seccomp::load(&seccomp::program(&rules), 0).is_ok() {
-        layers.insert(1, "seccomp".into());
+    match seccomp::load(&seccomp::program(&rules), 0) {
+        Ok(_) => layers.insert(1, "seccomp".into()),
+        Err(error) if network != Network::All => return Err(format!("sandbox_unavailable: no seccomp to deny the network: {error}")),
+        Err(_) => {}
     }
     Ok(Enforced { layers: layers.join(" "), listener: None })
 }

@@ -330,12 +330,29 @@ pub(super) fn sandboxed_argv(config: &Config, argv: Vec<String>) -> Result<Vec<S
     } else {
         codex_omd_sandbox::Network::None
     };
-    let policy = crate::sandbox::linux_policy(
+    let mut policy = crate::sandbox::linux_policy(
         &profile.file_system_sandbox_policy(),
         config.cwd.as_path(),
         &[],
         network,
     )?;
+    let named: Vec<PathBuf> = policy.write.iter().filter(|path| path.is_file()).cloned().collect();
+    let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
+        .iter()
+        .filter_map(|path| Path::new(path).canonicalize().ok())
+        .collect();
+    let carved: Vec<PathBuf> = policy
+        .read
+        .iter()
+        .filter(|path| {
+            let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            !named.contains(&path) && scratch.iter().any(|root| path.starts_with(root))
+        })
+        .cloned()
+        .collect();
+    policy.read_only.extend(carved);
+    policy.protected.retain(|path| !named.contains(path));
+    policy.write.extend(scratch);
     crate::sandbox::linux_argv(&policy, argv)
 }
 

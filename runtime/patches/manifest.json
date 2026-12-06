@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.174.0.patch",
-    "sha256": "1fac8c66adb40c25ece964b9f4ca48a7b21c03fe1b97bcc14582bfda89f96011"
+    "sha256": "8d4d548e5264abfe90a69f9aa1919e448cffa8f63b04daf5c72f8df493edd8c3"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1319,7 +1319,7 @@
     },
     "codex-rs/ext/omd/src/execution.rs": {
       "before": null,
-      "after": "18d40d7f89f217dbe1741758a804f61f95c651b212769a97319e1ad40f9e1bb7"
+      "after": "34d01bdef71919d66333e6ec7168f979d4c25dd86ae34a6e5c4af2123f7ceb25"
     },
     "codex-rs/ext/omd/src/generic_host.rs": {
       "before": null,
@@ -1443,7 +1443,7 @@
     },
     "codex-rs/ext/omd/src/mods/services.rs": {
       "before": null,
-      "after": "8b689857c8bee79ec6e5fa772c1761c9aa9b49426b61ff980b34c56423409c7c"
+      "after": "5d3eb25740322dd1696757d053594fe6b6ea1cac2644c413e83896770892242b"
     },
     "codex-rs/ext/omd/src/mods/snapshots.rs": {
       "before": null,
@@ -1635,11 +1635,11 @@
     },
     "codex-rs/omd/sandbox/src/lib.rs": {
       "before": null,
-      "after": "160d154e44c62e0ce3e7a44c7afd207bd12be93a89aa5f10cb902ff3c7a90341"
+      "after": "a16b76490a8d9c21073dde58a614e96bb9ddd1be5e1e0748fcf8e4c28b6eb6d1"
     },
     "codex-rs/omd/sandbox/src/linux.rs": {
       "before": null,
-      "after": "168bfb99987d93d7395fd31cae709083b3aedc84d9a932933db49db812ba43eb"
+      "after": "8a1cf31534c0fe97c50da2f8eb3ea86c08bd250062de30412f0947ddf5c7ba76"
     },
     "codex-rs/omd/sandbox/src/linux_tests.rs": {
       "before": null,
@@ -1655,7 +1655,7 @@
     },
     "codex-rs/omd/sandbox/src/supervisor.rs": {
       "before": null,
-      "after": "e9c3a21dce68c8134e8b9ab3816ade0ede74238805bf95ba4b5d107e922f0c03"
+      "after": "36953819812dbc66d7f512538939a4286c2f5c2f079faa5c314b763af8df6f8d"
     },
     "codex-rs/omd/sandbox/tests/sandbox.rs": {
       "before": null,
@@ -1767,7 +1767,7 @@
     },
     "codex-rs/omd/src/host.rs": {
       "before": null,
-      "after": "8c6185b0a1b70330d9b3dca9bacdd4609044c403f0445a3bed22541778d8a263"
+      "after": "348e6cd76947f58776b2cd75f239669323814eaa97160cf91692a825727e0e6b"
     },
     "codex-rs/omd/src/host/environment.rs": {
       "before": null,

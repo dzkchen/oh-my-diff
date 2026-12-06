@@ -159,8 +159,9 @@ Known limitations on Linux:
 
 - Socket grants (`network: "loopback"`, `unix_sockets`) need `process_vm_readv` and `pidfd_getfd`. Under Docker's
   default seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, they fail closed.
-- Docker's default seccomp profile, and Ubuntu 23.10 and later without the profile from
-  `omd-package sandbox enable-namespaces`, give only the fallback layer.
+- Docker's default seccomp profile, and Ubuntu 23.10 and later without the profile and
+  root-owned helper copy from `omd-package sandbox enable-namespaces` (or with a copy that differs from the installed
+  release's helper), give only the fallback layer.
 - `omd_git`: push and pull can't reach the Secret Service keyring.
 - `omd_awake`: a hold needs `systemd-inhibit` or `gnome-session-inhibit`.
 - `omd_cursor`: the Cursor SDK's own sandbox is off.

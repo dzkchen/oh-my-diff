@@ -1853,7 +1853,7 @@ class LinuxPreflight(unittest.TestCase):
         self.assertIn("- seccomp user notification is unavailable (Function not implemented). It needs Linux 5.0 or later", error)
 
     def test_missing_user_namespaces_warn_with_their_effect_and_the_matching_fix(self):
-        cases = (({"kernel__apparmor_restrict_unprivileged_userns": 1}, "Ubuntu 23.10 and later", "omd-package sandbox enable-namespaces: it asks before it uses sudo to add a profile that lets only the Oh My Diff sandbox helper create user namespaces, as Ubuntu allows for bwrap"),
+        cases = (({"kernel__apparmor_restrict_unprivileged_userns": 1}, "Ubuntu 23.10 and later", "omd-package sandbox enable-namespaces: it asks before it uses sudo to add a root-owned copy of the Oh My Diff sandbox helper and a profile that lets only that copy create user namespaces, as Ubuntu allows for bwrap"),
                  ({"kernel__unprivileged_userns_clone": 0}, "kernel.unprivileged_userns_clone=0", "sudo sysctl -w kernel.unprivileged_userns_clone=1"),
                  ({"user__max_user_namespaces": 0}, "user.max_user_namespaces=0", "sudo sysctl -w user.max_user_namespaces=15000"),
                  ({"kernel__apparmor_restrict_unprivileged_userns": 0, "user__max_user_namespaces": 1000}, "Docker's default does", "allows unshare and clone"))
@@ -1890,8 +1890,25 @@ class LinuxPreflight(unittest.TestCase):
     def test_uninstall_text_names_the_apparmor_profile_it_could_not_remove(self):
         base = {"preserved_stores": "/s", "purge_option": "omd uninstall --purge removes it"}
         self.assertNotIn("AppArmor", self.module.uninstall_text(base))
-        text = self.module.uninstall_text(base | {"sandbox_profile_left": "sudo apparmor_parser -R P && sudo rm P"})
-        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed and needs root to remove; run: sudo apparmor_parser -R P && sudo rm P", text)
+        text = self.module.uninstall_text(base | {"sandbox_profile_left": "sudo apparmor_parser -R P && sudo rm -f P H"})
+        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed and needs root to remove; run: sudo apparmor_parser -R P && sudo rm -f P H", text)
+
+    def test_install_and_update_note_a_system_sandbox_helper_that_differs_from_the_release(self):
+        generation = self.base / "generation"
+        (generation / "prefix/artifacts").mkdir(parents=True)
+        (generation / "prefix/artifacts/omd-sandbox").write_text("new")
+        profile, system = self.base / "profile", self.base / "system-helper"
+        with patch.object(self.module, "APPARMOR_PROFILE", profile), patch.object(self.module, "SYSTEM_HELPER", system):
+            self.assertFalse(self.module.stale_system_helper(generation))
+            profile.write_text("x")
+            self.assertTrue(self.module.stale_system_helper(generation))
+            system.write_text("old")
+            self.assertTrue(self.module.stale_system_helper(generation))
+            system.write_text("new")
+            self.assertFalse(self.module.stale_system_helper(generation))
+            self.assertFalse(self.module.stale_system_helper(self.base))
+        text = self.module.update_text("now", {"version": "1", "profile_label": "OMD+", "active": "x", "changes": {}, "system_helper_stale": True})
+        self.assertIn("The system copy of the sandbox helper is out of date; run omd-package sandbox enable-namespaces", text)
 
     def test_ssh_keygen_is_found_on_linux_and_fixed_on_macos(self):
         with patch.object(self.module.shutil, "which", side_effect=lambda name, path=None: "/usr/bin/ssh-keygen" if path else None):

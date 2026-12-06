@@ -811,13 +811,28 @@ impl Drop for Scratch {
 }
 
 pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
+    let fixed = |path: &Path| {
+        path.ancestors().all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
+            (Some(parent), Some(name)) => parent
+                .canonicalize()
+                .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
+            _ => true,
+        })
+    };
     let launchable = |path: &Path| {
         let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+        let mut hop = launch.clone();
+        for _ in 0..32 {
+            if !fixed(&hop) {
+                return None;
+            }
+            let Ok(target) = fs::read_link(&hop) else {
+                break;
+            };
+            hop = hop.parent()?.join(target);
+        }
         let canonical = launch.canonicalize().ok()?;
-        (canonical.is_file()
-            && !crate::agent_writable(&launch, repository)
-            && !crate::agent_writable(&canonical, repository))
-        .then_some(launch)
+        (canonical.is_file() && !crate::agent_writable(&canonical, repository)).then_some(launch)
     };
     let path = Path::new(name);
     if path.is_absolute() {
@@ -2246,6 +2261,9 @@ mod installation_tests {
         assert_eq!(resolve(&link), Some(link.clone()));
         assert_eq!(resolve(&planted_link), None);
         assert_eq!(resolve(&into_launch), None);
+        let through_launch = root.join("through");
+        std::os::unix::fs::symlink(&planted_link, &through_launch).unwrap();
+        assert_eq!(resolve(&through_launch), None);
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(resolve(&outside), None);
     }

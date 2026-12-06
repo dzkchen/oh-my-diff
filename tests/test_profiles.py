@@ -458,34 +458,36 @@ class ProfileModeTests(unittest.TestCase):
                 profiles.uninstall(prefix, bin_dir)
             self.assertFalse(prefix.exists())
 
-    def test_the_apparmor_profile_attaches_to_every_generations_sandbox_helper(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve() / "data dir" / "oh-my-diff"
-            managed = root / "releases/abc/prefix"
-            self.assertEqual(profiles.sandbox_profile(managed), "abi <abi/4.0>,\ninclude <tunables/global>\n\n"
-                             f'profile oh-my-diff-sandbox "{root}/releases/*/prefix/artifacts/omd-sandbox" flags=(unconfined) {{\n'
-                             "  userns,\n\n  include if exists <local/oh-my-diff-sandbox>\n}\n")
-            self.assertIn(f'"{root}/artifacts/omd-sandbox"', profiles.sandbox_profile(root))
-            odd = Path(temporary).resolve() / 'a{b}*"c' / "releases/x/prefix"
-            self.assertIn(f'"{Path(temporary).resolve()}/a\\{{b\\}}\\*\\"c/releases/*/prefix/artifacts/omd-sandbox"', profiles.sandbox_profile(odd))
+    def test_the_apparmor_profile_attaches_only_to_the_root_owned_system_helper(self):
+        self.assertEqual(profiles.SYSTEM_HELPER, Path("/usr/local/libexec/oh-my-diff/omd-sandbox"))
+        self.assertEqual(profiles.sandbox_profile(), "abi <abi/4.0>,\ninclude <tunables/global>\n\n"
+                         'profile oh-my-diff-sandbox "/usr/local/libexec/oh-my-diff/omd-sandbox" flags=(unconfined) {\n'
+                         "  userns,\n\n  include if exists <local/oh-my-diff-sandbox>\n}\n")
 
     def test_enable_and_disable_namespaces_run_the_privileged_commands_after_confirmation(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             prefix = base / "data/releases/abc/prefix"
             profile = base / "apparmor.d/oh-my-diff-sandbox"
+            system = base / "libexec/omd-sandbox"
+            (prefix / "artifacts").mkdir(parents=True)
+            (prefix / "artifacts/omd-sandbox").write_text("helper")
             ran = []
             tools = {"apparmor_parser": "/usr/sbin/apparmor_parser", "sudo": "/usr/bin/sudo"}
 
             def run(command, **kwargs):
                 ran.append(command)
+                if "-D" in command:
+                    Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(command[-2], command[-1])
                 return subprocess.CompletedProcess(command, 0, "", "")
 
             def confirm(answer, root=1000):
                 return contextlib.ExitStack(), (patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"),
-                                                 patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles.os, "geteuid", return_value=root),
+                                                 patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles, "SYSTEM_HELPER", system),
+                                                 patch.object(profiles.os, "geteuid", return_value=root),
                                                  patch.object(profiles.shutil, "which", side_effect=lambda name, **kwargs: tools.get(name)),
-                                                 patch.object(profiles.subprocess, "run", side_effect=run), patch.object(profiles, "load", return_value={"sandbox": {}}),
+                                                 patch.object(profiles.subprocess, "run", side_effect=run), patch.object(profiles, "load", return_value={"sandbox": {"sha256": expected}}),
                                                  patch.object(profiles.sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value=answer),
                                                  contextlib.redirect_stderr(io.StringIO()))
 
@@ -496,8 +498,15 @@ class ProfileModeTests(unittest.TestCase):
                         stack.enter_context(item)
                     return profiles.sandbox_namespaces(prefix, enable, yes)
 
+            expected = "0" * 64
+            with self.assertRaisesRegex(ValueError, "changed while it was copied"):
+                namespaces(True, True)
+            self.assertEqual(ran[-1], ["sudo", "rm", "-f", str(system)])
+            ran.clear()
+            expected = profiles.support.digest(prefix / "artifacts/omd-sandbox")
             self.assertEqual(namespaces(True, False), {"profile": str(profile), "installed": True})
-            install, load = ran
+            copy, install, load = ran
+            self.assertEqual(copy, ["sudo", "install", "-D", "-m", "0755", "-o", "root", "-g", "root", str(prefix / "artifacts/omd-sandbox"), str(system)])
             self.assertEqual(install[:8], ["sudo", "install", "-m", "0644", "-o", "root", "-g", "root"])
             self.assertTrue(install[8].endswith("/oh-my-diff-sandbox") and install[8] != str(profile))
             self.assertEqual(install[-1], str(profile))
@@ -507,14 +516,21 @@ class ProfileModeTests(unittest.TestCase):
                 namespaces(True, False, answer="n")
             self.assertEqual(ran, [])
             namespaces(True, True, root=0)
-            self.assertEqual(ran[1], ["/usr/sbin/apparmor_parser", "-r", str(profile)])
+            self.assertEqual(ran[2], ["/usr/sbin/apparmor_parser", "-r", str(profile)])
             ran.clear()
+            system.unlink()
             self.assertEqual(namespaces(False, True), {"profile": str(profile), "installed": False})
             self.assertEqual(ran, [])
             profile.parent.mkdir()
             profile.write_text("x")
             self.assertEqual(namespaces(False, True), {"profile": str(profile), "installed": False})
-            self.assertEqual(ran, [["sudo", "/usr/sbin/apparmor_parser", "-R", str(profile)], ["sudo", "rm", "-f", str(profile)]])
+            self.assertEqual(ran, [["sudo", "/usr/sbin/apparmor_parser", "-R", str(profile)], ["sudo", "rm", "-f", str(profile)],
+                                   ["sudo", "rm", "-f", str(system)]])
+            ran.clear()
+            profile.unlink()
+            system.write_text("helper")
+            namespaces(False, True)
+            self.assertEqual(len(ran), 3)
             tools.pop("apparmor_parser")
             with self.assertRaisesRegex(ValueError, "apparmor_parser isn't installed"):
                 namespaces(True, True)
@@ -529,6 +545,11 @@ class ProfileModeTests(unittest.TestCase):
                     patch.object(profiles, "load", return_value={}), self.assertRaisesRegex(ValueError, "no sandbox helper"):
                 profiles.sandbox_namespaces(prefix, True, True)
             with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+                    patch.object(profiles, "load", return_value={"sandbox": {}}), self.assertRaisesRegex(ValueError, "omd-sandbox is missing"):
+                profiles.sandbox_namespaces(prefix, True, True)
+            (prefix / "artifacts").mkdir(parents=True)
+            (prefix / "artifacts/omd-sandbox").write_text("helper")
+            with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
                     patch.object(profiles, "load", return_value={"sandbox": {}}), patch.object(profiles.os, "geteuid", return_value=0), \
                     patch.object(profiles.shutil, "which", return_value="/usr/sbin/apparmor_parser"), \
                     patch.object(profiles.sys.stdin, "isatty", return_value=False), contextlib.redirect_stderr(io.StringIO()), \
@@ -539,13 +560,14 @@ class ProfileModeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             profile = base / "oh-my-diff-sandbox"
+            system = base / "libexec/omd-sandbox"
             first, second = base / "data/releases/a/prefix", base / "data/releases/b/prefix"
             for prefix in (first, second):
                 (prefix / "artifacts").mkdir(parents=True)
                 (prefix / "artifacts/omd-sandbox").write_text("x")
-            profile.write_text(profiles.sandbox_profile(first))
             record = {"sandbox": {}}
-            with patch.object(profiles, "APPARMOR_PROFILE", profile):
+            with patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles, "SYSTEM_HELPER", system):
+                profile.write_text(profiles.sandbox_profile())
                 self.assertIsNone(profiles.drop_namespace_profile(first, record))
                 (second / "artifacts/omd-sandbox").unlink()
                 self.assertEqual(profiles.drop_namespace_profile(first, record), str(profile))
@@ -553,14 +575,14 @@ class ProfileModeTests(unittest.TestCase):
                 profile.write_text("someone else's profile")
                 self.assertIsNone(profiles.drop_namespace_profile(first, record))
                 with patch.object(profiles, "namespace_plan", side_effect=ValueError("sudo isn't installed")):
-                    self.assertEqual(profiles.remove_namespace_profile(), f"sudo apparmor_parser -R {profile} && sudo rm {profile}")
+                    self.assertEqual(profiles.remove_namespace_profile(), f"sudo apparmor_parser -R {profile} && sudo rm -f {profile} {system}")
                 with patch.object(profiles.shutil, "which", return_value="/x"), patch.object(profiles.os, "geteuid", return_value=1000), \
                         patch.object(profiles.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "sudo: a password is required")):
                     self.assertIn("sudo apparmor_parser -R", profiles.remove_namespace_profile())
                 with patch.object(profiles.shutil, "which", return_value="/x"), patch.object(profiles.os, "geteuid", return_value=1000), \
                         patch.object(profiles.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as ran:
                     self.assertIsNone(profiles.remove_namespace_profile())
-                    self.assertEqual([call.args[0][:3] for call in ran.call_args_list], [["sudo", "-n", "/x"], ["sudo", "-n", "rm"]])
+                    self.assertEqual([call.args[0][:3] for call in ran.call_args_list], [["sudo", "-n", "/x"], ["sudo", "-n", "rm"], ["sudo", "-n", "rm"]])
             summary = profiles.uninstall_summary({"preserved_mod_store": "/s", "purge_option": "p", "upstream": "/u", "sandbox_profile_removed": str(profile)})
             self.assertIn(f"Removed the AppArmor profile {profile}.", summary)
             summary = profiles.uninstall_summary({"preserved_mod_store": "/s", "purge_option": "p", "upstream": "/u", "sandbox_profile_left": "sudo rm P"})
@@ -572,17 +594,27 @@ class ProfileModeTests(unittest.TestCase):
             prefix, bin_dir, record = installed_fixture(base)
             helper = prefix / "sandbox"
             helper.write_text("x")
+            (prefix / "artifacts").mkdir(exist_ok=True)
+            (prefix / "artifacts/omd-sandbox").write_text("helper")
             record |= {"sandbox": {"installed_path": str(helper)}, "profile": "full", "version": "1.0.0", "activation": {"selection": "full"}}
-            sysctl, profile = base / "restrict", base / "oh-my-diff-sandbox"
-            outcomes = (("0", None, "ok", "doesn't restrict"), ("1", None, "warn", "no AppArmor profile allows the sandbox helper"),
-                        ("1", "stale", "warn", "for another install location"), ("1", profiles.sandbox_profile(prefix), "ok", "lets the sandbox helper create them"))
-            for value, text, status, detail in outcomes:
-                with self.subTest(value=value, text=text and text[:5]):
+            sysctl, profile, system = base / "restrict", base / "oh-my-diff-sandbox", base / "system-omd-sandbox"
+            outcomes = (("0", None, None, "ok", "doesn't restrict"), ("1", None, None, "warn", "no AppArmor profile allows the sandbox helper"),
+                        ("1", "stale", "helper", "warn", "isn't the one this version writes"),
+                        ("1", "ours", None, "warn", "the system copy of the sandbox helper is out of date"),
+                        ("1", "ours", "older", "warn", "the system copy of the sandbox helper is out of date"),
+                        ("1", "ours", "helper", "ok", f"lets {system} create them"))
+            for value, text, copy, status, detail in outcomes:
+                with self.subTest(value=value, text=text and text[:5], copy=copy):
                     sysctl.write_text(value + "\n")
                     profile.unlink(missing_ok=True)
+                    system.unlink(missing_ok=True)
                     if text:
-                        profile.write_text(text)
+                        with patch.object(profiles, "SYSTEM_HELPER", system):
+                            profile.write_text(profiles.sandbox_profile() if text == "ours" else text)
+                    if copy:
+                        system.write_text(copy)
                     with patch.object(profiles, "APPARMOR_RESTRICT", sysctl), patch.object(profiles, "APPARMOR_PROFILE", profile), \
+                            patch.object(profiles, "SYSTEM_HELPER", system), \
                             patch.object(profiles, "load", return_value=record), patch.object(profiles, "check"), \
                             patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
                             patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \

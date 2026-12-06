@@ -99,7 +99,22 @@ impl Policy {
     }
 }
 
+/// A root-owned copy that an AppArmor profile may let create user namespaces.
+pub const SYSTEM_HELPER: &str = "/usr/local/libexec/oh-my-diff/omd-sandbox";
+
 pub fn helper() -> Result<PathBuf, String> {
+    static HELPER_PATH: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    HELPER_PATH
+        .get_or_init(|| {
+            let release = release_helper()?;
+            let system = Path::new(SYSTEM_HELPER);
+            let same = std::fs::read(system).ok().is_some_and(|bytes| std::fs::read(&release).ok() == Some(bytes));
+            Ok(if same { system.to_path_buf() } else { release })
+        })
+        .clone()
+}
+
+fn release_helper() -> Result<PathBuf, String> {
     let host = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|error| format!("sandbox_unavailable: {error}"))?;
