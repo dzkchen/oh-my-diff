@@ -662,6 +662,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let socket = root.join("integration.sock");
+        let scratch = root.join("scratch");
+        std::fs::create_dir(&scratch).unwrap();
         let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         for granted in [false, true] {
             let sockets = if granted {
@@ -684,7 +686,7 @@ mod tests {
                     write: false,
                     loopback: false,
                     unix_sockets: &sockets,
-                    scratch: &root,
+                    scratch: &scratch,
                 },
             )
             .unwrap()

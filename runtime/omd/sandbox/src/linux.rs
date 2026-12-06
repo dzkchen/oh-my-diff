@@ -5,6 +5,7 @@ use crate::landlock::Carve;
 use crate::seccomp;
 use crate::seccomp::Rule;
 use crate::seccomp::Test;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -18,7 +19,6 @@ const DEVICES: &[&str] = &[
     "/dev/urandom",
     "/dev/tty",
     "/dev/ptmx",
-    "/dev/pts",
 ];
 
 const TERMINAL_IOCTLS: &[u32] = &[
@@ -31,6 +31,7 @@ const TIOCSTI: u32 = 0x5412;
 const TIOCLINUX: u32 = 0x541c;
 
 pub use crate::supervisor::exec;
+pub use crate::supervisor::grants_available;
 pub use crate::supervisor::supervise;
 
 /// Whether the policy runs its program under the user-notification supervisor.
@@ -59,7 +60,7 @@ pub fn effective_abi(policy: &Policy) -> Result<u32, String> {
     Ok(policy.abi.map_or(kernel, |forced| forced.clamp(1, kernel)))
 }
 
-pub fn path_rules(policy: &Policy) -> Vec<PathRule> {
+pub fn path_rules(policy: &Policy, private_terminals: bool) -> Vec<PathRule> {
     let mut roots: Vec<(PathBuf, u64)> = Vec::new();
     if policy.full_read {
         roots.push(("/".into(), landlock::READ));
@@ -71,6 +72,7 @@ pub fn path_rules(policy: &Policy) -> Vec<PathRule> {
     rules.extend(
         DEVICES
             .iter()
+            .chain(private_terminals.then_some(&"/dev/pts"))
             .map(PathBuf::from)
             .filter(|path| path.exists())
             .map(|path| PathRule {
@@ -90,8 +92,9 @@ pub(crate) const RET_USER_NOTIF: u32 = 0x7fc0_0000;
 /// Whether the policy needs the user-notification supervisor: socket grants, or signal scoping the kernel's Landlock lacks.
 pub fn supervised(abi: u32, policy: &Policy) -> bool {
     policy.confine_files
-        && policy.network == Network::None
-        && (policy.loopback || !policy.unix_sockets.is_empty() || abi < 6)
+        && (abi < 6
+            || policy.network == Network::None
+                && (policy.loopback || !policy.unix_sockets.is_empty()))
 }
 
 const SIGNALS: &[i64] = &[
@@ -111,6 +114,7 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
         libc::SYS_ptrace,
         libc::SYS_process_vm_readv,
         libc::SYS_process_vm_writev,
+        libc::SYS_pidfd_getfd,
         libc::SYS_io_uring_setup,
         libc::SYS_io_uring_enter,
         libc::SYS_io_uring_register,
@@ -169,7 +173,20 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
                         ],
                         action: deny,
                     });
+                    rules.push(Rule {
+                        nr: libc::SYS_socket,
+                        tests: vec![
+                            Test::Eq(0, domain as u32),
+                            Test::Ne(2, 0),
+                            Test::Ne(2, libc::IPPROTO_TCP as u32),
+                        ],
+                        action: deny,
+                    });
                 }
+                rules.push(Rule::always(
+                    libc::SYS_listen,
+                    if supervised { RET_USER_NOTIF } else { deny },
+                ));
             }
             rules.push(Rule { nr: libc::SYS_socket, tests: domains, action: deny });
             rules.push(Rule {
@@ -181,6 +198,21 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy) -> Vec<Rule> {
                 ],
                 action: deny,
             });
+            rules.push(Rule {
+                nr: libc::SYS_socketpair,
+                tests: vec![
+                    Test::MaskedNe(1, 0xf, libc::SOCK_STREAM as u32),
+                    Test::MaskedNe(1, 0xf, libc::SOCK_SEQPACKET as u32),
+                ],
+                action: deny,
+            });
+            for (nr, flags) in [(libc::SYS_sendto, 3), (libc::SYS_sendmsg, 2), (libc::SYS_sendmmsg, 3)] {
+                rules.push(Rule {
+                    nr,
+                    tests: vec![Test::MaskedNe(flags, libc::MSG_FASTOPEN as u32, 0)],
+                    action: deny,
+                });
+            }
             let granted = policy.loopback || !policy.unix_sockets.is_empty();
             rules.push(Rule::always(
                 libc::SYS_connect,
@@ -254,25 +286,251 @@ fn read_only_bind_from(source: &std::ffi::CStr, target: &std::ffi::CStr) -> bool
         && mount(None, target, None, libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None)
 }
 
-/// Read-only subpaths and protected paths under write grants need a private mount namespace: Landlock cannot take a right back below a granted directory.
-fn mount_layer(policy: &Policy) -> bool {
-    let canonical = |paths: &[PathBuf]| -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = paths.iter().filter_map(|path| path.canonicalize().ok()).collect();
+const DIRECTORY_NAMES: &[&str] = &[".git", ".codex", ".agents", ".aws"];
+
+fn inside(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
+fn canonical_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths.iter().filter_map(|path| path.canonicalize().ok()).collect()
+}
+
+/// Whether unprivileged user and mount namespaces work here, tried in a throwaway child so a failure leaves this process untouched.
+fn namespaces_work() -> bool {
+    static WORKS: OnceLock<bool> = OnceLock::new();
+    *WORKS.get_or_init(|| unsafe {
+        let child = libc::fork();
+        if child == 0 {
+            let (uid, gid) = (libc::getuid(), libc::getgid());
+            let ok = libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) == 0
+                && std::fs::write("/proc/self/setgroups", "deny").is_ok()
+                && std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1")).is_ok()
+                && std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1")).is_ok()
+                && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)
+                && mount(Some(c"/"), c"/", None, libc::MS_BIND | libc::MS_REC, None);
+            libc::_exit(if ok { 0 } else { 1 });
+        }
+        let mut status = 0;
+        child > 0 && libc::waitpid(child, &mut status, 0) == child && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
+    })
+}
+
+/// The read-only and protected paths that sit inside write roots, which Landlock alone cannot take back.
+fn carved_in_writes(policy: &Policy) -> bool {
+    let writes = canonical_roots(&policy.write);
+    policy.read_only.iter().chain(&policy.protected).any(|path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.clone());
+        inside(&path, &writes)
+    })
+}
+
+/// Mounts read-only and protected paths inside write roots in a private namespace and returns the missing paths it could not cover.
+fn mount_layer(policy: &Policy) -> Result<Option<Vec<PathBuf>>, String> {
+    if !namespaces_work() {
+        return Ok(None);
+    }
+    let writes = canonical_roots(&policy.write);
+    let mut residual = Vec::new();
+    let mut place = |path: &PathBuf| -> Option<PathBuf> {
+        if let Ok(found) = path.canonicalize() {
+            return Some(found);
+        }
+        if first_missing(path, &writes).is_some() {
+            residual.push(path.clone());
+        }
+        None
+    };
+    let mut read_only: Vec<PathBuf> = policy.read_only.iter().filter_map(&mut place).collect();
+    let mut hidden: Vec<PathBuf> = policy.protected.iter().filter_map(&mut place).collect();
+    for paths in [&mut read_only, &mut hidden] {
+        paths.retain(|path| inside(path, &writes));
         paths.sort();
         paths.dedup();
-        paths
-    };
-    let read_only = canonical(&policy.read_only);
-    let hidden = canonical(&policy.protected);
-    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
-        return false;
     }
-    let mapped = std::fs::write("/proc/self/setgroups", "deny").is_ok()
+    let mut pinned: Vec<PathBuf> = read_only
+        .iter()
+        .chain(&hidden)
+        .flat_map(|path| path.ancestors().skip(1).map(Path::to_path_buf).collect::<Vec<_>>())
+        .filter(|ancestor| ancestor.parent().is_some_and(|parent| inside(parent, &writes)))
+        .collect();
+    pinned.sort_by_key(|path| path.components().count());
+    pinned.dedup();
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let failed = |step: &str| format!("sandbox_unavailable: mount layer: {step}: {}", std::io::Error::last_os_error());
+    if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } != 0 {
+        return Err(failed("unshare"));
+    }
+    if !(std::fs::write("/proc/self/setgroups", "deny").is_ok()
         && std::fs::write("/proc/self/uid_map", format!("{uid} {uid} 1")).is_ok()
         && std::fs::write("/proc/self/gid_map", format!("{gid} {gid} 1")).is_ok()
-        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None);
-    mapped && read_only.iter().all(|path| read_only_bind(path)) && hidden.iter().all(|path| hide(path))
+        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None))
+    {
+        return Err(failed("namespace"));
+    }
+    for path in &pinned {
+        let name = path_bytes(path).ok_or("sandbox_unavailable: mount layer: path")?;
+        if !mount(Some(&name), &name, None, libc::MS_BIND | libc::MS_REC, None) {
+            return Err(failed(&path.display().to_string()));
+        }
+    }
+    for path in &read_only {
+        if !read_only_bind(path) {
+            return Err(failed(&path.display().to_string()));
+        }
+    }
+    for path in &hidden {
+        if !hide(path) {
+            return Err(failed(&path.display().to_string()));
+        }
+    }
+    let terminals = mount(
+        Some(c"devpts"),
+        c"/dev/pts",
+        Some(c"devpts"),
+        libc::MS_NOSUID | libc::MS_NOEXEC,
+        Some(c"newinstance,ptmxmode=0666,mode=0620"),
+    ) && mount(Some(c"/dev/pts/ptmx"), c"/dev/ptmx", None, libc::MS_BIND, None);
+    if !terminals {
+        residual.push(PathBuf::from("/dev/pts"));
+    }
+    Ok(Some(residual))
+}
+
+/// The first missing component of a path whose parent lies inside a write root.
+fn first_missing(path: &Path, writes: &[PathBuf]) -> Option<PathBuf> {
+    let missing = path.ancestors().take_while(|ancestor| std::fs::symlink_metadata(ancestor).is_err()).last()?;
+    let parent = missing.parent()?.canonicalize().ok()?;
+    inside(&parent, writes).then(|| parent.join(missing.file_name().unwrap_or_default()))
+}
+
+/// An empty directory or file standing in for a missing read-only or protected path while a sandbox mounts over it.
+pub struct Placeholder {
+    path: PathBuf,
+    lock: Option<std::fs::File>,
+}
+
+fn placeholder_locks() -> Option<PathBuf> {
+    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+    let directory = runtime.join("omd-sandbox");
+    (runtime.is_absolute() && runtime.is_dir()).then_some(())?;
+    match std::fs::create_dir(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return None,
+    }
+    let metadata = std::fs::symlink_metadata(&directory).ok()?;
+    use std::os::unix::fs::MetadataExt;
+    (metadata.is_dir() && metadata.uid() == unsafe { libc::getuid() }).then_some(directory)
+}
+
+fn lock_file(directory: &Path, path: &Path) -> Option<std::fs::File> {
+    use std::hash::Hash;
+    use std::hash::Hasher;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(directory.join(format!("{:016x}.lock", hasher.finish())))
+        .ok()
+}
+
+fn identity(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    Some(format!("{} {}", metadata.dev(), metadata.ino()))
+}
+
+/// Creates placeholders for missing read-only and protected paths inside write roots, so the mount layer can cover them.
+pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
+    if !policy.confine_files || !namespaces_work() {
+        return Ok(Vec::new());
+    }
+    let writes = canonical_roots(&policy.write);
+    let everything = writes.iter().any(|root| root == Path::new("/"));
+    let mut targets: Vec<PathBuf> = policy
+        .read_only
+        .iter()
+        .chain(policy.protected.iter().filter(|_| !everything))
+        .filter_map(|path| first_missing(path, &writes))
+        .collect();
+    targets.sort();
+    targets.dedup();
+    let locks = placeholder_locks();
+    let mut placeholders = Vec::new();
+    for path in targets {
+        use std::io::Read;
+        use std::io::Seek;
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let lock = locks.as_deref().and_then(|directory| lock_file(directory, &path));
+        if let Some(lock) = &lock {
+            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH) };
+        }
+        let directory = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| DIRECTORY_NAMES.contains(&name));
+        let created = if directory {
+            std::fs::create_dir(&path)
+        } else {
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(drop)
+        };
+        match created {
+            Ok(()) => {
+                if let (Some(mut lock), Some(made)) = (lock.as_ref(), identity(&path)) {
+                    let _ = lock.set_len(0);
+                    let _ = lock.rewind();
+                    let _ = lock.write_all(made.as_bytes());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let mut recorded = String::new();
+                if let Some(mut lock) = lock.as_ref() {
+                    let _ = lock.rewind();
+                    let _ = lock.read_to_string(&mut recorded);
+                }
+                if identity(&path).as_deref() != Some(recorded.as_str()) && std::fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
+                    return Err(format!("sandbox_unavailable: {} is a symbolic link", path.display()));
+                }
+            }
+            Err(error) => return Err(format!("sandbox_unavailable: placeholder {}: {error}", path.display())),
+        }
+        placeholders.push(Placeholder { path, lock });
+    }
+    Ok(placeholders)
+}
+
+/// Removes placeholders no other sandbox still holds, when they are still the empty entries a sandbox created.
+pub fn release(placeholders: Vec<Placeholder>) {
+    use std::io::Read;
+    use std::io::Seek;
+    use std::os::fd::AsRawFd;
+    for Placeholder { path, lock } in placeholders {
+        let Some(mut lock) = lock else {
+            continue;
+        };
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            continue;
+        }
+        let mut recorded = String::new();
+        let _ = lock.rewind();
+        let _ = lock.read_to_string(&mut recorded);
+        if !recorded.is_empty() && identity(&path).as_deref() == Some(recorded.as_str()) {
+            let removed = std::fs::remove_dir(&path).is_ok()
+                || std::fs::metadata(&path).is_ok_and(|found| found.is_file() && found.len() == 0)
+                    && std::fs::remove_file(&path).is_ok();
+            if removed || std::fs::symlink_metadata(&path).is_err() {
+                let _ = lock.set_len(0);
+            }
+        }
+    }
 }
 
 const SECCOMP_FILTER_FLAG_NEW_LISTENER: libc::c_ulong = 1 << 3;
@@ -286,18 +544,30 @@ pub struct Enforced {
 /// Applies the policy to the calling process.
 pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
     let abi = effective_abi(policy)?;
-    let layered = policy.confine_files
-        && policy.write.iter().any(|root| {
-            policy
-                .read_only
-                .iter()
-                .chain(&policy.protected)
-                .any(|path| path.starts_with(root))
-        })
-        && mount_layer(policy);
+    let residual = if policy.confine_files { mount_layer(policy)? } else { None };
+    let layered = residual.is_some();
+    let private_terminals = residual.as_ref().is_some_and(|residual| !residual.iter().any(|path| path == Path::new("/dev/pts")));
     let carved;
-    let policy = if layered {
-        carved = Policy { read_only: Vec::new(), protected: Vec::new(), ..policy.clone() };
+    let policy = if let Some(residual) = residual {
+        let writes = canonical_roots(&policy.write);
+        let kept = |paths: &[PathBuf]| -> Vec<PathBuf> {
+            paths
+                .iter()
+                .filter(|path| {
+                    residual.contains(path)
+                        || !inside(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()), &writes)
+                })
+                .cloned()
+                .collect()
+        };
+        let mut protected = kept(&policy.protected);
+        protected.extend(residual.iter().filter(|path| *path == Path::new("/dev/pts")).cloned());
+        carved = Policy { read_only: kept(&policy.read_only), protected, ..policy.clone() };
+        &carved
+    } else if policy.confine_files {
+        let mut protected = policy.protected.clone();
+        protected.push("/dev/pts".into());
+        carved = Policy { protected, ..policy.clone() };
         &carved
     } else {
         policy
@@ -311,7 +581,7 @@ pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
             };
         Some(landlock::Ruleset::new(
             abi,
-            &path_rules(policy),
+            &path_rules(policy, private_terminals),
             policy.network != Network::All,
             scoped,
         )?)

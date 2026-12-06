@@ -22,7 +22,7 @@ export function discover(root) {
   const tests = candidates.filter(path => !(path in optional) && /^(mods|tests|plugins)\/.*\.(test|spec)\.(mjs|cjs|js)$/.test(path));
   const suites = {
     python: candidates.filter(path => !(path in optional) && /^tests\/test_[^/]+\.py$/.test(path)),
-    cargo: candidates.filter(path => !(path in optional) && /^runtime\/(omd|native)\/(src\/(?:.*_tests|(?:.*\/)?tests)\.rs|tests\/[^/]+\.rs)$/.test(path)),
+    cargo: candidates.filter(path => !(path in optional) && /^runtime\/(omd|native)\/(?:[^/]+\/)?(src\/(?:.*_tests|(?:.*\/)?tests)\.rs|tests\/[^/]+\.rs)$/.test(path)),
     scenarios: candidates.filter(path => !(path in optional) && /^mods\/(examples|first-party|ports)\/[^/]+\/mod\.test\.json$/.test(path)),
   };
   const classified = new Set([...tests, ...Object.values(suites).flat(), ...Object.keys(optional)]);

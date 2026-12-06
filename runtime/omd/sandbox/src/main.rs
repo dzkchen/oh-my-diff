@@ -20,8 +20,9 @@ fn main() {
         fail("exec_command_empty".into());
     };
     let args: Vec<String> = args.collect();
-    if codex_omd_sandbox::needs_supervisor(&policy) {
-        codex_omd_sandbox::supervise(&policy, &program, &args);
+    let placeholders = codex_omd_sandbox::prepare(&policy).unwrap_or_else(|error| fail(error));
+    if codex_omd_sandbox::needs_supervisor(&policy) || !placeholders.is_empty() {
+        codex_omd_sandbox::supervise(&policy, &program, &args, placeholders);
     }
     match codex_omd_sandbox::enforce(&policy) {
         Ok(enforced) => codex_omd_sandbox::exec(&program, &args, &enforced.layers),

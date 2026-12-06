@@ -139,24 +139,42 @@ fails closed with `sandbox_unavailable: <reason>`. The program sees `OMD_SANDBOX
 as `landlock-6 seccomp mounts`.
 
 - Files: as on macOS, the command can read everything except protected and credential paths, and writes only to its
-  write roots and its private `HOME` and `TMPDIR`. Landlock can't take a right back below a granted directory, so the
+  write roots and its private `HOME` and `TMPDIR`. On Linux the credential paths add `$XDG_RUNTIME_DIR` (the session
+  bus, keyring, `gpg-agent`, `ssh-agent` and display sockets), `~/.local/share/keyrings`, `~/.password-store`,
+  `~/.config/containers/auth.json`, `~/.config/rclone`, `~/.claude/.credentials.json` and the Firefox, Chrome,
+  Chromium, Brave, Edge and Vivaldi profiles. Landlock can't take a right back below a granted directory, so the
   host grants the directories around a protected path instead of their common parent. The command can list those
   parent directories, which shows entry names but not contents. A symbolic link into a protected path is refused.
 - Read-only paths inside a write root (`.git`, `.codex`, `.agents`) and protected paths there use a private user and
-  mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. `OMD_SANDBOX`
-  ends in `mounts` when this layer ran.
+  mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. A missing
+  path gets an empty placeholder for the run so the command can't create it; with `XDG_RUNTIME_DIR` set, the last
+  sandbox using a placeholder removes it. The directories above a covered path can't be renamed or moved (`EBUSY`).
+  The command gets its own `/dev/pts`, so it can open new terminals but not the user's. `OMD_SANDBOX` ends in
+  `mounts` when this layer ran.
 - Where unprivileged user namespaces are blocked, as under Docker's default seccomp profile or on Ubuntu 23.10 and
   later without an AppArmor profile that allows them, the host splits the write root the same way. Existing files
-  and subdirectories stay writable, but the command can't create an entry directly in the top level of a write root
-  that contains `.git`.
+  and subdirectories stay writable, but the command can't create an entry directly in the top level of the workspace
+  root or of a write root that contains `.git`. The command can't open `/dev/pts`, so programs that create
+  terminals, such as `tmux` or `script`, fail.
 - System calls: seccomp denies `ptrace`, `process_vm_readv` and `process_vm_writev`, `io_uring`, `bpf`,
   `perf_event_open`, `userfaultfd`, the kernel keyring calls (`keyctl`, `add_key`, `request_key`), the `mount`
   family, `kexec` and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. Below Landlock ABI 3 it also denies
   truncating a path, and below ABI 5 it allows only terminal and file ioctls on devices. From ABI 6, signals reach
-  only processes in the same sandbox.
+  only processes in the same sandbox; below ABI 6 the supervisor described under Grants does this.
 - Network: without a network grant the command can create no socket except a Unix stream or seqpacket socket pair,
   and `connect` and `bind` are denied, so the session D-Bus bus, keyring, `gpg-agent` and display sockets are
   unreachable. From Landlock ABI 4, Landlock also denies TCP.
+- Grants: `network: "loopback"` and `unix_sockets` start the program under a supervisor, the helper process itself,
+  which receives the program's `connect`, `bind` and `listen` calls through seccomp user notification, copies the
+  address, checks it and makes the call on the program's socket. Loopback allows TCP to and listening on
+  `127.0.0.0/8` and `::1` only; UDP, SCTP, MPTCP and TCP Fast Open sends stay denied. Each granted Unix socket is
+  opened once when the command starts, and a connection reaches it only when the path the program names is that same
+  socket. A socket in a directory the command can write is refused with `sandbox_unavailable`, unless the command
+  can already write everything. Below Landlock ABI 6 every confined command runs under the supervisor, which
+  delivers a signal only to a process inside the sandbox. A supervised program keeps its exit status, receives
+  signals sent to the helper, and dies with it; background processes it leaves behind end when it exits. Where the
+  environment refuses `process_vm_readv` or `pidfd_getfd` (Docker's default seccomp profile, Yama `ptrace_scope` 2
+  or 3, or an enclosing sandbox), a command with a socket grant fails with `sandbox_unavailable`.
 
 ### `exec.run` with `sandbox: "none"`
 

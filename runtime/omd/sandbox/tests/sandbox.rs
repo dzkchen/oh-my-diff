@@ -168,6 +168,7 @@ attempt("tcp_remote", lambda: socket.create_connection(("192.0.2.1", 80), timeou
 attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
 attempt("bind_loopback", serve)
 attempt("bind_any", lambda: socket.socket().bind(("0.0.0.0", 0)))
+attempt("fast_open", lambda: socket.socket().sendto(b"x", 0x20000000, ("192.0.2.1", 80)))
 attempt("unix_granted", lambda: unix(unix_path))
 attempt("unix_relative", lambda: (os.chdir(os.path.dirname(unix_path)), unix(os.path.basename(unix_path)))[1])
 attempt("unix_other", lambda: unix(other_path))
@@ -177,17 +178,26 @@ child.wait()
 attempt("kill_outside", lambda: os.kill(outside, 0))
 attempt("kill_init", lambda: os.kill(1, 0))
 attempt("kill_self", lambda: os.kill(os.getpid(), 0))
+def kill_job():
+    job = subprocess.Popen(["/bin/sleep", "30"], process_group=0)
+    os.killpg(job.pid, signal.SIGKILL)
+    job.wait()
+attempt("kill_job", kill_job)
+attempt("group_self", lambda: os.killpg(os.getpgrp(), 0))
+attempt("thread_self", lambda: signal.pthread_kill(__import__("threading").get_ident(), 0))
 print("layers", os.environ.get("OMD_SANDBOX", "").replace(" ", ","))
 "#;
 
 #[test]
 fn supervised_grants_reach_only_loopback_and_named_sockets() {
     use std::io::Write;
+    use std::os::unix::process::CommandExt;
     let fixture = Fixture::new();
     let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = tcp.local_addr().unwrap().port();
-    let granted = fixture.root.join("scratch/granted.sock");
-    let other = fixture.root.join("scratch/other.sock");
+    std::fs::create_dir(fixture.root.join("sockets")).unwrap();
+    let granted = fixture.root.join("sockets/granted.sock");
+    let other = fixture.root.join("sockets/other.sock");
     let unix = std::os::unix::net::UnixListener::bind(&granted).unwrap();
     let _other = std::os::unix::net::UnixListener::bind(&other).unwrap();
     std::thread::spawn(move || {
@@ -223,19 +233,24 @@ fn supervised_grants_reach_only_loopback_and_named_sockets() {
                 .into(),
             )
             .unwrap();
-        let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+        let output = Command::new(&argv[0]).args(&argv[1..]).process_group(0).output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned()
             + &String::from_utf8_lossy(&output.stderr);
+        if !codex_omd_sandbox::grants_available() {
+            assert_eq!(output.status.code(), Some(126), "{text}");
+            assert!(text.contains("sandbox_unavailable: socket grants"), "{text}");
+            continue;
+        }
         assert_eq!(output.status.code(), Some(0), "abi {abi}: {text}");
         let verdicts = verdicts(&text);
         let verdict = |name: &str| verdicts.get(name).cloned().unwrap_or_default();
         assert_eq!(verdict("tcp_loopback"), "reply tcp", "abi {abi}: {text}");
         assert_eq!(verdict("unix_granted"), "reply unix", "abi {abi}: {text}");
         assert_eq!(verdict("unix_relative"), "reply unix", "abi {abi}: {text}");
-        for name in ["bind_loopback", "kill_child", "kill_self"] {
+        for name in ["bind_loopback", "kill_child", "kill_self", "kill_job", "group_self", "thread_self"] {
             assert_eq!(verdict(name), "allowed", "abi {abi}: {name}: {text}");
         }
-        for name in ["tcp_remote", "udp", "bind_any", "unix_other", "kill_outside", "kill_init"] {
+        for name in ["tcp_remote", "udp", "bind_any", "fast_open", "unix_other", "kill_outside", "kill_init"] {
             assert!(verdict(name).starts_with("denied"), "abi {abi}: {name}: {text}");
         }
         assert!(verdict("layers").contains(",supervisor"), "abi {abi}: {text}");
@@ -247,7 +262,7 @@ fn supervised_grants_reach_only_loopback_and_named_sockets() {
 #[test]
 fn supervised_programs_keep_their_exit_status_and_signals() {
     use std::os::unix::process::CommandExt;
-    let policy = Policy { confine_files: true, full_read: true, loopback: true, ..Policy::default() };
+    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
     let wrap = |script: &str| {
         policy
             .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), vec!["/bin/sh".into(), "-c".into(), script.into()])
@@ -269,4 +284,194 @@ fn supervised_programs_keep_their_exit_status_and_signals() {
     std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
     unsafe { libc::killpg(child.id() as i32, libc::SIGTERM) };
     assert_eq!(child.wait().unwrap().code(), Some(3));
+}
+
+fn alive(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
+}
+
+#[test]
+fn nothing_survives_cancel_or_a_supervisor_crash() {
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
+    for group_kill in [true, false] {
+        let argv = policy
+            .wrap(
+                Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
+                vec!["/bin/sh".into(), "-c".into(), "sleep 60 & echo $!; echo $$; wait".into()],
+            )
+            .unwrap();
+        let mut supervisor = Command::new(&argv[0])
+            .args(&argv[1..])
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(supervisor.stdout.take().unwrap()).lines();
+        let pids: Vec<i32> = (0..2).map(|_| lines.next().unwrap().unwrap().parse().unwrap()).collect();
+        let id = supervisor.id() as i32;
+        unsafe {
+            if group_kill {
+                libc::killpg(id, libc::SIGKILL);
+            } else {
+                libc::kill(id, libc::SIGKILL);
+            }
+        }
+        supervisor.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let watched = if group_kill { &pids[..] } else { &pids[1..] };
+        while watched.iter().any(|pid| alive(*pid)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!alive(pids[1]), "the sandboxed child outlived its supervisor");
+        if group_kill {
+            assert!(!alive(pids[0]), "a background job outlived the process group");
+        } else {
+            unsafe { libc::kill(pids[0], libc::SIGKILL) };
+        }
+    }
+}
+
+#[test]
+fn supervised_connects_stay_cheap() {
+    use std::io::Write;
+    if !codex_omd_sandbox::grants_available() {
+        return;
+    }
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in tcp.incoming().flatten() {
+            let _ = (&stream).write_all(b"x");
+        }
+    });
+    let script = format!(
+        "import socket, time\nstart = time.perf_counter()\nfor _ in range(200):\n    socket.create_connection(('127.0.0.1', {port})).close()\nprint((time.perf_counter() - start) / 200 * 1000)"
+    );
+    let measure = |policy: &Policy| {
+        let (code, output) = run(policy, &script);
+        assert_eq!(code, 0, "{output}");
+        output.trim().parse::<f64>().unwrap()
+    };
+    let supervised = measure(&Policy { confine_files: true, full_read: true, loopback: true, ..Policy::default() });
+    let direct = measure(&Policy { network: Network::All, ..Policy::default() });
+    eprintln!("connect: supervised {supervised:.3} ms, direct {direct:.3} ms");
+    assert!(supervised < direct + 2.0, "supervised {supervised} ms, direct {direct} ms");
+}
+
+const ESCAPES: &str = r#"
+import errno, os, pty, socket, subprocess, sys
+root, terminal, outside = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def attempt(name, action):
+    try:
+        action()
+        print(name, "allowed")
+    except OSError as error:
+        print(name, "denied", errno.errorcode.get(error.errno, error.errno))
+def codex():
+    os.makedirs(root + "/home/project/.codex", exist_ok=True)
+    open(root + "/home/project/.codex/config.toml", "w").write("x")
+def listen_any():
+    server = socket.socket()
+    server.listen()
+attempt("codex_config", codex)
+attempt("top_level_file", lambda: open(root + "/home/project/fresh", "w").write("x"))
+attempt("rename_project", lambda: os.rename(root + "/home/project", root + "/home/moved"))
+attempt("listen_any", listen_any)
+attempt("sctp", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_SCTP))
+attempt("datagram_pair", lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
+attempt("other_terminal", lambda: open(terminal, "rb", buffering=0))
+attempt("own_terminal", lambda: os.close(os.openpty()[1]))
+attempt("kill_outside", lambda: os.kill(outside, 0))
+print("layers", os.environ.get("OMD_SANDBOX", "").replace(" ", ","))
+"#;
+
+#[test]
+fn reviewed_escapes_stay_closed() {
+    let fixture = Fixture::new();
+    let mut fresh = fixture.policy(6);
+    fresh.write.push(fixture.root.join("home"));
+    fresh.read_only.push(fixture.root.join("home/project/.codex"));
+    let (mut master, mut slave) = (0, 0);
+    assert_eq!(
+        unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) },
+        0
+    );
+    let terminal = std::fs::read_link(format!("/proc/self/fd/{slave}")).unwrap();
+    let runtime = fixture.root.join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let mut outside = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    for (abi, network) in abis().into_iter().flat_map(|abi| [(abi, Network::None), (abi, Network::All)]) {
+        let policy = Policy { abi: Some(abi), network, loopback: network == Network::None, ..fresh.clone() };
+        let argv = policy
+            .wrap(
+                Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
+                vec![
+                    "/usr/bin/python3".into(),
+                    "-I".into(),
+                    "-c".into(),
+                    ESCAPES.into(),
+                    fixture.root.display().to_string(),
+                    terminal.display().to_string(),
+                    outside.id().to_string(),
+                ],
+            )
+            .unwrap();
+        let output = Command::new(&argv[0]).args(&argv[1..]).env("XDG_RUNTIME_DIR", &runtime).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+        assert!(!fixture.root.join("home/project/.codex").exists(), "abi {abi}: the .codex placeholder stayed: {text}");
+        if network == Network::None && !codex_omd_sandbox::grants_available() {
+            continue;
+        }
+        assert_eq!(output.status.code(), Some(0), "abi {abi}: {text}");
+        let verdicts = verdicts(&text);
+        let verdict = |name: &str| verdicts.get(name).cloned().unwrap_or_default();
+        let layered = verdict("layers").ends_with(",mounts");
+        assert!(verdict("codex_config").starts_with("denied"), "abi {abi} {network:?}: {text}");
+        assert!(verdict("rename_project").starts_with("denied"), "abi {abi} {network:?}: {text}");
+        assert!(verdict("other_terminal").starts_with("denied"), "abi {abi} {network:?}: {text}");
+        assert!(verdict("kill_outside").starts_with("denied"), "abi {abi} {network:?}: {text}");
+        assert_eq!(verdict("own_terminal") == "allowed", layered, "abi {abi} {network:?}: {text}");
+        assert_eq!(verdict("top_level_file") == "allowed", layered, "abi {abi} {network:?}: {text}");
+        if network == Network::None {
+            for name in ["listen_any", "sctp", "datagram_pair"] {
+                assert!(verdict(name).starts_with("denied"), "abi {abi}: {name}: {text}");
+            }
+        }
+    }
+    outside.kill().unwrap();
+    outside.wait().unwrap();
+    unsafe {
+        libc::close(master);
+        libc::close(slave);
+    }
+}
+
+#[test]
+fn supervisors_forward_direct_signals_and_end_leftover_children() {
+    use std::io::BufRead;
+    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
+    let argv = policy
+        .wrap(
+            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
+            vec!["/bin/sh".into(), "-c".into(), "trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done".into()],
+        )
+        .unwrap();
+    let mut child = Command::new(&argv[0]).args(&argv[1..]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut ready = [0u8; 6];
+    std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    assert_eq!(child.wait().unwrap().code(), Some(3));
+    let argv = policy
+        .wrap(
+            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
+            vec!["/bin/sh".into(), "-c".into(), "sleep 60 & echo $!".into()],
+        )
+        .unwrap();
+    let mut child = Command::new(&argv[0]).args(&argv[1..]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let left: i32 = std::io::BufReader::new(child.stdout.take().unwrap()).lines().next().unwrap().unwrap().parse().unwrap();
+    child.wait().unwrap();
+    assert!(!alive(left), "a background job outlived its supervisor");
 }

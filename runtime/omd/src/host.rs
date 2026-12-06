@@ -48,6 +48,14 @@ pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "PYTHONSTARTUP",
     "RUBYOPT",
     "PERL5OPT",
+    "GLIBC_TUNABLES",
+    "LOCPATH",
+    "NLSPATH",
+    "GCONV_PATH",
+    "HOSTALIASES",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
 ];
 pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "DYLD_",
@@ -57,6 +65,7 @@ pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "SSH_",
     "GPG_",
     "GIT_CONFIG",
+    "MALLOC_",
 ];
 pub const EXEC_DEFAULT_TIMEOUT_MS: u64 = 10_000;
 pub const EXEC_MAX_TIMEOUT_MS: u64 = 120_000;
@@ -126,6 +135,17 @@ const CREDENTIAL_PATHS: &[&str] = &[
     ".git-credentials",
     ".npmrc",
     "Library/Keychains",
+    ".local/share/keyrings",
+    ".password-store",
+    ".config/containers/auth.json",
+    ".config/rclone",
+    ".claude/.credentials.json",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/vivaldi",
 ];
 
 pub fn secret_like(name: &str) -> bool {
@@ -148,8 +168,12 @@ pub fn protected_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
 
 fn credential_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| cfg!(target_os = "linux") && path.is_absolute());
     codex_home()
         .into_iter()
+        .chain(runtime)
         .chain(
             home.iter()
                 .flat_map(|home| CREDENTIAL_PATHS.iter().map(|path| home.join(path))),
