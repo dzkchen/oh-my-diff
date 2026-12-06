@@ -33,6 +33,7 @@ DEV_BUILD = ["build", "--locked", "--timings", "-p", "codex-cli", "--bin", "code
              "-p", "codex-code-mode-host", "--bin", "codex-code-mode-host", "-p", "codex-omd-extension", "--bin", "omd-mod"]
 SUMMARY = re.compile(r"^test result|^\s+(Summary \[|Finished |Timing report|(?:FAIL|TIMEOUT) \[)|^error|FAILED|panicked|^warning: unused")
 MIRRORS = (("codex-rs/omd", "runtime/omd"), ("codex-rs/ext/omd", "runtime/native"))
+ZIG = "0.14.0"
 GENERATORS = ("plugin_lock", "mods_lock")
 
 
@@ -151,10 +152,60 @@ def cargo_env(work, cargo_args=()):
     if cached and env.get("CARGO_INCREMENTAL", "0") != "0":
         raise SystemExit("sccache requires CARGO_INCREMENTAL=0; unset CARGO_INCREMENTAL or disable sccache")
     env.setdefault("CARGO_INCREMENTAL", "0" if cached else "1")
-    target = run("rustc", "-vV", cwd=work / "codex/codex-rs").decode().split("host: ", 1)[1].splitlines()[0]
+    target = cargo_target(cargo_args) or host_target(work)
+    if target in release_artifacts.LINUX:
+        env.update(musl_environment(work, target))
     env.setdefault("RUSTY_V8_ARCHIVE", str(V8 / f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz"))
     env.setdefault("RUSTY_V8_SRC_BINDING_PATH", str(V8 / f"src_binding_ptrcomp_sandbox_release_{target}.rs"))
     return env
+
+
+def host_target(work):
+    return run("rustc", "-vV", cwd=work / "codex/codex-rs").decode().split("host: ", 1)[1].splitlines()[0]
+
+
+def cargo_target(cargo_args):
+    for index, arg in enumerate(cargo_args):
+        if arg == "--":
+            break
+        if arg == "--target" and index + 1 < len(cargo_args):
+            return cargo_args[index + 1]
+        if arg.startswith("--target="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def musl_file(work, target):
+    return work / f"musl-{target}.env"
+
+
+def musl_environment(work, target):
+    path = musl_file(work, target)
+    if not path.is_file():
+        raise SystemExit(f"{target} needs its musl build tools; run build.py musl-tools {work.name.removeprefix('omd-b')} --target {target}")
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+
+
+def musl_tools(args):
+    work = work_dir(args.name)
+    tree = work / "codex"
+    zig = shutil.which("zig")
+    if not zig or run(zig, "version").decode().strip() != ZIG:
+        raise SystemExit(f"musl builds link with Zig {ZIG}; put it on PATH")
+    run("rustup", "target", "add", args.target, cwd=tree / "codex-rs")
+    output = musl_file(work, args.target)
+    output.unlink(missing_ok=True)
+    variable = "AWS_LC_SYS_NO_JITTER_ENTROPY_" + args.target.replace("-", "_")
+    environment = os.environ | {"TARGET": args.target, "GITHUB_ENV": str(output), "RUNNER_TEMP": str(work / "musl-tools"),
+                                "CODEX_MUSL_RELEASE_LINK_FLAGS": "1"}
+    (work / "musl-tools").mkdir(parents=True, exist_ok=True)
+    status = subprocess.run(["bash", tree / ".github/scripts/install-musl-build-tools.sh"], cwd=tree / "codex-rs", env=environment).returncode
+    if status:
+        output.unlink(missing_ok=True)
+        raise SystemExit(status)
+    with output.open("a") as handle:
+        handle.write(f"AWS_LC_SYS_NO_JITTER_ENTROPY=1\n{variable}=1\n")
+    print(output)
 
 
 def test_runner(work, cargo_args, env, output):
@@ -206,7 +257,7 @@ def v8(args):
     checkout = work_dir(args.name) / "codex"
     lock = tomllib.loads((checkout / "codex-rs/Cargo.lock").read_text())
     (version,) = {package["version"] for package in lock["package"] if package["name"] == "v8"}
-    target = run("rustc", "-vV", cwd=checkout / "codex-rs").decode().split("host: ", 1)[1].split()[0]
+    target = getattr(args, "target", None) or host_target(work_dir(args.name))
     url = f"https://github.com/openai/codex/releases/download/rusty-v8-v{version}"
     manifest = f"rusty_v8_ptrcomp_sandbox_release_{target}.sha256"
     names = (f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz", f"src_binding_ptrcomp_sandbox_release_{target}.rs")
@@ -449,23 +500,25 @@ def pack_sdk(output):
 def artifacts(args):
     work = work_dir(args.name)
     from scripts import build_provenance, release_lock
-    built = work / "target/release"
+    target = args.target
+    arguments = release_artifacts.build_arguments(target)
+    built = work / "target" / ("" if target == release_artifacts.DARWIN else target) / "release"
     output = work / "artifacts"
     log = work / "logs/build-artifacts.log"
-    tree, environment = work / "codex", cargo_env(work)
-    before = build_provenance.inputs(tree, release_artifacts.BUILD, environment)
+    tree, environment = work / "codex", cargo_env(work, arguments)
+    before = build_provenance.inputs(tree, arguments, environment)
     (built / build_provenance.RECORD).unlink(missing_ok=True)
-    if cargo_run(work, log, release_artifacts.BUILD):
+    if cargo_run(work, log, arguments):
         raise SystemExit(1)
-    build_provenance.record_build(built, before, build_provenance.inputs(tree, release_artifacts.BUILD, environment))
-    unsigned = build_provenance.verify(built, signed=False, expected_inputs=before)
+    build_provenance.record_build(built, before, build_provenance.inputs(tree, arguments, environment))
+    unsigned = build_provenance.verify(built, target, signed=False, expected_inputs=before)
     shutil.rmtree(output, ignore_errors=True)
     output.mkdir()
-    for artifact in release_artifacts.ARTIFACTS:
-        shutil.copy2(built / artifact.name, output / artifact.name)
-    if build_provenance.hashes(output) != unsigned["unsigned"]:
+    for name in release_artifacts.binaries(target):
+        shutil.copy2(built / name, output / name)
+    if build_provenance.hashes(output, target) != unsigned["unsigned"]:
         raise SystemExit("release artifacts changed during copying")
-    release_lock.seal(output)
+    release_lock.seal(output, target)
     build_provenance.record_signing(output, unsigned)
     pack_sdk(output)
     print(output)
@@ -526,12 +579,18 @@ def main():
     command.set_defaults(handler=check)
     command = commands.add_parser("v8", help="download and verify the V8 prebuilt that codex-cli builds link")
     command.add_argument("name")
+    command.add_argument("--target", choices=release_artifacts.LINUX, help="musl release target (default: the compiler host)")
     command.set_defaults(handler=v8)
+    command = commands.add_parser("musl-tools", help="install the pinned upstream musl toolchain (apt, libcap, OpenSSL, Zig wrappers) for a release target")
+    command.add_argument("name")
+    command.add_argument("--target", choices=release_artifacts.LINUX, required=True)
+    command.set_defaults(handler=musl_tools)
     command = commands.add_parser("sync", help="regenerate patch, manifest, pin hash and runtime mirrors; verify replay")
     command.add_argument("name")
     command.set_defaults(handler=sync)
     command = commands.add_parser("artifacts", help="build, copy, sign and pack release lock inputs")
     command.add_argument("name")
+    command.add_argument("--target", choices=release_artifacts.TARGETS, default=release_artifacts.DARWIN)
     command.set_defaults(handler=artifacts)
     command = commands.add_parser("locks", help="rewrite every generated source lock and document in dependency order")
     command.set_defaults(handler=locks)
