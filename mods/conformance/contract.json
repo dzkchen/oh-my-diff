@@ -1797,12 +1797,12 @@
       "id": "context.history_persist",
       "group": "context_recovery",
       "decision": "Store-time rewriting of persisted history text",
-      "observe": "`history_persist` sees each batch's message, reasoning, tool call, tool output, event-copy (commands, MCP calls, file changes, web search, review, plan) and compaction texts before the rollout is written, and each prompt-recall entry before `history.jsonl` is",
+      "observe": "`history_persist` sees each batch's message, reasoning, tool call, tool output, event-copy (commands, MCP calls, file changes, web search, review, plan), compaction, realtime transcript and voice input texts before the rollout is written, and each prompt-recall entry before `history.jsonl` is",
       "alter": "change entry text only, for redaction; ids, call ids, roles, order and count are fixed",
       "replace": null,
-      "timing": "synchronously before each rollout write; the live conversation keeps the original until the thread is reloaded",
+      "timing": "synchronously before each rollout write; the live conversation keeps the original until the thread is reloaded; realtime transcript frames are rewritten in call order, so a slow interceptor delays the call's later realtime events",
       "ownership": "user: the revocable `history_persist` grant; mod: entry text; host: entry selection, chunking, provenance and the rollout",
-      "limits": "no host operations; 48 KiB of JSON-encoded entries per callback, longer texts split across entries with the same index; identifiers, names, paths and status fields, images and binary payloads, encrypted content, extension-owned items, sub-agent activity and realtime transcripts are not offered; a failing required interceptor or persist runtime stores a placeholder and drops the prompt-recall entry",
+      "limits": "no host operations; 48 KiB of JSON-encoded entries per callback, longer texts split across entries with the same index; identifiers, names, paths and status fields, images and binary payloads, encrypted content, extension-owned items and sub-agent activity are not offered; a failing required interceptor or persist runtime stores a placeholder and drops the prompt-recall entry",
       "native": "no native equivalent",
       "covers": {
         "capabilities": [

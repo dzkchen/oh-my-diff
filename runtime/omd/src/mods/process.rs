@@ -688,6 +688,14 @@ const MAX_POOLED_RUNNERS: usize = 16;
 static POOL_SIZES: Mutex<BTreeMap<u64, PoolSize>> = Mutex::new(BTreeMap::new());
 const WARM_IDLE: Duration = Duration::from_secs(60);
 
+#[cfg(test)]
+static TEST_POOLS: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn exclusive_pools() -> std::sync::MutexGuard<'static, ()> {
+    TEST_POOLS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 static PENDING_INSPECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub(super) struct InspectedRunner(Option<Box<Warm>>);

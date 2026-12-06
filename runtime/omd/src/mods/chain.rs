@@ -1955,6 +1955,7 @@ mod render_matcher_tests {
 
     #[test]
     fn render_matchers_retain_required_failures_and_unknown_unserved_links() {
+        let _pools = crate::mods::exclusive_pools();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let package = root.join("required_render");

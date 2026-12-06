@@ -31,6 +31,7 @@ fn setup() -> (tempfile::TempDir, ModStore, PathBuf) {
 
 #[test]
 fn package_listing_status_matches_full_status_for_failed_loaded_and_rejected_packages() {
+    let _pools = crate::mods::exclusive_pools();
     let (_temp, store, root) = setup();
     let project = root.join("project");
     std::fs::create_dir(&project).unwrap();
