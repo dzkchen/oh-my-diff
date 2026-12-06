@@ -85,6 +85,8 @@ rolled back from the rollout.
 | `event:image_generation` | event copy | the revised prompt |
 | `event:hook_prompt` | event copy | the prompt |
 | `event:collab_agent_tool_call` | event copy | the prompt |
+| `realtime_transcript` | realtime | a voice transcript frame |
+| `realtime_input` | realtime | voice input saved for the agent or handed to it |
 | `inter_agent_communication` | other | its text |
 | `compacted` | other | a compaction summary and its replacement history |
 | `prompt_history` | other | a prompt-recall entry |
@@ -113,7 +115,6 @@ Not offered:
 - encrypted content
 - extension-owned items (standalone web search, image generation and sleep)
 - subagent activity
-- realtime transcripts
 
 ### `history_persist` failures
 
