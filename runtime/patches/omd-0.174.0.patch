@@ -27519,7 +27519,7 @@ index bf7d16ff9d60a41aea4913cc333b0f8798a1900d..27e9e8b86c00e4db172537b3264d32ea
          let items = pending_mails
              .drain(..)
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 9c60d32c7519d0660c3ea35f8570398f29aef701..beb7549b818101383855e9a23b0cbe187519e660 100644
+index 9c60d32c7519d0660c3ea35f8570398f29aef701..eca9a19e380d666406d0488a78a5bce3afc9e916 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -79,6 +79,25 @@ impl ElicitationReviewer for GuardianMcpElicitationReviewer {
@@ -27548,6 +27548,15 @@ index 9c60d32c7519d0660c3ea35f8570398f29aef701..beb7549b818101383855e9a23b0cbe18
  impl Session {
      pub(crate) async fn runtime_mcp_config(&self, config: &Config) -> McpConfig {
          self.runtime_mcp_config_and_context(config).await.0
+@@ -660,7 +679,7 @@ impl Session {
+         // Each scope retains one result per root; temporary grants must not evict the
+         // session inventory on every model step. The turn cache expires with its grants.
+         let cache = skill_turn
+-            .map_or(&self.services.thread_extension_data, |turn| {
++            .map_or(self.services.thread_extension_data.as_ref(), |turn| {
+                 turn.extension_data.as_ref()
+             })
+             .get_or_init(ExecutorCapabilityDiscoveryCache::default);
 @@ -797,6 +816,46 @@ impl Session {
          request: ElicitationRequest,
      ) -> Option<ElicitationResponse> {
@@ -29062,7 +29071,7 @@ index 8dbd2bcfcd65b44205fdd369f58a4fec0850fe15..1d80e11be5c66dcb6b47b5da213c2c98
          for item in items {
              if !matches!(
 diff --git a/codex-rs/core/src/session/retained_context.rs b/codex-rs/core/src/session/retained_context.rs
-index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..8009c0ee6b136577585a46dde2eb463ba102fde5 100644
+index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..321fa1424ab632cc108ebf5da1686c019477db0b 100644
 --- a/codex-rs/core/src/session/retained_context.rs
 +++ b/codex-rs/core/src/session/retained_context.rs
 @@ -39,16 +39,17 @@ use super::TurnContext;
@@ -29124,13 +29133,14 @@ index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..8009c0ee6b136577585a46dde2eb463b
          None
      }
 
-@@ -280,14 +281,20 @@ impl Session {
+@@ -280,14 +281,21 @@ impl Session {
          items: Vec<RolloutItem>,
          token: TaskTrackerToken,
          settings: Option<OwnedSemaphorePermit>,
 +        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
      ) -> Option<JoinHandle<()>> {
 -        let live_thread = self.live_thread().cloned();
++        let turn_store = self.persistence_store(turn_store);
 +        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
 +        let write = self
 +            .live_thread()
@@ -29147,7 +29157,7 @@ index 7ce8d9cf4debaea0f204faf017aed441abd7bd69..8009c0ee6b136577585a46dde2eb463b
          });
          // Reserve the writer's queue position even if this poll exhausted its Tokio budget.
          tokio::task::unconstrained(append.as_mut())
-@@ -380,7 +387,7 @@ impl Session {
+@@ -380,7 +388,7 @@ impl Session {
                  let _guard = thread_settings::acquire_persistence_lock(&persistence_session).await;
                  // A distinct delivery still belongs in the rollout when the live window is full.
                  persistence_session
@@ -29290,7 +29300,7 @@ index de72246ca7a2d0cdf4e7e210c04feb55f1e9e3e7..ed434fa8d77801aeec14cc5598d39c33
              comp_hash: None,
              cyber_access_program: None,
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index a9bc63cda2ea8433a031974956e263ebe6023117..91d00ce28aee884008a9c7e18587e5f154325aac 100644
+index a9bc63cda2ea8433a031974956e263ebe6023117..06db8dd3159aa3ceb2e8e1a3ecc4fe72d53d3b50 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -73,6 +73,9 @@ pub(crate) struct AgentOutcomeReporting {
@@ -29454,6 +29464,15 @@ index a9bc63cda2ea8433a031974956e263ebe6023117..91d00ce28aee884008a9c7e18587e5f1
              }
              let budget_policy = crate::rollout_budget::ThreadBudgetPolicy::new(
                  account,
+@@ -2033,7 +2088,7 @@ impl Session {
+                 extensions: Arc::clone(&extensions),
+                 // TODO(jif): extract session to share between sub-agents
+                 session_extension_data,
+-                thread_extension_data,
++                thread_extension_data: Arc::new(thread_extension_data),
+                 selected_capability_roots,
+                 mcp_thread_init,
+                 client_mcp_extensions,
 @@ -2063,6 +2118,7 @@ impl Session {
              };
              let (mcp_prewarm_tx, mcp_prewarm_rx) = async_channel::bounded(1);
@@ -29574,7 +29593,7 @@ index 5e83a2dc57f36e065cf7f269b7ce136ed22f0536..f5358b44816b06b8dd3cb1d93f295668
          assert_eq!(resolved, legacy);
          assert_eq!(
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221bca14cbb 100644
+index 2732f74d34264049df164aed566fc672cd3e16c2..a0d4327fbc7d86cb8c6c3a0076e8cd30120f1524 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -21,6 +21,8 @@ mod notification_tests;
@@ -29897,7 +29916,18 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
          let environments = vec![local(environment_cwd.clone())];
          (original_cwd, environment_cwd, environments)
      };
-@@ -6844,6 +7026,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -6781,7 +6963,9 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+         session_extension_data: codex_extension_api::ExtensionData::new(
+             agent_control.session_id().to_string(),
+         ),
+-        thread_extension_data: codex_extension_api::ExtensionData::new(thread_id.to_string()),
++        thread_extension_data: Arc::new(codex_extension_api::ExtensionData::new(
++            thread_id.to_string(),
++        )),
+         selected_capability_roots: Vec::new(),
+         mcp_thread_init: codex_extension_api::ExtensionDataInit::default(),
+         client_mcp_extensions: ClientMcpExtensions::default(),
+@@ -6844,6 +7028,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
      };
 
      let session = Session {
@@ -29905,7 +29935,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
          thread_id,
          context_ids,
          agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
-@@ -6885,6 +7068,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -6885,6 +7070,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
          history_initialization: HistoryInitialization::New,
          forked_from_ordinal_exclusive: None,
          next_internal_sub_id: AtomicU64::new(0),
@@ -29913,7 +29943,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
      };
      let per_turn_config = Session::build_per_turn_config(
          &session_configuration,
-@@ -8155,10 +8339,11 @@ fn submission_dispatch_span_uses_debug_for_realtime_audio() {
+@@ -8155,10 +8341,11 @@ fn submission_dispatch_span_uses_debug_for_realtime_audio() {
 
  #[tokio::test]
  async fn turn_environments_set_primary_environment() {
@@ -29926,7 +29956,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
 
      let (turn_context, _) = session
          .new_turn_with_sub_id(
-@@ -8275,10 +8460,11 @@ async fn new_task_does_not_change_an_already_running_tasks_environments() {
+@@ -8275,10 +8462,11 @@ async fn new_task_does_not_change_an_already_running_tasks_environments() {
 
  #[tokio::test]
  async fn task_turn_does_not_overlay_legacy_fallback_cwd_onto_stored_thread_environments() {
@@ -29939,7 +29969,18 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
      session
          .update_settings(SessionSettingsUpdate {
              environments: Some(TurnEnvironmentSelections::new(
-@@ -9216,6 +9402,7 @@ where
+@@ -9153,7 +9341,9 @@ where
+         session_extension_data: codex_extension_api::ExtensionData::new(
+             agent_control.session_id().to_string(),
+         ),
+-        thread_extension_data: codex_extension_api::ExtensionData::new(thread_id.to_string()),
++        thread_extension_data: Arc::new(codex_extension_api::ExtensionData::new(
++            thread_id.to_string(),
++        )),
+         selected_capability_roots: Vec::new(),
+         mcp_thread_init: codex_extension_api::ExtensionDataInit::default(),
+         client_mcp_extensions: ClientMcpExtensions::default(),
+@@ -9216,6 +9406,7 @@ where
      };
 
      let session = Arc::new(Session {
@@ -29947,7 +29988,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
          thread_id,
          context_ids,
          agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
-@@ -9257,6 +9444,7 @@ where
+@@ -9257,6 +9448,7 @@ where
          history_initialization: HistoryInitialization::New,
          forked_from_ordinal_exclusive: None,
          next_internal_sub_id: AtomicU64::new(0),
@@ -29955,7 +29996,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
      });
      let per_turn_config = Session::build_per_turn_config(
          &session_configuration,
-@@ -9380,6 +9568,33 @@ pub(super) async fn make_thread_for_session(
+@@ -9380,6 +9572,33 @@ pub(super) async fn make_thread_for_session(
      (thread, rx_sub)
  }
 
@@ -29989,7 +30030,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
  #[tokio::test]
  async fn cancelled_step_capture_finishes_warning_delivery() {
      struct WarningProvider {
-@@ -11017,6 +11232,7 @@ async fn build_initial_context_restates_realtime_start_when_reference_context_is
+@@ -11017,6 +11236,7 @@ async fn build_initial_context_restates_realtime_start_when_reference_context_is
      let (session, mut turn_context) = make_session_and_context().await;
      turn_context.realtime_active = true;
      let previous_turn_settings = PreviousTurnSettings {
@@ -29997,7 +30038,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
          model: turn_context.model_info().slug.clone(),
          comp_hash: None,
          cyber_access_program: None,
-@@ -11369,6 +11585,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
+@@ -11369,6 +11589,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
          });
      session
          .set_previous_turn_settings(Some(PreviousTurnSettings {
@@ -30005,7 +30046,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
              model: "base-model".to_string(),
              comp_hash: None,
              cyber_access_program: None,
-@@ -11473,6 +11690,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
+@@ -11473,6 +11694,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
  async fn build_initial_context_prepends_model_switch_message() {
      let (session, turn_context) = make_session_and_context().await;
      let previous_turn_settings = PreviousTurnSettings {
@@ -30013,7 +30054,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
          model: "previous-regular-model".to_string(),
          comp_hash: None,
          cyber_access_program: None,
-@@ -11510,16 +11728,19 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
+@@ -11510,16 +11732,19 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
      let rollout_path = attach_thread_persistence(&mut session).await;
 
      session
@@ -30043,7 +30084,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
          .await;
      {
          let mut state = session.state.lock().await;
-@@ -11528,6 +11749,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
+@@ -11528,6 +11753,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
 
      session
          .set_previous_turn_settings(Some(PreviousTurnSettings {
@@ -30051,7 +30092,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
              model: previous_context.model_info().slug.clone(),
              comp_hash: None,
              cyber_access_program: None,
-@@ -11740,7 +11962,7 @@ async fn hook_transcript_path_does_not_persist_non_local_thread_store() {
+@@ -11740,7 +11966,7 @@ async fn hook_transcript_path_does_not_persist_non_local_thread_store() {
  #[tokio::test]
  async fn hook_transcript_path_materializes_lazy_local_thread() {
      let (mut session, _) = make_session_and_context().await;
@@ -30060,7 +30101,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
      assert!(!rollout_path.exists());
 
      assert_eq!(
-@@ -12110,6 +12332,7 @@ async fn interrupting_compaction_fallback_retains_last_known_step_context() {
+@@ -12110,6 +12336,7 @@ async fn interrupting_compaction_fallback_retains_last_known_step_context() {
      );
      session
          .set_previous_turn_settings(Some(PreviousTurnSettings {
@@ -30068,7 +30109,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
              model: "gpt-5.4".to_string(),
              comp_hash: Some("old".to_string()),
              cyber_access_program: None,
-@@ -12949,6 +13172,106 @@ async fn steered_input_reopens_mailbox_delivery_for_current_turn() {
+@@ -12949,6 +13176,106 @@ async fn steered_input_reopens_mailbox_delivery_for_current_turn() {
      );
  }
 
@@ -30175,7 +30216,7 @@ index 2732f74d34264049df164aed566fc672cd3e16c2..bbe4eaec4428efaea8978e878eb7d221
  #[tokio::test]
  async fn stale_defer_mailbox_delivery_does_not_override_steered_input() {
      let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-@@ -13553,3 +13876,122 @@ impl TurnContext {
+@@ -13553,3 +13880,122 @@ impl TurnContext {
          )
      }
  }
@@ -31737,6 +31778,19 @@ index 9e138b1935019c3361ccb1c61e73f0d7fe5fc1b7..bb768190550fdcc009a6fedb81644dad
 
      turn_context.session_telemetry.counter(
          "codex.skill.injected",
+diff --git a/codex-rs/core/src/state/service.rs b/codex-rs/core/src/state/service.rs
+index 0c68039cfe0f606b72656d4f8c133ef05a043e7d..9167e6d56cc8630c45f4135dbba7a645c971a064 100644
+--- a/codex-rs/core/src/state/service.rs
++++ b/codex-rs/core/src/state/service.rs
+@@ -80,7 +80,7 @@ pub(crate) struct SessionServices {
+     pub(crate) mcp_manager: Arc<McpManager>,
+     pub(crate) extensions: Arc<ExtensionRegistry<crate::config::Config>>,
+     pub(crate) session_extension_data: ExtensionData,
+-    pub(crate) thread_extension_data: ExtensionData,
++    pub(crate) thread_extension_data: Arc<ExtensionData>,
+     /// MCP extensions fixed when this session is created.
+     pub(crate) client_mcp_extensions: ClientMcpExtensions,
+     /// Roots supplied when the thread started or loaded from saved history.
 diff --git a/codex-rs/core/src/state/session_tests.rs b/codex-rs/core/src/state/session_tests.rs
 index dd6610e7c40a3e5f92e4fc4ec462e2fe622c381e..5243bca285cd387710469a44aa8752654a0b019d 100644
 --- a/codex-rs/core/src/state/session_tests.rs
@@ -70422,10 +70476,10 @@ index 0000000000000000000000000000000000000000..1017d5a1a1eb562526eab2a5262c0584
 +}
 diff --git a/codex-rs/core/src/session/persisted_text.rs b/codex-rs/core/src/session/persisted_text.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6e27b4e05bdd3961508da6ac6c9dc75e9c17385
+index 0000000000000000000000000000000000000000..33810464780888ff644ae1cb972ce9d539ccc97c
 --- /dev/null
 +++ b/codex-rs/core/src/session/persisted_text.rs
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,825 @@
 +use std::collections::HashMap;
 +use std::path::PathBuf;
 +use std::sync::Arc;
@@ -70479,6 +70533,7 @@ index 0000000000000000000000000000000000000000..b6e27b4e05bdd3961508da6ac6c9dc75
 +        live_thread: &LiveThread,
 +        items: &[RolloutItem],
 +    ) -> ThreadStoreResult<()> {
++        let turn_store = self.persistence_store(turn_store);
 +        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
 +        if rewriters.is_empty()
 +            && let Ok(_order) = self.rollout_order.try_lock()
@@ -70491,6 +70546,13 @@ index 0000000000000000000000000000000000000000..b6e27b4e05bdd3961508da6ac6c9dc75
 +            .map_err(|error| ThreadStoreError::Internal {
 +                message: error.to_string(),
 +            })?
++    }
++
++    pub(super) fn persistence_store(
++        &self,
++        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
++    ) -> Option<Arc<codex_extension_api::ExtensionData>> {
++        Some(turn_store.unwrap_or_else(|| Arc::clone(&self.services.thread_extension_data)))
 +    }
 +
 +    pub(super) fn persisted_text_rewriters(
@@ -70508,6 +70570,7 @@ index 0000000000000000000000000000000000000000..b6e27b4e05bdd3961508da6ac6c9dc75
 +        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
 +        items: &[RolloutItem],
 +    ) -> Option<PersistedRewrite> {
++        let turn_store = self.persistence_store(turn_store);
 +        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
 +        let thread_id = self.thread_id().to_string();
 +        rewrite(&rewriters, &thread_id, &mut items.to_vec(), turn_store).await
@@ -70558,6 +70621,7 @@ index 0000000000000000000000000000000000000000..b6e27b4e05bdd3961508da6ac6c9dc75
 +        turn_store: Option<Arc<codex_extension_api::ExtensionData>>,
 +        items: &[RealtimeItem],
 +    ) -> Vec<RealtimeItem> {
++        let turn_store = self.persistence_store(turn_store);
 +        let rewriters = self.persisted_text_rewriters(turn_store.as_deref());
 +        let records = items
 +            .iter()
@@ -71243,10 +71307,10 @@ index 0000000000000000000000000000000000000000..b6e27b4e05bdd3961508da6ac6c9dc75
 +}
 diff --git a/codex-rs/core/src/session/persisted_text_tests.rs b/codex-rs/core/src/session/persisted_text_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a3b8144359fd62194d72930028f10856c8874ab
+index 0000000000000000000000000000000000000000..9413341890e3492a435f3b8304e245002dbb0ec9
 --- /dev/null
 +++ b/codex-rs/core/src/session/persisted_text_tests.rs
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,509 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +use test_case::test_case;
@@ -71540,9 +71604,13 @@ index 0000000000000000000000000000000000000000..3a3b8144359fd62194d72930028f1085
 +impl codex_extension_api::TurnLifecycleContributor for StateLockingRedactor {
 +    fn rewrites_persisted_text(
 +        &self,
-+        _turn_store: Option<&codex_extension_api::ExtensionData>,
++        turn_store: Option<&codex_extension_api::ExtensionData>,
 +    ) -> bool {
-+        true
++        turn_store.is_some_and(|store| {
++            store
++                .get::<codex_protocol::turn_input::TerminalOwner>()
++                .is_some()
++        })
 +    }
 +
 +    fn rewrite_persisted_text<'a>(
@@ -71582,6 +71650,9 @@ index 0000000000000000000000000000000000000000..3a3b8144359fd62194d72930028f1085
 +    let mut builder = codex_extension_api::ExtensionRegistryBuilder::<crate::config::Config>::new();
 +    builder.turn_lifecycle_contributor(redactor.clone());
 +    session.services.extensions = Arc::new(builder.build());
++    let owner = codex_protocol::turn_input::TerminalOwner(uuid::Uuid::new_v4());
++    session.services.thread_extension_data.insert(owner.clone());
++    turn_context.extension_data.insert(owner);
 +    let rollout_path = attach_thread_persistence_with_mode(&mut session, history_mode).await;
 +    let session = Arc::new(session);
 +    redactor

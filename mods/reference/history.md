@@ -107,6 +107,8 @@ long run without whitespace is cut inside a token.
   each mod whose interceptor changed the text (`mod:<id>`), and `host` when the host withheld entries.
 - A rewritten user message drops its text elements.
 - The interceptor gets no host operations.
+- Realtime transcript frames are rewritten in call order, so a slow interceptor delays the call's later realtime
+  events, including audio, until the frame is stored.
 
 Not offered:
 
