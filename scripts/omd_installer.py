@@ -46,6 +46,7 @@ SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin"
 OS_RELEASE = ("/etc/os-release", "/usr/lib/os-release")
 LSM_LIST = Path("/sys/kernel/security/lsm")
 PROC_SYS = Path("/proc/sys")
+APPARMOR_PROFILE = Path("/etc/apparmor.d/oh-my-diff-sandbox")
 SECCOMP_SYSCALLS = {"x86_64": 317, "aarch64": 277}
 LANDLOCK_CREATE_RULESET = 444
 LANDLOCK_CREATE_RULESET_VERSION = 1
@@ -554,8 +555,8 @@ def notification_problem(code):
 def namespace_note():
     if sysctl("kernel.apparmor_restrict_unprivileged_userns") == "1":
         why = ("kernel.apparmor_restrict_unprivileged_userns=1 (Ubuntu 23.10 and later) lets a program use user namespaces only when an "
-               "AppArmor profile allows it. To allow them for everyone, run "
-               f"{as_root('sysctl -w kernel.apparmor_restrict_unprivileged_userns=0')} and put the same setting in a file under /etc/sysctl.d.")
+               "AppArmor profile allows it. After the install, run omd-package sandbox enable-namespaces: it asks before it uses sudo to add "
+               "a profile that lets only the Oh My Diff sandbox helper create user namespaces, as Ubuntu allows for bwrap.")
     elif sysctl("kernel.unprivileged_userns_clone") == "0":
         why = f"kernel.unprivileged_userns_clone=0 turns them off. Run {as_root('sysctl -w kernel.unprivileged_userns_clone=1')}."
     elif sysctl("user.max_user_namespaces") == "0":
@@ -1122,6 +1123,8 @@ def uninstall(args, root, bin_dir, current, damage=None):
         raise
     restored = bin_dir / "codex" if upstream.parent == root / "upstream" else upstream
     result = uninstalled(root, bin_dir, purge) | {"restored_upstream": str(restored)}
+    if APPARMOR_PROFILE.is_file():
+        result["sandbox_profile_left"] = f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm {APPARMOR_PROFILE}"
     report(args, result, uninstall_text(result))
 
 
@@ -1999,6 +2002,8 @@ def uninstall_text(result):
         lines.append(f"Removed OMD from PATH in {', '.join(map(tilde, result['path_removed_from']))}.")
     if result.get("restored_upstream"):
         lines.append(f"codex now runs {tilde(result['restored_upstream'])}.")
+    if result.get("sandbox_profile_left"):
+        lines.append(f"The AppArmor profile {APPARMOR_PROFILE} is still installed and needs root to remove; run: {result['sandbox_profile_left']}")
     return "\n".join(lines)
 
 

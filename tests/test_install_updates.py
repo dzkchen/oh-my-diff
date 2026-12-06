@@ -1853,7 +1853,7 @@ class LinuxPreflight(unittest.TestCase):
         self.assertIn("- seccomp user notification is unavailable (Function not implemented). It needs Linux 5.0 or later", error)
 
     def test_missing_user_namespaces_warn_with_their_effect_and_the_matching_fix(self):
-        cases = (({"kernel__apparmor_restrict_unprivileged_userns": 1}, "Ubuntu 23.10 and later", "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"),
+        cases = (({"kernel__apparmor_restrict_unprivileged_userns": 1}, "Ubuntu 23.10 and later", "omd-package sandbox enable-namespaces: it asks before it uses sudo to add a profile that lets only the Oh My Diff sandbox helper create user namespaces, as Ubuntu allows for bwrap"),
                  ({"kernel__unprivileged_userns_clone": 0}, "kernel.unprivileged_userns_clone=0", "sudo sysctl -w kernel.unprivileged_userns_clone=1"),
                  ({"user__max_user_namespaces": 0}, "user.max_user_namespaces=0", "sudo sysctl -w user.max_user_namespaces=15000"),
                  ({"kernel__apparmor_restrict_unprivileged_userns": 0, "user__max_user_namespaces": 1000}, "Docker's default does", "allows unshare and clone"))
@@ -1886,6 +1886,12 @@ class LinuxPreflight(unittest.TestCase):
         with patch.object(self.module, "distro_ids", return_value=["nixos"]), patch.object(self.module.shutil, "which", return_value=None):
             with self.assertRaisesRegex(ValueError, "Install your distribution's OpenSSH client package, which provides ssh-keygen, then run the installer again"):
                 self.module.ssh_keygen()
+
+    def test_uninstall_text_names_the_apparmor_profile_it_could_not_remove(self):
+        base = {"preserved_stores": "/s", "purge_option": "omd uninstall --purge removes it"}
+        self.assertNotIn("AppArmor", self.module.uninstall_text(base))
+        text = self.module.uninstall_text(base | {"sandbox_profile_left": "sudo apparmor_parser -R P && sudo rm P"})
+        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed and needs root to remove; run: sudo apparmor_parser -R P && sudo rm P", text)
 
     def test_ssh_keygen_is_found_on_linux_and_fixed_on_macos(self):
         with patch.object(self.module.shutil, "which", side_effect=lambda name, path=None: "/usr/bin/ssh-keygen" if path else None):

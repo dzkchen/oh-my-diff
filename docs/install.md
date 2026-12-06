@@ -80,6 +80,21 @@ that you must reboot. When unprivileged user namespaces are blocked, as under Do
 a weaker layer, and the warning names the setting that turns user namespaces on. A Linux release publishes its own
 signed manifest, `omd-release-TARGET.json`, beside the archive for that target.
 
+On Ubuntu 23.10 and later, `kernel.apparmor_restrict_unprivileged_userns=1` denies user namespaces to any program
+without an AppArmor profile that grants `userns,`. To let only Oh My Diff's sandbox helper (`omd-sandbox`) create them,
+as Ubuntu does for `bwrap`, run:
+
+```sh
+omd-package sandbox enable-namespaces
+```
+
+It is optional and changes the system, so it prints the profile and the exact commands first and asks before it runs
+them with `sudo` (`--yes` skips the question). It writes `/etc/apparmor.d/oh-my-diff-sandbox`, which attaches to
+`releases/*/prefix/artifacts/omd-sandbox` under your OMD folder and so covers every installed generation, then loads it
+with `apparmor_parser -r`. `omd-package sandbox disable-namespaces` unloads and deletes the profile. `omd doctor`
+reports whether the restriction is set and whether the profile matches this installation. `omd uninstall` removes the
+profile with the last installation when `sudo` works without a prompt; otherwise it prints the two commands to run.
+
 To check it worked, run:
 
 ```sh
