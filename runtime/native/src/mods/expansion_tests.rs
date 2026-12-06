@@ -2549,6 +2549,36 @@ fn timer_delivery_budget_coalesces_keys_and_does_not_block_other_owners() {
     );
 }
 
+#[test]
+fn watch_batches_coalesce_so_a_busy_watch_cannot_crowd_out_process_exits() {
+    let state = State::default();
+    let thread = ThreadId::new();
+    for index in 0..1100 {
+        delivery::push(
+            &state,
+            delivery::Pending::Watch {
+                thread,
+                owner: "a".into(),
+                watch: "w".into(),
+                paths: vec![format!("{}.txt", index % 100)],
+                include_ignored: false,
+            },
+        );
+    }
+    assert!(delivery::push(
+        &state,
+        delivery::Pending::Process {
+            thread,
+            owner: "a".into(),
+            session: "s".into(),
+            bytes: None,
+        },
+    ));
+    let pending = state.pending.lock().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(&pending[0], delivery::Pending::Watch { paths, .. } if paths.len() == 100));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn timer_data_replacement_cancellation_and_owner_release_use_existing_slots() {
     fn timer_count(state: &State) -> usize {

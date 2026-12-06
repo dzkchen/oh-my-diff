@@ -15,9 +15,25 @@ const VOLATILE = /^\[omd_output_budget:.*$|\bout_[0-9a-f]{12}\b|^(Chunk ID|Wall 
 
 const EDIT_TOOL = /^apply_patch$|(^|_)(edit|write|create|replace)(_file|_editor)?$/;
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
-const REDIRECT = /(?<![\d=<>&-])>>?\s*(?!&)([^\s;&|<>()]+)/g;
+const REDIRECT = /(?<![\d=<>-])(?:&>>?|(?<!&)>>?)\s*(?!&)([^\s;&|<>()]+)/g;
 const WRITER = /(?:^|\s)(tee|cp|mv|sed|perl)\s+(.*)$/s;
-const IN_PLACE = /(?:^|\s)-[a-zA-Z]*i[\w.]*(?=\s|$)/;
+const IN_PLACE = /(?:^|\s)(?:-[a-zA-Z]*i[\w.]*|--in-place(?:=\S*)?)(?=\s|$)/;
+const SCRIPT_OPTION = { sed: /^(?:-[a-zA-Z]*[ef]|--expression|--file)$/, perl: /^-[a-zA-Z]*[eE]$/ };
+const operands = (tool: 'sed' | 'perl', rest: string) => {
+  const tokens = rest.split(/\s+/).filter(Boolean);
+  const files: string[] = [];
+  let script = false;
+  for (let at = 0; at < tokens.length; at++) {
+    const token = tokens[at];
+    if (SCRIPT_OPTION[tool].test(token)) { at++; script = true; }
+    else if (/^--(?:expression|file)=/.test(token)) script = true;
+    else if (tool === 'sed' && token === '-i' && tokens[at + 1] === '""') at++;
+    else if (token.startsWith('-')) continue;
+    else if (!script) script = true;
+    else files.push(token);
+  }
+  return files.filter(word => word !== "''" && word !== '""');
+};
 const UNSEEN_WRITE = /\.write\(|write_text\(|writeFile/;
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)[\s\S]*?^\s*\2$/gm;
 const SHELL = /^(exec_command|shell|shell_command|local_shell)$/;
@@ -26,17 +42,16 @@ const command = (tool: string, args: Json) => {
   return typeof value === 'string' ? value : Array.isArray(value) ? value.filter(item => typeof item === 'string').join(' ') : '';
 };
 function writes(cmd: string): { created: string[]; changed: string[]; unnamed: boolean; unseen: boolean } {
-  const plain = cmd.replace(HEREDOC, '<<$2$3').replace(QUOTED, "''");
+  const plain = cmd.replace(HEREDOC, '<<$2$3').replace(QUOTED, quoted => quoted.length === 2 ? '""' : "''");
   const created = [...plain.matchAll(REDIRECT)].map(match => match[1]).filter(path => path !== '/dev/null');
   const changed: string[] = [];
   let unnamed = false;
   for (const part of plain.split(/&&|\|\||[;|\n]/)) {
     const [, tool, rest = ''] = WRITER.exec(part.trim()) ?? [];
     const words = rest.split(/\s+/).filter(word => word && !word.startsWith('-'));
-    const files = (tool === 'sed' && !/(?:^|\s)-[ef]\b/.test(rest) ? words.slice(1) : words).filter(word => word !== "''");
     if (tool === 'tee') created.push(...words);
     else if ((tool === 'cp' || tool === 'mv') && words.length > 1) changed.push(words[words.length - 1]);
-    else if ((tool === 'sed' || tool === 'perl') && IN_PLACE.test(rest)) { changed.push(...files); unnamed ||= !files.length; }
+    else if ((tool === 'sed' || tool === 'perl') && IN_PLACE.test(rest)) { const files = operands(tool, rest); changed.push(...files); unnamed ||= !files.length; }
   }
   const named = (paths: string[]) => paths.filter(path => /^[\w./-]+$/.test(path));
   unnamed ||= named(created).length < created.length || named(changed).length < changed.length;

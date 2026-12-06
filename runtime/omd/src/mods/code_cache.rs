@@ -3,7 +3,6 @@
 //! Entries hold bytecode only: the runner always compiles the request's trusted source, so the cache can't supply code.
 
 use super::Result;
-use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 use sha2::Digest;
@@ -92,27 +91,34 @@ impl CodeCache {
     /// The line offering a fresh runner the intact cached bytecode within `budget` bytes. It lists every expected
     /// module (`null` where none is cached), so the runner reports exactly those it compiles fresh.
     pub(super) fn line(&self, budget: usize) -> Option<Vec<u8>> {
-        let mut entries = Map::new();
+        let mut line = br#"{"code_cache":{"#.to_vec();
         // `{"code_cache":{}}` plus a newline, then per entry its quoted name, colon and comma.
         let mut size = 20;
         for name in &self.expected {
             let cached = self
                 .read(name)
-                .filter(|entry| size + entry.to_string().len() + name.len() + 4 <= budget);
-            size += cached.as_ref().map_or(4, |entry| entry.to_string().len()) + name.len() + 4;
-            entries.insert(name.clone(), cached.unwrap_or(Value::Null));
+                .filter(|body| size + body.len() + name.len() + 4 <= budget);
+            let body = cached.as_deref().unwrap_or(b"null");
+            size += body.len() + name.len() + 4;
+            if line.len() > 15 {
+                line.push(b',');
+            }
+            serde_json::to_writer(&mut line, name).ok()?;
+            line.push(b':');
+            line.extend_from_slice(body);
         }
-        let mut line = serde_json::to_vec(&json!({"code_cache": entries})).ok()?;
-        line.push(b'\n');
+        line.extend_from_slice(b"}}\n");
         Some(line)
     }
 
-    /// An intact entry: its SHA-256 then a JSON body holding the bytecode.
-    fn read(&self, name: &str) -> Option<Value> {
-        let bytes = std::fs::read(self.directory.join(name)).ok()?;
+    /// The body of an intact entry: its SHA-256 then a JSON body holding the bytecode.
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        let mut bytes = std::fs::read(self.directory.join(name)).ok()?;
         let (sum, body) = bytes.split_at_checked(32)?;
-        let entry = serde_json::from_slice::<Value>(body).ok()?;
-        (Sha256::digest(body).as_slice() == sum && entry["data"].is_string()).then_some(entry)
+        let intact = Sha256::digest(body).as_slice() == sum
+            && !body.contains(&b'\n')
+            && serde_json::from_slice::<Value>(body).ok()?["data"].is_string();
+        intact.then(|| bytes.split_off(32))
     }
 
     /// Keeps bytecode the runner compiled for this request; anything else it reports is ignored.

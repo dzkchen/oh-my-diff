@@ -52,7 +52,7 @@ export default function activate(api: ModAPI) {
   const fit = (text: string, max: number) => [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
   const paid = (cost: Record<string, Json> | null) => typeof cost?.settled_task_charge_microusd === 'number' && cost.settled_task_charge_microusd > 0 ? `Paid API use: $${(cost.settled_task_charge_microusd / 1e6).toFixed(2)}` : null;
   const usd = (value: number) => `$${value < 10 ? value.toFixed(2) : value.toFixed(1)}`;
-  const count = (n: number) => n < 1000 ? String(n) : n < 1e6 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`;
+  const count = (n: number) => { const r = Math.round(n); return r < 1000 ? String(r) : r < 9_950 ? `${(r / 1e3).toFixed(1)}k` : r < 999_500 ? `${Math.round(r / 1e3)}k` : `${(r / 1e6).toFixed(1)}M`; };
   const span = (ms: number) => {
     const minutes = Math.max(0, Math.round(ms / 60000));
     return minutes < 60 ? `${minutes}m` : minutes < 2880 ? `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m` : `${Math.round(minutes / 1440)}d`;
@@ -301,9 +301,10 @@ export default function activate(api: ModAPI) {
   };
 
   const view = (ledger: Ledger | null): TerminalPatch => {
-    const state = saved(); const now = Date.now();
+    const state = saved();
     const keybindings = { 'Alt+a': { command: 'usage', args: 'toggle' } };
     if (!state.open) return { keybindings };
+    const now = Date.now();
     const effective = ledger ?? state.ledger;
     const children: TerminalComponent[] = [
       ...(state.error ? [text('omd_usage_error', 'Status', state.error)] : []),
