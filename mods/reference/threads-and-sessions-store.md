@@ -7,7 +7,8 @@ Messaging live sessions and starting turns are in [Peers, power holds and mod-st
 Host features: `store_thread_v1`, `turn_activity_v1`. The thread-scoped `store.*` operations are in
 [State and storage](state-and-storage.md#store-operations).
 
-Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS.
+Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS and, as a preview, Linux (x86_64
+and aarch64).
 
 ## `turns.abort`
 

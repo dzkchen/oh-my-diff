@@ -5,7 +5,8 @@ host's notifications and server requests, action tokens, epochs and reconnecting
 delegation. Transports, adapters and the SDK are in [External clients](external-clients.md); the steps to build a
 client are in [Build an external client](../../docs/mod-authors/build-a-client.md).
 
-In Mod API `1.0.0` every `omd/*` method is experimental. The host runs on Apple Silicon macOS.
+In Mod API `1.0.0` every `omd/*` method is experimental. The host runs on Apple Silicon macOS and, as a preview,
+Linux (x86_64 and aarch64).
 
 ## Initialize and errors
 

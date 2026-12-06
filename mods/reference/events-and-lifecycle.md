@@ -3,8 +3,8 @@
 Use it when a mod reacts to host events: which events exist and what they contain, channels between mods, timers and
 the `api.time` helpers, how background callbacks are delivered, lifecycle events and the classic hook names.
 
-Mod API `1.0.0`: frozen, except the events and fields marked experimental. Platform: every OMD host (Apple Silicon
-macOS).
+Mod API `1.0.0`: frozen, except the events and fields marked experimental. Platform: every OMD host (Apple Silicon macOS
+and, as a preview, Linux (x86_64 and aarch64)).
 
 ## Event index
 

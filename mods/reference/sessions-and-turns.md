@@ -4,7 +4,8 @@ Use it when a mod messages other live sessions, keeps the Mac awake, queues or c
 prompts the user captured. Session on this page means a live session: one running `codex` process. Reading recorded
 sessions, thread-scoped data and `turns.abort` are in [Thread data and recorded sessions](threads-and-sessions-store.md).
 
-Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS.
+Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS and, as a preview, Linux
+(x86_64 and aarch64).
 
 ## Peer sessions (`peer_sessions_v1`)
 

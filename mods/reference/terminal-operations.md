@@ -6,7 +6,7 @@ reports about the terminal itself. Raster updates (`terminal.blit`) are in [Grap
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). They run in the OMD terminal on
-Apple Silicon macOS. Every `terminal.*` operation except `terminal.pty` needs
+Apple Silicon macOS and, as a preview, Linux. Every `terminal.*` operation except `terminal.pty` needs
 the `terminal` capability; `terminal.pty` needs `pty`.
 
 Operations the terminal UI serves, such as `terminal.panel`, need a running `codex` terminal. `omd-mod command` has no
