@@ -42,12 +42,21 @@ pub(crate) struct Rule {
 
 impl Rule {
     pub(crate) fn always(nr: i64, action: u32) -> Self {
-        Self { nr, tests: Vec::new(), action }
+        Self {
+            nr,
+            tests: Vec::new(),
+            action,
+        }
     }
 }
 
 fn statement(code: u16, k: u32) -> sock_filter {
-    sock_filter { code, jt: 0, jf: 0, k }
+    sock_filter {
+        code,
+        jt: 0,
+        jf: 0,
+        k,
+    }
 }
 
 fn jump(code: u16, k: u32, jt: u8, jf: u8) -> sock_filter {

@@ -564,7 +564,10 @@ fn os_sandbox_denies_host_files_network_and_children() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let socket = temp.path().join("socket");
     let _unix = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let mut outsider = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let mut outsider = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
     let mut command = sandboxed(&super::runner_path().unwrap()).unwrap();
     let output = command
         .env(
@@ -584,7 +587,10 @@ fn os_sandbox_denies_host_files_network_and_children() {
     let _ = outsider.wait();
     let output = String::from_utf8_lossy(&output.stdout).into_owned();
     for name in ["read", "write", "tcp", "unix", "signal", "fork", "exec"] {
-        assert!(output.contains(&format!("{name}=denied")), "{name}: {output}");
+        assert!(
+            output.contains(&format!("{name}=denied")),
+            "{name}: {output}"
+        );
     }
     assert_eq!(
         std::fs::read_to_string(&secret).unwrap(),

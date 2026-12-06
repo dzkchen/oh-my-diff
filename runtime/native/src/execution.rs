@@ -336,7 +336,12 @@ pub(super) fn sandboxed_argv(config: &Config, argv: Vec<String>) -> Result<Vec<S
         &[],
         network,
     )?;
-    let named: Vec<PathBuf> = policy.write.iter().filter(|path| path.is_file()).cloned().collect();
+    let named: Vec<PathBuf> = policy
+        .write
+        .iter()
+        .filter(|path| path.is_file())
+        .cloned()
+        .collect();
     let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
         .iter()
         .filter_map(|path| Path::new(path).canonicalize().ok())
@@ -377,7 +382,10 @@ pub(super) async fn command(
         ),
     );
     #[cfg(not(target_os = "linux"))]
-    let (command, profile) = (argv.clone(), config.permissions.effective_permission_profile());
+    let (command, profile) = (
+        argv.clone(),
+        config.permissions.effective_permission_profile(),
+    );
     let result = process_exec_tool_call(
         ExecParams {
             command,

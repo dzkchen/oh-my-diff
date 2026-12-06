@@ -48,7 +48,16 @@ pub fn with_scratch(policy: &mut FileSystemSandboxPolicy, scratch: &Path) -> Res
 
 #[cfg(target_os = "linux")]
 const PLATFORM_READS: &[&str] = &[
-    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/etc",
+    "/opt",
+    "/proc",
     "/nix/store",
 ];
 
@@ -124,7 +133,10 @@ pub fn linux_policy(
 pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
 
 #[cfg(target_os = "linux")]
-pub fn linux_argv(policy: &codex_omd_sandbox::Policy, argv: Vec<String>) -> Result<Vec<String>, String> {
+pub fn linux_argv(
+    policy: &codex_omd_sandbox::Policy,
+    argv: Vec<String>,
+) -> Result<Vec<String>, String> {
     if !policy.container_boundary {
         codex_omd_sandbox::probe()?;
     }

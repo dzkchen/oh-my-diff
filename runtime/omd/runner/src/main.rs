@@ -1055,7 +1055,10 @@ fn probe(targets: &str) -> ! {
         parts.next().unwrap_or_default(),
         parts.next().unwrap_or_default(),
         parts.next().unwrap_or_default(),
-        parts.next().and_then(|pid| pid.parse::<i32>().ok()).unwrap_or(1),
+        parts
+            .next()
+            .and_then(|pid| pid.parse::<i32>().ok())
+            .unwrap_or(1),
     );
     let report = |name: &str, result: std::io::Result<()>| match result {
         Ok(()) => println!("{name}=allowed"),
@@ -1063,16 +1066,37 @@ fn probe(targets: &str) -> ! {
     };
     report("read", std::fs::read(file).map(drop));
     report("write", std::fs::write(file, "bad"));
-    report("tcp", std::net::TcpStream::connect(format!("127.0.0.1:{port}")).map(drop));
-    report("unix", std::os::unix::net::UnixStream::connect(socket).map(drop));
-    report("signal", if unsafe { libc::kill(pid, 0) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
-    report("fork", match unsafe { libc::fork() } {
-        0 => std::process::exit(0),
-        -1 => Err(std::io::Error::last_os_error()),
-        _ => Ok(()),
-    });
+    report(
+        "tcp",
+        std::net::TcpStream::connect(format!("127.0.0.1:{port}")).map(drop),
+    );
+    report(
+        "unix",
+        std::os::unix::net::UnixStream::connect(socket).map(drop),
+    );
+    report(
+        "signal",
+        if unsafe { libc::kill(pid, 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        },
+    );
+    report(
+        "fork",
+        match unsafe { libc::fork() } {
+            0 => std::process::exit(0),
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        },
+    );
     let _ = std::io::stdout().flush();
-    report("exec", Err(std::os::unix::process::CommandExt::exec(&mut std::process::Command::new("/bin/true"))));
+    report(
+        "exec",
+        Err(std::os::unix::process::CommandExt::exec(
+            &mut std::process::Command::new("/bin/true"),
+        )),
+    );
     std::process::exit(0);
 }
 

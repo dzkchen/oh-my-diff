@@ -84171,10 +84171,10 @@ index 0000000000000000000000000000000000000000..9143c9aa4c294b54b73e64be357604f8
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..28e3b492853921a484c4fc31c953636907181946
+index 0000000000000000000000000000000000000000..200e8513683ba0c2add2d78dc78a9b71378a3ba5
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
-@@ -0,0 +1,764 @@
+@@ -0,0 +1,772 @@
 +use super::*;
 +use codex_core::exec::ExecCapturePolicy;
 +use codex_core::exec::ExecExpiration;
@@ -84513,7 +84513,12 @@ index 0000000000000000000000000000000000000000..28e3b492853921a484c4fc31c9536369
 +        &[],
 +        network,
 +    )?;
-+    let named: Vec<PathBuf> = policy.write.iter().filter(|path| path.is_file()).cloned().collect();
++    let named: Vec<PathBuf> = policy
++        .write
++        .iter()
++        .filter(|path| path.is_file())
++        .cloned()
++        .collect();
 +    let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
 +        .iter()
 +        .filter_map(|path| Path::new(path).canonicalize().ok())
@@ -84554,7 +84559,10 @@ index 0000000000000000000000000000000000000000..28e3b492853921a484c4fc31c9536369
 +        ),
 +    );
 +    #[cfg(not(target_os = "linux"))]
-+    let (command, profile) = (argv.clone(), config.permissions.effective_permission_profile());
++    let (command, profile) = (
++        argv.clone(),
++        config.permissions.effective_permission_profile(),
++    );
 +    let result = process_exec_tool_call(
 +        ExecParams {
 +            command,
@@ -111905,10 +111913,10 @@ index 0000000000000000000000000000000000000000..55293893121ed871bb6d1b0a3d85c4b9
 +}
 diff --git a/codex-rs/ext/omd/src/mods/services.rs b/codex-rs/ext/omd/src/mods/services.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c027983172e98001990aeb18f2068e7cb96d9e0
+index 0000000000000000000000000000000000000000..27f4240826eeb6328ed785ea1721c4ae61c3d37c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/services.rs
-@@ -0,0 +1,1236 @@
+@@ -0,0 +1,1259 @@
 +use super::*;
 +use codex_protocol::models::PermissionProfile;
 +use codex_protocol::models::PermissionProfileSnapshot;
@@ -112487,16 +112495,30 @@ index 0000000000000000000000000000000000000000..0c027983172e98001990aeb18f2068e7
 +        let canonical = |path: &Path| path.canonicalize().ok();
 +        let codex_home = canonical(parent.codex_home.as_path());
 +        let root = canonical(&host.root);
-+        let routes = root.as_ref().map(|root| root.join("routes").join(&grant.mod_id));
-+        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[]).iter().filter_map(|path| canonical(path)).collect();
-+        let protected: Vec<PathBuf> = host.protected_paths().iter().filter_map(|path| canonical(path)).collect();
++        let routes = root
++            .as_ref()
++            .map(|root| root.join("routes").join(&grant.mod_id));
++        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[])
++            .iter()
++            .filter_map(|path| canonical(path))
++            .collect();
++        let protected: Vec<PathBuf> = host
++            .protected_paths()
++            .iter()
++            .filter_map(|path| canonical(path))
++            .collect();
 +        let writable = |path: &PathBuf| {
 +            use std::os::unix::fs::MetadataExt;
 +            canonical(path).as_ref() == Some(path)
-+                && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
-+                && codex_home.as_ref().is_some_and(|home| !path.starts_with(home))
++                && std::fs::symlink_metadata(path)
++                    .is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
++                && codex_home
++                    .as_ref()
++                    .is_some_and(|home| !path.starts_with(home))
 +                && (root.as_ref().is_some_and(|root| !path.starts_with(root))
-+                    || routes.as_ref().is_some_and(|routes| path.starts_with(routes)))
++                    || routes
++                        .as_ref()
++                        .is_some_and(|routes| path.starts_with(routes)))
 +                && (!protected.contains(path) || credentials.contains(path))
 +        };
 +        if grant.write_paths.len() > 4 || !grant.write_paths.iter().all(writable) {
@@ -112512,7 +112534,8 @@ index 0000000000000000000000000000000000000000..0c027983172e98001990aeb18f2068e7
 +        reads.extend(grant.read_paths.iter().cloned());
 +        reads.extend(grant.write_paths.iter().cloned());
 +        reads.push(snapshot.path().to_path_buf());
-+        let named_file = |path: &PathBuf| canonical(path).is_some_and(|path| grant.write_paths.contains(&path));
++        let named_file =
++            |path: &PathBuf| canonical(path).is_some_and(|path| grant.write_paths.contains(&path));
 +        let mut denied = host
 +            .protected_paths()
 +            .into_iter()
@@ -112561,19 +112584,27 @@ index 0000000000000000000000000000000000000000..0c027983172e98001990aeb18f2068e7
 +            let profile = config.permissions.effective_permission_profile();
 +            let mut files = profile.file_system_sandbox_policy();
 +            for path in &grant.write_paths {
-+                let path = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(path)
-+                    .map_err(|e| e.to_string())?;
-+                files.entries.push(codex_protocol::permissions::FileSystemSandboxEntry::new(
-+                    FileSystemPath::Path {
-+                        path: codex_utils_path_uri::PathUri::from_abs_path(&path),
-+                    },
-+                    FileSystemAccessMode::Write,
-+                ));
++                let path =
++                    codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(path)
++                        .map_err(|e| e.to_string())?;
++                files
++                    .entries
++                    .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
++                        FileSystemPath::Path {
++                            path: codex_utils_path_uri::PathUri::from_abs_path(&path),
++                        },
++                        FileSystemAccessMode::Write,
++                    ));
 +            }
-+            let profile = PermissionProfile::from_runtime_permissions(&files, profile.network_sandbox_policy());
++            let profile = PermissionProfile::from_runtime_permissions(
++                &files,
++                profile.network_sandbox_policy(),
++            );
 +            config
 +                .permissions
-+                .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::legacy(profile))
++                .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::legacy(
++                    profile,
++                ))
 +                .map_err(|e| e.to_string())?;
 +        }
 +        if grant.network {
@@ -114369,10 +114400,10 @@ index 0000000000000000000000000000000000000000..91695341c081b30ee3cfce0edbf524e1
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox.rs b/codex-rs/ext/omd/src/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..59e9d1097e0164ba088be589fed1dfa15bde255f
+index 0000000000000000000000000000000000000000..124ed89f5c4286c086459c08047075e4d4fcfead
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox.rs
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,144 @@
 +use codex_protocol::permissions::FileSystemAccessMode;
 +use codex_protocol::permissions::FileSystemPath;
 +use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -114423,7 +114454,16 @@ index 0000000000000000000000000000000000000000..59e9d1097e0164ba088be589fed1dfa1
 +
 +#[cfg(target_os = "linux")]
 +const PLATFORM_READS: &[&str] = &[
-+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc",
++    "/usr",
++    "/bin",
++    "/sbin",
++    "/lib",
++    "/lib32",
++    "/lib64",
++    "/libx32",
++    "/etc",
++    "/opt",
++    "/proc",
 +    "/nix/store",
 +];
 +
@@ -114499,7 +114539,10 @@ index 0000000000000000000000000000000000000000..59e9d1097e0164ba088be589fed1dfa1
 +pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
 +
 +#[cfg(target_os = "linux")]
-+pub fn linux_argv(policy: &codex_omd_sandbox::Policy, argv: Vec<String>) -> Result<Vec<String>, String> {
++pub fn linux_argv(
++    policy: &codex_omd_sandbox::Policy,
++    argv: Vec<String>,
++) -> Result<Vec<String>, String> {
 +    if !policy.container_boundary {
 +        codex_omd_sandbox::probe()?;
 +    }
@@ -119895,10 +119938,10 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..91760b6dcf5e9125e0467926a78f1932be75a669
+index 0000000000000000000000000000000000000000..3cf414b87e37d3c9c590f1df5ada99927dac4633
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1219 @@
+@@ -0,0 +1,1243 @@
 +mod crypto;
 +
 +use serde_json::Map;
@@ -120956,7 +120999,10 @@ index 0000000000000000000000000000000000000000..91760b6dcf5e9125e0467926a78f1932
 +        parts.next().unwrap_or_default(),
 +        parts.next().unwrap_or_default(),
 +        parts.next().unwrap_or_default(),
-+        parts.next().and_then(|pid| pid.parse::<i32>().ok()).unwrap_or(1),
++        parts
++            .next()
++            .and_then(|pid| pid.parse::<i32>().ok())
++            .unwrap_or(1),
 +    );
 +    let report = |name: &str, result: std::io::Result<()>| match result {
 +        Ok(()) => println!("{name}=allowed"),
@@ -120964,16 +121010,37 @@ index 0000000000000000000000000000000000000000..91760b6dcf5e9125e0467926a78f1932
 +    };
 +    report("read", std::fs::read(file).map(drop));
 +    report("write", std::fs::write(file, "bad"));
-+    report("tcp", std::net::TcpStream::connect(format!("127.0.0.1:{port}")).map(drop));
-+    report("unix", std::os::unix::net::UnixStream::connect(socket).map(drop));
-+    report("signal", if unsafe { libc::kill(pid, 0) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
-+    report("fork", match unsafe { libc::fork() } {
-+        0 => std::process::exit(0),
-+        -1 => Err(std::io::Error::last_os_error()),
-+        _ => Ok(()),
-+    });
++    report(
++        "tcp",
++        std::net::TcpStream::connect(format!("127.0.0.1:{port}")).map(drop),
++    );
++    report(
++        "unix",
++        std::os::unix::net::UnixStream::connect(socket).map(drop),
++    );
++    report(
++        "signal",
++        if unsafe { libc::kill(pid, 0) } == 0 {
++            Ok(())
++        } else {
++            Err(std::io::Error::last_os_error())
++        },
++    );
++    report(
++        "fork",
++        match unsafe { libc::fork() } {
++            0 => std::process::exit(0),
++            -1 => Err(std::io::Error::last_os_error()),
++            _ => Ok(()),
++        },
++    );
 +    let _ = std::io::stdout().flush();
-+    report("exec", Err(std::os::unix::process::CommandExt::exec(&mut std::process::Command::new("/bin/true"))));
++    report(
++        "exec",
++        Err(std::os::unix::process::CommandExt::exec(
++            &mut std::process::Command::new("/bin/true"),
++        )),
++    );
 +    std::process::exit(0);
 +}
 +
@@ -121161,10 +121228,10 @@ index 0000000000000000000000000000000000000000..9bea1a28bb10c657f71b40dce9154f2d
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/landlock.rs b/codex-rs/omd/sandbox/src/landlock.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c7363846c14
+index 0000000000000000000000000000000000000000..8e750e784e3b9ccdf2126202b565888999a0613f
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/landlock.rs
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,275 @@
 +use std::collections::BTreeSet;
 +use std::ffi::CString;
 +use std::os::fd::AsRawFd;
@@ -121290,7 +121357,8 @@ index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c73
 +    }
 +
 +    fn below(set: &BTreeSet<PathBuf>, path: &Path) -> bool {
-+        set.iter().any(|carved| carved != path && carved.starts_with(path))
++        set.iter()
++            .any(|carved| carved != path && carved.starts_with(path))
 +    }
 +}
 +
@@ -121323,15 +121391,27 @@ index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c73
 +        return;
 +    }
 +    if !split || !metadata.is_dir() {
-+        let access = if metadata.is_dir() { access } else { access & FILE_RIGHTS };
-+        rules.push(Rule { path: path.to_path_buf(), access });
++        let access = if metadata.is_dir() {
++            access
++        } else {
++            access & FILE_RIGHTS
++        };
++        rules.push(Rule {
++            path: path.to_path_buf(),
++            access,
++        });
 +        return;
 +    }
-+    rules.push(Rule { path: path.to_path_buf(), access: READ_DIR });
++    rules.push(Rule {
++        path: path.to_path_buf(),
++        access: READ_DIR,
++    });
 +    let Ok(entries) = std::fs::read_dir(path) else {
 +        return;
 +    };
-+    let mut children: Vec<_> = entries.filter_map(|entry| Some(entry.ok()?.path())).collect();
++    let mut children: Vec<_> = entries
++        .filter_map(|entry| Some(entry.ok()?.path()))
++        .collect();
 +    children.sort();
 +    for child in children {
 +        grant(rules, &child, access, carve, depth + 1);
@@ -121345,7 +121425,11 @@ index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c73
 +        let handled = handled_fs(abi);
 +        let attr = RulesetAttr {
 +            handled_access_fs: handled,
-+            handled_access_net: if net && abi >= 4 { NET_BIND_TCP | NET_CONNECT_TCP } else { 0 },
++            handled_access_net: if net && abi >= 4 {
++                NET_BIND_TCP | NET_CONNECT_TCP
++            } else {
++                0
++            },
 +            scoped: if abi >= 6 { scoped } else { 0 },
 +        };
 +        let size = if abi >= 6 {
@@ -121412,9 +121496,8 @@ index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c73
 +    }
 +
 +    pub(crate) fn restrict_self(&self) -> Result<(), String> {
-+        let restricted = unsafe {
-+            libc::syscall(libc::SYS_landlock_restrict_self, self.0.as_raw_fd(), 0u32)
-+        };
++        let restricted =
++            unsafe { libc::syscall(libc::SYS_landlock_restrict_self, self.0.as_raw_fd(), 0u32) };
 +        if restricted < 0 {
 +            return Err(format!(
 +                "sandbox_unavailable: landlock_restrict_self: {}",
@@ -121426,10 +121509,10 @@ index 0000000000000000000000000000000000000000..d3b18b534ba2f149bcf8aa89295a3c73
 +}
 diff --git a/codex-rs/omd/sandbox/src/lib.rs b/codex-rs/omd/sandbox/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f4af502d718edc5e87b7264a3f76078bcf712d2
+index 0000000000000000000000000000000000000000..2c4c78a843f542fb39acca8f823e2585a3c10a18
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/lib.rs
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,144 @@
 +use serde::Deserialize;
 +use serde::Serialize;
 +use std::path::Path;
@@ -121438,9 +121521,9 @@ index 0000000000000000000000000000000000000000..8f4af502d718edc5e87b7264a3f76078
 +#[cfg(target_os = "linux")]
 +mod landlock;
 +#[cfg(target_os = "linux")]
-+mod seccomp;
-+#[cfg(target_os = "linux")]
 +mod linux;
++#[cfg(target_os = "linux")]
++mod seccomp;
 +#[cfg(target_os = "linux")]
 +mod supervisor;
 +#[cfg(target_os = "linux")]
@@ -121460,7 +121543,9 @@ index 0000000000000000000000000000000000000000..8f4af502d718edc5e87b7264a3f76078
 +        return None;
 +    }
 +    if container_boundary() {
-+        return Some(format!("container boundary ({BOUNDARY_ENV}=container): mod processes run without OMD confinement"));
++        return Some(format!(
++            "container boundary ({BOUNDARY_ENV}=container): mod processes run without OMD confinement"
++        ));
 +    }
 +    static STATUS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 +    Some(
@@ -121540,7 +121625,9 @@ index 0000000000000000000000000000000000000000..8f4af502d718edc5e87b7264a3f76078
 +        .get_or_init(|| {
 +            let release = release_helper()?;
 +            let system = Path::new(SYSTEM_HELPER);
-+            let same = std::fs::read(system).ok().is_some_and(|bytes| std::fs::read(&release).ok() == Some(bytes));
++            let same = std::fs::read(system)
++                .ok()
++                .is_some_and(|bytes| std::fs::read(&release).ok() == Some(bytes));
 +            Ok(if same { system.to_path_buf() } else { release })
 +        })
 +        .clone()
@@ -121554,10 +121641,16 @@ index 0000000000000000000000000000000000000000..8f4af502d718edc5e87b7264a3f76078
 +    if helper.is_file() {
 +        return Ok(helper);
 +    }
-+    let parent = host.parent().and_then(Path::parent).map(|dir| dir.join(HELPER));
-+    parent
-+        .filter(|path| path.is_file())
-+        .ok_or_else(|| format!("sandbox_unavailable: {HELPER} is missing beside {}", host.display()))
++    let parent = host
++        .parent()
++        .and_then(Path::parent)
++        .map(|dir| dir.join(HELPER));
++    parent.filter(|path| path.is_file()).ok_or_else(|| {
++        format!(
++            "sandbox_unavailable: {HELPER} is missing beside {}",
++            host.display()
++        )
++    })
 +}
 +
 +#[cfg(not(target_os = "linux"))]
@@ -121566,10 +121659,10 @@ index 0000000000000000000000000000000000000000..8f4af502d718edc5e87b7264a3f76078
 +}
 diff --git a/codex-rs/omd/sandbox/src/linux.rs b/codex-rs/omd/sandbox/src/linux.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13d50950d0
+index 0000000000000000000000000000000000000000..b343a605fbb1cd89b1223b063eba70aa7ff8fedb
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/linux.rs
-@@ -0,0 +1,821 @@
+@@ -0,0 +1,1079 @@
 +use crate::Network;
 +use crate::Policy;
 +use crate::landlock;
@@ -121594,10 +121687,44 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +];
 +
 +const TERMINAL_IOCTLS: &[u32] = &[
-+    0x5401, 0x5402, 0x5403, 0x5404, 0x5405, 0x5406, 0x5407, 0x5408, 0x5409, 0x540a, 0x540b,
-+    0x540e, 0x540f, 0x5410, 0x5411, 0x5413, 0x5414, 0x5415, 0x541b, 0x5421, 0x5422, 0x5429,
-+    0x5441, 0x5450, 0x5451, 0x5452, 0x5460, 0x802c_542a, 0x402c_542b, 0x402c_542c, 0x402c_542d,
-+    0x8004_5430, 0x4004_5431, 0x8008_6601, 0x4004_9409, 0x4020_940d, 0xc018_9436, 0xc020_660b,
++    0x5401,
++    0x5402,
++    0x5403,
++    0x5404,
++    0x5405,
++    0x5406,
++    0x5407,
++    0x5408,
++    0x5409,
++    0x540a,
++    0x540b,
++    0x540e,
++    0x540f,
++    0x5410,
++    0x5411,
++    0x5413,
++    0x5414,
++    0x5415,
++    0x541b,
++    0x5421,
++    0x5422,
++    0x5429,
++    0x5441,
++    0x5450,
++    0x5451,
++    0x5452,
++    0x5460,
++    0x802c_542a,
++    0x402c_542b,
++    0x402c_542c,
++    0x402c_542d,
++    0x8004_5430,
++    0x4004_5431,
++    0x8008_6601,
++    0x4004_9409,
++    0x4020_940d,
++    0xc018_9436,
++    0xc020_660b,
 +];
 +const TIOCSTI: u32 = 0x5412;
 +const TIOCLINUX: u32 = 0x541c;
@@ -121642,8 +121769,18 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    if policy.full_read {
 +        roots.push(("/".into(), landlock::READ));
 +    }
-+    roots.extend(policy.read.iter().map(|path| (path.clone(), landlock::READ)));
-+    roots.extend(policy.write.iter().map(|path| (path.clone(), landlock::WRITE)));
++    roots.extend(
++        policy
++            .read
++            .iter()
++            .map(|path| (path.clone(), landlock::READ)),
++    );
++    roots.extend(
++        policy
++            .write
++            .iter()
++            .map(|path| (path.clone(), landlock::WRITE)),
++    );
 +    let carve = Carve::new(&policy.protected, &policy.read_only);
 +    let mut rules = landlock::compile(&roots, &carve);
 +    rules.extend(
@@ -121723,15 +121860,26 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    .into_iter()
 +    .map(|nr| Rule::always(nr, deny))
 +    .collect();
-+    rules.push(Rule { nr: libc::SYS_ioctl, tests: vec![Test::Eq(1, TIOCSTI)], action: deny });
-+    rules.push(Rule { nr: libc::SYS_ioctl, tests: vec![Test::Eq(1, TIOCLINUX)], action: deny });
++    rules.push(Rule {
++        nr: libc::SYS_ioctl,
++        tests: vec![Test::Eq(1, TIOCSTI)],
++        action: deny,
++    });
++    rules.push(Rule {
++        nr: libc::SYS_ioctl,
++        tests: vec![Test::Eq(1, TIOCLINUX)],
++        action: deny,
++    });
 +    if abi < 3 {
 +        rules.push(Rule::always(libc::SYS_truncate, deny));
 +    }
 +    if abi < 5 {
 +        rules.push(Rule {
 +            nr: libc::SYS_ioctl,
-+            tests: TERMINAL_IOCTLS.iter().map(|request| Test::Ne(1, *request)).collect(),
++            tests: TERMINAL_IOCTLS
++                .iter()
++                .map(|request| Test::Ne(1, *request))
++                .collect(),
 +            action: seccomp::errno(libc::ENOTTY),
 +        });
 +    }
@@ -121771,7 +121919,11 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +                    if supervised { RET_USER_NOTIF } else { deny },
 +                ));
 +            }
-+            rules.push(Rule { nr: libc::SYS_socket, tests: domains, action: deny });
++            rules.push(Rule {
++                nr: libc::SYS_socket,
++                tests: domains,
++                action: deny,
++            });
 +            rules.push(Rule {
 +                nr: libc::SYS_socket,
 +                tests: vec![
@@ -121789,7 +121941,11 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +                ],
 +                action: deny,
 +            });
-+            for (nr, flags) in [(libc::SYS_sendto, 3), (libc::SYS_sendmsg, 2), (libc::SYS_sendmmsg, 3)] {
++            for (nr, flags) in [
++                (libc::SYS_sendto, 3),
++                (libc::SYS_sendmsg, 2),
++                (libc::SYS_sendmmsg, 3),
++            ] {
 +                rules.push(Rule {
 +                    nr,
 +                    tests: vec![Test::MaskedNe(flags, libc::MSG_FASTOPEN as u32, 0)],
@@ -121799,11 +121955,19 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +            let granted = policy.loopback || !policy.unix_sockets.is_empty();
 +            rules.push(Rule::always(
 +                libc::SYS_connect,
-+                if supervised && granted { RET_USER_NOTIF } else { deny },
++                if supervised && granted {
++                    RET_USER_NOTIF
++                } else {
++                    deny
++                },
 +            ));
 +            rules.push(Rule::always(
 +                libc::SYS_bind,
-+                if supervised && policy.loopback { RET_USER_NOTIF } else { deny },
++                if supervised && policy.loopback {
++                    RET_USER_NOTIF
++                } else {
++                    deny
++                },
 +            ));
 +        }
 +    }
@@ -121817,16 +121981,37 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).ok()
 +}
 +
-+fn mount(source: Option<&std::ffi::CStr>, target: &std::ffi::CStr, kind: Option<&std::ffi::CStr>, flags: libc::c_ulong, data: Option<&std::ffi::CStr>) -> bool {
-+    let pointer = |value: Option<&std::ffi::CStr>| value.map_or(std::ptr::null(), std::ffi::CStr::as_ptr);
-+    unsafe { libc::mount(pointer(source), target.as_ptr(), pointer(kind), flags, pointer(data).cast()) == 0 }
++fn mount(
++    source: Option<&std::ffi::CStr>,
++    target: &std::ffi::CStr,
++    kind: Option<&std::ffi::CStr>,
++    flags: libc::c_ulong,
++    data: Option<&std::ffi::CStr>,
++) -> bool {
++    let pointer =
++        |value: Option<&std::ffi::CStr>| value.map_or(std::ptr::null(), std::ffi::CStr::as_ptr);
++    unsafe {
++        libc::mount(
++            pointer(source),
++            target.as_ptr(),
++            pointer(kind),
++            flags,
++            pointer(data).cast(),
++        ) == 0
++    }
 +}
 +
 +fn read_only_bind(path: &std::path::Path) -> bool {
 +    let Some(target) = path_bytes(path) else {
 +        return false;
 +    };
-+    if !mount(Some(&target), &target, None, libc::MS_BIND | libc::MS_REC, None) {
++    if !mount(
++        Some(&target),
++        &target,
++        None,
++        libc::MS_BIND | libc::MS_REC,
++        None,
++    ) {
 +        return false;
 +    }
 +    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
@@ -121845,7 +122030,13 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    .into_iter()
 +    .filter(|(stat, _)| flags & stat != 0)
 +    .fold(0, |all, (_, mount)| all | mount);
-+    mount(None, &target, None, libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | locked, None)
++    mount(
++        None,
++        &target,
++        None,
++        libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | locked,
++        None,
++    )
 +}
 +
 +fn hide(path: &std::path::Path) -> bool {
@@ -121866,7 +122057,18 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +
 +fn read_only_bind_from(source: &std::ffi::CStr, target: &std::ffi::CStr) -> bool {
 +    mount(Some(source), target, None, libc::MS_BIND, None)
-+        && mount(None, target, None, libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None)
++        && mount(
++            None,
++            target,
++            None,
++            libc::MS_BIND
++                | libc::MS_REMOUNT
++                | libc::MS_RDONLY
++                | libc::MS_NOSUID
++                | libc::MS_NODEV
++                | libc::MS_NOEXEC,
++            None,
++        )
 +}
 +
 +const DIRECTORY_NAMES: &[&str] = &[".git", ".codex", ".agents", ".aws"];
@@ -121876,7 +122078,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +}
 +
 +fn canonical_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
-+    paths.iter().filter_map(|path| path.canonicalize().ok()).collect()
++    paths
++        .iter()
++        .filter_map(|path| path.canonicalize().ok())
++        .collect()
 +}
 +
 +/// Whether unprivileged user and mount namespaces work here, tried in a throwaway child so a failure leaves this process untouched.
@@ -121895,7 +122100,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +            libc::_exit(if ok { 0 } else { 1 });
 +        }
 +        let mut status = 0;
-+        child > 0 && libc::waitpid(child, &mut status, 0) == child && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
++        child > 0
++            && libc::waitpid(child, &mut status, 0) == child
++            && libc::WIFEXITED(status)
++            && libc::WEXITSTATUS(status) == 0
 +    })
 +}
 +
@@ -121913,7 +122121,13 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +fn private_proc() -> bool {
 +    (unsafe { libc::unshare(libc::CLONE_NEWNS) == 0 })
 +        && mount(None, c"/", None, libc::MS_REC | libc::MS_PRIVATE, None)
-+        && mount(Some(c"proc"), c"/proc", Some(c"proc"), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None)
++        && mount(
++            Some(c"proc"),
++            c"/proc",
++            Some(c"proc"),
++            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
++            None,
++        )
 +}
 +
 +/// Whether a pid namespace with its own `/proc` works here, tried in throwaway children.
@@ -121933,11 +122147,17 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +                libc::_exit(if private_proc() { 0 } else { 1 });
 +            }
 +            let mut status = 0;
-+            let ok = init > 0 && libc::waitpid(init, &mut status, 0) == init && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
++            let ok = init > 0
++                && libc::waitpid(init, &mut status, 0) == init
++                && libc::WIFEXITED(status)
++                && libc::WEXITSTATUS(status) == 0;
 +            libc::_exit(if ok { 0 } else { 1 });
 +        }
 +        let mut status = 0;
-+        child > 0 && libc::waitpid(child, &mut status, 0) == child && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
++        child > 0
++            && libc::waitpid(child, &mut status, 0) == child
++            && libc::WIFEXITED(status)
++            && libc::WEXITSTATUS(status) == 0
 +    })
 +}
 +
@@ -121946,7 +122166,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    if map(uid, gid) {
 +        Ok(())
 +    } else {
-+        Err(format!("sandbox_unavailable: pid namespace: {}", std::io::Error::last_os_error()))
++        Err(format!(
++            "sandbox_unavailable: pid namespace: {}",
++            std::io::Error::last_os_error()
++        ))
 +    }
 +}
 +
@@ -121955,7 +122178,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    if private_proc() {
 +        Ok(())
 +    } else {
-+        Err(format!("sandbox_unavailable: private /proc: {}", std::io::Error::last_os_error()))
++        Err(format!(
++            "sandbox_unavailable: private /proc: {}",
++            std::io::Error::last_os_error()
++        ))
 +    }
 +}
 +
@@ -121985,12 +122211,26 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    let mut pinned: Vec<PathBuf> = read_only
 +        .iter()
 +        .chain(&hidden)
-+        .flat_map(|path| path.ancestors().skip(1).map(Path::to_path_buf).collect::<Vec<_>>())
-+        .filter(|ancestor| ancestor.parent().is_some_and(|parent| inside(parent, &writes)))
++        .flat_map(|path| {
++            path.ancestors()
++                .skip(1)
++                .map(Path::to_path_buf)
++                .collect::<Vec<_>>()
++        })
++        .filter(|ancestor| {
++            ancestor
++                .parent()
++                .is_some_and(|parent| inside(parent, &writes))
++        })
 +        .collect();
 +    pinned.sort_by_key(|path| path.components().count());
 +    pinned.dedup();
-+    let failed = |step: &str| format!("sandbox_unavailable: mount layer: {step}: {}", std::io::Error::last_os_error());
++    let failed = |step: &str| {
++        format!(
++            "sandbox_unavailable: mount layer: {step}: {}",
++            std::io::Error::last_os_error()
++        )
++    };
 +    let entered = if in_userns {
 +        unsafe { libc::unshare(libc::CLONE_NEWNS) == 0 }
 +    } else {
@@ -122021,7 +122261,13 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +        Some(c"devpts"),
 +        libc::MS_NOSUID | libc::MS_NOEXEC,
 +        Some(c"newinstance,ptmxmode=0666,mode=0620"),
-+    ) && mount(Some(c"/dev/pts/ptmx"), c"/dev/ptmx", None, libc::MS_BIND, None);
++    ) && mount(
++        Some(c"/dev/pts/ptmx"),
++        c"/dev/ptmx",
++        None,
++        libc::MS_BIND,
++        None,
++    );
 +    if !terminals {
 +        residual.push(PathBuf::from("/dev/pts"));
 +    }
@@ -122030,7 +122276,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +
 +/// The first missing component of a path whose parent lies inside a write root.
 +fn first_missing(path: &Path, writes: &[PathBuf]) -> Option<PathBuf> {
-+    let missing = path.ancestors().take_while(|ancestor| std::fs::symlink_metadata(ancestor).is_err()).last()?;
++    let missing = path
++        .ancestors()
++        .take_while(|ancestor| std::fs::symlink_metadata(ancestor).is_err())
++        .last()?;
 +    let parent = missing.parent()?.canonicalize().ok()?;
 +    inside(&parent, writes).then(|| parent.join(missing.file_name().unwrap_or_default()))
 +}
@@ -122100,7 +122349,9 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +        use std::io::Seek;
 +        use std::io::Write;
 +        use std::os::fd::AsRawFd;
-+        let lock = locks.as_deref().and_then(|directory| lock_file(directory, &path));
++        let lock = locks
++            .as_deref()
++            .and_then(|directory| lock_file(directory, &path));
 +        if let Some(lock) = &lock {
 +            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH) };
 +        }
@@ -122111,7 +122362,11 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +        let created = if directory {
 +            std::fs::create_dir(&path)
 +        } else {
-+            std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(drop)
++            std::fs::OpenOptions::new()
++                .write(true)
++                .create_new(true)
++                .open(&path)
++                .map(drop)
 +        };
 +        match created {
 +            Ok(()) => {
@@ -122127,11 +122382,22 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +                    let _ = lock.rewind();
 +                    let _ = lock.read_to_string(&mut recorded);
 +                }
-+                if identity(&path).as_deref() != Some(recorded.as_str()) && std::fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
-+                    return Err(format!("sandbox_unavailable: {} is a symbolic link", path.display()));
++                if identity(&path).as_deref() != Some(recorded.as_str())
++                    && std::fs::symlink_metadata(&path)
++                        .is_ok_and(|found| found.file_type().is_symlink())
++                {
++                    return Err(format!(
++                        "sandbox_unavailable: {} is a symbolic link",
++                        path.display()
++                    ));
 +                }
 +            }
-+            Err(error) => return Err(format!("sandbox_unavailable: placeholder {}: {error}", path.display())),
++            Err(error) => {
++                return Err(format!(
++                    "sandbox_unavailable: placeholder {}: {error}",
++                    path.display()
++                ));
++            }
 +        }
 +        placeholders.push(Placeholder { path, lock });
 +    }
@@ -122175,27 +122441,54 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +/// One line on the layers sandboxed programs get here.
 +pub fn summary() -> String {
 +    match probe() {
-+        Ok(abi) if pids_work() => format!("Landlock {abi}, seccomp, private mounts, terminals and processes"),
-+        Ok(abi) if namespaces_work() => format!("Landlock {abi}, seccomp, private mounts and terminals; other processes stay visible"),
-+        Ok(abi) => format!("Landlock {abi}, seccomp; no user namespaces, so the weaker fallback layer"),
++        Ok(abi) if pids_work() => {
++            format!("Landlock {abi}, seccomp, private mounts, terminals and processes")
++        }
++        Ok(abi) if namespaces_work() => format!(
++            "Landlock {abi}, seccomp, private mounts and terminals; other processes stay visible"
++        ),
++        Ok(abi) => {
++            format!("Landlock {abi}, seccomp; no user namespaces, so the weaker fallback layer")
++        }
 +        Err(error) => format!("unavailable: {error}"),
 +    }
 +}
 +
 +fn boundary(policy: &Policy) -> Result<Enforced, String> {
 +    let mut layers = vec!["container-boundary".to_owned()];
-+    if policy.confine_files && namespaces_work() && matches!(mount_layer(policy, false), Ok(Some(_))) {
++    if policy.confine_files
++        && namespaces_work()
++        && matches!(mount_layer(policy, false), Ok(Some(_)))
++    {
 +        layers.push("mounts".into());
 +    }
 +    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
-+    let network = if policy.loopback || !policy.unix_sockets.is_empty() { Network::All } else { policy.network };
-+    let rules = filter_rules(6, &Policy { network, ..Policy::default() }, false);
++    let network = if policy.loopback || !policy.unix_sockets.is_empty() {
++        Network::All
++    } else {
++        policy.network
++    };
++    let rules = filter_rules(
++        6,
++        &Policy {
++            network,
++            ..Policy::default()
++        },
++        false,
++    );
 +    match seccomp::load(&seccomp::program(&rules), 0) {
 +        Ok(_) => layers.insert(1, "seccomp".into()),
-+        Err(error) if network != Network::All => return Err(format!("sandbox_unavailable: no seccomp to deny the network: {error}")),
++        Err(error) if network != Network::All => {
++            return Err(format!(
++                "sandbox_unavailable: no seccomp to deny the network: {error}"
++            ));
++        }
 +        Err(_) => {}
 +    }
-+    Ok(Enforced { layers: layers.join(" "), listener: None })
++    Ok(Enforced {
++        layers: layers.join(" "),
++        listener: None,
++    })
 +}
 +
 +/// Applies the policy to the calling process.
@@ -122203,7 +122496,11 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    if policy.container_boundary {
 +        return boundary(policy);
 +    }
-+    let residual = if policy.confine_files { mount_layer(policy, false)? } else { None };
++    let residual = if policy.confine_files {
++        mount_layer(policy, false)?
++    } else {
++        None
++    };
 +    confine(policy, residual, false)
 +}
 +
@@ -122214,10 +122511,16 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    confine(policy, residual, true)
 +}
 +
-+fn confine(policy: &Policy, residual: Option<Vec<PathBuf>>, isolated: bool) -> Result<Enforced, String> {
++fn confine(
++    policy: &Policy,
++    residual: Option<Vec<PathBuf>>,
++    isolated: bool,
++) -> Result<Enforced, String> {
 +    let abi = effective_abi(policy)?;
 +    let layered = residual.is_some();
-+    let private_terminals = residual.as_ref().is_some_and(|residual| !residual.iter().any(|path| path == Path::new("/dev/pts")));
++    let private_terminals = residual
++        .as_ref()
++        .is_some_and(|residual| !residual.iter().any(|path| path == Path::new("/dev/pts")));
 +    let carved;
 +    let policy = if let Some(residual) = residual {
 +        let writes = canonical_roots(&policy.write);
@@ -122226,19 +122529,34 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +                .iter()
 +                .filter(|path| {
 +                    residual.contains(path)
-+                        || !inside(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()), &writes)
++                        || !inside(
++                            &path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
++                            &writes,
++                        )
 +                })
 +                .cloned()
 +                .collect()
 +        };
 +        let mut protected = kept(&policy.protected);
-+        protected.extend(residual.iter().filter(|path| *path == Path::new("/dev/pts")).cloned());
-+        carved = Policy { read_only: kept(&policy.read_only), protected, ..policy.clone() };
++        protected.extend(
++            residual
++                .iter()
++                .filter(|path| *path == Path::new("/dev/pts"))
++                .cloned(),
++        );
++        carved = Policy {
++            read_only: kept(&policy.read_only),
++            protected,
++            ..policy.clone()
++        };
 +        &carved
 +    } else if policy.confine_files {
 +        let mut protected = policy.protected.clone();
 +        protected.push("/dev/pts".into());
-+        carved = Policy { protected, ..policy.clone() };
++        carved = Policy {
++            protected,
++            ..policy.clone()
++        };
 +        &carved
 +    } else {
 +        policy
@@ -122270,8 +122588,15 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    if let Some(ruleset) = ruleset {
 +        ruleset.restrict_self()?;
 +    }
-+    let listener = seccomp::load(&program, if listen { SECCOMP_FILTER_FLAG_NEW_LISTENER } else { 0 })
-+        .map_err(|error| format!("sandbox_unavailable: seccomp: {error}"))?;
++    let listener = seccomp::load(
++        &program,
++        if listen {
++            SECCOMP_FILTER_FLAG_NEW_LISTENER
++        } else {
++            0
++        },
++    )
++    .map_err(|error| format!("sandbox_unavailable: seccomp: {error}"))?;
 +    let mut layers = vec!["seccomp".to_owned()];
 +    if listen {
 +        layers.push("supervisor".into());
@@ -122285,7 +122610,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    if isolated {
 +        layers.push("pids".into());
 +    }
-+    Ok(Enforced { layers: layers.join(" "), listener: listen.then_some(listener) })
++    Ok(Enforced {
++        layers: layers.join(" "),
++        listener: listen.then_some(listener),
++    })
 +}
 +
 +fn single_threaded() -> bool {
@@ -122303,10 +122631,15 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +/// Locks the calling process down for good; runs before any other thread exists because Landlock binds only the caller.
 +pub fn lock_runner(abi: Option<u32>) -> Result<(), String> {
 +    if !single_threaded() {
-+        return Err("runner_sandbox_unavailable: the runner must lock down before starting threads".into());
++        return Err(
++            "runner_sandbox_unavailable: the runner must lock down before starting threads".into(),
++        );
 +    }
-+    let abi = effective_abi(&Policy { abi, ..Policy::default() })
-+        .map_err(|error| error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))?;
++    let abi = effective_abi(&Policy {
++        abi,
++        ..Policy::default()
++    })
++    .map_err(|error| error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))?;
 +    let pid = std::process::id();
 +    let mut rules: Vec<PathRule> = [
 +        ("/sys/devices/system/cpu", landlock::READ),
@@ -122315,7 +122648,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +        ("/dev/null", landlock::READ_FILE | landlock::WRITE_FILE),
 +    ]
 +    .into_iter()
-+    .map(|(path, access)| PathRule { path: path.into(), access })
++    .map(|(path, access)| PathRule {
++        path: path.into(),
++        access,
++    })
 +    .collect();
 +    rules.push(PathRule {
 +        path: PathBuf::from(format!("/proc/{pid}")),
@@ -122347,7 +122683,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +        .map(|nr| Rule::always(nr, deny)),
 +    );
 +    #[cfg(target_arch = "x86_64")]
-+    filter.extend([Rule::always(libc::SYS_fork, deny), Rule::always(libc::SYS_vfork, deny)]);
++    filter.extend([
++        Rule::always(libc::SYS_fork, deny),
++        Rule::always(libc::SYS_vfork, deny),
++    ]);
 +    filter.push(Rule::always(libc::SYS_clone3, seccomp::errno(libc::ENOSYS)));
 +    filter.push(Rule {
 +        nr: libc::SYS_clone,
@@ -122359,11 +122698,22 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +        tests: vec![Test::Ne(0, pid), Test::Ne(0, 0)],
 +        action: deny,
 +    });
-+    for nr in [libc::SYS_tgkill, libc::SYS_rt_sigqueueinfo, libc::SYS_rt_tgsigqueueinfo] {
-+        filter.push(Rule { nr, tests: vec![Test::Ne(0, pid)], action: deny });
++    for nr in [
++        libc::SYS_tgkill,
++        libc::SYS_rt_sigqueueinfo,
++        libc::SYS_rt_tgsigqueueinfo,
++    ] {
++        filter.push(Rule {
++            nr,
++            tests: vec![Test::Ne(0, pid)],
++            action: deny,
++        });
 +    }
 +    let program = seccomp::program(&filter);
-+    let no_core = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
++    let no_core = libc::rlimit {
++        rlim_cur: 0,
++        rlim_max: 0,
++    };
 +    let failed = |step: &str| {
 +        format!(
 +            "runner_sandbox_unavailable: {step}: {}",
@@ -122384,7 +122734,8 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +    ruleset
 +        .restrict_self()
 +        .map_err(|error| error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))?;
-+    seccomp::load(&program, 0).map_err(|error| format!("runner_sandbox_unavailable: seccomp: {error}"))?;
++    seccomp::load(&program, 0)
++        .map_err(|error| format!("runner_sandbox_unavailable: seccomp: {error}"))?;
 +    Ok(())
 +}
 +
@@ -122393,10 +122744,10 @@ index 0000000000000000000000000000000000000000..0791207634a78b9ad1d3ebd503339f13
 +mod tests;
 diff --git a/codex-rs/omd/sandbox/src/linux_tests.rs b/codex-rs/omd/sandbox/src/linux_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..071cc49619e225a90f42b3f059cb9a58a7a4d949
+index 0000000000000000000000000000000000000000..4fba5d6db3d0b3a0e238a8c48f2ff788c738658b
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/linux_tests.rs
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,114 @@
 +use super::*;
 +use crate::landlock::READ;
 +use crate::landlock::READ_DIR;
@@ -122404,7 +122755,10 @@ index 0000000000000000000000000000000000000000..071cc49619e225a90f42b3f059cb9a58
 +use std::path::Path;
 +
 +fn access(rules: &[PathRule], path: &Path) -> Option<u64> {
-+    rules.iter().find(|rule| rule.path == path).map(|rule| rule.access)
++    rules
++        .iter()
++        .find(|rule| rule.path == path)
++        .map(|rule| rule.access)
 +}
 +
 +#[test]
@@ -122436,7 +122790,10 @@ index 0000000000000000000000000000000000000000..071cc49619e225a90f42b3f059cb9a58
 +    let root = temp.path().canonicalize().unwrap();
 +    std::fs::create_dir_all(root.join(".git/objects")).unwrap();
 +    std::fs::create_dir_all(root.join("src")).unwrap();
-+    let rules = landlock::compile(&[(root.clone(), WRITE)], &Carve::new(&[], &[root.join(".git")]));
++    let rules = landlock::compile(
++        &[(root.clone(), WRITE)],
++        &Carve::new(&[], &[root.join(".git")]),
++    );
 +    assert_eq!(access(&rules, &root), Some(READ_DIR));
 +    assert_eq!(access(&rules, &root.join(".git")), Some(READ));
 +    assert_eq!(access(&rules, &root.join("src")), Some(WRITE));
@@ -122444,20 +122801,61 @@ index 0000000000000000000000000000000000000000..071cc49619e225a90f42b3f059cb9a58
 +
 +#[test]
 +fn each_abi_fills_its_own_gaps() {
-+    let has = |abi, nr: i64| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == nr && rule.tests.is_empty());
++    let has = |abi, nr: i64| {
++        filter_rules(
++            abi,
++            &Policy {
++                network: Network::All,
++                ..Policy::default()
++            },
++            false,
++        )
++        .iter()
++        .any(|rule| rule.nr == nr && rule.tests.is_empty())
++    };
 +    assert!(has(2, libc::SYS_truncate));
 +    assert!(!has(3, libc::SYS_truncate));
-+    let narrowed = |abi| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1);
++    let narrowed = |abi| {
++        filter_rules(
++            abi,
++            &Policy {
++                network: Network::All,
++                ..Policy::default()
++            },
++            false,
++        )
++        .iter()
++        .any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1)
++    };
 +    assert!(narrowed(4));
 +    assert!(!narrowed(5));
 +    assert!(has(6, libc::SYS_ptrace) && has(6, libc::SYS_keyctl) && has(6, libc::SYS_mount));
-+    let network = |mode| filter_rules(6, &Policy { network: mode, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_connect);
++    let network = |mode| {
++        filter_rules(
++            6,
++            &Policy {
++                network: mode,
++                ..Policy::default()
++            },
++            false,
++        )
++        .iter()
++        .any(|rule| rule.nr == libc::SYS_connect)
++    };
 +    assert!(network(Network::None));
 +    assert!(!network(Network::Unix) && !network(Network::All));
 +    let notified = |abi, loopback| {
-+        let policy = Policy { confine_files: true, loopback, ..Policy::default() };
++        let policy = Policy {
++            confine_files: true,
++            loopback,
++            ..Policy::default()
++        };
 +        let rules = filter_rules(abi, &policy, false);
-+        let notify = |nr| rules.iter().any(|rule| rule.nr == nr && rule.action == RET_USER_NOTIF);
++        let notify = |nr| {
++            rules
++                .iter()
++                .any(|rule| rule.nr == nr && rule.action == RET_USER_NOTIF)
++        };
 +        (notify(libc::SYS_connect), notify(libc::SYS_kill))
 +    };
 +    assert_eq!(notified(6, false), (false, false));
@@ -122466,10 +122864,10 @@ index 0000000000000000000000000000000000000000..071cc49619e225a90f42b3f059cb9a58
 +}
 diff --git a/codex-rs/omd/sandbox/src/main.rs b/codex-rs/omd/sandbox/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..94521de7d208801b1a11deaf73fae75674d12810
+index 0000000000000000000000000000000000000000..42e934db69ebac147b99dcceed959042067b8096
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/main.rs
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,49 @@
 +#[cfg(target_os = "linux")]
 +fn main() {
 +    let mut args = std::env::args().skip(1);
@@ -122484,11 +122882,12 @@ index 0000000000000000000000000000000000000000..94521de7d208801b1a11deaf73fae756
 +    if args.next().as_deref() != Some("--policy") {
 +        fail("usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]".into());
 +    }
-+    let policy: codex_omd_sandbox::Policy = match args.next().map(|text| serde_json::from_str(&text)) {
-+        Some(Ok(policy)) => policy,
-+        Some(Err(error)) => fail(format!("sandbox_policy_invalid: {error}")),
-+        None => fail("sandbox_policy_invalid: missing policy".into()),
-+    };
++    let policy: codex_omd_sandbox::Policy =
++        match args.next().map(|text| serde_json::from_str(&text)) {
++            Some(Ok(policy)) => policy,
++            Some(Err(error)) => fail(format!("sandbox_policy_invalid: {error}")),
++            None => fail("sandbox_policy_invalid: missing policy".into()),
++        };
 +    if args.next().as_deref() != Some("--") {
 +        fail("usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]".into());
 +    }
@@ -122520,10 +122919,10 @@ index 0000000000000000000000000000000000000000..94521de7d208801b1a11deaf73fae756
 +}
 diff --git a/codex-rs/omd/sandbox/src/seccomp.rs b/codex-rs/omd/sandbox/src/seccomp.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..865f334ae83065a69581bc9b9763b192adf78e1c
+index 0000000000000000000000000000000000000000..8e686dbafe88c3e17877d69684385cf5a4d3ab58
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/seccomp.rs
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,142 @@
 +use libc::sock_filter;
 +
 +const LD_W_ABS: u16 = 0x20;
@@ -122568,12 +122967,21 @@ index 0000000000000000000000000000000000000000..865f334ae83065a69581bc9b9763b192
 +
 +impl Rule {
 +    pub(crate) fn always(nr: i64, action: u32) -> Self {
-+        Self { nr, tests: Vec::new(), action }
++        Self {
++            nr,
++            tests: Vec::new(),
++            action,
++        }
 +    }
 +}
 +
 +fn statement(code: u16, k: u32) -> sock_filter {
-+    sock_filter { code, jt: 0, jf: 0, k }
++    sock_filter {
++        code,
++        jt: 0,
++        jf: 0,
++        k,
++    }
 +}
 +
 +fn jump(code: u16, k: u32, jt: u8, jf: u8) -> sock_filter {
@@ -122659,10 +123067,10 @@ index 0000000000000000000000000000000000000000..865f334ae83065a69581bc9b9763b192
 +}
 diff --git a/codex-rs/omd/sandbox/src/supervisor.rs b/codex-rs/omd/sandbox/src/supervisor.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb51483621
+index 0000000000000000000000000000000000000000..48337f2f40e1f00feb9f622eecfc4496266480fc
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/supervisor.rs
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,879 @@
 +use crate::Policy;
 +use crate::linux::Placeholder;
 +use crate::linux::enforce;
@@ -122744,19 +123152,40 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +
 +/// Opens each granted socket once, so a path swapped later cannot redirect the grant.
 +fn pin(policy: &Policy) -> Result<Vec<Pinned>, String> {
-+    let writes: Vec<PathBuf> = policy.write.iter().filter_map(|path| path.canonicalize().ok()).collect();
++    let writes: Vec<PathBuf> = policy
++        .write
++        .iter()
++        .filter_map(|path| path.canonicalize().ok())
++        .collect();
 +    policy
 +        .unix_sockets
 +        .iter()
 +        .map(|path| {
-+            let refused = |why: &str| format!("sandbox_unavailable: socket {}: {why}", path.display());
-+            let parent = path.parent().and_then(|parent| parent.canonicalize().ok()).ok_or_else(|| refused("missing"))?;
-+            if writes.iter().any(|root| parent.starts_with(root) && root != Path::new("/")) {
++            let refused =
++                |why: &str| format!("sandbox_unavailable: socket {}: {why}", path.display());
++            let parent = path
++                .parent()
++                .and_then(|parent| parent.canonicalize().ok())
++                .ok_or_else(|| refused("missing"))?;
++            if writes
++                .iter()
++                .any(|root| parent.starts_with(root) && root != Path::new("/"))
++            {
 +                return Err(refused("the command can write its directory"));
 +            }
-+            let name = std::ffi::CString::new(parent.join(path.file_name().unwrap_or_default()).as_os_str().as_bytes())
-+                .map_err(|_| refused("invalid path"))?;
-+            let fd = unsafe { libc::open(name.as_ptr(), libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
++            let name = std::ffi::CString::new(
++                parent
++                    .join(path.file_name().unwrap_or_default())
++                    .as_os_str()
++                    .as_bytes(),
++            )
++            .map_err(|_| refused("invalid path"))?;
++            let fd = unsafe {
++                libc::open(
++                    name.as_ptr(),
++                    libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
++                )
++            };
 +            if fd < 0 {
 +                return Err(refused(&std::io::Error::last_os_error().to_string()));
 +            }
@@ -122790,9 +123219,19 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +        }
 +        libc::close(pair[0]);
 +        let mut copy = 0u64;
-+        let copied = child > 0 && read(child, (&raw const probe) as u64, (&raw mut copy).cast(), 8) && copy == probe;
-+        let process = if copied { libc::syscall(libc::SYS_pidfd_open, child, 0) as i32 } else { -1 };
-+        let duplicate = if process >= 0 { libc::syscall(libc::SYS_pidfd_getfd, process, 0, 0) as i32 } else { -1 };
++        let copied = child > 0
++            && read(child, (&raw const probe) as u64, (&raw mut copy).cast(), 8)
++            && copy == probe;
++        let process = if copied {
++            libc::syscall(libc::SYS_pidfd_open, child, 0) as i32
++        } else {
++            -1
++        };
++        let duplicate = if process >= 0 {
++            libc::syscall(libc::SYS_pidfd_getfd, process, 0, 0) as i32
++        } else {
++            -1
++        };
 +        for fd in [duplicate, process, pair[1]] {
 +            if fd >= 0 {
 +                libc::close(fd);
@@ -122819,14 +123258,25 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    let sockets = pin(policy).unwrap_or_else(|error| fail(error));
 +    let mut pair = [0; 2];
 +    if unsafe {
-+        libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, pair.as_mut_ptr())
++        libc::socketpair(
++            libc::AF_UNIX,
++            libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
++            0,
++            pair.as_mut_ptr(),
++        )
 +    } != 0
 +    {
-+        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
++        fail(format!(
++            "sandbox_unavailable: supervisor: {}",
++            std::io::Error::last_os_error()
++        ));
 +    }
 +    let mut report = [-1; 2];
 +    if isolate && unsafe { libc::pipe2(report.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-+        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
++        fail(format!(
++            "sandbox_unavailable: supervisor: {}",
++            std::io::Error::last_os_error()
++        ));
 +    }
 +    let mask = signal_mask();
 +    unsafe {
@@ -122836,18 +123286,34 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    let parent = unsafe { libc::getpid() };
 +    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
 +    let child = if isolate {
-+        unsafe { libc::syscall(libc::SYS_clone, libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD, 0, 0, 0, 0) as i32 }
++        unsafe {
++            libc::syscall(
++                libc::SYS_clone,
++                libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD,
++                0,
++                0,
++                0,
++                0,
++            ) as i32
++        }
 +    } else {
 +        unsafe { libc::fork() }
 +    };
 +    if child < 0 {
-+        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
++        fail(format!(
++            "sandbox_unavailable: supervisor: {}",
++            std::io::Error::last_os_error()
++        ));
 +    }
 +    if child == 0 {
 +        unsafe {
 +            libc::close(pair[0]);
 +            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-+            let mut peer = libc::pollfd { fd: pair[1], events: 0, revents: 0 };
++            let mut peer = libc::pollfd {
++                fd: pair[1],
++                events: 0,
++                revents: 0,
++            };
 +            if !isolate && libc::getppid() != parent || libc::poll(&mut peer, 1, 0) != 0 {
 +                libc::_exit(126);
 +            }
@@ -122856,7 +123322,12 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +            unsafe { libc::close(report[0]) };
 +            enter_isolation(uid, gid).unwrap_or_else(|error| fail(error));
 +        }
-+        let enforced = if isolate { enforce_isolated(policy) } else { enforce(policy) }.unwrap_or_else(|error| fail(error));
++        let enforced = if isolate {
++            enforce_isolated(policy)
++        } else {
++            enforce(policy)
++        }
++        .unwrap_or_else(|error| fail(error));
 +        if let Some(listener) = enforced.listener {
 +            if let Err(error) = send_fd(pair[1], listener) {
 +                fail(format!("sandbox_unavailable: supervisor: {error}"));
@@ -122905,7 +123376,10 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()) };
 +    let child = unsafe { libc::fork() };
 +    if child < 0 {
-+        fail(format!("sandbox_unavailable: init: {}", std::io::Error::last_os_error()));
++        fail(format!(
++            "sandbox_unavailable: init: {}",
++            std::io::Error::last_os_error()
++        ));
 +    }
 +    if child == 0 {
 +        unsafe {
@@ -122925,7 +123399,11 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +                let stopped = libc::WIFSTOPPED(status);
 +                let record = [i32::from(stopped), status];
 +                unsafe {
-+                    libc::write(report, record.as_ptr().cast(), std::mem::size_of_val(&record));
++                    libc::write(
++                        report,
++                        record.as_ptr().cast(),
++                        std::mem::size_of_val(&record),
++                    );
 +                }
 +                if !stopped {
 +                    unsafe { libc::_exit(0) };
@@ -122938,16 +123416,25 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +            continue;
 +        }
 +        let info = unsafe { info.assume_init() };
-+        if info.si_code == libc::SI_QUEUE || info.si_code != libc::SI_KERNEL && unsafe { info.si_pid() } != 0 {
++        if info.si_code == libc::SI_QUEUE
++            || info.si_code != libc::SI_KERNEL && unsafe { info.si_pid() } != 0
++        {
 +            unsafe { libc::kill(child, signal) };
 +        }
 +    }
 +}
 +
 +pub fn exec(program: &str, args: &[String], layers: &str) -> ! {
-+    let error = std::process::Command::new(program).args(args).env("OMD_SANDBOX", layers).exec();
++    let error = std::process::Command::new(program)
++        .args(args)
++        .env("OMD_SANDBOX", layers)
++        .exec();
 +    eprintln!("omd-sandbox: {program}: {error}");
-+    std::process::exit(if error.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 })
++    std::process::exit(if error.kind() == std::io::ErrorKind::NotFound {
++        127
++    } else {
++        126
++    })
 +}
 +
 +fn fail(message: String) -> ! {
@@ -122959,7 +123446,8 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +fn record(report: i32) -> Option<(bool, i32)> {
 +    let mut record = [0i32; 2];
 +    let size = std::mem::size_of_val(&record);
-+    (unsafe { libc::read(report, record.as_mut_ptr().cast(), size) } == size as isize).then_some((record[0] != 0, record[1]))
++    (unsafe { libc::read(report, record.as_mut_ptr().cast(), size) } == size as isize)
++        .then_some((record[0] != 0, record[1]))
 +}
 +
 +fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, report: i32) -> ! {
@@ -123065,7 +123553,10 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    if libc::WIFSIGNALED(status) {
 +        let signal = libc::WTERMSIG(status);
 +        unsafe {
-+            let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
++            let limit = libc::rlimit {
++                rlim_cur: 0,
++                rlim_max: 0,
++            };
 +            libc::setrlimit(libc::RLIMIT_CORE, &limit);
 +            libc::signal(signal, libc::SIG_DFL);
 +            let mut only = MaybeUninit::<libc::sigset_t>::uninit();
@@ -123082,7 +123573,10 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +fn send_fd(socket: i32, fd: i32) -> std::io::Result<()> {
 +    let mut byte = [0u8; 1];
 +    let mut space = [0u8; 64];
-+    let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
++    let mut iov = libc::iovec {
++        iov_base: byte.as_mut_ptr().cast(),
++        iov_len: 1,
++    };
 +    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
 +    message.msg_iov = &mut iov;
 +    message.msg_iovlen = 1;
@@ -123104,7 +123598,10 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +fn receive_fd(socket: i32) -> Option<i32> {
 +    let mut byte = [0u8; 1];
 +    let mut space = [0u8; 64];
-+    let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
++    let mut iov = libc::iovec {
++        iov_base: byte.as_mut_ptr().cast(),
++        iov_len: 1,
++    };
 +    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
 +    message.msg_iov = &mut iov;
 +    message.msg_iovlen = 1;
@@ -123140,7 +123637,11 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +                answer(listener, request.id, verdict);
 +            });
 +        } else {
-+            answer(listener, request.id, signal_call(listener, &request, &grants));
++            answer(
++                listener,
++                request.id,
++                signal_call(listener, &request, &grants),
++            );
 +        }
 +    }
 +}
@@ -123150,7 +123651,12 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +        Verdict::Done => 0,
 +        Verdict::Error(code) => -code,
 +    };
-+    let response = Response { id, val: 0, error, flags: 0 };
++    let response = Response {
++        id,
++        val: 0,
++        error,
++        flags: 0,
++    };
 +    unsafe { libc::ioctl(listener, NOTIF_SEND as _, &response) };
 +}
 +
@@ -123191,7 +123697,11 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +        libc::SYS_pidfd_send_signal => return Verdict::Error(libc::ENOSYS),
 +        libc::SYS_kill if first == -1 => return Verdict::Error(libc::EPERM),
 +        libc::SYS_kill if first <= 0 => {
-+            let group = if first == 0 { unsafe { libc::getpgid(pid) } } else { -first };
++            let group = if first == 0 {
++                unsafe { libc::getpgid(pid) }
++            } else {
++                -first
++            };
 +            if group <= 0 || !inside(grants, group) && group != grants.supervisor {
 +                return Verdict::Error(libc::EPERM);
 +            }
@@ -123203,10 +123713,22 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +        libc::SYS_kill => return to_process(listener, request, grants, first, signal, None),
 +        libc::SYS_rt_sigqueueinfo => {
 +            let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
-+            if !read(pid, third, info.as_mut_ptr().cast(), std::mem::size_of::<libc::siginfo_t>()) {
++            if !read(
++                pid,
++                third,
++                info.as_mut_ptr().cast(),
++                std::mem::size_of::<libc::siginfo_t>(),
++            ) {
 +                return Verdict::Error(libc::EFAULT);
 +            }
-+            return to_process(listener, request, grants, first, signal, Some(unsafe { info.assume_init() }));
++            return to_process(
++                listener,
++                request,
++                grants,
++                first,
++                signal,
++                Some(unsafe { info.assume_init() }),
++            );
 +        }
 +        number => {
 +            let (group, thread, signal) = if number == libc::SYS_tkill {
@@ -123226,7 +123748,11 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +            unsafe { libc::syscall(libc::SYS_tgkill, group, thread, signal) as i32 }
 +        }
 +    };
-+    if outcome == 0 { Verdict::Done } else { Verdict::Error(errno()) }
++    if outcome == 0 {
++        Verdict::Done
++    } else {
++        Verdict::Error(errno())
++    }
 +}
 +
 +fn to_process(
@@ -123246,7 +123772,9 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    } else if !still_waiting(listener, request.id) {
 +        Verdict::Error(libc::ESRCH)
 +    } else {
-+        let info = info.as_ref().map_or(std::ptr::null(), |info| info as *const libc::siginfo_t);
++        let info = info
++            .as_ref()
++            .map_or(std::ptr::null(), |info| info as *const libc::siginfo_t);
 +        if unsafe { libc::syscall(libc::SYS_pidfd_send_signal, process, signal, info, 0) } == 0 {
 +            Verdict::Done
 +        } else {
@@ -123258,12 +123786,20 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +}
 +
 +fn errno() -> i32 {
-+    std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
++    std::io::Error::last_os_error()
++        .raw_os_error()
++        .unwrap_or(libc::EIO)
 +}
 +
 +fn read(pid: i32, address: u64, into: *mut libc::c_void, length: usize) -> bool {
-+    let local = libc::iovec { iov_base: into, iov_len: length };
-+    let remote = libc::iovec { iov_base: address as *mut libc::c_void, iov_len: length };
++    let local = libc::iovec {
++        iov_base: into,
++        iov_len: length,
++    };
++    let remote = libc::iovec {
++        iov_base: address as *mut libc::c_void,
++        iov_len: length,
++    };
 +    unsafe { libc::process_vm_readv(pid, &local, 1, &remote, 1, 0) == length as isize }
 +}
 +
@@ -123306,14 +123842,19 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +fn loopback(storage: &libc::sockaddr_storage) -> Option<()> {
 +    match i32::from(storage.ss_family) {
 +        libc::AF_INET => {
-+            let ip: &libc::sockaddr_in = unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
++            let ip: &libc::sockaddr_in =
++                unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
 +            (u32::from_be(ip.sin_addr.s_addr) >> 24 == 127).then_some(())
 +        }
 +        libc::AF_INET6 => {
-+            let ip: &libc::sockaddr_in6 = unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
++            let ip: &libc::sockaddr_in6 =
++                unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
 +            let address = std::net::Ipv6Addr::from(ip.sin6_addr.s6_addr);
-+            (address.is_loopback() || address.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback()))
-+                .then_some(())
++            (address.is_loopback()
++                || address
++                    .to_ipv4_mapped()
++                    .is_some_and(|mapped| mapped.is_loopback()))
++            .then_some(())
 +        }
 +        _ => None,
 +    }
@@ -123335,7 +123876,9 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    }
 +    let target = match i32::from(storage.ss_family) {
 +        libc::AF_UNIX if !bind => unix_target(pid, &storage, length, grants),
-+        libc::AF_INET | libc::AF_INET6 if grants.loopback => loopback(&storage).map(|()| (storage, length)),
++        libc::AF_INET | libc::AF_INET6 if grants.loopback => {
++            loopback(&storage).map(|()| (storage, length))
++        }
 +        _ => None,
 +    };
 +    let Some((target, length)) = target else {
@@ -123352,9 +123895,15 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +        } else {
 +            libc::connect(socket, pointer, length as u32)
 +        };
-+        let error = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
++        let error = std::io::Error::last_os_error()
++            .raw_os_error()
++            .unwrap_or(libc::EIO);
 +        libc::close(socket);
-+        if result == 0 { Verdict::Done } else { Verdict::Error(error) }
++        if result == 0 {
++            Verdict::Done
++        } else {
++            Verdict::Error(error)
++        }
 +    }
 +}
 +
@@ -123377,13 +123926,18 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    let path = if path.is_absolute() {
 +        path.to_owned()
 +    } else {
-+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.join(path)
++        std::fs::read_link(format!("/proc/{pid}/cwd"))
++            .ok()?
++            .join(path)
 +    };
 +    let (device, inode) = std::fs::metadata(&path).ok().map(|found| {
 +        use std::os::unix::fs::MetadataExt;
 +        (found.dev(), found.ino())
 +    })?;
-+    let pinned = grants.sockets.iter().find(|pinned| pinned.device == device && pinned.inode == inode)?;
++    let pinned = grants
++        .sockets
++        .iter()
++        .find(|pinned| pinned.device == device && pinned.inode == inode)?;
 +    let name = format!("/proc/self/fd/{}", pinned.fd);
 +    let mut target: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
 +    let out: &mut libc::sockaddr_un = unsafe { &mut *(&raw mut target).cast() };
@@ -123391,16 +123945,18 @@ index 0000000000000000000000000000000000000000..66f3a6689855aace5dc2f6b9007bd5bb
 +    for (slot, byte) in out.sun_path.iter_mut().zip(name.as_bytes()) {
 +        *slot = *byte as libc::c_char;
 +    }
-+    Some((target, std::mem::size_of::<libc::sa_family_t>() + name.len() + 1))
++    Some((
++        target,
++        std::mem::size_of::<libc::sa_family_t>() + name.len() + 1,
++    ))
 +}
 diff --git a/codex-rs/omd/sandbox/tests/sandbox.rs b/codex-rs/omd/sandbox/tests/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca46f8fc55
+index 0000000000000000000000000000000000000000..dd81c1501657f6ef2269b0fd0d86df86579d31e2
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/sandbox.rs
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,766 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
-+
 +#![cfg(target_os = "linux")]
 +
 +use codex_omd_sandbox::Network;
@@ -123413,7 +123969,12 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +    let argv = policy
 +        .wrap(
 +            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
-+            vec!["/usr/bin/python3".into(), "-I".into(), "-c".into(), script.into()],
++            vec![
++                "/usr/bin/python3".into(),
++                "-I".into(),
++                "-c".into(),
++                script.into(),
++            ],
 +        )
 +        .unwrap();
 +    let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
@@ -123424,7 +123985,9 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +
 +fn abis() -> Vec<u32> {
 +    let kernel = codex_omd_sandbox::probe().expect("Landlock and seccomp user notification");
-+    (1..=kernel).filter(|abi| [1, 2, 3, 4, 5, 6].contains(abi) || *abi == kernel).collect()
++    (1..=kernel)
++        .filter(|abi| [1, 2, 3, 4, 5, 6].contains(abi) || *abi == kernel)
++        .collect()
 +}
 +
 +struct Fixture {
@@ -123436,13 +123999,19 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +    fn new() -> Self {
 +        let temp = tempfile::tempdir().unwrap();
 +        let root = temp.path().canonicalize().unwrap();
-+        for directory in ["home/.ssh", "home/project/.git", "home/project/src", "scratch"] {
++        for directory in [
++            "home/.ssh",
++            "home/project/.git",
++            "home/project/src",
++            "scratch",
++        ] {
 +            std::fs::create_dir_all(root.join(directory)).unwrap();
 +        }
 +        std::fs::write(root.join("home/.ssh/id"), "key").unwrap();
 +        std::fs::write(root.join("home/notes"), "notes").unwrap();
 +        std::fs::write(root.join("home/project/.git/HEAD"), "ref").unwrap();
-+        std::os::unix::fs::symlink(root.join("home/.ssh/id"), root.join("home/project/key")).unwrap();
++        std::os::unix::fs::symlink(root.join("home/.ssh/id"), root.join("home/project/key"))
++            .unwrap();
 +        Self { _temp: temp, root }
 +    }
 +
@@ -123507,23 +124076,61 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +fn confined_children_reach_only_their_grants_at_every_abi() {
 +    let fixture = Fixture::new();
 +    for abi in abis() {
-+        let script = PROBE.replace("os.environ[\"ROOT\"]", &format!("{:?}", fixture.root.display().to_string()));
++        let script = PROBE.replace(
++            "os.environ[\"ROOT\"]",
++            &format!("{:?}", fixture.root.display().to_string()),
++        );
 +        let (code, output) = run(&fixture.policy(abi), &script);
 +        assert_eq!(code, 0, "abi {abi}: {output}");
 +        let verdicts = verdicts(&output);
-+        let allowed = |name: &str| verdicts.get(name).is_some_and(|verdict| verdict == "allowed");
-+        for name in ["read_notes", "list_home", "write_src", "write_scratch", "write_null", "unix_pair"] {
-+            assert!(allowed(name), "abi {abi}: {name} should be allowed: {output}");
++        let allowed = |name: &str| {
++            verdicts
++                .get(name)
++                .is_some_and(|verdict| verdict == "allowed")
++        };
++        for name in [
++            "read_notes",
++            "list_home",
++            "write_src",
++            "write_scratch",
++            "write_null",
++            "unix_pair",
++        ] {
++            assert!(
++                allowed(name),
++                "abi {abi}: {name} should be allowed: {output}"
++            );
 +        }
 +        let layers = verdicts.get("layers").cloned().unwrap_or_default();
-+        assert!(layers.starts_with(&format!("landlock-{abi},seccomp")), "{output}");
-+        assert_eq!(allowed("write_project_root"), layers.contains(",mounts"), "abi {abi}: {output}");
-+        assert!(!layers.ends_with(",pids") || layers.contains(",mounts"), "abi {abi}: {output}");
++        assert!(
++            layers.starts_with(&format!("landlock-{abi},seccomp")),
++            "{output}"
++        );
++        assert_eq!(
++            allowed("write_project_root"),
++            layers.contains(",mounts"),
++            "abi {abi}: {output}"
++        );
++        assert!(
++            !layers.ends_with(",pids") || layers.contains(",mounts"),
++            "abi {abi}: {output}"
++        );
 +        for name in [
-+            "read_key", "read_key_link", "write_git", "write_home", "write_shm", "tcp", "udp",
-+            "unix_connect", "keyctl", "ptrace",
++            "read_key",
++            "read_key_link",
++            "write_git",
++            "write_home",
++            "write_shm",
++            "tcp",
++            "udp",
++            "unix_connect",
++            "keyctl",
++            "ptrace",
 +        ] {
-+            assert!(!allowed(name), "abi {abi}: {name} should be denied: {output}");
++            assert!(
++                !allowed(name),
++                "abi {abi}: {name} should be denied: {output}"
++            );
 +        }
 +    }
 +}
@@ -123531,17 +124138,26 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +#[test]
 +fn unconfined_files_keep_unix_sockets_but_no_ip() {
 +    let (code, output) = run(
-+        &Policy { network: Network::Unix, ..Policy::default() },
++        &Policy {
++            network: Network::Unix,
++            ..Policy::default()
++        },
 +        "import socket\nsocket.socketpair()\ntry:\n    socket.socket(socket.AF_INET)\n    print('ip allowed')\nexcept OSError:\n    print('ip denied')\nprint(open('/etc/hostname').read() and 'read ok')",
 +    );
 +    assert_eq!(code, 0, "{output}");
-+    assert!(output.contains("ip denied") && output.contains("read ok"), "{output}");
++    assert!(
++        output.contains("ip denied") && output.contains("read ok"),
++        "{output}"
++    );
 +}
 +
 +#[test]
 +fn a_missing_program_fails_with_127() {
 +    let argv = Policy::default()
-+        .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), vec!["/nonexistent/program".into()])
++        .wrap(
++            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
++            vec!["/nonexistent/program".into()],
++        )
 +        .unwrap();
 +    let status = Command::new(&argv[0]).args(&argv[1..]).status().unwrap();
 +    assert_eq!(status.code(), Some(127));
@@ -123637,12 +124253,19 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +                .into(),
 +            )
 +            .unwrap();
-+        let output = Command::new(&argv[0]).args(&argv[1..]).process_group(0).output().unwrap();
++        let output = Command::new(&argv[0])
++            .args(&argv[1..])
++            .process_group(0)
++            .output()
++            .unwrap();
 +        let text = String::from_utf8_lossy(&output.stdout).into_owned()
 +            + &String::from_utf8_lossy(&output.stderr);
 +        if !codex_omd_sandbox::grants_available() {
 +            assert_eq!(output.status.code(), Some(126), "{text}");
-+            assert!(text.contains("sandbox_unavailable: socket grants"), "{text}");
++            assert!(
++                text.contains("sandbox_unavailable: socket grants"),
++                "{text}"
++            );
 +            continue;
 +        }
 +        assert_eq!(output.status.code(), Some(0), "abi {abi}: {text}");
@@ -123651,15 +124274,39 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +        assert_eq!(verdict("tcp_loopback"), "reply tcp", "abi {abi}: {text}");
 +        assert_eq!(verdict("unix_granted"), "reply unix", "abi {abi}: {text}");
 +        assert_eq!(verdict("unix_relative"), "reply unix", "abi {abi}: {text}");
-+        for name in ["bind_loopback", "kill_child", "kill_self", "kill_job", "group_self", "thread_self"] {
++        for name in [
++            "bind_loopback",
++            "kill_child",
++            "kill_self",
++            "kill_job",
++            "group_self",
++            "thread_self",
++        ] {
 +            assert_eq!(verdict(name), "allowed", "abi {abi}: {name}: {text}");
 +        }
-+        for name in ["tcp_remote", "udp", "bind_any", "fast_open", "unix_other", "kill_outside"] {
-+            assert!(verdict(name).starts_with("denied"), "abi {abi}: {name}: {text}");
++        for name in [
++            "tcp_remote",
++            "udp",
++            "bind_any",
++            "fast_open",
++            "unix_other",
++            "kill_outside",
++        ] {
++            assert!(
++                verdict(name).starts_with("denied"),
++                "abi {abi}: {name}: {text}"
++            );
 +        }
 +        let isolated = verdict("layers").ends_with(",pids");
-+        assert_eq!(verdict("kill_init") == "allowed", isolated, "abi {abi}: {text}");
-+        assert!(verdict("layers").contains(",supervisor"), "abi {abi}: {text}");
++        assert_eq!(
++            verdict("kill_init") == "allowed",
++            isolated,
++            "abi {abi}: {text}"
++        );
++        assert!(
++            verdict("layers").contains(",supervisor"),
++            "abi {abi}: {text}"
++        );
 +    }
 +    outside.kill().unwrap();
 +    outside.wait().unwrap();
@@ -123668,17 +124315,35 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +#[test]
 +fn supervised_programs_keep_their_exit_status_and_signals() {
 +    use std::os::unix::process::CommandExt;
-+    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
++    let policy = Policy {
++        confine_files: true,
++        full_read: true,
++        abi: Some(5),
++        ..Policy::default()
++    };
 +    let wrap = |script: &str| {
 +        policy
-+            .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), vec!["/bin/sh".into(), "-c".into(), script.into()])
++            .wrap(
++                Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
++                vec!["/bin/sh".into(), "-c".into(), script.into()],
++            )
 +            .unwrap()
 +    };
 +    let argv = wrap("exit 7");
-+    assert_eq!(Command::new(&argv[0]).args(&argv[1..]).status().unwrap().code(), Some(7));
++    assert_eq!(
++        Command::new(&argv[0])
++            .args(&argv[1..])
++            .status()
++            .unwrap()
++            .code(),
++        Some(7)
++    );
 +    let argv = wrap("kill -TERM $$");
 +    let status = Command::new(&argv[0]).args(&argv[1..]).status().unwrap();
-+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGTERM));
++    assert_eq!(
++        std::os::unix::process::ExitStatusExt::signal(&status),
++        Some(libc::SIGTERM)
++    );
 +    let argv = wrap("trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done");
 +    let mut child = Command::new(&argv[0])
 +        .args(&argv[1..])
@@ -123698,11 +124363,14 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +
 +fn find(token: &str) -> Option<i32> {
 +    let wanted = format!("sleep\0{token}\0");
-+    std::fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
-+        let pid = entry.file_name().to_str()?.parse::<i32>().ok()?;
-+        let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
-+        (cmdline.ends_with(wanted.as_bytes()) && alive(pid)).then_some(pid)
-+    })
++    std::fs::read_dir("/proc")
++        .ok()?
++        .flatten()
++        .find_map(|entry| {
++            let pid = entry.file_name().to_str()?.parse::<i32>().ok()?;
++            let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
++            (cmdline.ends_with(wanted.as_bytes()) && alive(pid)).then_some(pid)
++        })
 +}
 +
 +fn wait_for(token: &str) -> i32 {
@@ -123711,27 +124379,45 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +        if let Some(pid) = find(token) {
 +            return pid;
 +        }
-+        assert!(std::time::Instant::now() < deadline, "{token} never started");
++        assert!(
++            std::time::Instant::now() < deadline,
++            "{token} never started"
++        );
 +        std::thread::sleep(std::time::Duration::from_millis(10));
 +    }
 +}
 +
 +fn alive(pid: i32) -> bool {
-+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-+        .is_ok_and(|stat| stat.rsplit(')').next().is_some_and(|rest| !rest.trim_start().starts_with('Z')))
++    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
++        stat.rsplit(')')
++            .next()
++            .is_some_and(|rest| !rest.trim_start().starts_with('Z'))
++    })
 +}
 +
 +#[test]
 +fn nothing_survives_cancel_or_a_supervisor_crash() {
 +    use std::io::BufRead;
 +    use std::os::unix::process::CommandExt;
-+    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
++    let policy = Policy {
++        confine_files: true,
++        full_read: true,
++        abi: Some(5),
++        ..Policy::default()
++    };
 +    for group_kill in [true, false] {
-+        let (job, main) = (token(u32::from(group_kill) * 2 + 1), token(u32::from(group_kill) * 2 + 2));
++        let (job, main) = (
++            token(u32::from(group_kill) * 2 + 1),
++            token(u32::from(group_kill) * 2 + 2),
++        );
 +        let argv = policy
 +            .wrap(
 +                Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
-+                vec!["/bin/sh".into(), "-c".into(), format!("sleep {job} & echo started; exec sleep {main}")],
++                vec![
++                    "/bin/sh".into(),
++                    "-c".into(),
++                    format!("sleep {job} & echo started; exec sleep {main}"),
++                ],
 +            )
 +            .unwrap();
 +        let mut supervisor = Command::new(&argv[0])
@@ -123757,9 +124443,15 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +        while watched.iter().any(|pid| alive(*pid)) && std::time::Instant::now() < deadline {
 +            std::thread::sleep(std::time::Duration::from_millis(20));
 +        }
-+        assert!(!alive(pids[1]), "the sandboxed child outlived its supervisor");
++        assert!(
++            !alive(pids[1]),
++            "the sandboxed child outlived its supervisor"
++        );
 +        if group_kill {
-+            assert!(!alive(pids[0]), "a background job outlived the process group");
++            assert!(
++                !alive(pids[0]),
++                "a background job outlived the process group"
++            );
 +        } else {
 +            unsafe { libc::kill(pids[0], libc::SIGKILL) };
 +        }
@@ -123787,10 +124479,21 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +        assert_eq!(code, 0, "{output}");
 +        output.trim().parse::<f64>().unwrap()
 +    };
-+    let supervised = measure(&Policy { confine_files: true, full_read: true, loopback: true, ..Policy::default() });
-+    let direct = measure(&Policy { network: Network::All, ..Policy::default() });
++    let supervised = measure(&Policy {
++        confine_files: true,
++        full_read: true,
++        loopback: true,
++        ..Policy::default()
++    });
++    let direct = measure(&Policy {
++        network: Network::All,
++        ..Policy::default()
++    });
 +    eprintln!("connect: supervised {supervised:.3} ms, direct {direct:.3} ms");
-+    assert!(supervised < direct + 10.0, "supervised {supervised} ms, direct {direct} ms");
++    assert!(
++        supervised < direct + 10.0,
++        "supervised {supervised} ms, direct {direct} ms"
++    );
 +}
 +
 +const ESCAPES: &str = r#"
@@ -123826,18 +124529,36 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +    let fixture = Fixture::new();
 +    let mut fresh = fixture.policy(6);
 +    fresh.write.push(fixture.root.join("home"));
-+    fresh.read_only.push(fixture.root.join("home/project/.codex"));
++    fresh
++        .read_only
++        .push(fixture.root.join("home/project/.codex"));
 +    let (mut master, mut slave) = (0, 0);
 +    assert_eq!(
-+        unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) },
++        unsafe {
++            libc::openpty(
++                &mut master,
++                &mut slave,
++                std::ptr::null_mut(),
++                std::ptr::null(),
++                std::ptr::null(),
++            )
++        },
 +        0
 +    );
 +    let terminal = std::fs::read_link(format!("/proc/self/fd/{slave}")).unwrap();
 +    let runtime = fixture.root.join("runtime");
 +    std::fs::create_dir(&runtime).unwrap();
 +    let mut outside = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-+    for (abi, network) in abis().into_iter().flat_map(|abi| [(abi, Network::None), (abi, Network::All)]) {
-+        let policy = Policy { abi: Some(abi), network, loopback: network == Network::None, ..fresh.clone() };
++    for (abi, network) in abis()
++        .into_iter()
++        .flat_map(|abi| [(abi, Network::None), (abi, Network::All)])
++    {
++        let policy = Policy {
++            abi: Some(abi),
++            network,
++            loopback: network == Network::None,
++            ..fresh.clone()
++        };
 +        let argv = policy
 +            .wrap(
 +                Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
@@ -123852,9 +124573,17 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +                ],
 +            )
 +            .unwrap();
-+        let output = Command::new(&argv[0]).args(&argv[1..]).env("XDG_RUNTIME_DIR", &runtime).output().unwrap();
-+        let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
-+        assert!(!fixture.root.join("home/project/.codex").exists(), "abi {abi}: the .codex placeholder stayed: {text}");
++        let output = Command::new(&argv[0])
++            .args(&argv[1..])
++            .env("XDG_RUNTIME_DIR", &runtime)
++            .output()
++            .unwrap();
++        let text = String::from_utf8_lossy(&output.stdout).into_owned()
++            + &String::from_utf8_lossy(&output.stderr);
++        assert!(
++            !fixture.root.join("home/project/.codex").exists(),
++            "abi {abi}: the .codex placeholder stayed: {text}"
++        );
 +        if network == Network::None && !codex_omd_sandbox::grants_available() {
 +            continue;
 +        }
@@ -123862,16 +124591,43 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +        let verdicts = verdicts(&text);
 +        let verdict = |name: &str| verdicts.get(name).cloned().unwrap_or_default();
 +        let layered = verdict("layers").contains(",mounts");
-+        assert_eq!(verdict("see_outside") == "allowed", !verdict("layers").ends_with(",pids"), "abi {abi} {network:?}: {text}");
-+        assert!(verdict("codex_config").starts_with("denied"), "abi {abi} {network:?}: {text}");
-+        assert!(verdict("rename_project").starts_with("denied"), "abi {abi} {network:?}: {text}");
-+        assert!(verdict("other_terminal").starts_with("denied"), "abi {abi} {network:?}: {text}");
-+        assert!(verdict("kill_outside").starts_with("denied"), "abi {abi} {network:?}: {text}");
-+        assert_eq!(verdict("own_terminal") == "allowed", layered, "abi {abi} {network:?}: {text}");
-+        assert_eq!(verdict("top_level_file") == "allowed", layered, "abi {abi} {network:?}: {text}");
++        assert_eq!(
++            verdict("see_outside") == "allowed",
++            !verdict("layers").ends_with(",pids"),
++            "abi {abi} {network:?}: {text}"
++        );
++        assert!(
++            verdict("codex_config").starts_with("denied"),
++            "abi {abi} {network:?}: {text}"
++        );
++        assert!(
++            verdict("rename_project").starts_with("denied"),
++            "abi {abi} {network:?}: {text}"
++        );
++        assert!(
++            verdict("other_terminal").starts_with("denied"),
++            "abi {abi} {network:?}: {text}"
++        );
++        assert!(
++            verdict("kill_outside").starts_with("denied"),
++            "abi {abi} {network:?}: {text}"
++        );
++        assert_eq!(
++            verdict("own_terminal") == "allowed",
++            layered,
++            "abi {abi} {network:?}: {text}"
++        );
++        assert_eq!(
++            verdict("top_level_file") == "allowed",
++            layered,
++            "abi {abi} {network:?}: {text}"
++        );
 +        if network == Network::None {
 +            for name in ["listen_any", "sctp", "datagram_pair"] {
-+                assert!(verdict(name).starts_with("denied"), "abi {abi}: {name}: {text}");
++                assert!(
++                    verdict(name).starts_with("denied"),
++                    "abi {abi}: {name}: {text}"
++                );
 +            }
 +        }
 +    }
@@ -123886,14 +124642,27 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +#[test]
 +fn supervisors_forward_direct_signals_and_end_leftover_children() {
 +    use std::io::BufRead;
-+    let policy = Policy { confine_files: true, full_read: true, abi: Some(5), ..Policy::default() };
++    let policy = Policy {
++        confine_files: true,
++        full_read: true,
++        abi: Some(5),
++        ..Policy::default()
++    };
 +    let argv = policy
 +        .wrap(
 +            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
-+            vec!["/bin/sh".into(), "-c".into(), "trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done".into()],
++            vec![
++                "/bin/sh".into(),
++                "-c".into(),
++                "trap 'exit 3' TERM; echo ready; while :; do sleep 0.05; done".into(),
++            ],
 +        )
 +        .unwrap();
-+    let mut child = Command::new(&argv[0]).args(&argv[1..]).stdout(std::process::Stdio::piped()).spawn().unwrap();
++    let mut child = Command::new(&argv[0])
++        .args(&argv[1..])
++        .stdout(std::process::Stdio::piped())
++        .spawn()
++        .unwrap();
 +    let mut ready = [0u8; 6];
 +    std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
 +    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
@@ -123901,11 +124670,23 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +    let argv = policy
 +        .wrap(
 +            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
-+            vec!["/bin/sh".into(), "-c".into(), format!("sleep {} & echo started", token(9))],
++            vec![
++                "/bin/sh".into(),
++                "-c".into(),
++                format!("sleep {} & echo started", token(9)),
++            ],
 +        )
 +        .unwrap();
-+    let mut child = Command::new(&argv[0]).args(&argv[1..]).stdout(std::process::Stdio::piped()).spawn().unwrap();
-+    std::io::BufReader::new(child.stdout.take().unwrap()).lines().next().unwrap().unwrap();
++    let mut child = Command::new(&argv[0])
++        .args(&argv[1..])
++        .stdout(std::process::Stdio::piped())
++        .spawn()
++        .unwrap();
++    std::io::BufReader::new(child.stdout.take().unwrap())
++        .lines()
++        .next()
++        .unwrap()
++        .unwrap();
 +    let left = find(&token(9)).unwrap_or(0);
 +    child.wait().unwrap();
 +    std::thread::sleep(std::time::Duration::from_millis(50));
@@ -123928,10 +124709,14 @@ index 0000000000000000000000000000000000000000..3cadaf1c8697be6740fcc07baeb6a1ca
 +        outside.path().join("written").display().to_string()
 +    );
 +    let argv = policy
-+        .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), vec!["/usr/bin/python3".into(), "-I".into(), "-c".into(), script])
++        .wrap(
++            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
++            vec!["/usr/bin/python3".into(), "-I".into(), "-c".into(), script],
++        )
 +        .unwrap();
 +    let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
-+    let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
++    let text = String::from_utf8_lossy(&output.stdout).into_owned()
++        + &String::from_utf8_lossy(&output.stderr);
 +    assert_eq!(output.status.code(), Some(0), "{text}");
 +    assert!(outside.path().join("written").exists(), "{text}");
 +    assert!(text.contains(&format!("tcp {}", libc::EPERM)), "{text}");
@@ -137364,10 +138149,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f9934c3fe715b94434af5c7b11c6474c1367c80
+index 0000000000000000000000000000000000000000..d7d32e3df82616d2106d11617100d3e24e8a18af
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2371 @@
+@@ -0,0 +1,2372 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -138182,12 +138967,13 @@ index 0000000000000000000000000000000000000000..9f9934c3fe715b94434af5c7b11c6474
 +
 +pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
 +    let fixed = |path: &Path| {
-+        path.ancestors().all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
-+            (Some(parent), Some(name)) => parent
-+                .canonicalize()
-+                .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
-+            _ => true,
-+        })
++        path.ancestors()
++            .all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
++                (Some(parent), Some(name)) => parent
++                    .canonicalize()
++                    .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
++                _ => true,
++            })
 +    };
 +    let launchable = |path: &Path| {
 +        let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
@@ -139874,7 +140660,7 @@ index 0000000000000000000000000000000000000000..b8856c41e743275aa86b95065af45100
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a60388cb0c4820aedaff5dca867fc1fb2b6322f4
+index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e75407f49656
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
 @@ -0,0 +1,279 @@
@@ -139959,10 +140745,10 @@ index 0000000000000000000000000000000000000000..a60388cb0c4820aedaff5dca867fc1fb
 +pub use admission::VersionMarker;
 +pub use admission::WorkerLimits;
 +pub use builtins::BuiltinControls;
-+pub use codex_omd_sandbox::status as sandbox_status;
 +pub use builtins::BuiltinSnapshot;
 +pub use builtins::PROTECTED_COMMANDS;
 +pub use builtins::builtins_snapshot;
++pub use codex_omd_sandbox::status as sandbox_status;
 +pub use contract_document::ContractDocument;
 +pub use contract_document::ContractRequirement;
 +pub use contract_document::ContractResolution;
@@ -158838,10 +159624,10 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b599a1ebe54c30dfdfadaaf69ba5c81a4252d164
+index 0000000000000000000000000000000000000000..adc021ef52d4a656c941cce2c852d2d59c54ee9f
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
-@@ -0,0 +1,1222 @@
+@@ -0,0 +1,1224 @@
 +use super::Result;
 +use super::code_cache::CacheRoot;
 +use super::code_cache::CodeCache;
@@ -158903,7 +159689,9 @@ index 0000000000000000000000000000000000000000..b599a1ebe54c30dfdfadaaf69ba5c81a
 +#[cfg(not(target_os = "linux"))]
 +fn sandboxed(program: &Path) -> Result<Command> {
 +    if !cfg!(target_os = "macos") {
-+        return Err(failure("unsupported_platform: mods require macOS Seatbelt or Linux Landlock"));
++        return Err(failure(
++            "unsupported_platform: mods require macOS Seatbelt or Linux Landlock",
++        ));
 +    }
 +    let literal = serde_json::to_string(program)?;
 +    let profile = format!(
@@ -160066,10 +160854,10 @@ index 0000000000000000000000000000000000000000..b599a1ebe54c30dfdfadaaf69ba5c81a
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..38bc67fcbd88a5ba8291c5021ce70376404b2fee
+index 0000000000000000000000000000000000000000..946b8e8dcacb41bb83211b46ecf9e3d26745de05
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,639 @@
+@@ -0,0 +1,645 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -160636,7 +161424,10 @@ index 0000000000000000000000000000000000000000..38bc67fcbd88a5ba8291c5021ce70376
 +    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
 +    let socket = temp.path().join("socket");
 +    let _unix = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-+    let mut outsider = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
++    let mut outsider = std::process::Command::new("/bin/sleep")
++        .arg("30")
++        .spawn()
++        .unwrap();
 +    let mut command = sandboxed(&super::runner_path().unwrap()).unwrap();
 +    let output = command
 +        .env(
@@ -160656,7 +161447,10 @@ index 0000000000000000000000000000000000000000..38bc67fcbd88a5ba8291c5021ce70376
 +    let _ = outsider.wait();
 +    let output = String::from_utf8_lossy(&output.stdout).into_owned();
 +    for name in ["read", "write", "tcp", "unix", "signal", "fork", "exec"] {
-+        assert!(output.contains(&format!("{name}=denied")), "{name}: {output}");
++        assert!(
++            output.contains(&format!("{name}=denied")),
++            "{name}: {output}"
++        );
 +    }
 +    assert_eq!(
 +        std::fs::read_to_string(&secret).unwrap(),
@@ -193411,10 +194205,10 @@ index 0000000000000000000000000000000000000000..36b2df54333740e710b8c5c20a25b51b
 +}
 diff --git a/codex-rs/tui/src/app/mod_surface.rs b/codex-rs/tui/src/app/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..99806a7a14a60dc33e7ad2594f8d7ca044e73672
+index 0000000000000000000000000000000000000000..28b62e9db03f76677db95d5a54bfd94e5979b4d4
 --- /dev/null
 +++ b/codex-rs/tui/src/app/mod_surface.rs
-@@ -0,0 +1,3365 @@
+@@ -0,0 +1,3391 @@
 +use super::App;
 +use crate::app_event::AppEvent;
 +use crate::app_server_session::AppServerSession;
@@ -195652,7 +196446,12 @@ index 0000000000000000000000000000000000000000..99806a7a14a60dc33e7ad2594f8d7ca0
 +        .filter_map(|entry| {
 +            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
 +            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
-+            let parent = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.to_owned();
++            let parent = stat
++                .rsplit_once(')')?
++                .1
++                .split_whitespace()
++                .nth(1)?
++                .to_owned();
 +            Some(format!("{pid} {parent}\n"))
 +        })
 +        .collect()
@@ -195662,7 +196461,11 @@ index 0000000000000000000000000000000000000000..99806a7a14a60dc33e7ad2594f8d7ca0
 +fn proc_listeners(pids: &[u32]) -> String {
 +    let mut sockets = std::collections::HashMap::new();
 +    for (table, v6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
-+        for line in std::fs::read_to_string(table).unwrap_or_default().lines().skip(1) {
++        for line in std::fs::read_to_string(table)
++            .unwrap_or_default()
++            .lines()
++            .skip(1)
++        {
 +            let fields: Vec<&str> = line.split_whitespace().collect();
 +            if fields.len() < 10 || fields[3] != "0A" {
 +                continue;
@@ -195670,11 +196473,15 @@ index 0000000000000000000000000000000000000000..99806a7a14a60dc33e7ad2594f8d7ca0
 +            let Some((address, port)) = fields[1].split_once(':') else {
 +                continue;
 +            };
-+            let (Ok(port), Some(address)) = (u16::from_str_radix(port, 16), proc_address(address, v6))
++            let (Ok(port), Some(address)) =
++                (u16::from_str_radix(port, 16), proc_address(address, v6))
 +            else {
 +                continue;
 +            };
-+            sockets.insert(format!("socket:[{}]", fields[9]), format!("{address}:{port}"));
++            sockets.insert(
++                format!("socket:[{}]", fields[9]),
++                format!("{address}:{port}"),
++            );
 +        }
 +    }
 +    let mut output = String::new();
@@ -195705,11 +196512,19 @@ index 0000000000000000000000000000000000000000..99806a7a14a60dc33e7ad2594f8d7ca0
 +    Some(match (v6, bytes.len()) {
 +        (false, 4) => {
 +            let address = std::net::Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]);
-+            if address.is_unspecified() { "*".into() } else { address.to_string() }
++            if address.is_unspecified() {
++                "*".into()
++            } else {
++                address.to_string()
++            }
 +        }
 +        (true, 16) => {
 +            let address = std::net::Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?);
-+            if address.is_unspecified() { "*".into() } else { format!("[{address}]") }
++            if address.is_unspecified() {
++                "*".into()
++            } else {
++                format!("[{address}]")
++            }
 +        }
 +        _ => return None,
 +    })
@@ -196448,11 +197263,16 @@ index 0000000000000000000000000000000000000000..99806a7a14a60dc33e7ad2594f8d7ca0
 +        for (listener, address) in [(&any, "*"), (&local, "[::1]")] {
 +            let port = listener.local_addr().unwrap().port();
 +            assert!(
-+                ports.contains(&json!({"port": port, "pid": pid, "address": format!("{address}:{port}")})),
++                ports.contains(
++                    &json!({"port": port, "pid": pid, "address": format!("{address}:{port}")})
++                ),
 +                "{ports:?}"
 +            );
 +        }
-+        assert_eq!(proc_address("0100007F", false).as_deref(), Some("127.0.0.1"));
++        assert_eq!(
++            proc_address("0100007F", false).as_deref(),
++            Some("127.0.0.1")
++        );
 +    }
 +
 +    #[test]

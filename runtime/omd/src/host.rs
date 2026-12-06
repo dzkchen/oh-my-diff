@@ -812,12 +812,13 @@ impl Drop for Scratch {
 
 pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     let fixed = |path: &Path| {
-        path.ancestors().all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
-            (Some(parent), Some(name)) => parent
-                .canonicalize()
-                .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
-            _ => true,
-        })
+        path.ancestors()
+            .all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
+                (Some(parent), Some(name)) => parent
+                    .canonicalize()
+                    .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
+                _ => true,
+            })
     };
     let launchable = |path: &Path| {
         let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);

@@ -12,11 +12,12 @@ fn main() {
     if args.next().as_deref() != Some("--policy") {
         fail("usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]".into());
     }
-    let policy: codex_omd_sandbox::Policy = match args.next().map(|text| serde_json::from_str(&text)) {
-        Some(Ok(policy)) => policy,
-        Some(Err(error)) => fail(format!("sandbox_policy_invalid: {error}")),
-        None => fail("sandbox_policy_invalid: missing policy".into()),
-    };
+    let policy: codex_omd_sandbox::Policy =
+        match args.next().map(|text| serde_json::from_str(&text)) {
+            Some(Ok(policy)) => policy,
+            Some(Err(error)) => fail(format!("sandbox_policy_invalid: {error}")),
+            None => fail("sandbox_policy_invalid: missing policy".into()),
+        };
     if args.next().as_deref() != Some("--") {
         fail("usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]".into());
     }

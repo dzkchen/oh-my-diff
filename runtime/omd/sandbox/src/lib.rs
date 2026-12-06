@@ -6,9 +6,9 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 mod landlock;
 #[cfg(target_os = "linux")]
-mod seccomp;
-#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod seccomp;
 #[cfg(target_os = "linux")]
 mod supervisor;
 #[cfg(target_os = "linux")]
@@ -28,7 +28,9 @@ pub fn status() -> Option<String> {
         return None;
     }
     if container_boundary() {
-        return Some(format!("container boundary ({BOUNDARY_ENV}=container): mod processes run without OMD confinement"));
+        return Some(format!(
+            "container boundary ({BOUNDARY_ENV}=container): mod processes run without OMD confinement"
+        ));
     }
     static STATUS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     Some(
@@ -108,7 +110,9 @@ pub fn helper() -> Result<PathBuf, String> {
         .get_or_init(|| {
             let release = release_helper()?;
             let system = Path::new(SYSTEM_HELPER);
-            let same = std::fs::read(system).ok().is_some_and(|bytes| std::fs::read(&release).ok() == Some(bytes));
+            let same = std::fs::read(system)
+                .ok()
+                .is_some_and(|bytes| std::fs::read(&release).ok() == Some(bytes));
             Ok(if same { system.to_path_buf() } else { release })
         })
         .clone()
@@ -122,10 +126,16 @@ fn release_helper() -> Result<PathBuf, String> {
     if helper.is_file() {
         return Ok(helper);
     }
-    let parent = host.parent().and_then(Path::parent).map(|dir| dir.join(HELPER));
-    parent
-        .filter(|path| path.is_file())
-        .ok_or_else(|| format!("sandbox_unavailable: {HELPER} is missing beside {}", host.display()))
+    let parent = host
+        .parent()
+        .and_then(Path::parent)
+        .map(|dir| dir.join(HELPER));
+    parent.filter(|path| path.is_file()).ok_or_else(|| {
+        format!(
+            "sandbox_unavailable: {HELPER} is missing beside {}",
+            host.display()
+        )
+    })
 }
 
 #[cfg(not(target_os = "linux"))]

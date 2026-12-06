@@ -5,7 +5,10 @@ use crate::landlock::WRITE;
 use std::path::Path;
 
 fn access(rules: &[PathRule], path: &Path) -> Option<u64> {
-    rules.iter().find(|rule| rule.path == path).map(|rule| rule.access)
+    rules
+        .iter()
+        .find(|rule| rule.path == path)
+        .map(|rule| rule.access)
 }
 
 #[test]
@@ -37,7 +40,10 @@ fn read_only_paths_inside_write_roots_keep_reads_only() {
     let root = temp.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join(".git/objects")).unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();
-    let rules = landlock::compile(&[(root.clone(), WRITE)], &Carve::new(&[], &[root.join(".git")]));
+    let rules = landlock::compile(
+        &[(root.clone(), WRITE)],
+        &Carve::new(&[], &[root.join(".git")]),
+    );
     assert_eq!(access(&rules, &root), Some(READ_DIR));
     assert_eq!(access(&rules, &root.join(".git")), Some(READ));
     assert_eq!(access(&rules, &root.join("src")), Some(WRITE));
@@ -45,20 +51,61 @@ fn read_only_paths_inside_write_roots_keep_reads_only() {
 
 #[test]
 fn each_abi_fills_its_own_gaps() {
-    let has = |abi, nr: i64| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == nr && rule.tests.is_empty());
+    let has = |abi, nr: i64| {
+        filter_rules(
+            abi,
+            &Policy {
+                network: Network::All,
+                ..Policy::default()
+            },
+            false,
+        )
+        .iter()
+        .any(|rule| rule.nr == nr && rule.tests.is_empty())
+    };
     assert!(has(2, libc::SYS_truncate));
     assert!(!has(3, libc::SYS_truncate));
-    let narrowed = |abi| filter_rules(abi, &Policy { network: Network::All, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1);
+    let narrowed = |abi| {
+        filter_rules(
+            abi,
+            &Policy {
+                network: Network::All,
+                ..Policy::default()
+            },
+            false,
+        )
+        .iter()
+        .any(|rule| rule.nr == libc::SYS_ioctl && rule.tests.len() > 1)
+    };
     assert!(narrowed(4));
     assert!(!narrowed(5));
     assert!(has(6, libc::SYS_ptrace) && has(6, libc::SYS_keyctl) && has(6, libc::SYS_mount));
-    let network = |mode| filter_rules(6, &Policy { network: mode, ..Policy::default() }, false).iter().any(|rule| rule.nr == libc::SYS_connect);
+    let network = |mode| {
+        filter_rules(
+            6,
+            &Policy {
+                network: mode,
+                ..Policy::default()
+            },
+            false,
+        )
+        .iter()
+        .any(|rule| rule.nr == libc::SYS_connect)
+    };
     assert!(network(Network::None));
     assert!(!network(Network::Unix) && !network(Network::All));
     let notified = |abi, loopback| {
-        let policy = Policy { confine_files: true, loopback, ..Policy::default() };
+        let policy = Policy {
+            confine_files: true,
+            loopback,
+            ..Policy::default()
+        };
         let rules = filter_rules(abi, &policy, false);
-        let notify = |nr| rules.iter().any(|rule| rule.nr == nr && rule.action == RET_USER_NOTIF);
+        let notify = |nr| {
+            rules
+                .iter()
+                .any(|rule| rule.nr == nr && rule.action == RET_USER_NOTIF)
+        };
         (notify(libc::SYS_connect), notify(libc::SYS_kill))
     };
     assert_eq!(notified(6, false), (false, false));

@@ -576,16 +576,30 @@ impl Services {
         let canonical = |path: &Path| path.canonicalize().ok();
         let codex_home = canonical(parent.codex_home.as_path());
         let root = canonical(&host.root);
-        let routes = root.as_ref().map(|root| root.join("routes").join(&grant.mod_id));
-        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[]).iter().filter_map(|path| canonical(path)).collect();
-        let protected: Vec<PathBuf> = host.protected_paths().iter().filter_map(|path| canonical(path)).collect();
+        let routes = root
+            .as_ref()
+            .map(|root| root.join("routes").join(&grant.mod_id));
+        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[])
+            .iter()
+            .filter_map(|path| canonical(path))
+            .collect();
+        let protected: Vec<PathBuf> = host
+            .protected_paths()
+            .iter()
+            .filter_map(|path| canonical(path))
+            .collect();
         let writable = |path: &PathBuf| {
             use std::os::unix::fs::MetadataExt;
             canonical(path).as_ref() == Some(path)
-                && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
-                && codex_home.as_ref().is_some_and(|home| !path.starts_with(home))
+                && std::fs::symlink_metadata(path)
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
+                && codex_home
+                    .as_ref()
+                    .is_some_and(|home| !path.starts_with(home))
                 && (root.as_ref().is_some_and(|root| !path.starts_with(root))
-                    || routes.as_ref().is_some_and(|routes| path.starts_with(routes)))
+                    || routes
+                        .as_ref()
+                        .is_some_and(|routes| path.starts_with(routes)))
                 && (!protected.contains(path) || credentials.contains(path))
         };
         if grant.write_paths.len() > 4 || !grant.write_paths.iter().all(writable) {
@@ -601,7 +615,8 @@ impl Services {
         reads.extend(grant.read_paths.iter().cloned());
         reads.extend(grant.write_paths.iter().cloned());
         reads.push(snapshot.path().to_path_buf());
-        let named_file = |path: &PathBuf| canonical(path).is_some_and(|path| grant.write_paths.contains(&path));
+        let named_file =
+            |path: &PathBuf| canonical(path).is_some_and(|path| grant.write_paths.contains(&path));
         let mut denied = host
             .protected_paths()
             .into_iter()
@@ -650,19 +665,27 @@ impl Services {
             let profile = config.permissions.effective_permission_profile();
             let mut files = profile.file_system_sandbox_policy();
             for path in &grant.write_paths {
-                let path = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(path)
-                    .map_err(|e| e.to_string())?;
-                files.entries.push(codex_protocol::permissions::FileSystemSandboxEntry::new(
-                    FileSystemPath::Path {
-                        path: codex_utils_path_uri::PathUri::from_abs_path(&path),
-                    },
-                    FileSystemAccessMode::Write,
-                ));
+                let path =
+                    codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(path)
+                        .map_err(|e| e.to_string())?;
+                files
+                    .entries
+                    .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
+                        FileSystemPath::Path {
+                            path: codex_utils_path_uri::PathUri::from_abs_path(&path),
+                        },
+                        FileSystemAccessMode::Write,
+                    ));
             }
-            let profile = PermissionProfile::from_runtime_permissions(&files, profile.network_sandbox_policy());
+            let profile = PermissionProfile::from_runtime_permissions(
+                &files,
+                profile.network_sandbox_policy(),
+            );
             config
                 .permissions
-                .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::legacy(profile))
+                .set_permission_profile_from_session_snapshot(PermissionProfileSnapshot::legacy(
+                    profile,
+                ))
                 .map_err(|e| e.to_string())?;
         }
         if grant.network {

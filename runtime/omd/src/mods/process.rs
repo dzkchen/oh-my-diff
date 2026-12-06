@@ -59,7 +59,9 @@ fn sandboxed(program: &Path) -> Result<Command> {
 #[cfg(not(target_os = "linux"))]
 fn sandboxed(program: &Path) -> Result<Command> {
     if !cfg!(target_os = "macos") {
-        return Err(failure("unsupported_platform: mods require macOS Seatbelt or Linux Landlock"));
+        return Err(failure(
+            "unsupported_platform: mods require macOS Seatbelt or Linux Landlock",
+        ));
     }
     let literal = serde_json::to_string(program)?;
     let profile = format!(

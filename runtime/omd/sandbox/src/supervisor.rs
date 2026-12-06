@@ -79,19 +79,40 @@ fn identity(stat: &libc::stat) -> (u64, u64) {
 
 /// Opens each granted socket once, so a path swapped later cannot redirect the grant.
 fn pin(policy: &Policy) -> Result<Vec<Pinned>, String> {
-    let writes: Vec<PathBuf> = policy.write.iter().filter_map(|path| path.canonicalize().ok()).collect();
+    let writes: Vec<PathBuf> = policy
+        .write
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
     policy
         .unix_sockets
         .iter()
         .map(|path| {
-            let refused = |why: &str| format!("sandbox_unavailable: socket {}: {why}", path.display());
-            let parent = path.parent().and_then(|parent| parent.canonicalize().ok()).ok_or_else(|| refused("missing"))?;
-            if writes.iter().any(|root| parent.starts_with(root) && root != Path::new("/")) {
+            let refused =
+                |why: &str| format!("sandbox_unavailable: socket {}: {why}", path.display());
+            let parent = path
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .ok_or_else(|| refused("missing"))?;
+            if writes
+                .iter()
+                .any(|root| parent.starts_with(root) && root != Path::new("/"))
+            {
                 return Err(refused("the command can write its directory"));
             }
-            let name = std::ffi::CString::new(parent.join(path.file_name().unwrap_or_default()).as_os_str().as_bytes())
-                .map_err(|_| refused("invalid path"))?;
-            let fd = unsafe { libc::open(name.as_ptr(), libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+            let name = std::ffi::CString::new(
+                parent
+                    .join(path.file_name().unwrap_or_default())
+                    .as_os_str()
+                    .as_bytes(),
+            )
+            .map_err(|_| refused("invalid path"))?;
+            let fd = unsafe {
+                libc::open(
+                    name.as_ptr(),
+                    libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
             if fd < 0 {
                 return Err(refused(&std::io::Error::last_os_error().to_string()));
             }
@@ -125,9 +146,19 @@ pub fn grants_available() -> bool {
         }
         libc::close(pair[0]);
         let mut copy = 0u64;
-        let copied = child > 0 && read(child, (&raw const probe) as u64, (&raw mut copy).cast(), 8) && copy == probe;
-        let process = if copied { libc::syscall(libc::SYS_pidfd_open, child, 0) as i32 } else { -1 };
-        let duplicate = if process >= 0 { libc::syscall(libc::SYS_pidfd_getfd, process, 0, 0) as i32 } else { -1 };
+        let copied = child > 0
+            && read(child, (&raw const probe) as u64, (&raw mut copy).cast(), 8)
+            && copy == probe;
+        let process = if copied {
+            libc::syscall(libc::SYS_pidfd_open, child, 0) as i32
+        } else {
+            -1
+        };
+        let duplicate = if process >= 0 {
+            libc::syscall(libc::SYS_pidfd_getfd, process, 0, 0) as i32
+        } else {
+            -1
+        };
         for fd in [duplicate, process, pair[1]] {
             if fd >= 0 {
                 libc::close(fd);
@@ -154,14 +185,25 @@ pub fn supervise(
     let sockets = pin(policy).unwrap_or_else(|error| fail(error));
     let mut pair = [0; 2];
     if unsafe {
-        libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, pair.as_mut_ptr())
+        libc::socketpair(
+            libc::AF_UNIX,
+            libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+            0,
+            pair.as_mut_ptr(),
+        )
     } != 0
     {
-        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
+        fail(format!(
+            "sandbox_unavailable: supervisor: {}",
+            std::io::Error::last_os_error()
+        ));
     }
     let mut report = [-1; 2];
     if isolate && unsafe { libc::pipe2(report.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
+        fail(format!(
+            "sandbox_unavailable: supervisor: {}",
+            std::io::Error::last_os_error()
+        ));
     }
     let mask = signal_mask();
     unsafe {
@@ -171,18 +213,34 @@ pub fn supervise(
     let parent = unsafe { libc::getpid() };
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     let child = if isolate {
-        unsafe { libc::syscall(libc::SYS_clone, libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD, 0, 0, 0, 0) as i32 }
+        unsafe {
+            libc::syscall(
+                libc::SYS_clone,
+                libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::SIGCHLD,
+                0,
+                0,
+                0,
+                0,
+            ) as i32
+        }
     } else {
         unsafe { libc::fork() }
     };
     if child < 0 {
-        fail(format!("sandbox_unavailable: supervisor: {}", std::io::Error::last_os_error()));
+        fail(format!(
+            "sandbox_unavailable: supervisor: {}",
+            std::io::Error::last_os_error()
+        ));
     }
     if child == 0 {
         unsafe {
             libc::close(pair[0]);
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            let mut peer = libc::pollfd { fd: pair[1], events: 0, revents: 0 };
+            let mut peer = libc::pollfd {
+                fd: pair[1],
+                events: 0,
+                revents: 0,
+            };
             if !isolate && libc::getppid() != parent || libc::poll(&mut peer, 1, 0) != 0 {
                 libc::_exit(126);
             }
@@ -191,7 +249,12 @@ pub fn supervise(
             unsafe { libc::close(report[0]) };
             enter_isolation(uid, gid).unwrap_or_else(|error| fail(error));
         }
-        let enforced = if isolate { enforce_isolated(policy) } else { enforce(policy) }.unwrap_or_else(|error| fail(error));
+        let enforced = if isolate {
+            enforce_isolated(policy)
+        } else {
+            enforce(policy)
+        }
+        .unwrap_or_else(|error| fail(error));
         if let Some(listener) = enforced.listener {
             if let Err(error) = send_fd(pair[1], listener) {
                 fail(format!("sandbox_unavailable: supervisor: {error}"));
@@ -240,7 +303,10 @@ fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
     unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()) };
     let child = unsafe { libc::fork() };
     if child < 0 {
-        fail(format!("sandbox_unavailable: init: {}", std::io::Error::last_os_error()));
+        fail(format!(
+            "sandbox_unavailable: init: {}",
+            std::io::Error::last_os_error()
+        ));
     }
     if child == 0 {
         unsafe {
@@ -260,7 +326,11 @@ fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
                 let stopped = libc::WIFSTOPPED(status);
                 let record = [i32::from(stopped), status];
                 unsafe {
-                    libc::write(report, record.as_ptr().cast(), std::mem::size_of_val(&record));
+                    libc::write(
+                        report,
+                        record.as_ptr().cast(),
+                        std::mem::size_of_val(&record),
+                    );
                 }
                 if !stopped {
                     unsafe { libc::_exit(0) };
@@ -273,16 +343,25 @@ fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
             continue;
         }
         let info = unsafe { info.assume_init() };
-        if info.si_code == libc::SI_QUEUE || info.si_code != libc::SI_KERNEL && unsafe { info.si_pid() } != 0 {
+        if info.si_code == libc::SI_QUEUE
+            || info.si_code != libc::SI_KERNEL && unsafe { info.si_pid() } != 0
+        {
             unsafe { libc::kill(child, signal) };
         }
     }
 }
 
 pub fn exec(program: &str, args: &[String], layers: &str) -> ! {
-    let error = std::process::Command::new(program).args(args).env("OMD_SANDBOX", layers).exec();
+    let error = std::process::Command::new(program)
+        .args(args)
+        .env("OMD_SANDBOX", layers)
+        .exec();
     eprintln!("omd-sandbox: {program}: {error}");
-    std::process::exit(if error.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 })
+    std::process::exit(if error.kind() == std::io::ErrorKind::NotFound {
+        127
+    } else {
+        126
+    })
 }
 
 fn fail(message: String) -> ! {
@@ -294,7 +373,8 @@ fn fail(message: String) -> ! {
 fn record(report: i32) -> Option<(bool, i32)> {
     let mut record = [0i32; 2];
     let size = std::mem::size_of_val(&record);
-    (unsafe { libc::read(report, record.as_mut_ptr().cast(), size) } == size as isize).then_some((record[0] != 0, record[1]))
+    (unsafe { libc::read(report, record.as_mut_ptr().cast(), size) } == size as isize)
+        .then_some((record[0] != 0, record[1]))
 }
 
 fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, report: i32) -> ! {
@@ -400,7 +480,10 @@ fn mirror(status: i32) -> ! {
     if libc::WIFSIGNALED(status) {
         let signal = libc::WTERMSIG(status);
         unsafe {
-            let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            let limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
             libc::setrlimit(libc::RLIMIT_CORE, &limit);
             libc::signal(signal, libc::SIG_DFL);
             let mut only = MaybeUninit::<libc::sigset_t>::uninit();
@@ -417,7 +500,10 @@ fn mirror(status: i32) -> ! {
 fn send_fd(socket: i32, fd: i32) -> std::io::Result<()> {
     let mut byte = [0u8; 1];
     let mut space = [0u8; 64];
-    let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
+    let mut iov = libc::iovec {
+        iov_base: byte.as_mut_ptr().cast(),
+        iov_len: 1,
+    };
     let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
     message.msg_iov = &mut iov;
     message.msg_iovlen = 1;
@@ -439,7 +525,10 @@ fn send_fd(socket: i32, fd: i32) -> std::io::Result<()> {
 fn receive_fd(socket: i32) -> Option<i32> {
     let mut byte = [0u8; 1];
     let mut space = [0u8; 64];
-    let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: 1 };
+    let mut iov = libc::iovec {
+        iov_base: byte.as_mut_ptr().cast(),
+        iov_len: 1,
+    };
     let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
     message.msg_iov = &mut iov;
     message.msg_iovlen = 1;
@@ -475,7 +564,11 @@ fn serve(listener: i32, grants: Arc<Grants>) {
                 answer(listener, request.id, verdict);
             });
         } else {
-            answer(listener, request.id, signal_call(listener, &request, &grants));
+            answer(
+                listener,
+                request.id,
+                signal_call(listener, &request, &grants),
+            );
         }
     }
 }
@@ -485,7 +578,12 @@ fn answer(listener: i32, id: u64, verdict: Verdict) {
         Verdict::Done => 0,
         Verdict::Error(code) => -code,
     };
-    let response = Response { id, val: 0, error, flags: 0 };
+    let response = Response {
+        id,
+        val: 0,
+        error,
+        flags: 0,
+    };
     unsafe { libc::ioctl(listener, NOTIF_SEND as _, &response) };
 }
 
@@ -526,7 +624,11 @@ fn signal_call(listener: i32, request: &Notification, grants: &Grants) -> Verdic
         libc::SYS_pidfd_send_signal => return Verdict::Error(libc::ENOSYS),
         libc::SYS_kill if first == -1 => return Verdict::Error(libc::EPERM),
         libc::SYS_kill if first <= 0 => {
-            let group = if first == 0 { unsafe { libc::getpgid(pid) } } else { -first };
+            let group = if first == 0 {
+                unsafe { libc::getpgid(pid) }
+            } else {
+                -first
+            };
             if group <= 0 || !inside(grants, group) && group != grants.supervisor {
                 return Verdict::Error(libc::EPERM);
             }
@@ -538,10 +640,22 @@ fn signal_call(listener: i32, request: &Notification, grants: &Grants) -> Verdic
         libc::SYS_kill => return to_process(listener, request, grants, first, signal, None),
         libc::SYS_rt_sigqueueinfo => {
             let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
-            if !read(pid, third, info.as_mut_ptr().cast(), std::mem::size_of::<libc::siginfo_t>()) {
+            if !read(
+                pid,
+                third,
+                info.as_mut_ptr().cast(),
+                std::mem::size_of::<libc::siginfo_t>(),
+            ) {
                 return Verdict::Error(libc::EFAULT);
             }
-            return to_process(listener, request, grants, first, signal, Some(unsafe { info.assume_init() }));
+            return to_process(
+                listener,
+                request,
+                grants,
+                first,
+                signal,
+                Some(unsafe { info.assume_init() }),
+            );
         }
         number => {
             let (group, thread, signal) = if number == libc::SYS_tkill {
@@ -561,7 +675,11 @@ fn signal_call(listener: i32, request: &Notification, grants: &Grants) -> Verdic
             unsafe { libc::syscall(libc::SYS_tgkill, group, thread, signal) as i32 }
         }
     };
-    if outcome == 0 { Verdict::Done } else { Verdict::Error(errno()) }
+    if outcome == 0 {
+        Verdict::Done
+    } else {
+        Verdict::Error(errno())
+    }
 }
 
 fn to_process(
@@ -581,7 +699,9 @@ fn to_process(
     } else if !still_waiting(listener, request.id) {
         Verdict::Error(libc::ESRCH)
     } else {
-        let info = info.as_ref().map_or(std::ptr::null(), |info| info as *const libc::siginfo_t);
+        let info = info
+            .as_ref()
+            .map_or(std::ptr::null(), |info| info as *const libc::siginfo_t);
         if unsafe { libc::syscall(libc::SYS_pidfd_send_signal, process, signal, info, 0) } == 0 {
             Verdict::Done
         } else {
@@ -593,12 +713,20 @@ fn to_process(
 }
 
 fn errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)
+    std::io::Error::last_os_error()
+        .raw_os_error()
+        .unwrap_or(libc::EIO)
 }
 
 fn read(pid: i32, address: u64, into: *mut libc::c_void, length: usize) -> bool {
-    let local = libc::iovec { iov_base: into, iov_len: length };
-    let remote = libc::iovec { iov_base: address as *mut libc::c_void, iov_len: length };
+    let local = libc::iovec {
+        iov_base: into,
+        iov_len: length,
+    };
+    let remote = libc::iovec {
+        iov_base: address as *mut libc::c_void,
+        iov_len: length,
+    };
     unsafe { libc::process_vm_readv(pid, &local, 1, &remote, 1, 0) == length as isize }
 }
 
@@ -641,14 +769,19 @@ fn listen_call(listener: i32, request: &Notification) -> Verdict {
 fn loopback(storage: &libc::sockaddr_storage) -> Option<()> {
     match i32::from(storage.ss_family) {
         libc::AF_INET => {
-            let ip: &libc::sockaddr_in = unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
+            let ip: &libc::sockaddr_in =
+                unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
             (u32::from_be(ip.sin_addr.s_addr) >> 24 == 127).then_some(())
         }
         libc::AF_INET6 => {
-            let ip: &libc::sockaddr_in6 = unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
+            let ip: &libc::sockaddr_in6 =
+                unsafe { &*(storage as *const libc::sockaddr_storage).cast() };
             let address = std::net::Ipv6Addr::from(ip.sin6_addr.s6_addr);
-            (address.is_loopback() || address.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback()))
-                .then_some(())
+            (address.is_loopback()
+                || address
+                    .to_ipv4_mapped()
+                    .is_some_and(|mapped| mapped.is_loopback()))
+            .then_some(())
         }
         _ => None,
     }
@@ -670,7 +803,9 @@ fn socket_call(listener: i32, request: &Notification, grants: &Grants, bind: boo
     }
     let target = match i32::from(storage.ss_family) {
         libc::AF_UNIX if !bind => unix_target(pid, &storage, length, grants),
-        libc::AF_INET | libc::AF_INET6 if grants.loopback => loopback(&storage).map(|()| (storage, length)),
+        libc::AF_INET | libc::AF_INET6 if grants.loopback => {
+            loopback(&storage).map(|()| (storage, length))
+        }
         _ => None,
     };
     let Some((target, length)) = target else {
@@ -687,9 +822,15 @@ fn socket_call(listener: i32, request: &Notification, grants: &Grants, bind: boo
         } else {
             libc::connect(socket, pointer, length as u32)
         };
-        let error = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+        let error = std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EIO);
         libc::close(socket);
-        if result == 0 { Verdict::Done } else { Verdict::Error(error) }
+        if result == 0 {
+            Verdict::Done
+        } else {
+            Verdict::Error(error)
+        }
     }
 }
 
@@ -712,13 +853,18 @@ fn unix_target(
     let path = if path.is_absolute() {
         path.to_owned()
     } else {
-        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.join(path)
+        std::fs::read_link(format!("/proc/{pid}/cwd"))
+            .ok()?
+            .join(path)
     };
     let (device, inode) = std::fs::metadata(&path).ok().map(|found| {
         use std::os::unix::fs::MetadataExt;
         (found.dev(), found.ino())
     })?;
-    let pinned = grants.sockets.iter().find(|pinned| pinned.device == device && pinned.inode == inode)?;
+    let pinned = grants
+        .sockets
+        .iter()
+        .find(|pinned| pinned.device == device && pinned.inode == inode)?;
     let name = format!("/proc/self/fd/{}", pinned.fd);
     let mut target: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
     let out: &mut libc::sockaddr_un = unsafe { &mut *(&raw mut target).cast() };
@@ -726,5 +872,8 @@ fn unix_target(
     for (slot, byte) in out.sun_path.iter_mut().zip(name.as_bytes()) {
         *slot = *byte as libc::c_char;
     }
-    Some((target, std::mem::size_of::<libc::sa_family_t>() + name.len() + 1))
+    Some((
+        target,
+        std::mem::size_of::<libc::sa_family_t>() + name.len() + 1,
+    ))
 }

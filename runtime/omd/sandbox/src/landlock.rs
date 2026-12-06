@@ -123,7 +123,8 @@ impl Carve {
     }
 
     fn below(set: &BTreeSet<PathBuf>, path: &Path) -> bool {
-        set.iter().any(|carved| carved != path && carved.starts_with(path))
+        set.iter()
+            .any(|carved| carved != path && carved.starts_with(path))
     }
 }
 
@@ -156,15 +157,27 @@ fn grant(rules: &mut Vec<Rule>, path: &Path, access: u64, carve: &Carve, depth: 
         return;
     }
     if !split || !metadata.is_dir() {
-        let access = if metadata.is_dir() { access } else { access & FILE_RIGHTS };
-        rules.push(Rule { path: path.to_path_buf(), access });
+        let access = if metadata.is_dir() {
+            access
+        } else {
+            access & FILE_RIGHTS
+        };
+        rules.push(Rule {
+            path: path.to_path_buf(),
+            access,
+        });
         return;
     }
-    rules.push(Rule { path: path.to_path_buf(), access: READ_DIR });
+    rules.push(Rule {
+        path: path.to_path_buf(),
+        access: READ_DIR,
+    });
     let Ok(entries) = std::fs::read_dir(path) else {
         return;
     };
-    let mut children: Vec<_> = entries.filter_map(|entry| Some(entry.ok()?.path())).collect();
+    let mut children: Vec<_> = entries
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .collect();
     children.sort();
     for child in children {
         grant(rules, &child, access, carve, depth + 1);
@@ -178,7 +191,11 @@ impl Ruleset {
         let handled = handled_fs(abi);
         let attr = RulesetAttr {
             handled_access_fs: handled,
-            handled_access_net: if net && abi >= 4 { NET_BIND_TCP | NET_CONNECT_TCP } else { 0 },
+            handled_access_net: if net && abi >= 4 {
+                NET_BIND_TCP | NET_CONNECT_TCP
+            } else {
+                0
+            },
             scoped: if abi >= 6 { scoped } else { 0 },
         };
         let size = if abi >= 6 {
@@ -245,9 +262,8 @@ impl Ruleset {
     }
 
     pub(crate) fn restrict_self(&self) -> Result<(), String> {
-        let restricted = unsafe {
-            libc::syscall(libc::SYS_landlock_restrict_self, self.0.as_raw_fd(), 0u32)
-        };
+        let restricted =
+            unsafe { libc::syscall(libc::SYS_landlock_restrict_self, self.0.as_raw_fd(), 0u32) };
         if restricted < 0 {
             return Err(format!(
                 "sandbox_unavailable: landlock_restrict_self: {}",
