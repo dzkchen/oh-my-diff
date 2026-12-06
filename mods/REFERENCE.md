@@ -1078,8 +1078,8 @@ Each helper sets one part of a scenario. Pass them to `runScenario` or `scenario
 | `packages(...paths)` | Extra packages (a policy package, a user package), trusted in that order before the project |
 | `tiers({prepend, append})` | Accepted for Mod API `1.0.0` compatibility; no managed tiers exist, so the mods run as ordinary packages (see [`tiers`](#scenario-file-fields)) |
 
-- `scenario(...parts)` merges parts: queues and packages append, settings and tiers merge, and the last value of any
-  other field wins.
+- `scenario(...parts)` merges parts: queues and packages append, `environment` and tiers merge, settings merge per
+  mod, and the last value of any other field wins.
 - `runScenario(directory, ...parts)` runs the project and returns the engine trace.
 - `calls(trace, operation)` lists the trace's host calls.
 
@@ -6680,6 +6680,8 @@ rolled back from the rollout.
 | `event:image_generation` | event copy | the revised prompt |
 | `event:hook_prompt` | event copy | the prompt |
 | `event:collab_agent_tool_call` | event copy | the prompt |
+| `realtime_transcript` | realtime | a voice transcript frame |
+| `realtime_input` | realtime | voice input saved for the agent or handed to it |
 | `inter_agent_communication` | other | its text |
 | `compacted` | other | a compaction summary and its replacement history |
 | `prompt_history` | other | a prompt-recall entry |
@@ -6700,6 +6702,8 @@ long run without whitespace is cut inside a token.
   each mod whose interceptor changed the text (`mod:<id>`), and `host` when the host withheld entries.
 - A rewritten user message drops its text elements.
 - The interceptor gets no host operations.
+- Realtime transcript frames are rewritten in call order, so a slow interceptor delays the call's later realtime
+  events, including audio, until the frame is stored.
 
 Not offered:
 
@@ -6708,7 +6712,6 @@ Not offered:
 - encrypted content
 - extension-owned items (standalone web search, image generation and sleep)
 - subagent activity
-- realtime transcripts
 
 #### `history_persist` failures
 

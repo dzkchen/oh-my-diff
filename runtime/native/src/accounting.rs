@@ -176,7 +176,8 @@ fn cache_breakpoint(input: &Value, through: &Value) -> Option<(usize, usize)> {
     match through.as_u64() {
         Some(block) => {
             let block = usize::try_from(block).ok()?;
-            (block + 1 < items[user]["content"].as_array()?.len()).then_some((user, block))
+            (block < items[user]["content"].as_array()?.len().saturating_sub(1))
+                .then_some((user, block))
         }
         None => {
             let item = items[..user]
@@ -448,6 +449,7 @@ impl Accounts {
             state.retries.remove(thread);
             state.fingerprints.remove(thread);
         }
+        codex_omd::model_request::forget_queued_sections(thread);
     }
 
     pub fn take_responses(&self, thread: &str) -> Vec<Value> {
@@ -1383,8 +1385,10 @@ impl ResponseObserver for Accounts {
             .as_ref()
             .and_then(|through| cache_breakpoint(&value["input"], through))
         {
-            let mut prefix = value["input"].as_array().cloned().unwrap_or_default();
-            prefix.truncate(item + 1);
+            let mut prefix = value["input"]
+                .as_array()
+                .map(|items| items[..=item].to_vec())
+                .unwrap_or_default();
             if let Some(content) = prefix[item]["content"].as_array_mut() {
                 content.truncate(part + 1);
             }

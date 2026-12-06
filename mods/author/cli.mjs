@@ -366,7 +366,8 @@ export function watchProject(directory, store, once) {
   };
   let pending;
   const watcher = watch(directory, { recursive: true }, (_event, filename) => {
-    if (!files.has(String(filename).replaceAll('\\', '/'))) return;
+    const name = String(filename).replaceAll('\\', '/');
+    if (!files.has(name) || files.has(`${name}x`)) return;
     clearTimeout(pending);
     pending = setTimeout(tryReload, 100);
   });

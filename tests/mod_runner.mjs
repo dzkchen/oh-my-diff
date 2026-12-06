@@ -16,21 +16,21 @@ function engineOnPath() {
 }
 
 function built(root) {
-  const trees = existsSync(root) ? readdirSync(root).filter(name => name.startsWith('omd-b')) : [];
-  const found = trees.flatMap(tree => ['artifacts', 'target/release', 'target/debug'].map(place => join(root, tree, place, 'omd-runner')))
+  const trees = existsSync(root) ? readdirSync(root).filter(name => name.startsWith('omd-b')).map(tree => join(root, tree)) : [];
+  trees.push(join(root, 'omd-cache/warm-target'));
+  return trees.flatMap(tree => ['artifacts', 'target/release', 'target/debug', 'debug'].map(place => join(tree, place, 'omd-runner')))
     .filter(path => existsSync(path) && statSync(path).isFile());
-  return found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 }
 
 function locate() {
   if (process.env.OMD_TEST_RUNNER) return realpathSync(process.env.OMD_TEST_RUNNER);
   const engine = process.env.OMD_MOD_BIN ?? engineOnPath();
-  const runner = engine && join(dirname(realpathSync(engine)), 'omd-runner');
-  if (runner && existsSync(runner)) return realpathSync(runner);
+  const beside = engine && join(dirname(realpathSync(engine)), 'omd-runner');
+  const installed = beside && existsSync(beside) ? realpathSync(beside) : undefined;
   const root = process.env.OMD_WORK_ROOT ?? '/private/tmp';
-  const local = built(root);
+  const local = [...(installed ? [installed] : []), ...built(root)].sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
   if (local) {
-    process.stderr.write(`Using omd-runner from ${local}; set OMD_TEST_RUNNER to choose another\n`);
+    if (local !== installed) process.stderr.write(`Using omd-runner from ${local}; set OMD_TEST_RUNNER to choose another\n`);
     return local;
   }
   throw new Error(`omd-runner not found: set OMD_TEST_RUNNER to a built omd-runner, build one with \`python3 .github/scripts/build.py cargo NAME LOG build --locked -p codex-omd-extension -p codex-omd-runner --bins\` (searched ${root}/omd-b*/), or install Oh My Diff so one sits beside omd-mod`);
@@ -139,7 +139,7 @@ export function callback(request, host, receipts = [], { capture = error => !err
           receipt = { value: host(call) };
         } catch (error) {
           if (!capture(error)) throw error;
-          receipt = { error: error.message };
+          receipt = { error: [...String(error.message)].slice(0, 768).join('') };
         }
         let bytes = Buffer.byteLength(JSON.stringify({ call, ...receipt }));
         const separator = receipts.length ? 1 : 0;

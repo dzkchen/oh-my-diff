@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
@@ -58,6 +61,8 @@ fn sandboxed(program: &Path) -> Result<Command> {
 type Spares = (Vec<Child>, Option<Instant>);
 
 static SPARES: Mutex<Spares> = Mutex::new((Vec::new(), None));
+static REFILLING: AtomicBool = AtomicBool::new(false);
+static SPARE_EPOCH: AtomicU64 = AtomicU64::new(0);
 const RESULT_LINE_BYTES: usize = 1_048_576;
 const BUSY_RUNNERS: usize = 3;
 const IDLE_AFTER: Duration = Duration::from_secs(5);
@@ -222,21 +227,47 @@ fn spawn() -> Result<Child> {
 }
 
 fn runner(event: &Value) -> Result<Child> {
-    let mut spares = SPARES.lock().map_err(|_| failure("mod_runner_poisoned"))?;
-    let busy = spares.1.is_some_and(|last| last.elapsed() < IDLE_AFTER);
-    spares.1 = Some(Instant::now());
-    for child in spares.0.extract_if(.., exited) {
-        stop(child);
-    }
-    let warm = (!spares.0.is_empty()).then(|| spares.0.remove(0));
-    while event != "inspect" && spares.0.len() < if busy { BUSY_RUNNERS } else { 1 } {
-        match spawn() {
-            Ok(child) => spares.0.push(child),
-            Err(_) => break,
+    let (warm, wanted, missing) = {
+        let mut spares = SPARES.lock().map_err(|_| failure("mod_runner_poisoned"))?;
+        let busy = spares.1.is_some_and(|last| last.elapsed() < IDLE_AFTER);
+        spares.1 = Some(Instant::now());
+        for child in spares.0.extract_if(.., exited) {
+            stop(child);
+        }
+        let warm = (!spares.0.is_empty()).then(|| spares.0.remove(0));
+        let wanted = match (event == "inspect", busy) {
+            (true, _) => 0,
+            (false, true) => BUSY_RUNNERS,
+            (false, false) => 1,
+        };
+        (warm, wanted, wanted.saturating_sub(spares.0.len()))
+    };
+    reap();
+    if missing > 0 && !REFILLING.swap(true, Ordering::AcqRel) {
+        let epoch = SPARE_EPOCH.load(Ordering::Acquire);
+        let refill = std::thread::Builder::new().spawn(move || {
+            for _ in 0..missing {
+                if SPARE_EPOCH.load(Ordering::Acquire) != epoch {
+                    break;
+                }
+                let Ok(child) = spawn() else {
+                    break;
+                };
+                let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
+                if spares.0.len() < wanted && SPARE_EPOCH.load(Ordering::Acquire) == epoch {
+                    spares.0.push(child);
+                } else {
+                    drop(spares);
+                    stop(child);
+                    break;
+                }
+            }
+            REFILLING.store(false, Ordering::Release);
+        });
+        if refill.is_err() {
+            REFILLING.store(false, Ordering::Release);
         }
     }
-    drop(spares);
-    reap();
     warm.map_or_else(spawn, Ok)
 }
 
@@ -531,7 +562,11 @@ pub(crate) fn release_disposable_runners() {
     for runner in retire_warm(|runner| !runner.session && runner.pinned.is_none()) {
         runner.stop();
     }
-    let spares = std::mem::take(&mut SPARES.lock().unwrap_or_else(PoisonError::into_inner).0);
+    let spares = {
+        let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
+        SPARE_EPOCH.fetch_add(1, Ordering::AcqRel);
+        std::mem::take(&mut spares.0)
+    };
     for child in spares {
         stop(child);
     }
@@ -550,7 +585,11 @@ pub(super) fn stop_runners() {
     for runner in retire_warm(|_| true) {
         runner.stop();
     }
-    let spares = std::mem::take(&mut SPARES.lock().unwrap_or_else(PoisonError::into_inner).0);
+    let spares = {
+        let mut spares = SPARES.lock().unwrap_or_else(PoisonError::into_inner);
+        SPARE_EPOCH.fetch_add(1, Ordering::AcqRel);
+        std::mem::take(&mut spares.0)
+    };
     for child in spares {
         stop(child);
     }
@@ -687,6 +726,14 @@ const REUSED_RUNNERS: usize = 2;
 const MAX_POOLED_RUNNERS: usize = 16;
 static POOL_SIZES: Mutex<BTreeMap<u64, PoolSize>> = Mutex::new(BTreeMap::new());
 const WARM_IDLE: Duration = Duration::from_secs(60);
+
+#[cfg(test)]
+static TEST_POOLS: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn exclusive_pools() -> std::sync::MutexGuard<'static, ()> {
+    TEST_POOLS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 static PENDING_INSPECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 

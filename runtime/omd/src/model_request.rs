@@ -1151,6 +1151,13 @@ pub fn commit_queued_sections(thread: &str, request_id: &str, carried: &[Value])
     queue.delivered = false;
 }
 
+pub fn forget_queued_sections(thread: &str) {
+    QUEUED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(thread);
+}
+
 pub fn queued_sections_delivered(thread: &str, request_id: &str) {
     let mut queued = QUEUED
         .lock()

@@ -121,8 +121,8 @@ Each helper sets one part of a scenario. Pass them to `runScenario` or `scenario
 | `packages(...paths)` | Extra packages (a policy package, a user package), trusted in that order before the project |
 | `tiers({prepend, append})` | Accepted for Mod API `1.0.0` compatibility; no managed tiers exist, so the mods run as ordinary packages (see [`tiers`](#scenario-file-fields)) |
 
-- `scenario(...parts)` merges parts: queues and packages append, settings and tiers merge, and the last value of any
-  other field wins.
+- `scenario(...parts)` merges parts: queues and packages append, `environment` and tiers merge, settings merge per
+  mod, and the last value of any other field wins.
 - `runScenario(directory, ...parts)` runs the project and returns the engine trace.
 - `calls(trace, operation)` lists the trace's host calls.
 
