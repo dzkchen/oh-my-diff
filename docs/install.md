@@ -137,6 +137,8 @@ Linux needs:
 - seccomp user notification (Linux 5.0 or later).
 - `ssh-keygen` from the OpenSSH client, to verify the release signature.
 - Python 3.12 or later.
+- Optionally `bubblewrap` (`bwrap`) on `PATH`. Codex sandboxes its own shell commands with it; without it, `codex` starts
+  with a warning and uses its bundled copy.
 
 To check a machine, run `omd doctor` (`omd-package doctor`). Its `sandbox` line prints what `omd-sandbox --status`
 reports: the sandbox layers this machine supports. On Ubuntu its `namespaces` line says whether AppArmor restricts

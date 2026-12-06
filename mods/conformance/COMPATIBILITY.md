@@ -149,7 +149,10 @@ Not tested on Linux:
 
 - Real terminals: GNOME Terminal, Konsole, Alacritty, foot, Kitty, Ghostty and WezTerm, on Wayland or X11. Only PTY
   job-control tests and the headless client acceptance cover terminals.
-- Installing or updating from a published Linux release. None has been published.
+- Installing or updating from a published Linux release. None has been published. A locally built and signed
+  aarch64 package installed with `install.sh` for both profiles in fresh Ubuntu 24.04, Debian 13 and Alpine 3.25
+  containers, `codex` reached typeable input, and a manifest signed with another key or an archive with the wrong
+  SHA-256 was refused.
 - Building the x86_64 release binaries outside CI.
 - The full `codex-tui` test suite.
 - Arch Linux, which has no arm64 image.
