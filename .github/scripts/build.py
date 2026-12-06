@@ -205,6 +205,8 @@ def musl_tools(args):
         raise SystemExit(status)
     with output.open("a") as handle:
         handle.write(f"AWS_LC_SYS_NO_JITTER_ENTROPY=1\n{variable}=1\n")
+        if args.target == "aarch64-unknown-linux-musl":
+            handle.write("RUSTFLAGS=-Clink-arg=-fuse-ld=lld -Clink-arg=-Wl,--no-dynamic-linker\n")
     print(output)
 
 
