@@ -1,9 +1,0 @@
-agents:
-  - import_path: omd_agent:OmdCodex
-    model_name: ${OMD_BENCH_MODEL}
-    override_setup_timeout_sec: 900
-    kwargs:
-      version: "0.174.0"
-      reasoning_effort: ${OMD_BENCH_EFFORT}
-    env:
-      OMD_PROFILE: platform

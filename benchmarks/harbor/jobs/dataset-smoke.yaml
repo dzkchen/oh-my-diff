@@ -1,6 +1,0 @@
-datasets:
-  - name: terminal-bench/terminal-bench-2-1
-    version: sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a
-    task_names:
-      - terminal-bench/fix-git
-      - terminal-bench/openssl-selfsigned-cert
