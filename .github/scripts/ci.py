@@ -98,6 +98,11 @@ def helpers(suite):
     return Step("test helper binaries", cargo_step("test-helpers", "build", *packages(scope(suite)), *bins))
 
 
+def expected_namespaces(status, text):
+    missing = os.environ.get("OMD_EXPECT_NAMESPACES") == "1" and "private mounts, terminals and processes" not in text
+    return (1 if missing else status), text
+
+
 def job_steps(job, target=DARWIN):
     artifact_dir = build.work_dir(TREE) / "artifacts"
     manager = str(artifact_dir / "omd-mod")
@@ -107,7 +112,8 @@ def job_steps(job, target=DARWIN):
     if job == "linux":
         sandbox = str(build.work_dir(TREE) / "target/debug/omd-sandbox")
         return [*tree_steps(), Step("cargo test omd crates and sandbox", cargo_step("linux", "test", *packages(LINUX_CRATES))),
-                Step("sandboxed job control", ["python3", "-m", "unittest", "tests.test_linux_sandbox"], env={"OMD_SANDBOX_BIN": sandbox})]
+                Step("sandboxed job control", ["python3", "-m", "unittest", "tests.test_linux_sandbox"], env={"OMD_SANDBOX_BIN": sandbox}),
+                Step("sandbox layers", [sandbox, "--status"], check=expected_namespaces)]
     tests = ["python3", ".github/scripts/ci.py", "tests", "--suite"]
     if job == "native":
         return [*tree_steps(), helpers("native"), Step("cargo test native crates", [*tests, "native"])]

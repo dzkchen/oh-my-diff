@@ -1058,6 +1058,25 @@ class UpdateSelection(unittest.TestCase):
         self.assertEqual(self.module.pointer(self.root, "current"), older)
         self.assertFalse((self.root / "update/store-sync").exists())
 
+    def test_rollback_notes_a_system_sandbox_helper_that_differs_from_the_restored_release(self):
+        older = self.root / "releases" / ("1" * 32)
+        (older / "prefix/artifacts").mkdir(parents=True)
+        (older / "prefix/artifacts/omd-sandbox").write_text("older")
+        (older / "receipt.json").write_text(json.dumps({"schema": 1, "generation": older.name, "profile": "platform", "version": "0.0.9"}))
+        (self.current / "receipt.json").write_text(json.dumps(json.loads((self.current / "receipt.json").read_text()) | {"version": "0.1.0"}))
+        (self.root / "previous").symlink_to(older)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        profile, system = Path(scratch.name) / "profile", Path(scratch.name) / "system-helper"
+        profile.write_text("x")
+        system.write_text("newer")
+        printed = []
+        with patch.object(self.module, "APPARMOR_PROFILE", profile), patch.object(self.module, "SYSTEM_HELPER", system), \
+                patch.object(self.module, "status", return_value={"profile": "platform"}), patch.object(self.module, "package"), \
+                patch("builtins.print", side_effect=lambda *line, **keywords: printed.append(line[0])):
+            self.module.rollback(types.SimpleNamespace(json=False, session=None, upstream=None), self.root, self.root / "bin", self.current)
+        self.assertIn(self.module.STALE_HELPER, printed[0])
+
     def test_recovery_removes_only_a_store_the_interrupted_install_created(self):
         for existing in (False, True):
             with self.subTest(existing=existing), tempfile.TemporaryDirectory(dir=self.root) as temporary:
@@ -1703,8 +1722,13 @@ class UpdateSelection(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pass --bin-dir"):
             main("uninstall", "--yes")
         self.module.save(self.root, bin_dir=str(bin_dir))
-        printed = main("uninstall", "--yes")
+        with tempfile.TemporaryDirectory() as scratch:
+            profile = Path(scratch) / "left-profile"
+            profile.write_text("x")
+            with patch.object(self.module, "APPARMOR_PROFILE", profile):
+                printed = main("uninstall", "--yes")
         self.assertIn("Oh My Diff is uninstalled", printed[0])
+        self.assertIn(f"The AppArmor profile {profile} is still installed", printed[0])
         self.assertTrue((self.root / "stores").is_dir())
         self.assertFalse((self.root / "current").is_symlink() or (self.root / "releases").exists())
         self.assertEqual((bin_dir / "codex").read_text(), "upstream codex")

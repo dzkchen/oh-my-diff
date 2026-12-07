@@ -39,6 +39,7 @@ ROUTES = {"profiles": "omd_profiles"}
 APPARMOR_PROFILE = Path("/etc/apparmor.d/oh-my-diff-sandbox")
 SYSTEM_HELPER = Path("/usr/local/libexec/oh-my-diff/omd-sandbox")
 APPARMOR_RESTRICT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+APPARMOR_LOADED = Path("/sys/kernel/security/apparmor/profiles")
 APPARMOR_PATH = "/usr/sbin:/sbin:/usr/bin:/bin"
 ENABLE_NAMESPACES = "omd-package sandbox enable-namespaces"
 INSTALL_COMMAND = ("curl --proto '=https' --tlsv1.2 -fsSL "
@@ -806,12 +807,14 @@ def doctor_checks(prefix, bin_dir):
             installed = None
         if not restricted:
             add("namespaces", "ok", "AppArmor doesn't restrict unprivileged user namespaces")
-        elif installed == sandbox_profile() and system_helper_current(prefix):
-            add("namespaces", "ok", f"AppArmor restricts user namespaces; {APPARMOR_PROFILE} lets {SYSTEM_HELPER} create them")
+        elif installed == sandbox_profile() and system_helper_current(prefix) and profile_loaded() is not False:
+            add("namespaces", "ok", f"AppArmor restricts user namespaces; {APPARMOR_PROFILE} lets {SYSTEM_HELPER} create them"
+                + ("" if profile_loaded() else "; whether AppArmor loaded it needs root to check"))
         else:
             add("namespaces", "warn",
                 "kernel.apparmor_restrict_unprivileged_userns=1 and "
-                + ("the system copy of the sandbox helper is out of date" if installed == sandbox_profile()
+                + ("the system copy of the sandbox helper is out of date" if installed == sandbox_profile() and not system_helper_current(prefix)
+                   else f"AppArmor hasn't loaded {APPARMOR_PROFILE}" if installed == sandbox_profile()
                    else "the installed profile isn't the one this version writes" if installed else "no AppArmor profile allows the sandbox helper")
                 + ", so the sandbox uses its weaker layer", ENABLE_NAMESPACES)
     if "sandbox" in record:
@@ -852,6 +855,13 @@ def doctor_checks(prefix, bin_dir):
         else:
             add("updates", "ok", rules)
     return checks
+
+
+def profile_loaded():
+    try:
+        return any(line.startswith("oh-my-diff-sandbox ") for line in APPARMOR_LOADED.read_text().splitlines())
+    except OSError:
+        return None
 
 
 def system_helper_current(prefix):
@@ -895,6 +905,13 @@ def sandbox_namespaces(prefix, enable, yes):
     if support.host_target() in (None, support.MACOS_TARGET):
         raise ValueError("user namespace profiles are for Linux with AppArmor")
     if enable:
+        try:
+            restricted = APPARMOR_RESTRICT.read_text().strip() == "1"
+        except OSError:
+            restricted = False
+        if not restricted:
+            raise ValueError("kernel.apparmor_restrict_unprivileged_userns isn't 1 on this system, so user namespaces need no AppArmor profile; "
+                             "nothing was changed")
         record = load(prefix)
         if "sandbox" not in record:
             raise ValueError("this installation has no sandbox helper")
@@ -925,7 +942,17 @@ def sandbox_namespaces(prefix, enable, yes):
                 run_plan([[*plan[0][:plan[0].index("install")], "rm", "-f", str(SYSTEM_HELPER)]])
                 raise ValueError("the sandbox helper changed while it was copied; nothing was enabled. Reinstall Oh My Diff, then try again")
             plan = plan[1:]
-        run_plan(plan)
+        try:
+            run_plan(plan)
+        except ValueError as error:
+            if not enable:
+                raise
+            undo = namespace_plan(None, None, False)
+            try:
+                run_plan(undo)
+            except (OSError, ValueError):
+                raise ValueError(f"{error}; undo it with: {' && '.join(shlex.join(command) for command in undo)}") from None
+            raise ValueError(f"{error}; the profile and the helper copy were removed again") from None
     return {"profile": str(APPARMOR_PROFILE), "installed": enable}
 
 

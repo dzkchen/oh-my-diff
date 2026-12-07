@@ -474,9 +474,14 @@ class ProfileModeTests(unittest.TestCase):
             (prefix / "artifacts/omd-sandbox").write_text("helper")
             ran = []
             tools = {"apparmor_parser": "/usr/sbin/apparmor_parser", "sudo": "/usr/bin/sudo"}
+            restrict = base / "restrict"
+            restrict.write_text("1\n")
+            failing = []
 
             def run(command, **kwargs):
                 ran.append(command)
+                if command[-2:] == ["-r", str(profile)] and failing:
+                    return subprocess.CompletedProcess(command, 1, "", "File /etc/apparmor.d/x: syntax error")
                 if "-D" in command:
                     Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(command[-2], command[-1])
@@ -485,7 +490,7 @@ class ProfileModeTests(unittest.TestCase):
             def confirm(answer, root=1000):
                 return contextlib.ExitStack(), (patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"),
                                                  patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles, "SYSTEM_HELPER", system),
-                                                 patch.object(profiles.os, "geteuid", return_value=root),
+                                                 patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.os, "geteuid", return_value=root),
                                                  patch.object(profiles.shutil, "which", side_effect=lambda name, **kwargs: tools.get(name)),
                                                  patch.object(profiles.subprocess, "run", side_effect=run), patch.object(profiles, "load", return_value={"sandbox": {"sha256": expected}}),
                                                  patch.object(profiles.sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value=answer),
@@ -512,6 +517,22 @@ class ProfileModeTests(unittest.TestCase):
             self.assertEqual(install[-1], str(profile))
             self.assertEqual(load, ["sudo", "/usr/sbin/apparmor_parser", "-r", str(profile)])
             ran.clear()
+            failing.append(True)
+            with self.assertRaisesRegex(ValueError, "syntax error.*removed again"):
+                namespaces(True, True)
+            self.assertEqual(ran[-3:], [["sudo", "/usr/sbin/apparmor_parser", "-R", str(profile)], ["sudo", "rm", "-f", str(profile)],
+                                        ["sudo", "rm", "-f", str(system)]])
+            failing.clear()
+            ran.clear()
+            for value in ("0\n", None):
+                if value is None:
+                    restrict.unlink()
+                else:
+                    restrict.write_text(value)
+                with self.assertRaisesRegex(ValueError, "need no AppArmor profile"):
+                    namespaces(True, True)
+                self.assertEqual(ran, [])
+            restrict.write_text("1\n")
             with self.assertRaisesRegex(ValueError, "Cancelled"):
                 namespaces(True, False, answer="n")
             self.assertEqual(ran, [])
@@ -538,18 +559,20 @@ class ProfileModeTests(unittest.TestCase):
     def test_namespaces_need_yes_without_a_terminal_and_a_linux_host_with_a_sandbox_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
             prefix = Path(temporary).resolve() / "prefix"
-            with patch.object(profiles.support, "host_target", return_value="aarch64-apple-darwin"), \
+            restrict = Path(temporary).resolve() / "restrict"
+            restrict.write_text("1\n")
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="aarch64-apple-darwin"), \
                     self.assertRaisesRegex(ValueError, "for Linux with AppArmor"):
                 profiles.sandbox_namespaces(prefix, True, True)
-            with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
                     patch.object(profiles, "load", return_value={}), self.assertRaisesRegex(ValueError, "no sandbox helper"):
                 profiles.sandbox_namespaces(prefix, True, True)
-            with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
                     patch.object(profiles, "load", return_value={"sandbox": {}}), self.assertRaisesRegex(ValueError, "omd-sandbox is missing"):
                 profiles.sandbox_namespaces(prefix, True, True)
             (prefix / "artifacts").mkdir(parents=True)
             (prefix / "artifacts/omd-sandbox").write_text("helper")
-            with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
                     patch.object(profiles, "load", return_value={"sandbox": {}}), patch.object(profiles.os, "geteuid", return_value=0), \
                     patch.object(profiles.shutil, "which", return_value="/usr/sbin/apparmor_parser"), \
                     patch.object(profiles.sys.stdin, "isatty", return_value=False), contextlib.redirect_stderr(io.StringIO()), \
@@ -603,8 +626,15 @@ class ProfileModeTests(unittest.TestCase):
                         ("1", "ours", None, "warn", "the system copy of the sandbox helper is out of date"),
                         ("1", "ours", "older", "warn", "the system copy of the sandbox helper is out of date"),
                         ("1", "ours", "helper", "ok", f"lets {system} create them"))
-            for value, text, copy, status, detail in outcomes:
-                with self.subTest(value=value, text=text and text[:5], copy=copy):
+            loaded = base / "loaded"
+            for value, text, copy, status, detail, listing in (*[outcome + (None,) for outcome in outcomes],
+                                                                ("1", "ours", "helper", "ok", "needs root to check", "unreadable"),
+                                                                ("1", "ours", "helper", "ok", f"lets {system} create them", "oh-my-diff-sandbox (unconfined)\n"),
+                                                                ("1", "ours", "helper", "warn", f"hasn't loaded {profile}", "other (enforce)\n")):
+                with self.subTest(value=value, text=text and text[:5], copy=copy, listing=listing):
+                    loaded.unlink(missing_ok=True)
+                    if listing and listing != "unreadable":
+                        loaded.write_text(listing)
                     sysctl.write_text(value + "\n")
                     profile.unlink(missing_ok=True)
                     system.unlink(missing_ok=True)
@@ -614,7 +644,7 @@ class ProfileModeTests(unittest.TestCase):
                     if copy:
                         system.write_text(copy)
                     with patch.object(profiles, "APPARMOR_RESTRICT", sysctl), patch.object(profiles, "APPARMOR_PROFILE", profile), \
-                            patch.object(profiles, "SYSTEM_HELPER", system), \
+                            patch.object(profiles, "SYSTEM_HELPER", system), patch.object(profiles, "APPARMOR_LOADED", loaded), \
                             patch.object(profiles, "load", return_value=record), patch.object(profiles, "check"), \
                             patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
                             patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \

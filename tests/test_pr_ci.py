@@ -189,6 +189,16 @@ class HostedJobs(unittest.TestCase):
                 self.assertTrue(set(ci.HELPERS) <= set(selected))
         self.assertEqual(ci.scope("core"), ci.scope("core-integration"))
 
+    def test_linux_job_requires_the_namespace_layers_only_when_expected(self):
+        weaker = "Landlock 6, seccomp; no user namespaces, so the weaker fallback layer"
+        full = "Landlock 6, seccomp, private mounts, terminals and processes"
+        check = self.steps("linux")["sandbox layers"].check
+        with mock.patch.dict(ci.os.environ, {"OMD_EXPECT_NAMESPACES": ""}):
+            self.assertEqual(check(0, weaker)[0], 0)
+        with mock.patch.dict(ci.os.environ, {"OMD_EXPECT_NAMESPACES": "1"}):
+            self.assertEqual(check(0, full)[0], 0)
+            self.assertEqual(check(0, weaker)[0], 1)
+
     def test_jobs_build_only_the_required_test_helpers(self):
         expected = {"omd-runner", "codex", "codex-code-mode-host", "codex-message-board-mcp", "rmcp_test_server", "test_stdio_server",
                     "test_streamable_http_server", "test_mcp_2026_stdio_server", "test_mcp_2026_discovery_stdio_server"}

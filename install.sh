@@ -1129,8 +1129,10 @@ def rollback(args, root, bin_dir, current):
     settled(root, receipt(previous)["version"], held={"version": receipt(current)["version"]})
     (root / "update/ready.json").unlink(missing_ok=True)
     restored = {"restored": str(previous), "version": receipt(previous).get("version"), "profile": target["profile"],
-                "profile_label": PROFILE_LABELS[target["profile"]]}
-    report(args, restored, f"Rolled back to Oh My Diff {restored['version']} ({restored['profile_label']}).")
+                "profile_label": PROFILE_LABELS[target["profile"]],
+                **({"system_helper_stale": True} if stale_system_helper(previous) else {})}
+    report(args, restored, f"Rolled back to Oh My Diff {restored['version']} ({restored['profile_label']})."
+           + (f"\n{STALE_HELPER}" if restored.get("system_helper_stale") else ""))
 
 
 def uninstall(args, root, bin_dir, current, damage=None):
@@ -1149,7 +1151,7 @@ def uninstall(args, root, bin_dir, current, damage=None):
         replace_anyway(args, damage, "Remove it")
         refuse_sessions(root, args.session)
         restore_links(root, bin_dir)
-        result = uninstalled(root, bin_dir, purge)
+        result = left_profile(uninstalled(root, bin_dir, purge))
         return report(args, result, uninstall_text(result))
     write_json(update_dir(root) / "journal.json", {"uninstall": current.name, "bin_dir": str(bin_dir), "purge": purge})
     try:
@@ -1177,10 +1179,14 @@ def uninstall(args, root, bin_dir, current, damage=None):
             (root / "update/journal.json").unlink()
         raise
     restored = bin_dir / "codex" if upstream.parent == root / "upstream" else upstream
-    result = uninstalled(root, bin_dir, purge) | {"restored_upstream": str(restored)}
+    result = left_profile(uninstalled(root, bin_dir, purge) | {"restored_upstream": str(restored)})
+    report(args, result, uninstall_text(result))
+
+
+def left_profile(result):
     if APPARMOR_PROFILE.is_file():
         result["sandbox_profile_left"] = f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
-    report(args, result, uninstall_text(result))
+    return result
 
 
 def uninstalled(root, bin_dir, purge=False):

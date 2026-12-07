@@ -1,6 +1,7 @@
 import json
 import os
 import pty
+import re
 import select
 import sys
 import tempfile
@@ -37,8 +38,14 @@ class SandboxedTerminalTests(unittest.TestCase):
 
             try:
                 wait("$ ")
-                send("echo layers=$OMD_SANDBOX\n")
+                send('echo "layers=$OMD_SANDBOX;"\n')
                 wait("layers=landlock-")
+                if os.environ.get("OMD_EXPECT_NAMESPACES") == "1":
+                    wait(";\r\n")
+                    layers = re.findall(r"layers=(landlock-[^;\r\n]*);", output.decode(errors="replace"))
+                    self.assertTrue(layers, output.decode(errors="replace"))
+                    for layer in ("mounts", "pids"):
+                        self.assertIn(layer, re.split(r"[ ,]", layers[-1]), layers[-1])
                 send("sleep 30\n")
                 time.sleep(0.5)
                 send("\x1a")

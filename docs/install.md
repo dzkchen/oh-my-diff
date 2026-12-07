@@ -93,7 +93,8 @@ omd-package sandbox enable-namespaces
 It is optional and changes the system, so it prints the profile and the exact commands first and asks before it runs
 them with `sudo` (`--yes` skips the question). It copies `omd-sandbox` to the root-owned
 `/usr/local/libexec/oh-my-diff/omd-sandbox`, writes `/etc/apparmor.d/oh-my-diff-sandbox`, which attaches only to that
-copy, and loads the profile with `apparmor_parser -r`. The profile doesn't attach to anything in your OMD folder, so a
+copy, and loads the profile with `apparmor_parser -r`. It stops without changing anything when that setting isn't 1, and removes
+what it added if `apparmor_parser` fails. The profile doesn't attach to anything in your OMD folder, so a
 program running as you can't gain user namespaces by writing a binary there. Oh My Diff uses the system copy while it is
 byte-identical to the helper of the installed release. After an update changes the helper, run the command again to
 refresh the copy; the installer and `omd update` print a note when the copy differs, and until then the sandbox uses
@@ -126,7 +127,11 @@ which ones are on. Esc closes it; if you typed a search, the first Esc clears th
 ## Linux
 
 OMD ships static binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and the install command
-above works on Linux as it does on macOS. The
+above works on Linux as it does on macOS. Until the first stable release with Linux packages is out, install a
+nightly instead: take `install.sh` from the newest nightly on the
+[releases page](https://github.com/dzkchen/oh-my-diff/releases) and add `--channel nightly`.
+
+The
 [compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists the kernels,
 distributions and containers that were tested, and what wasn't.
 

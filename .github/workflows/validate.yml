@@ -180,8 +180,10 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            namespaces: '1'
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            namespaces: ''
     env: &linux-env
       OMD_SCCACHE: ''
       OMD_WORK_ROOT: /home/runner/omd
@@ -218,7 +220,12 @@ jobs:
           path: ${{ env.OMD_WORK_ROOT }}/omd-cache/v8
           key: v8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-${{ hashFiles('runtime/patches/manifest.json') }}
           restore-keys: v8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-
+      - name: Allow user namespaces
+        if: matrix.arch == 'x86_64'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Validate
+        env:
+          OMD_EXPECT_NAMESPACES: ${{ matrix.namespaces }}
         run: python3 .github/scripts/ci.py validate --job linux
       - name: Preserve validation logs
         if: always()
