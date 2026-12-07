@@ -110,7 +110,16 @@ fn forms(paths: &[PathBuf]) -> BTreeSet<PathBuf> {
     paths
         .iter()
         .filter(|path| path.is_absolute())
-        .flat_map(|path| std::iter::once(path.clone()).chain(path.canonicalize().ok()))
+        .flat_map(|path| {
+            let linked = path
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .zip(path.file_name())
+                .map(|(parent, name)| parent.join(name));
+            std::iter::once(path.clone())
+                .chain(path.canonicalize().ok())
+                .chain(linked)
+        })
         .collect()
 }
 

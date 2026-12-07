@@ -208,7 +208,9 @@ With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` with
 - Limits, timeouts, cancellation and process-group teardown are unchanged.
 - `network`, `unix_sockets`, `guards`, `required_access` and `snapshot` need the sandbox.
 - On Linux, with `os_access.network: false`, the program runs under `omd-sandbox` with a seccomp filter that denies
-  every socket except Unix sockets, as on macOS. `no_new_privs` is set, so a setuid program gains no privileges.
+  every socket except Unix sockets, as on macOS. The filter also denies `ptrace`, `io_uring`, `bpf`, `perf_event_open`,
+  kernel keyrings and mounting, so debuggers and profilers fail. `no_new_privs` is set, so a setuid program gains no
+  privileges.
 
 The child runs as the user: it can read every user-readable file (including secret files such as `~/.ssh` or
 `~/.codex/auth.json`), change mod stores and control files and start processes the host does not supervise. The host

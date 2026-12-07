@@ -42,14 +42,20 @@ pub(super) fn runner_path() -> Result<PathBuf> {
 
 #[cfg(target_os = "linux")]
 fn sandboxed(program: &Path) -> Result<Command> {
-    codex_omd_sandbox::probe().map_err(|error| {
-        failure(error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))
-    })?;
+    let boundary = codex_omd_sandbox::container_boundary();
+    if !boundary {
+        codex_omd_sandbox::probe().map_err(|error| {
+            failure(error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))
+        })?;
+    }
     let mut command = Command::new(program);
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .current_dir("/");
+    if boundary {
+        command.env(codex_omd_sandbox::BOUNDARY_ENV, "container");
+    }
     if let Some(abi) = std::env::var_os("OMD_SANDBOX_ABI") {
         command.env("OMD_SANDBOX_ABI", abi);
     }

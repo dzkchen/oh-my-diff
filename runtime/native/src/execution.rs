@@ -314,12 +314,17 @@ fn git() -> PathBuf {
 
 #[cfg(not(target_os = "macos"))]
 fn git() -> PathBuf {
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join("git"))
-        .find(|path| path.is_absolute() && path.is_file())
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/git"))
+    let system = Path::new("/usr/bin/git");
+    std::iter::once(system.to_path_buf())
+        .chain(
+            std::env::var_os("PATH")
+                .iter()
+                .flat_map(std::env::split_paths)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("git")),
+        )
+        .find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))
+        .unwrap_or_else(|| system.to_path_buf())
 }
 
 #[cfg(target_os = "linux")]

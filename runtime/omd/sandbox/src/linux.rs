@@ -205,10 +205,10 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy, isolated: bool) -> Vec<Rul
         tests: vec![Test::Eq(1, TIOCLINUX)],
         action: deny,
     });
-    if abi < 3 {
+    if policy.confine_files && abi < 3 {
         rules.push(Rule::always(libc::SYS_truncate, deny));
     }
-    if abi < 5 {
+    if policy.confine_files && abi < 5 {
         rules.push(Rule {
             nr: libc::SYS_ioctl,
             tests: TERMINAL_IOCTLS
@@ -308,8 +308,42 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy, isolated: bool) -> Vec<Rul
     }
     if supervised && abi < 6 && !isolated {
         rules.extend(SIGNALS.iter().map(|nr| Rule::always(*nr, RET_USER_NOTIF)));
+        rules.extend(signal_owners(None));
     }
     rules
+}
+
+const F_SETOWN_EX: u32 = 15;
+const FIOSETOWN: u32 = 0x8901;
+const SIOCSPGRP: u32 = 0x8902;
+
+/// Denies naming another process as the owner of a file's SIGIO, which Landlock scopes only from ABI 6.
+fn signal_owners(allowed: Option<u32>) -> Vec<Rule> {
+    let deny = seccomp::errno(libc::EPERM);
+    let mut owner = vec![Test::Eq(1, libc::F_SETOWN as u32), Test::Ne(2, 0)];
+    owner.extend(allowed.map(|pid| Test::Ne(2, pid)));
+    vec![
+        Rule {
+            nr: libc::SYS_fcntl,
+            tests: owner,
+            action: deny,
+        },
+        Rule {
+            nr: libc::SYS_fcntl,
+            tests: vec![Test::Eq(1, F_SETOWN_EX)],
+            action: deny,
+        },
+        Rule {
+            nr: libc::SYS_ioctl,
+            tests: vec![Test::Eq(1, FIOSETOWN)],
+            action: deny,
+        },
+        Rule {
+            nr: libc::SYS_ioctl,
+            tests: vec![Test::Eq(1, SIOCSPGRP)],
+            action: deny,
+        },
+    ]
 }
 
 fn path_bytes(path: &std::path::Path) -> Option<std::ffi::CString> {
@@ -410,6 +444,17 @@ const DIRECTORY_NAMES: &[&str] = &[".git", ".codex", ".agents", ".aws"];
 
 fn inside(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
+}
+
+/// Whether the path passes through a symbolic link that a write root lets the program replace.
+fn linked(path: &Path, writes: &[PathBuf]) -> bool {
+    path.ancestors().any(|ancestor| {
+        std::fs::symlink_metadata(ancestor).is_ok_and(|found| found.file_type().is_symlink())
+            && ancestor
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .is_some_and(|parent| inside(&parent, writes))
+    })
 }
 
 fn canonical_roots(paths: &[PathBuf]) -> Vec<PathBuf> {
@@ -619,6 +664,26 @@ fn first_missing(path: &Path, writes: &[PathBuf]) -> Option<PathBuf> {
     inside(&parent, writes).then(|| parent.join(missing.file_name().unwrap_or_default()))
 }
 
+/// The missing components of a path, outermost first, when the outermost one's parent lies inside a write root.
+fn missing_chain(path: &Path, writes: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(first) = first_missing(path, writes) else {
+        return Vec::new();
+    };
+    let missing: Vec<&Path> = path
+        .ancestors()
+        .take_while(|ancestor| std::fs::symlink_metadata(ancestor).is_err())
+        .collect();
+    let Some(top) = missing.last().copied() else {
+        return Vec::new();
+    };
+    missing
+        .iter()
+        .rev()
+        .filter_map(|ancestor| ancestor.strip_prefix(top).ok())
+        .map(|rest| first.join(rest))
+        .collect()
+}
+
 /// An empty directory or file standing in for a missing read-only or protected path while a sandbox mounts over it.
 pub struct Placeholder {
     path: PathBuf,
@@ -673,10 +738,14 @@ pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
         .read_only
         .iter()
         .chain(policy.protected.iter().filter(|_| !everything))
-        .filter_map(|path| first_missing(path, &writes))
+        .flat_map(|path| missing_chain(path, &writes))
         .collect();
     targets.sort();
     targets.dedup();
+    let parents: Vec<PathBuf> = targets
+        .iter()
+        .filter_map(|path| path.parent().map(Path::to_path_buf))
+        .collect();
     let locks = placeholder_locks();
     let mut placeholders = Vec::new();
     for path in targets {
@@ -690,10 +759,11 @@ pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
         if let Some(lock) = &lock {
             unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH) };
         }
-        let directory = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| DIRECTORY_NAMES.contains(&name));
+        let directory = parents.contains(&path)
+            || path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| DIRECTORY_NAMES.contains(&name));
         let created = if directory {
             std::fs::create_dir(&path)
         } else {
@@ -721,6 +791,7 @@ pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
                     && std::fs::symlink_metadata(&path)
                         .is_ok_and(|found| found.file_type().is_symlink())
                 {
+                    release(placeholders);
                     return Err(format!(
                         "sandbox_unavailable: {} is a symbolic link",
                         path.display()
@@ -728,6 +799,7 @@ pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
                 }
             }
             Err(error) => {
+                release(placeholders);
                 return Err(format!(
                     "sandbox_unavailable: placeholder {}: {error}",
                     path.display()
@@ -744,7 +816,7 @@ pub fn release(placeholders: Vec<Placeholder>) {
     use std::io::Read;
     use std::io::Seek;
     use std::os::fd::AsRawFd;
-    for Placeholder { path, lock } in placeholders {
+    for Placeholder { path, lock } in placeholders.into_iter().rev() {
         let Some(mut lock) = lock else {
             continue;
         };
@@ -791,13 +863,15 @@ pub fn summary() -> String {
 
 fn boundary(policy: &Policy) -> Result<Enforced, String> {
     let mut layers = vec!["container-boundary".to_owned()];
-    if policy.confine_files
-        && namespaces_work()
-        && matches!(mount_layer(policy, false), Ok(Some(_)))
-    {
+    if policy.confine_files && mount_layer(policy, false)?.is_some() {
         layers.push("mounts".into());
     }
-    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(format!(
+            "sandbox_unavailable: no_new_privs: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
     let network = if policy.loopback || !policy.unix_sockets.is_empty() {
         Network::All
     } else {
@@ -864,6 +938,7 @@ fn confine(
                 .iter()
                 .filter(|path| {
                     residual.contains(path)
+                        || linked(path, &writes)
                         || !inside(
                             &path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
                             &writes,
@@ -1043,6 +1118,9 @@ pub fn lock_runner(abi: Option<u32>) -> Result<(), String> {
             tests: vec![Test::Ne(0, pid)],
             action: deny,
         });
+    }
+    if abi < 6 {
+        filter.extend(signal_owners(Some(pid)));
     }
     let program = seccomp::program(&filter);
     let no_core = libc::rlimit {

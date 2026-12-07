@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.174.0.patch",
-    "sha256": "e01734c49607712023c9be7b7d02b08de5f102e69162f69c921d68d97db29ba9"
+    "sha256": "1898538e2ef206176833d2ad9a9c84499929060faabef1be15cf8abdf4e1e582"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1323,7 +1323,7 @@
     },
     "codex-rs/ext/omd/src/execution.rs": {
       "before": null,
-      "after": "73ae57cbc5b0439347bdef798000cb3381a703d5f837dfbaddaa6a5d6ed9c08d"
+      "after": "21e80beabd3f08ecaaf37afef0a1a6c9bf278b861ba33e9658772d3b9a3ff34f"
     },
     "codex-rs/ext/omd/src/generic_host.rs": {
       "before": null,
@@ -1463,7 +1463,7 @@
     },
     "codex-rs/ext/omd/src/sandbox.rs": {
       "before": null,
-      "after": "bf6ed362be5de1f600bb200b2eb615f1894b082c3e17d54e2d4ff17e88ce4a57"
+      "after": "67107ccd3f6a589c656da132d5a9d5f90edb314408e67f87875e344e827af26c"
     },
     "codex-rs/ext/omd/src/workspace_operations.rs": {
       "before": null,
@@ -1623,7 +1623,7 @@
     },
     "codex-rs/omd/runner/src/main.rs": {
       "before": null,
-      "after": "acd8147da09c17588f55a79299db1d2975af1bd9dca88a5cf57b76ef2357d0fe"
+      "after": "2ccdacf4d0f23ce54998930571d3718a788680fbcd0ed4ddce315bf6fad3975c"
     },
     "codex-rs/omd/runner/src/step.js": {
       "before": null,
@@ -1635,7 +1635,7 @@
     },
     "codex-rs/omd/sandbox/src/landlock.rs": {
       "before": null,
-      "after": "3245894c815e19e52ab1cb66d659241bda52857e789f01791bc892686a9f9312"
+      "after": "b9db155e5abd022e43b42f2dbb221bb7fbe04e2f577d59d33bcb741da141deab"
     },
     "codex-rs/omd/sandbox/src/lib.rs": {
       "before": null,
@@ -1643,11 +1643,11 @@
     },
     "codex-rs/omd/sandbox/src/linux.rs": {
       "before": null,
-      "after": "0c24d95b11ada06d6658f8a20cacac2e33afac59ae2e7f157be30b2865705e50"
+      "after": "368de5b474ad83859a8cd770326b6ff6342ab5fe901fd3f6553bd7b14291265a"
     },
     "codex-rs/omd/sandbox/src/linux_tests.rs": {
       "before": null,
-      "after": "e717ed00e9cf6a7feecfb0645afe7417bd35f8f812dee7350eccfc9c7928467e"
+      "after": "66a427acda390a994c53c3e2111a605eec70610152f3de72e42ea7c3c4ba1b5a"
     },
     "codex-rs/omd/sandbox/src/main.rs": {
       "before": null,
@@ -1659,11 +1659,11 @@
     },
     "codex-rs/omd/sandbox/src/supervisor.rs": {
       "before": null,
-      "after": "352cce84edb7fdc6140ab6968def6e1b5aaa5c5a1d1edc52c82605394831ab7e"
+      "after": "39ca4b7a2293a9f251f6fa52cbdb11817db381d7da7ed0d2d3694430a33ccb88"
     },
     "codex-rs/omd/sandbox/tests/sandbox.rs": {
       "before": null,
-      "after": "283608d2acf43355257f7a9c10d551a53720dd4ec71db36b97311e2fc392146c"
+      "after": "a97bbe7f855bb94d44c652b912824df550772e745484f088e58c9d3ddf52dbfb"
     },
     "codex-rs/omd/src/admission.rs": {
       "before": null,
@@ -1771,7 +1771,7 @@
     },
     "codex-rs/omd/src/host.rs": {
       "before": null,
-      "after": "deae5bbeb3d65c03bf789ea6a65bddcdcb828a3a6f9f8008fef5fb7907af064b"
+      "after": "5b8a8f653f6a68adadde2da7b6536d6e3e932f15d93a74334307654ac89ac837"
     },
     "codex-rs/omd/src/host/environment.rs": {
       "before": null,
@@ -1847,7 +1847,7 @@
     },
     "codex-rs/omd/src/mods/process.rs": {
       "before": null,
-      "after": "381b24a86596ef2f0c49f31db6c655906e60c02a27d363e35e819eaf7618de88"
+      "after": "d824d9e39a1cb97684f611766ed4361578d911631431de217bffb3934dbec2b5"
     },
     "codex-rs/omd/src/mods/process_tests.rs": {
       "before": null,

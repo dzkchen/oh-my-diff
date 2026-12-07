@@ -46,6 +46,16 @@ pub fn with_scratch(policy: &mut FileSystemSandboxPolicy, scratch: &Path) -> Res
     Ok(())
 }
 
+/// Files that systemd-resolved, WSL or container runtimes link out of `/etc`, so name resolution works under a read policy.
+#[cfg(target_os = "linux")]
+const LINKED_PLATFORM_FILES: &[&str] = &[
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    "/etc/localtime",
+    "/etc/gai.conf",
+];
+
 #[cfg(target_os = "linux")]
 const PLATFORM_READS: &[&str] = &[
     "/usr",
@@ -82,6 +92,12 @@ pub fn linux_policy(
         );
         if policy.include_platform_defaults() {
             read.extend(PLATFORM_READS.iter().map(PathBuf::from));
+            read.extend(
+                LINKED_PLATFORM_FILES
+                    .iter()
+                    .filter_map(|path| Path::new(path).canonicalize().ok())
+                    .filter(|target| !PLATFORM_READS.iter().any(|root| target.starts_with(root))),
+            );
         }
     }
     let mut write = Vec::new();

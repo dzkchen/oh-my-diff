@@ -180,9 +180,12 @@ pub fn supervise(
     isolate: bool,
 ) -> ! {
     if (policy.loopback || !policy.unix_sockets.is_empty()) && !grants_available() {
-        fail("sandbox_unavailable: socket grants need process_vm_readv and pidfd_getfd, which this environment refuses (a container seccomp profile, Yama ptrace_scope 2 or 3, or an enclosing sandbox)".into());
+        refuse(placeholders, "sandbox_unavailable: socket grants need process_vm_readv and pidfd_getfd, which this environment refuses (a container seccomp profile, Yama ptrace_scope 2 or 3, or an enclosing sandbox)".into());
     }
-    let sockets = pin(policy).unwrap_or_else(|error| fail(error));
+    let sockets = match pin(policy) {
+        Ok(sockets) => sockets,
+        Err(error) => refuse(placeholders, error),
+    };
     let mut pair = [0; 2];
     if unsafe {
         libc::socketpair(
@@ -193,22 +196,32 @@ pub fn supervise(
         )
     } != 0
     {
-        fail(format!(
-            "sandbox_unavailable: supervisor: {}",
-            std::io::Error::last_os_error()
-        ));
+        refuse(
+            placeholders,
+            format!(
+                "sandbox_unavailable: supervisor: {}",
+                std::io::Error::last_os_error()
+            ),
+        );
     }
     let mut report = [-1; 2];
     if isolate && unsafe { libc::pipe2(report.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        fail(format!(
-            "sandbox_unavailable: supervisor: {}",
-            std::io::Error::last_os_error()
-        ));
+        refuse(
+            placeholders,
+            format!(
+                "sandbox_unavailable: supervisor: {}",
+                std::io::Error::last_os_error()
+            ),
+        );
     }
     let mask = signal_mask();
     unsafe {
         libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
         libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1);
+        if isolate {
+            libc::fcntl(report[0], libc::F_SETOWN, libc::getpid());
+            libc::fcntl(report[0], libc::F_SETFL, libc::O_ASYNC | libc::O_NONBLOCK);
+        }
     }
     let parent = unsafe { libc::getpid() };
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
@@ -227,10 +240,13 @@ pub fn supervise(
         unsafe { libc::fork() }
     };
     if child < 0 {
-        fail(format!(
-            "sandbox_unavailable: supervisor: {}",
-            std::io::Error::last_os_error()
-        ));
+        refuse(
+            placeholders,
+            format!(
+                "sandbox_unavailable: supervisor: {}",
+                std::io::Error::last_os_error()
+            ),
+        );
     }
     if child == 0 {
         unsafe {
@@ -324,6 +340,11 @@ fn init(program: &str, args: &[String], layers: &str, report: i32) -> ! {
             }
             if pid == child {
                 let stopped = libc::WIFSTOPPED(status);
+                if stopped
+                    && !(job_stop(status) && unsafe { libc::getpgid(child) == libc::getpgrp() })
+                {
+                    continue;
+                }
                 let record = [i32::from(stopped), status];
                 unsafe {
                     libc::write(
@@ -364,6 +385,11 @@ pub fn exec(program: &str, args: &[String], layers: &str) -> ! {
     })
 }
 
+fn refuse(placeholders: Vec<Placeholder>, message: String) -> ! {
+    release(placeholders);
+    fail(message)
+}
+
 fn fail(message: String) -> ! {
     eprintln!("omd-sandbox: {message}");
     std::process::exit(126)
@@ -381,12 +407,6 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, repor
     let mut placeholders = Some(placeholders);
     let group = unsafe { libc::getpgrp() };
     let mut reported = None;
-    if report >= 0 {
-        unsafe {
-            libc::fcntl(report, libc::F_SETOWN, libc::getpid());
-            libc::fcntl(report, libc::F_SETFL, libc::O_ASYNC | libc::O_NONBLOCK);
-        }
-    }
     loop {
         loop {
             let mut status = 0;
@@ -398,7 +418,7 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, repor
                 continue;
             }
             if libc::WIFSTOPPED(status) {
-                if unsafe { libc::getpgid(child) } == group {
+                if job_stop(status) && unsafe { libc::getpgid(child) } == group {
                     unsafe { libc::raise(libc::SIGSTOP) };
                 }
                 continue;
@@ -424,7 +444,7 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, repor
             while let Some((stopped, last)) = record(report) {
                 if !stopped {
                     reported = Some(last);
-                } else if unsafe { libc::getpgid(child) } == group {
+                } else if job_stop(last) {
                     unsafe { libc::raise(libc::SIGSTOP) };
                 }
             }
@@ -442,6 +462,15 @@ fn reap(child: i32, mask: &libc::sigset_t, placeholders: Vec<Placeholder>, repor
             }
         }
     }
+}
+
+/// Whether the program stopped for terminal job control, which its shell expects the whole job to follow.
+fn job_stop(status: i32) -> bool {
+    libc::WIFSTOPPED(status)
+        && matches!(
+            libc::WSTOPSIG(status),
+            libc::SIGTSTP | libc::SIGTTIN | libc::SIGTTOU
+        )
 }
 
 /// Sends a signal marked as queued, which tells the namespace's init it comes from the supervisor.
@@ -802,6 +831,9 @@ fn socket_call(listener: i32, request: &Notification, grants: &Grants, bind: boo
         return Verdict::Error(libc::ESRCH);
     }
     let target = match i32::from(storage.ss_family) {
+        libc::AF_UNIX if length > std::mem::size_of::<libc::sockaddr_un>() => {
+            return Verdict::Error(libc::EINVAL);
+        }
         libc::AF_UNIX if !bind => unix_target(pid, &storage, length, grants),
         libc::AF_INET | libc::AF_INET6 if grants.loopback => {
             loopback(&storage).map(|()| (storage, length))

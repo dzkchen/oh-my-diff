@@ -1103,11 +1103,13 @@ fn probe(targets: &str) -> ! {
 fn main() {
     STARTED.get_or_init(Instant::now);
     #[cfg(target_os = "linux")]
-    if let Err(error) = codex_omd_sandbox::lock_runner(
-        std::env::var("OMD_SANDBOX_ABI")
-            .ok()
-            .and_then(|abi| abi.parse().ok()),
-    ) {
+    if !codex_omd_sandbox::container_boundary()
+        && let Err(error) = codex_omd_sandbox::lock_runner(
+            std::env::var("OMD_SANDBOX_ABI")
+                .ok()
+                .and_then(|abi| abi.parse().ok()),
+        )
+    {
         eprintln!("{error}");
         std::process::exit(1);
     }

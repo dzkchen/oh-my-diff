@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn run(policy: &Policy, script: &str) -> (i32, String) {
+    run_in(policy, script, None)
+}
+
+fn run_in(policy: &Policy, script: &str, runtime: Option<&Path>) -> (i32, String) {
     let argv = policy
         .wrap(
             Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
@@ -19,7 +23,12 @@ fn run(policy: &Policy, script: &str) -> (i32, String) {
             ],
         )
         .unwrap();
-    let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+    let mut command = Command::new(&argv[0]);
+    command.args(&argv[1..]);
+    if let Some(runtime) = runtime {
+        command.env("XDG_RUNTIME_DIR", runtime);
+    }
+    let output = command.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout).into_owned()
         + &String::from_utf8_lossy(&output.stderr);
     (output.status.code().unwrap_or(-1), text)
@@ -148,6 +157,12 @@ fn confined_children_reach_only_their_grants_at_every_abi() {
             layers.starts_with(&format!("landlock-{abi},seccomp")),
             "{output}"
         );
+        if std::env::var_os("OMD_EXPECT_NAMESPACES").is_some_and(|value| value == "1") {
+            assert!(
+                layers.contains(",mounts") && layers.ends_with(",pids"),
+                "abi {abi}: the namespace layers are missing: {output}"
+            );
+        }
         assert_eq!(
             allowed("write_project_root"),
             layers.contains(",mounts"),
@@ -206,7 +221,7 @@ fn a_missing_program_fails_with_127() {
 }
 
 const GRANTS: &str = r#"
-import errno, os, signal, socket, subprocess, sys, time
+import ctypes, errno, os, signal, socket, struct, subprocess, sys, threading, time
 tcp_port, unix_path, other_path, outside = int(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4])
 def attempt(name, action):
     try:
@@ -234,6 +249,19 @@ attempt("fast_open", lambda: socket.socket().sendto(b"x", 0x20000000, ("192.0.2.
 attempt("unix_granted", lambda: unix(unix_path))
 attempt("unix_relative", lambda: (os.chdir(os.path.dirname(unix_path)), unix(os.path.basename(unix_path)))[1])
 attempt("unix_other", lambda: unix(other_path))
+def unix_long():
+    libc = ctypes.CDLL(None, use_errno=True)
+    address = ctypes.create_string_buffer(struct.pack("H", socket.AF_UNIX) + unix_path.encode(), 128)
+    with socket.socket(socket.AF_UNIX) as connection:
+        result = []
+        caller = threading.Thread(target=lambda: result.append(libc.connect(connection.fileno(), address, 120) == 0 or ctypes.get_errno()), daemon=True)
+        caller.start()
+        caller.join(5)
+        if not result:
+            return "hung"
+        if result[0] is not True:
+            raise OSError(result[0], "")
+attempt("unix_long", unix_long)
 child = subprocess.Popen(["/bin/sleep", "30"])
 attempt("kill_child", lambda: os.kill(child.pid, signal.SIGTERM))
 child.wait()
@@ -316,6 +344,7 @@ fn supervised_grants_reach_only_loopback_and_named_sockets() {
         assert_eq!(verdict("tcp_loopback"), "reply tcp", "abi {abi}: {text}");
         assert_eq!(verdict("unix_granted"), "reply unix", "abi {abi}: {text}");
         assert_eq!(verdict("unix_relative"), "reply unix", "abi {abi}: {text}");
+        assert_eq!(verdict("unix_long"), "denied EINVAL", "abi {abi}: {text}");
         for name in [
             "bind_loopback",
             "kill_child",
@@ -539,7 +568,7 @@ fn supervised_connects_stay_cheap() {
 }
 
 const ESCAPES: &str = r#"
-import errno, os, pty, socket, subprocess, sys
+import errno, fcntl, os, pty, socket, subprocess, sys
 root, terminal, outside = sys.argv[1], sys.argv[2], int(sys.argv[3])
 def attempt(name, action):
     try:
@@ -563,6 +592,12 @@ attempt("other_terminal", lambda: open(terminal, "rb", buffering=0))
 attempt("own_terminal", lambda: os.close(os.openpty()[1]))
 attempt("see_outside", lambda: os.stat(f"/proc/{outside}"))
 attempt("kill_outside", lambda: os.kill(outside, 0))
+def sigio():
+    read, write = os.pipe()
+    fcntl.fcntl(read, fcntl.F_SETOWN, outside)
+    fcntl.fcntl(read, fcntl.F_SETFL, os.O_ASYNC)
+    os.write(write, b"x")
+attempt("sigio_outside", sigio)
 print("layers", os.environ.get("OMD_SANDBOX", "").replace(" ", ","))
 "#;
 
@@ -625,6 +660,10 @@ fn reviewed_escapes_stay_closed() {
         assert!(
             !fixture.root.join("home/project/.codex").exists(),
             "abi {abi}: the .codex placeholder stayed: {text}"
+        );
+        assert!(
+            outside.try_wait().unwrap().is_none(),
+            "abi {abi} {network:?}: SIGIO reached a process outside: {text}"
         );
         if network == Network::None && !codex_omd_sandbox::grants_available() {
             continue;
@@ -763,4 +802,111 @@ fn a_container_boundary_keeps_only_the_network_denial() {
     assert!(outside.path().join("written").exists(), "{text}");
     assert!(text.contains(&format!("tcp {}", libc::EPERM)), "{text}");
     assert!(text.contains("layers container-boundary"), "{text}");
+}
+
+#[test]
+fn a_linked_metadata_directory_keeps_its_link() {
+    let fixture = Fixture::new();
+    let project = fixture.root.join("home/project");
+    let link = project.join(".codex");
+    std::fs::create_dir(project.join("codex-target")).unwrap();
+    std::os::unix::fs::symlink(project.join("codex-target"), &link).unwrap();
+    for abi in abis() {
+        let mut policy = fixture.policy(abi);
+        policy.read_only.push(link.clone());
+        let script = format!(
+            "import os\ntry:\n    os.unlink({path:?})\n    os.mkdir({path:?})\n    print('replaced')\nexcept OSError as error:\n    print('kept', error.errno)",
+            path = link.display().to_string()
+        );
+        let (code, output) = run(&policy, &script);
+        let linked =
+            std::fs::symlink_metadata(&link).is_ok_and(|found| found.file_type().is_symlink());
+        if !linked {
+            let _ = std::fs::remove_dir(&link);
+            std::os::unix::fs::symlink(project.join("codex-target"), &link).unwrap();
+        }
+        assert_eq!(code, 0, "abi {abi}: {output}");
+        assert!(linked, "abi {abi}: the .codex link was replaced: {output}");
+    }
+}
+
+#[test]
+fn a_program_stopped_from_inside_does_not_stop_its_supervisor() {
+    let policy = Policy {
+        confine_files: true,
+        full_read: true,
+        abi: Some(5),
+        ..Policy::default()
+    };
+    let argv = policy
+        .wrap(
+            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "(sleep 0.3; kill -CONT $$) & kill -STOP $$; wait; echo done".into(),
+            ],
+        )
+        .unwrap();
+    let mut child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if std::time::Instant::now() > deadline {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    if status.is_none() {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    assert_eq!(status.and_then(|status| status.code()), Some(0));
+}
+
+#[test]
+fn a_refused_supervisor_leaves_no_placeholders() {
+    let fixture = Fixture::new();
+    let runtime = fixture.root.join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let codex = fixture.root.join("home/project/.codex");
+    let mut policy = Policy {
+        unix_sockets: vec![fixture.root.join("missing.sock")],
+        ..fixture.policy(6)
+    };
+    policy.read_only.push(codex.clone());
+    let (code, output) = run_in(&policy, "print('ran')", Some(&runtime));
+    assert_eq!(code, 126, "{output}");
+    assert!(!codex.exists(), "the .codex placeholder stayed: {output}");
+}
+
+#[test]
+fn missing_parents_of_protected_paths_stay_directories() {
+    let fixture = Fixture::new();
+    let home = fixture.root.join("home");
+    let runtime = fixture.root.join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let kernel = codex_omd_sandbox::probe().unwrap();
+    let policy = Policy {
+        write: vec![home.clone()],
+        protected: vec![home.join(".ssh"), home.join(".config/gh")],
+        ..fixture.policy(kernel)
+    };
+    let script = format!(
+        "import os\nprint(os.environ['OMD_SANDBOX'])\nos.makedirs({tool:?})\nopen({tool:?} + '/settings', 'w').write('x')",
+        tool = home.join(".config/tool").display().to_string()
+    );
+    let (code, output) = run_in(&policy, &script, Some(&runtime));
+    if output.contains(" mounts") {
+        assert_eq!(code, 0, "{output}");
+        assert!(home.join(".config/tool/settings").is_file(), "{output}");
+    }
+    assert!(!home.join(".config").is_file(), "{output}");
+    assert!(!home.join(".config/gh").exists(), "{output}");
 }

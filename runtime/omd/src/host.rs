@@ -171,6 +171,27 @@ fn credential_paths() -> Vec<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| cfg!(target_os = "linux") && path.is_absolute());
+    let xdg = |name: &str, folder: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| cfg!(target_os = "linux") && path.is_absolute())
+            .map(|base| (base, format!("{folder}/")))
+    };
+    let relocated = [
+        xdg("XDG_CONFIG_HOME", ".config"),
+        xdg("XDG_DATA_HOME", ".local/share"),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|(base, prefix)| {
+        CREDENTIAL_PATHS
+            .iter()
+            .filter_map(move |path| {
+                path.strip_prefix(prefix.as_str())
+                    .map(|rest| base.join(rest))
+            })
+            .collect::<Vec<_>>()
+    });
     codex_home()
         .into_iter()
         .chain(runtime)
@@ -178,6 +199,7 @@ fn credential_paths() -> Vec<PathBuf> {
             home.iter()
                 .flat_map(|home| CREDENTIAL_PATHS.iter().map(|path| home.join(path))),
         )
+        .chain(relocated)
         .collect()
 }
 
@@ -919,6 +941,7 @@ fn unrestricted_command_from(
     } else if cfg!(target_os = "linux") {
         let argv = codex_omd_sandbox::Policy {
             network: codex_omd_sandbox::Network::Unix,
+            container_boundary: codex_omd_sandbox::container_boundary(),
             ..Default::default()
         }
         .wrap(

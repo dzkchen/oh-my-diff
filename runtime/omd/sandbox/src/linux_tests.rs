@@ -56,6 +56,7 @@ fn each_abi_fills_its_own_gaps() {
             abi,
             &Policy {
                 network: Network::All,
+                confine_files: true,
                 ..Policy::default()
             },
             false,
@@ -70,6 +71,7 @@ fn each_abi_fills_its_own_gaps() {
             abi,
             &Policy {
                 network: Network::All,
+                confine_files: true,
                 ..Policy::default()
             },
             false,
@@ -111,4 +113,13 @@ fn each_abi_fills_its_own_gaps() {
     assert_eq!(notified(6, false), (false, false));
     assert_eq!(notified(6, true), (true, false));
     assert_eq!(notified(5, false), (false, true));
+    let unconfined = filter_rules(
+        2,
+        &Policy {
+            network: Network::All,
+            ..Policy::default()
+        },
+        false,
+    );
+    assert!(!unconfined.iter().any(|rule| rule.nr == libc::SYS_truncate));
 }
