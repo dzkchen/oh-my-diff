@@ -8,7 +8,7 @@ Every limit on this page is also in [Limits](limits.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## `OMD_MODE`
 

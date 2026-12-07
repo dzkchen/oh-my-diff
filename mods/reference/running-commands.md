@@ -5,7 +5,7 @@ complete-output artifacts, guards and access checks, and runs against a frozen s
 processes use [Managed processes](managed-processes.md) instead.
 
 Mod API `1.0.0`: `exec.run` is frozen; `exec.output_page`, `environment.read` and the `unix_sockets` capability are
-experimental. Platform: Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64), with the sandbox described in
+experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64), with the sandbox described in
 [The sandbox on Linux](#the-sandbox-on-linux); `exclusive_workspace` needs a Unix filesystem that reports creation
 identity.
 

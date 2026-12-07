@@ -5,7 +5,7 @@ field, and describes the two screen modes and how the patches of several mods co
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental; the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry) lists the experimental ones. The
-terminal runs on Apple Silicon macOS and, as a preview, Linux; [external clients](external-clients.md) draw the same
+terminal runs on Apple Silicon macOS and Linux; [external clients](external-clients.md) draw the same
 view elsewhere.
 
 The details are on these pages:

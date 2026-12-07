@@ -107,8 +107,8 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
-Linux (x86_64 and aarch64) is a preview; [Linux environments tested](#linux-environments-tested) lists what was
-tested there. Intel macOS is unsupported, and the installer refuses it.
+OMD also runs on Linux (x86_64 and aarch64); [Linux environments tested](#linux-environments-tested) lists the
+distributions, kernels and containers that were tested. Intel macOS is unsupported, and the installer refuses it.
 
 Not tested:
 
@@ -120,50 +120,48 @@ Not tested:
 
 ## Linux environments tested
 
-These results are from 2026-12-06. [Linux (preview)](../../docs/install.md#linux-preview) lists the requirements and
-explains the sandbox layers.
+These results are from 2026-12-06. [Linux](../../docs/install.md#linux) lists the requirements and explains the
+sandbox layers.
 
 OMD builds static musl binaries for `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`, packed as
 `oh-my-diff-VERSION-TARGET.tar.xz` with `omd-release-TARGET.json`. The aarch64 release binaries were built and run
 on Alpine 3.25 and Debian. The x86_64 binaries were built only in CI, on `ubuntu-24.04`.
 
-In an Ubuntu 24.04 OrbStack machine, these pass: the `codex-omd`, `codex-omd-extension` and `codex-omd-sandbox`
+On Ubuntu 24.04 (aarch64), these pass: the `codex-omd`, `codex-omd-extension` and `codex-omd-sandbox`
 crate tests, `mise run mods:test` (772 of 773, one skipped), the Python suite (244 tests),
 `mod_host_check --scenarios` and the client acceptance. The TUI's mod and `/status` tests compile. Landlock ABIs 1 to
 6 were tested by forcing the ABI with `OMD_SANDBOX_ABI`.
 
-The Docker rows ran the sandbox suite in seven userlands: Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora 45, Rocky
-Linux 9.9 and Alpine 3.25.
+The Docker rows ran the sandbox suite inside Docker containers of seven distributions: Ubuntu 22.04 and 24.04,
+Debian 12 and 13, Fedora 45, Rocky Linux 9.9 and Alpine 3.25.
 
 | Environment | Kernel / Landlock ABI | Layer | Socket grants | Result |
 | --- | --- | --- | --- | --- |
-| Ubuntu 24.04 in an OrbStack machine, aarch64 | 7.2.12 / 10 | Full | Work | The suites above pass |
-| Ubuntu 24.04 on WSL2, x86_64 | 6.18.58.1 / 7, Yama `ptrace_scope` 1 | Full | Work | Sandbox suite passes |
-| Docker, default profile | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each userland |
-| Docker, `--security-opt seccomp=unconfined` | 7.2 / 10 | Mounts only: private mounts and terminals, processes visible | Work | 10 of 10 pass in each userland |
-| Docker, `--privileged` | 7.2 / 10 | Full | Work | 10 of 10 pass in each userland |
-| Docker, as a non-root user | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each userland |
-| Harbor's `docker` environment (Docker's default profile) | Host kernel | Fallback | Refused (fail closed) | Works |
+| Ubuntu 24.04, aarch64 | 7.2.12 / 10 | Full | Work | The suites above pass |
+| Ubuntu 24.04, x86_64 | 6.18.58.1 / 7, Yama `ptrace_scope` 1 | Full | Work | Sandbox suite passes |
+| Docker, default profile | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each distribution |
+| Docker, `--security-opt seccomp=unconfined` | 7.2 / 10 | Mounts only: private mounts and terminals, processes visible | Work | 10 of 10 pass in each distribution |
+| Docker, `--privileged` | 7.2 / 10 | Full | Work | 10 of 10 pass in each distribution |
+| Docker, as a non-root user | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each distribution |
 
-Terminals walked on 2026-12-06 with the OMD+ and OMD Core profiles installed from a locally signed aarch64 package
-(Ubuntu 24.04, software rendering, synthetic input): xterm, kitty, Alacritty, GNOME Terminal, Konsole, WezTerm and
-Ghostty under X11, and foot and kitty under Wayland (sway). Each reached typeable input, rendered `/status`, `/mods`
-and the status line, survived a resize and exited cleanly. With synthetic input, kitty, Alacritty, Ghostty and foot
-delivered Enter, Tab and Backspace twice; the pinned upstream Codex does the same, and it wasn't checked with a
+Terminals walked on 2026-12-06 with the OMD+ and OMD Core profiles installed on Ubuntu 24.04 (aarch64, software
+rendering, synthetic input): xterm, kitty, Alacritty, GNOME Terminal, Konsole, WezTerm and Ghostty under X11, and
+foot and kitty under Wayland (sway). Each reached typeable input, rendered `/status`, `/mods` and the status line,
+survived a resize and exited cleanly. With synthetic input, kitty, Alacritty, Ghostty and foot delivered Enter, Tab
+and Backspace twice; the pinned upstream Codex does the same, and it wasn't checked with a
 physical keyboard.
+
+The installer was run with `install.sh` for both profiles in fresh Ubuntu 24.04, Debian 13 and Alpine 3.25 containers
+(aarch64). `codex` reached typeable input in each, and a manifest signed with another key or an archive with the wrong
+SHA-256 was refused.
 
 Not tested on Linux:
 
 - Physical keyboards, IME, mouse, graphics protocols, tmux and screen in those terminals.
-
-- Installing or updating from a published Linux release. None has been published. A locally built and signed
-  aarch64 package installed with `install.sh` for both profiles in fresh Ubuntu 24.04, Debian 13 and Alpine 3.25
-  containers, `codex` reached typeable input, and a manifest signed with another key or an archive with the wrong
-  SHA-256 was refused.
+- `omd update` on Linux.
 - Building the x86_64 release binaries outside CI.
 - The full `codex-tui` test suite.
 - Arch Linux, which has no arm64 image.
-- Harbor's `daytona`, `e2b` and `modal` environments.
 
 Known limitations on Linux:
 

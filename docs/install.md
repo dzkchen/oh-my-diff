@@ -5,8 +5,8 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 
 ## Before you begin
 
-- An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64) as a preview. [Linux (preview)](#linux-preview) lists
-  what Linux needs and what has been tested. The installer refuses Intel Macs and other platforms.
+- An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64). [Linux](#linux) lists what Linux needs. The installer
+  refuses Intel Macs and other platforms.
 - Codex 0.174 (any 0.174.x). Don't update Codex until OMD supports the new version.
 - Python 3.12 or later. On a Mac it must be a native arm64 Python: macOS ships 3.9, and the installer skips it and any
   Intel (Rosetta) Python.
@@ -123,11 +123,10 @@ release was withdrawn, it adds `VERSION was withdrawn` and, when one helps, the 
 Then open a new terminal, run `codex` in any folder and type `/mods`. The `/mods` screen lists your installed mods and
 which ones are on. Esc closes it; if you typed a search, the first Esc clears the search.
 
-## Linux (preview)
+## Linux
 
-Linux support is a preview. OMD builds static binaries for `x86_64-unknown-linux-musl` and
-`aarch64-unknown-linux-musl`, and its tests pass on Linux. No Linux release has been published yet, so the install
-command above works on Linux only once one is. The
+OMD ships static binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and the install command
+above works on Linux as it does on macOS. The
 [compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists the kernels,
 distributions and containers that were tested, and what wasn't.
 

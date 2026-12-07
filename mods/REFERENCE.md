@@ -135,7 +135,7 @@ Every limit on this page is also in [Limits](reference/limits.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### `OMD_MODE`
 
@@ -636,7 +636,7 @@ on this page.
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Stability
 
@@ -981,7 +981,7 @@ packaging and publishing, see [Packaging](reference/packaging.md).
 
 The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report and `dev` loop (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They need Node 24 and run on
-Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Author commands
 
@@ -1474,7 +1474,7 @@ or Git step by step, see
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). `packages.*` operations need the
-`packages` capability. The commands run on Apple Silicon macOS and, as a preview, Linux.
+`packages` capability. The commands run on Apple Silicon macOS and Linux.
 
 ### Package commands
 
@@ -2064,7 +2064,7 @@ operation needs. How the authority grants are scoped and ended is in [Authority 
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 A capability is a name in `mod.json` `capabilities` that allows a class of host operations, events and
 registrations. User-facing pages call capabilities permissions. A call or registration outside the package's trusted
@@ -2315,7 +2315,7 @@ grant, the operations they allow and how a grant ends. The capability names are 
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Which capabilities are authority grants
 
@@ -2563,7 +2563,7 @@ intercepts other mods' host operations. The interceptor chain itself (order, `re
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Admission and API policy (`admission_api_policy_v1`)
 
@@ -2645,7 +2645,7 @@ on the page of the operation it wraps; [Every interceptor surface](#every-interc
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Registration, chain and failure rules
 
@@ -2862,7 +2862,7 @@ interceptor chain runs is in [Interceptors](reference/interceptors.md); the tool
 
 Mod API `1.0.0`: the `tool` and `tool_specs` interceptors, `tools.check` and `tools.define` are frozen;
 `tools.invoke`, `tools.original`, `tools.list`, `tools.undefine` and the fields marked below are experimental.
-Platform: Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Platform: Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Tool calls through interceptors
 
@@ -3095,7 +3095,7 @@ in [Capabilities](reference/capabilities.md); interceptors in general are in [In
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### App-server bridge (`app_v1`)
 
@@ -3709,7 +3709,7 @@ complete-output artifacts, guards and access checks, and runs against a frozen s
 processes use [Managed processes](reference/managed-processes.md) instead.
 
 Mod API `1.0.0`: `exec.run` is frozen; `exec.output_page`, `environment.read` and the `unix_sockets` capability are
-experimental. Platform: Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64), with the sandbox described in
+experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64), with the sandbox described in
 [The sandbox on Linux](#the-sandbox-on-linux); `exclusive_workspace` needs a Unix filesystem that reports creation
 identity.
 
@@ -4454,7 +4454,7 @@ it, or when a package declares an adapter or the session configures code-mode ke
 terminal raster is described in [Graphics](reference/graphics.md#raster-processes-process_raster_v1).
 
 Mod API `1.0.0`: `process.*` is frozen; raw streams (`process_streams_v1`) are experimental. Platform: Apple Silicon
-macOS and, as a preview, Linux (x86_64 and aarch64),
+macOS and Linux (x86_64 and aarch64),
 in the native sandbox ([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)).
 
 The `exec` capability grants `process.which`, `process.start`, `process.exchange`, `process.status`, and
@@ -4657,7 +4657,7 @@ Use it when a mod reacts to host events: which events exist and what they contai
 the `api.time` helpers, how background callbacks are delivered, lifecycle events and the classic hook names.
 
 Mod API `1.0.0`: frozen, except the events and fields marked experimental. Platform: every OMD host (Apple Silicon macOS
-and, as a preview, Linux (x86_64 and aarch64)).
+and Linux (x86_64 and aarch64)).
 
 ### Event index
 
@@ -5055,7 +5055,7 @@ narrows operations for the rest of a session. The agents that produce receipts a
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Registering a contract
 
@@ -5193,7 +5193,7 @@ intercepts spawns or integrates a worker's changes. Receipts that agents produce
 
 Mod API `1.0.0`: `agents.spawn`, `agents.wait`, `agents.result`, `agents.cancel` and `agents.inventory` are frozen;
 `agents.message`, `agents.list`, the spawn `model` field and the entries marked below are experimental. Platform:
-Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### `agents.spawn`
 
@@ -5490,7 +5490,7 @@ Use it when a mod messages other live sessions, keeps the Mac awake, queues or c
 prompts the user captured. Session on this page means a live session: one running `codex` process. Reading recorded
 sessions, thread-scoped data and `turns.abort` are in [Thread data and recorded sessions](reference/threads-and-sessions-store.md).
 
-Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS and, as a preview, Linux
+Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS and Linux
 (x86_64 and aarch64).
 
 ### Peer sessions (`peer_sessions_v1`)
@@ -5717,7 +5717,7 @@ bound to, how sidecars reach credentials through the gateway, and the `omd-mod c
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64);
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64);
 [Protected authority (macOS)](reference/protected-authority.md) describes what protects them on macOS.
 
 Credentials live in a local file store with mode 0600 inside the mod store, and mods reach them only through the
@@ -5802,7 +5802,7 @@ Messaging live sessions and starting turns are in [Peers, power holds and mod-st
 Host features: `store_thread_v1`, `turn_activity_v1`. The thread-scoped `store.*` operations are in
 [State and storage](reference/state-and-storage.md#store-operations).
 
-Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS and, as a preview, Linux (x86_64
+Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS and Linux (x86_64
 and aarch64).
 
 ### `turns.abort`
@@ -5951,7 +5951,7 @@ request is in [Model requests and streams](reference/model-requests.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Route fields
 
@@ -6317,7 +6317,7 @@ stage that runs on the exact bytes sent is [Final-request policy](reference/fina
 model itself uses [One-shot model calls and forks](reference/model-calls.md).
 
 Mod API `1.0.0`: the `model_request` and `response_stream` interceptors and the `model_response` event are frozen.
-Platform: Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64). OMD's tests cover only the configured
+Platform: Apple Silicon macOS and Linux (x86_64 and aarch64). OMD's tests cover only the configured
 fixture providers, not live routes.
 
 Every lead, native subagent and mod worker request passes the `model_request` and `response_stream` interceptors
@@ -6453,8 +6453,7 @@ conversation, and prompt cache marks. `api.classify` wraps `model.complete`; see
 To change the model requests that a lead turn or another caller sends, use
 [Model requests and streams](reference/model-requests.md) instead.
 
-Mod API `1.0.0`: `model.complete` is frozen; `model.fork` is experimental. Platform: Apple Silicon macOS and, as a
-preview, Linux (x86_64 and aarch64).
+Mod API `1.0.0`: `model.complete` is frozen; `model.fork` is experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### `model.complete`
 
@@ -6555,7 +6554,7 @@ edit. Use it when a mod must approve, redact or refuse the exact body of every m
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Where `model_send` runs
 
@@ -6716,7 +6715,7 @@ bounded view of each model request, store-time redaction, durable transcript rew
 
 Capabilities are listed in [Capabilities](reference/capabilities.md). Entries are frozen in Mod API `1.0.0` unless marked
 experimental (see the [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Model-bound history (`history_v1`)
 
@@ -6986,7 +6985,7 @@ field, and describes the two screen modes and how the patches of several mods co
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental; the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry) lists the experimental ones. The
-terminal runs on Apple Silicon macOS and, as a preview, Linux; [external clients](reference/external-clients.md) draw the same
+terminal runs on Apple Silicon macOS and Linux; [external clients](reference/external-clients.md) draw the same
 view elsewhere.
 
 The details are on these pages:
@@ -7126,7 +7125,7 @@ a built-in list. How interceptor chains run in general is in [Interceptors](refe
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Render hooks need the `terminal`
-capability and draw in the OMD terminal on Apple Silicon macOS and, as a preview, Linux.
+capability and draw in the OMD terminal on Apple Silicon macOS and Linux.
 
 ### Render interceptor and hook results
 
@@ -7283,7 +7282,7 @@ input are in [Terminal input](reference/terminal-input.md); images and rasters a
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They draw in the OMD terminal on
-Apple Silicon macOS and, as a preview, Linux, and in [external clients](reference/external-clients.md).
+Apple Silicon macOS and Linux, and in [external clients](reference/external-clients.md).
 
 ### Startup presentation (`terminal_welcome_v1`)
 
@@ -7620,7 +7619,7 @@ reacts to `component_event`, guards focus changes with `component_change`, or dr
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They run in the OMD terminal on
-Apple Silicon macOS and, as a preview, Linux, and in [external clients](reference/external-clients.md).
+Apple Silicon macOS and Linux, and in [external clients](reference/external-clients.md).
 
 ### Input and focus
 
@@ -7924,7 +7923,7 @@ a terminal or client offers is in the [`terminal` event `client`](reference/term
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)); rasters and `terminal.blit` are
-experimental. They draw in the OMD terminal on Apple Silicon macOS and, as a preview, Linux, and in
+experimental. They draw in the OMD terminal on Apple Silicon macOS and Linux, and in
 [external clients](reference/external-clients.md).
 
 ### `image` component
@@ -8170,7 +8169,7 @@ reports about the terminal itself. Raster updates (`terminal.blit`) are in [Grap
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They run in the OMD terminal on
-Apple Silicon macOS and, as a preview, Linux. Every `terminal.*` operation except `terminal.pty` needs
+Apple Silicon macOS and Linux. Every `terminal.*` operation except `terminal.pty` needs
 the `terminal` capability; `terminal.pty` needs `pty`.
 
 Operations the terminal UI serves, such as `terminal.panel`, need a running `codex` terminal. `omd-mod command` has no
@@ -8608,7 +8607,7 @@ To bundle a mod in a plugin step by step, see
 
 Mod API `1.0.0`: the descriptor and `omd COMMAND` are experimental (see
 [Stability and migration](reference/stability-and-migration.md#experimental-features-without-a-registry-entry)). Platform:
-Apple Silicon macOS and, as a preview, Linux (x86_64 and aarch64).
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Plugin component descriptor
 
@@ -8670,8 +8669,7 @@ client of its own; a mod ships its adapter (see [Client adapters](#client-adapte
 [Build an external client](../docs/mod-authors/build-a-client.md).
 
 In Mod API `1.0.0` the `omd/*` methods are experimental and need the `experimentalApi` opt-in
-([Initialize and errors](reference/omd-client-protocol.md#initialize-and-errors)). The host runs on Apple Silicon macOS and, as a
-preview, Linux, and
+([Initialize and errors](reference/omd-client-protocol.md#initialize-and-errors)). The host runs on Apple Silicon macOS and Linux, and
 the client SDK runs in browsers and Node.
 
 ### Transports and auth
@@ -8765,7 +8763,7 @@ host's notifications and server requests, action tokens, epochs and reconnecting
 delegation. Transports, adapters and the SDK are in [External clients](reference/external-clients.md); the steps to build a
 client are in [Build an external client](../docs/mod-authors/build-a-client.md).
 
-In Mod API `1.0.0` every `omd/*` method is experimental. The host runs on Apple Silicon macOS and, as a preview,
+In Mod API `1.0.0` every `omd/*` method is experimental. The host runs on Apple Silicon macOS and
 Linux (x86_64 and aarch64).
 
 ### Initialize and errors

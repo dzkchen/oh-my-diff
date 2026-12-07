@@ -7,7 +7,7 @@ or Git step by step, see
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). `packages.*` operations need the
-`packages` capability. The commands run on Apple Silicon macOS and, as a preview, Linux.
+`packages` capability. The commands run on Apple Silicon macOS and Linux.
 
 ## Package commands
 

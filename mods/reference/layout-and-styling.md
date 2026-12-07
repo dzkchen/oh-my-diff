@@ -6,7 +6,7 @@ input are in [Terminal input](terminal-input.md); images and rasters are in [Gra
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). They draw in the OMD terminal on
-Apple Silicon macOS and, as a preview, Linux, and in [external clients](external-clients.md).
+Apple Silicon macOS and Linux, and in [external clients](external-clients.md).
 
 ## Startup presentation (`terminal_welcome_v1`)
 

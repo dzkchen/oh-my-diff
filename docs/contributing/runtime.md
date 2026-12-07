@@ -240,26 +240,17 @@ and a file that matches neither hash is refused.
 
 ## Build on Linux
 
-Linux is a preview platform, and no Linux release has been published yet. The host, runner and Linux sandbox build
-and pass their tests on Linux 5.13 or later. Use Ubuntu 24.04, Debian 13, an [OrbStack](https://orbstack.dev) machine on a Mac or the
-[Docker image](#build-in-docker).
+The host, runner and Linux sandbox build and pass their tests on Linux 5.13 or later, on x86_64 and aarch64. Use
+Ubuntu 24.04, Debian 13 or the [Docker image](#build-in-docker).
 
-To create an OrbStack machine and open a shell in it:
-
-```sh
-orb create ubuntu:noble omd-linux
-orb -m omd-linux
-```
-
-Inside the machine, install the build packages:
+Install the build packages:
 
 ```sh
 sudo apt install build-essential pkg-config libcap-dev libssl-dev libasound2-dev clang cmake strace python3 git curl
 ```
 
 Then install [rustup](https://rustup.rs) with the `rust_toolchain` from `upstream.lock.json`, run `mise install`, and
-install pnpm with `corepack install -g pnpm@VERSION`, using the version in `mods/package.json`. Clone the repository
-inside the machine, not as a linked worktree: a worktree's `.git` file points outside the machine.
+install pnpm with `corepack install -g pnpm@VERSION`, using the version in `mods/package.json`.
 
 Build and test from the repository root. `WORK` is the system temp directory unless you set `OMD_WORK_ROOT`:
 

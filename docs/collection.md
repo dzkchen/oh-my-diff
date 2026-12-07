@@ -99,4 +99,4 @@ describes it and the experimental plugins. OMD Core includes none.
 
 ## Not included
 
-OMD has no desktop app, VS Code extension or hosted service. Linux is a preview ([Support](support.md#platforms)).
+OMD has no desktop app, VS Code extension or hosted service, and no Intel Mac build ([Support](support.md#platforms)).

@@ -5,7 +5,7 @@ it, or when a package declares an adapter or the session configures code-mode ke
 terminal raster is described in [Graphics](graphics.md#raster-processes-process_raster_v1).
 
 Mod API `1.0.0`: `process.*` is frozen; raw streams (`process_streams_v1`) are experimental. Platform: Apple Silicon
-macOS and, as a preview, Linux (x86_64 and aarch64),
+macOS and Linux (x86_64 and aarch64),
 in the native sandbox ([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)).
 
 The `exec` capability grants `process.which`, `process.start`, `process.exchange`, `process.status`, and

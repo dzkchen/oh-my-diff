@@ -5,8 +5,7 @@ conversation, and prompt cache marks. `api.classify` wraps `model.complete`; see
 To change the model requests that a lead turn or another caller sends, use
 [Model requests and streams](model-requests.md) instead.
 
-Mod API `1.0.0`: `model.complete` is frozen; `model.fork` is experimental. Platform: Apple Silicon macOS and, as a
-preview, Linux (x86_64 and aarch64).
+Mod API `1.0.0`: `model.complete` is frozen; `model.fork` is experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## `model.complete`
 
