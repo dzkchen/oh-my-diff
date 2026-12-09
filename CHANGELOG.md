@@ -6,15 +6,34 @@ Generated from [`release/changelog.json`](release/changelog.json) by `mise run r
 
 Oh My Diff now runs natively on Linux (x86_64 and aarch64) and updates Codex to 0.175.0.
 
+### New
+
+- Linux: Oh My Diff runs natively on 64-bit Linux (x86_64 and aarch64) from static musl packages, and the same install command works there. On Linux the installer keeps OMD in the XDG base directories and checks for `ssh-keygen`, Landlock and seccomp before it downloads anything.
+- Linux sandbox: mod commands, the runner, managed processes and provider services run under `omd-sandbox`, with Landlock and seccomp everywhere and private mounts, terminals and a process namespace where user namespaces are allowed. `omd doctor` and `/status` show the layers the machine supports.
+- Ubuntu 23.10 and later: `omd-package sandbox enable-namespaces` installs an AppArmor profile for a root-owned copy of the sandbox helper, so the full sandbox works while `kernel.apparmor_restrict_unprivileged_userns=1` stays on. `omd-package sandbox disable-namespaces` removes it.
+- Linux: the first-party mods run on Linux (the included mods page names any limits), and in a disposable container that can't run the sandbox the operator can turn on container boundary mode.
+- Mods can stream `thread/sample` and observe `thread/sample/textDelta`, and can write the new Codex settings `features.pets`, `features.pets_creation`, `features.mcp_refresh_reason_telemetry` and `tui.max_conversation_width`.
+- Provider service grants can name `write_paths`, so a provider service can write credential files the user names.
+
 ### Changed
 
-- Native Linux support (x86_64/aarch64): Landlock+seccomp+namespace sandbox helper, Linux installer/update/uninstall, AppArmor enable-namespaces step, musl packages, CI coverage and docs. (#597)
-- Update the Codex pin to 0.175.0 (#598)
+- Codex: Oh My Diff now patches Codex 0.175.0 (from 0.174.0).
+- When a mod forces an ask on an MCP tool call, Codex always prompts, and no conversation-scoped grant is restored, offered or created.
+- `omd_edit_guard` 1.0.2 also syntax-checks patches that a shell command applies through `apply_patch`.
+- Mod API: `account/rateLimits/read` refuses `threadId`, and `thread/sample` refuses `disableMcp`.
+- `omd_theme` redraws only the rows that changed, and the usage and status line mods skip reading the clock while closed.
 
 ### Fixed
 
-- Rewrite realtime transcript frames and serialize runner pool tests (#595)
-- Mod host, SDK and first-party mod correctness and hot paths (#596)
+- `/status` shows provider-reported rate limits for non-OpenAI accounts again.
+- Realtime voice transcripts and voice input go through mod history rewriting before they are saved.
+- `omd_advisor` sends recent history again and keeps reviewing turns whose record is larger than 48 KiB.
+- Interceptors that match with `api.match.not(...)` run when the field is empty or missing, so a required gate no longer gets skipped.
+- The edit guard, loop guard, observation mask and verify stop mods recognize `sed --in-place` and `&>` writes and no longer take sed or perl scripts for edited files. The edit guard stops reporting a syntax error that a later edit in the same cell fixed.
+- A mod view that reuses a text element or nests boxes is no longer rejected for duplicate or growing ids.
+- The status line shows `1.0M` instead of `1000k`, and its agent list keeps agents that are still running.
+- The mod host frees queued model context when a thread ends, and process-exit events are no longer pushed out of a busy watch queue.
+- Mod authoring: `scenario()` merges `environment` and per-mod settings, and `omd-mod-author watch` reloads a `.tsx` change once.
 
 ## [1.7.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.7.0) — 2026-12-05
 
