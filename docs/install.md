@@ -132,10 +132,7 @@ which ones are on. Esc closes it; if you typed a search, the first Esc clears th
 ## Linux
 
 OMD ships static binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and the install command
-above works on Linux as it does on macOS. Until the first stable release with Linux packages is out, install a
-nightly instead: take `install.sh` from the newest nightly on the
-[releases page](https://github.com/dzkchen/oh-my-diff/releases) and add `--channel nightly`. Once a stable release has
-Linux packages, switch back to the stable channel with `/update` (see [the update settings](#update)).
+above works on Linux as it does on macOS.
 
 The
 [compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists the kernels,
