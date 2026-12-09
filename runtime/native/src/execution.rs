@@ -596,7 +596,9 @@ mod tests {
         let root = temp.path().canonicalize().unwrap();
         let parent = codex_core::config::ConfigBuilder::default()
             .codex_home(root.join("codex"))
-            .loader_overrides(codex_core::config::LoaderOverrides::without_managed_config_for_tests())
+            .loader_overrides(
+                codex_core::config::LoaderOverrides::without_managed_config_for_tests(),
+            )
             .build()
             .await
             .unwrap();

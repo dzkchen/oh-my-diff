@@ -44,7 +44,10 @@ fn a_missing_entry_directly_in_a_write_root_keeps_its_own_name() {
             .map(PathBuf::into_os_string)
             .collect()
     };
-    assert_eq!(names(&root.join(".npmrc")), [root.join(".npmrc").into_os_string()]);
+    assert_eq!(
+        names(&root.join(".npmrc")),
+        [root.join(".npmrc").into_os_string()]
+    );
     assert_eq!(
         names(&root.join(".config/gh")),
         [
@@ -56,7 +59,10 @@ fn a_missing_entry_directly_in_a_write_root_keeps_its_own_name() {
 
 #[test]
 fn lock_names_stay_the_same_across_builds() {
-    assert_eq!(lock_name(Path::new("/home/user/.codex")), "4fe4e5d3e4feab6f.lock");
+    assert_eq!(
+        lock_name(Path::new("/home/user/.codex")),
+        "4fe4e5d3e4feab6f.lock"
+    );
 }
 
 #[test]

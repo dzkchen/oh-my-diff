@@ -2426,7 +2426,11 @@ mod exec_policy_tests {
         assert!(reserved_exec_name("PATH") && reserved_exec_name("LD_PRELOAD"));
         assert!(!reserved_exec_name("FIXTURE_VALUE"));
         for name in ["DISPLAY", "MALLOC_ARENA_MAX"] {
-            assert_eq!(reserved_exec_name(name), cfg!(target_os = "linux"), "{name}");
+            assert_eq!(
+                reserved_exec_name(name),
+                cfg!(target_os = "linux"),
+                "{name}"
+            );
         }
     }
 

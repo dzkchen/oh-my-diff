@@ -655,10 +655,7 @@ fn reviewed_escapes_stay_closed() {
                 ],
             )
             .unwrap();
-        let output = Command::new(&argv[0])
-            .args(&argv[1..])
-            .output()
-            .unwrap();
+        let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned()
             + &String::from_utf8_lossy(&output.stderr);
         assert!(

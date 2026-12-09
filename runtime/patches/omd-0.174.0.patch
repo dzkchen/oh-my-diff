@@ -84184,10 +84184,10 @@ index 0000000000000000000000000000000000000000..9143c9aa4c294b54b73e64be357604f8
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8692579712a1b0c0d29312b4a39814bd33d16d24
+index 0000000000000000000000000000000000000000..15b8fa823dcc39b5f43834171ace78787fc5f2ae
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
-@@ -0,0 +1,811 @@
+@@ -0,0 +1,813 @@
 +use super::*;
 +use codex_core::exec::ExecCapturePolicy;
 +use codex_core::exec::ExecExpiration;
@@ -84786,7 +84786,9 @@ index 0000000000000000000000000000000000000000..8692579712a1b0c0d29312b4a39814bd
 +        let root = temp.path().canonicalize().unwrap();
 +        let parent = codex_core::config::ConfigBuilder::default()
 +            .codex_home(root.join("codex"))
-+            .loader_overrides(codex_core::config::LoaderOverrides::without_managed_config_for_tests())
++            .loader_overrides(
++                codex_core::config::LoaderOverrides::without_managed_config_for_tests(),
++            )
 +            .build()
 +            .await
 +            .unwrap();
@@ -122953,10 +122955,10 @@ index 0000000000000000000000000000000000000000..7182fd84871c347729d7c50f73406ba1
 +mod tests;
 diff --git a/codex-rs/omd/sandbox/src/linux_tests.rs b/codex-rs/omd/sandbox/src/linux_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..725b9add3e88c0e5a45281af98eb61b97822e230
+index 0000000000000000000000000000000000000000..5e96d0a7413f88fb0efdce252bcd3164f204926f
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/linux_tests.rs
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,156 @@
 +use super::*;
 +use crate::landlock::READ;
 +use crate::landlock::READ_DIR;
@@ -123003,7 +123005,10 @@ index 0000000000000000000000000000000000000000..725b9add3e88c0e5a45281af98eb61b9
 +            .map(PathBuf::into_os_string)
 +            .collect()
 +    };
-+    assert_eq!(names(&root.join(".npmrc")), [root.join(".npmrc").into_os_string()]);
++    assert_eq!(
++        names(&root.join(".npmrc")),
++        [root.join(".npmrc").into_os_string()]
++    );
 +    assert_eq!(
 +        names(&root.join(".config/gh")),
 +        [
@@ -123015,7 +123020,10 @@ index 0000000000000000000000000000000000000000..725b9add3e88c0e5a45281af98eb61b9
 +
 +#[test]
 +fn lock_names_stay_the_same_across_builds() {
-+    assert_eq!(lock_name(Path::new("/home/user/.codex")), "4fe4e5d3e4feab6f.lock");
++    assert_eq!(
++        lock_name(Path::new("/home/user/.codex")),
++        "4fe4e5d3e4feab6f.lock"
++    );
 +}
 +
 +#[test]
@@ -124228,10 +124236,10 @@ index 0000000000000000000000000000000000000000..79130a6f45ca1d3c9d7ad508dd82b1a9
 +}
 diff --git a/codex-rs/omd/sandbox/tests/sandbox.rs b/codex-rs/omd/sandbox/tests/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9cf72db6bd4ed6402085d0566e02f188eb79a087
+index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed7e906df2
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/sandbox.rs
-@@ -0,0 +1,966 @@
+@@ -0,0 +1,963 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(target_os = "linux")]
 +
@@ -124889,10 +124897,7 @@ index 0000000000000000000000000000000000000000..9cf72db6bd4ed6402085d0566e02f188
 +                ],
 +            )
 +            .unwrap();
-+        let output = Command::new(&argv[0])
-+            .args(&argv[1..])
-+            .output()
-+            .unwrap();
++        let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
 +        let text = String::from_utf8_lossy(&output.stdout).into_owned()
 +            + &String::from_utf8_lossy(&output.stderr);
 +        assert!(
@@ -138625,10 +138630,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..58f981074e6b061b64cb7e8385c5aa0842cf1b81
+index 0000000000000000000000000000000000000000..84b8455d408bbcec2364a9714157073db3fe62e5
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2465 @@
+@@ -0,0 +1,2469 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -141057,7 +141062,11 @@ index 0000000000000000000000000000000000000000..58f981074e6b061b64cb7e8385c5aa08
 +        assert!(reserved_exec_name("PATH") && reserved_exec_name("LD_PRELOAD"));
 +        assert!(!reserved_exec_name("FIXTURE_VALUE"));
 +        for name in ["DISPLAY", "MALLOC_ARENA_MAX"] {
-+            assert_eq!(reserved_exec_name(name), cfg!(target_os = "linux"), "{name}");
++            assert_eq!(
++                reserved_exec_name(name),
++                cfg!(target_os = "linux"),
++                "{name}"
++            );
 +        }
 +    }
 +
@@ -161423,10 +161432,10 @@ index 0000000000000000000000000000000000000000..36e358b0d9f94619ac0d636d1410b556
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3169b0daf40c628ee557c91d9f159f7f3dbceca3
+index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0fa7d0aa42
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,645 @@
+@@ -0,0 +1,647 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -162015,7 +162024,9 @@ index 0000000000000000000000000000000000000000..3169b0daf40c628ee557c91d9f159f7f
 +    let _ = outsider.kill();
 +    let _ = outsider.wait();
 +    let output = String::from_utf8_lossy(&output.stdout).into_owned();
-+    for name in ["read", "write", "tcp", "unix", "signal", "kill0", "fork", "exec"] {
++    for name in [
++        "read", "write", "tcp", "unix", "signal", "kill0", "fork", "exec",
++    ] {
 +        assert!(
 +            output.contains(&format!("{name}=denied")),
 +            "{name}: {output}"
