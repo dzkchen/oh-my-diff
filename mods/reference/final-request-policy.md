@@ -4,7 +4,8 @@ The final-request stage runs `model_send` interceptors on the exact body of each
 edit. Use it when a mod must approve, redact or refuse the exact body of every model request. The capability is `request_policy` in [Capabilities](capabilities.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Where `model_send` runs
 

@@ -5,7 +5,8 @@ complete-output artifacts, guards and access checks, and runs against a frozen s
 processes use [Managed processes](managed-processes.md) instead.
 
 Mod API `1.0.0`: `exec.run` is frozen; `exec.output_page`, `environment.read` and the `unix_sockets` capability are
-experimental. Platform: Apple Silicon macOS; `exclusive_workspace` needs a Unix filesystem that reports creation
+experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64), with the sandbox described in
+[The sandbox on Linux](#the-sandbox-on-linux); `exclusive_workspace` needs a Unix filesystem that reports creation
 identity.
 
 ## `exec.run`
@@ -70,6 +71,7 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | `exec_concurrency_limit` | The mod already runs 4 commands |
 | `exec_output_artifact_limit` | Stdout exceeds the capture limit with `output_artifact: true` |
 | `exec_cancelled` | The call was cancelled; the host killed the process group |
+| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)) |
 | `capability_denied: <capability>` | `write`, `network`, `unix_sockets` or `sandbox: "none"` without its capability |
 
 ### `exec.run` example
@@ -82,8 +84,9 @@ if (run.exit_code !== 0) throw new Error(run.stderr);
 ### `exec.run` program, working directory and environment
 
 - A bare program name resolves on `PATH` outside the
-  [repository](state-and-storage.md#session-directory-and-repository). An absolute path must be canonical and outside it.
-  `sha256` pins the resolved file.
+  [repository](state-and-storage.md#session-directory-and-repository). An absolute path must be outside it. A
+  symbolic link, such as `/bin/sh` on a Linux system with a merged `/usr`, resolves to its target when neither the
+  link nor the target is in the repository. `sha256` pins the resolved file.
 - `cwd` is repository-relative.
 - The environment starts empty except `PATH`, a private `HOME`/`TMPDIR`, `TERM=dumb`, locale variables, the
   declared [`exec_environment` names](authority-grants.md#exec_environment-names) and `env` entries limited to
@@ -125,6 +128,72 @@ may connect to. It needs the `unix_sockets` capability (experimental).
   call fails with `exec_socket_unavailable`.
 - The mod never supplies the path and no IP network is added.
 
+### The sandbox on Linux
+
+On Linux the host runs each sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`: `exec.run`,
+`process.start`, `terminal.pty`, mod commands, buttons and keybindings, and
+[services](routes.md#service-launch-snapshots).
+`omd-sandbox` ships beside `codex` and `omd-runner`. It applies Landlock, seccomp and `no_new_privs` to itself and
+then runs the program, so the process group, cancellation and terminal job control behave as on macOS. It needs
+Landlock (Linux 5.13) and seccomp user notification (Linux 5.0), and uses no setuid helper. Without them the call
+fails closed with `sandbox_unavailable: <reason>`. The program sees `OMD_SANDBOX` naming the layers in force, such
+as `landlock-6 seccomp mounts`.
+
+- Files: as on macOS, the command can read everything except protected and credential paths, and writes only to its
+  write roots and its private `HOME` and `TMPDIR`. On Linux the credential paths add `$XDG_RUNTIME_DIR` (the session
+  bus, keyring, `gpg-agent`, `ssh-agent` and display sockets), `~/.local/share/keyrings`, `~/.password-store`,
+  `~/.config/containers/auth.json`, `~/.config/rclone`, `~/.claude/.credentials.json` and the Firefox, Chrome,
+  Chromium, Brave, Edge and Vivaldi profiles. Landlock can't take a right back below a granted directory, so the
+  host grants the directories around a protected path instead of their common parent. The command can list those
+  parent directories, which shows entry names but not contents. A symbolic link into a protected path is refused.
+- Read-only paths inside a write root (`.git`, `.codex`, `.agents`) and protected paths there use a private user and
+  mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. A missing
+  path gets an empty placeholder for the run so the command can't create it: a directory for read-only paths and
+  credential directories such as `~/.ssh`, a file otherwise. The last sandbox using a placeholder removes it, and the
+  next run removes one that a killed run left behind. The directories above a covered path can't be renamed or moved (`EBUSY`).
+  The command gets its own `/dev/pts`, so it can open new terminals but not the user's. It also runs in its own
+  process namespace with a private `/proc`: it sees and signals only the processes it started, and `ps` inside it
+  lists only those. A small init process passes on signals and reports the program's exit status. `OMD_SANDBOX`
+  includes `mounts` and `pids` when these layers ran, and `/status` shows the layers this machine supports.
+- Where unprivileged user namespaces are blocked, as under Docker's default seccomp profile or on Ubuntu 23.10 and
+  later without an AppArmor profile that allows them, the host splits the write root the same way. Existing files
+  and subdirectories stay writable, but the command can't create an entry directly in the top level of the workspace
+  root or of a write root that contains `.git`. The command can't open `/dev/pts`, so programs that create
+  terminals, such as `tmux` or `script`, fail. It can see, but not signal, the user's other processes.
+- System calls: seccomp denies `ptrace`, `process_vm_readv` and `process_vm_writev`, `io_uring`, `bpf`,
+  `perf_event_open`, `userfaultfd`, the kernel keyring calls (`keyctl`, `add_key`, `request_key`), the `mount`
+  family, `kexec`, new user namespaces (`unshare`, `clone` with `CLONE_NEWUSER`, `setns`; `clone3` returns `ENOSYS`
+  so C libraries fall back to `clone`) and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. As under
+  Seatbelt on macOS, programs that start their own sandbox can't: run Chromium-based browsers with `--no-sandbox`. Below Landlock ABI 3 it also denies
+  truncating a path, and below ABI 5 it allows only terminal and file ioctls on devices. From ABI 6, signals reach
+  only processes in the same sandbox; below ABI 6 the supervisor described under Grants does this.
+- Network: without a network grant the command can create no socket except a Unix stream or seqpacket socket pair,
+  and `connect` and `bind` are denied, so the session D-Bus bus, keyring, `gpg-agent` and display sockets are
+  unreachable. From Landlock ABI 4, Landlock also denies TCP.
+- Grants: `network: "loopback"` and `unix_sockets` start the program under a supervisor, the helper process itself,
+  which receives the program's `connect`, `bind` and `listen` calls through seccomp user notification, copies the
+  address, checks it and makes the call on the program's socket. Loopback allows TCP to and listening on
+  `127.0.0.0/8` and `::1` only; UDP, SCTP, MPTCP and TCP Fast Open sends stay denied. Each granted Unix socket is
+  opened once when the command starts, and a connection reaches it only when the path the program names is that same
+  socket. A socket in a directory the command can write is refused with `sandbox_unavailable`, unless the command
+  can already write everything. Below Landlock ABI 6 every confined command runs under the supervisor, which
+  delivers a signal only to a process inside the sandbox. A supervised program keeps its exit status, receives
+  signals sent to the helper, and dies with it; background processes it leaves behind end when it exits. Where the
+  environment refuses `process_vm_readv` or `pidfd_getfd` (Docker's default seccomp profile, Yama `ptrace_scope` 2
+  or 3, or an enclosing sandbox), a command with a socket grant fails with `sandbox_unavailable`.
+
+### Container boundary mode (Linux)
+
+Some disposable containers can't run the sandbox: gVisor-based sandboxes, or kernels without Landlock. When the
+container itself is the security boundary, the operator who starts Codex can set
+`OMD_SANDBOX_BOUNDARY=container` in its environment. A mod can't set it: names starting with `OMD_` are reserved
+for `exec_environment`. In this mode mod commands run without Landlock and the supervisor, so they can write
+anywhere the user can, and `network: "loopback"` and `unix_sockets` grant all networking. Commands keep their private
+`HOME` and `TMPDIR`, the environment deny list, a seccomp filter that denies the system calls listed above and
+sockets without a network grant, and read-only and protected paths in write roots where user namespaces work.
+`OMD_SANDBOX` starts with `container-boundary`, and `/status` says mod processes run without OMD confinement. Use it
+only in a container you would discard after the session, never on a workstation.
+
 ### `exec.run` with `sandbox: "none"`
 
 With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` without the session sandbox.
@@ -141,6 +210,10 @@ With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` with
   API exists.
 - Limits, timeouts, cancellation and process-group teardown are unchanged.
 - `network`, `unix_sockets`, `guards`, `required_access` and `snapshot` need the sandbox.
+- On Linux, with `os_access.network: false`, the program runs under `omd-sandbox` with a seccomp filter that denies
+  every socket except Unix sockets, as on macOS. The filter also denies `ptrace`, `io_uring`, `bpf`, `perf_event_open`,
+  kernel keyrings and mounting, so debuggers and profilers fail. `no_new_privs` is set, so a setuid program gains no
+  privileges.
 
 The child runs as the user: it can read every user-readable file (including secret files such as `~/.ssh` or
 `~/.codex/auth.json`), change mod stores and control files and start processes the host does not supervise. The host

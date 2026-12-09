@@ -10,6 +10,7 @@
   <a href="https://github.com/dzkchen/oh-my-diff"><img src="https://img.shields.io/github/stars/dzkchen/oh-my-diff?style=flat&label=%E2%98%85&color=2f9e5a" alt="GitHub stars"></a>
   <a href="NOTICE"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2f9e5a" alt="MIT and Apache-2.0 licenses"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-16181d?logo=apple" alt="macOS on Apple Silicon">
+  <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-16181d?logo=linux" alt="Linux on x86_64 and aarch64">
   <img src="https://img.shields.io/badge/Rust-16181d?logo=rust" alt="Rust">
 </p>
 
@@ -81,9 +82,10 @@ Experimental mods add other providers, a workspace dock, `/undo` and language-se
 > [!IMPORTANT]
 > **You need:**
 >
-> - An Apple Silicon Mac.
-> - Stock Codex 0.174 (any 0.174.x): `npm install -g @openai/codex@0.174`, which needs Node, or Homebrew's Codex
->   while it's on 0.174.x.
+> - An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64); see [Linux](docs/install.md#linux) for its
+>   requirements.
+> - Stock Codex 0.175 (any 0.175.x): `npm install -g @openai/codex@0.175`, which needs Node, or Homebrew's Codex
+>   while it's on 0.175.x.
 > - Python 3.12 or later.
 > - Kitty, Ghostty, WezTerm or Orca's terminal. Other terminals aren't tested.
 

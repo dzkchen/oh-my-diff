@@ -87,10 +87,7 @@ pub fn environment_name_valid(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-        && !RESERVED_EXEC_ENVIRONMENT.contains(&name)
-        && !RESERVED_EXEC_PREFIXES
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+        && !reserved_exec_name(name)
         && name != "XDG_CACHE_HOME"
 }
 

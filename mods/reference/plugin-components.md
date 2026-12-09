@@ -6,7 +6,7 @@ To bundle a mod in a plugin step by step, see
 
 Mod API `1.0.0`: the descriptor and `omd COMMAND` are experimental (see
 [Stability and migration](stability-and-migration.md#experimental-features-without-a-registry-entry)). Platform:
-Apple Silicon macOS.
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Plugin component descriptor
 

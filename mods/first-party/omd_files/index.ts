@@ -46,7 +46,7 @@ const CASE_RENAME = [
   'step="$1.omd-rename-$$"',
   'mv -n -- "$1" "$step" && mv -n -- "$step" "$2" && test ! -e "$step"',
 ].join('\n');
-const THUMBNAIL = 'dir=$(mktemp -d) && trap \'rm -rf "$dir"\' EXIT && sips -s format jpeg -s formatOptions 50 -Z 480 "./$1" --out "$dir/preview.jpg" >/dev/null && base64 -i "$dir/preview.jpg"';
+const THUMBNAIL = 'dir=$(mktemp -d) && trap \'rm -rf "$dir"\' EXIT && out="$dir/preview.jpg" && if command -v sips >/dev/null; then sips -s format jpeg -s formatOptions 50 -Z 480 "./$1" --out "$out" >/dev/null; elif command -v magick >/dev/null; then magick "./$1[0]" -auto-orient -thumbnail 480x480 -quality 50 "jpeg:$out"; else convert "./$1[0]" -auto-orient -thumbnail 480x480 -quality 50 "jpeg:$out"; fi && base64 < "$out"';
 const FINDER = ['-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'end run'];
 const TRASHES: [string, string[]][] = [['/usr/bin/trash', []], ['trash', []], ['osascript', FINDER]];
 const encoder = new TextEncoder();

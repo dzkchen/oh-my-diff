@@ -154,12 +154,13 @@ export default function activate(api: ModAPI) {
     const elsewhere = cmd !== null && (/(?:^|[\s;&|(])(?:cd|pushd)\s/.test(cmd) || typeof field(e.arguments, 'workdir') === 'string');
     const hidden = write && (write.unnamed || write.unseen);
     const named = write && !hidden && !elsewhere ? [...write.created, ...write.changed] : [];
-    const before = write && (hidden || (elsewhere && write.created.length + write.changed.length > 0)) ? listing() : null;
+    const patched = cmd !== null && /(?:^|[\s;&|(])apply_patch\s/.test(cmd) ? edits('apply_patch', cmd) : [];
+    const before = write && (hidden || (elsewhere && write.created.length + write.changed.length + patched.length > 0)) ? listing() : null;
     const result = await next(e);
     const after = before && result.success ? listing() : null;
     const found: [string, boolean][] = !result.success ? []
       : after && before ? [...after].filter(([path, id]) => before.get(path) !== id).map(([path]) => [path, true])
-        : [...named, ...edits(e.tool, e.arguments)].map(path => [path, false]);
+        : [...named, ...(elsewhere ? [] : patched), ...edits(e.tool, e.arguments)].map(path => [path, false]);
     const stored = api.state.get() as Partial<State> | null;
     const loaded: State = { known: stored?.known ?? [], pending: stored?.pending ?? [] };
     const state = { ...loaded };

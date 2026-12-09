@@ -12,7 +12,7 @@ bounded view of each model request, store-time redaction, durable transcript rew
 
 Capabilities are listed in [Capabilities](capabilities.md). Entries are frozen in Mod API `1.0.0` unless marked
 experimental (see the [registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS.
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Model-bound history (`history_v1`)
 

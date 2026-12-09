@@ -1,7 +1,8 @@
 import { AssertionError } from 'node:assert';
 import { spawn, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { once } from 'node:events';
 import { delimiter, dirname, join } from 'node:path';
 
 function engineOnPath() {
@@ -27,7 +28,7 @@ function locate() {
   const engine = process.env.OMD_MOD_BIN ?? engineOnPath();
   const beside = engine && join(dirname(realpathSync(engine)), 'omd-runner');
   const installed = beside && existsSync(beside) ? realpathSync(beside) : undefined;
-  const root = process.env.OMD_WORK_ROOT ?? '/private/tmp';
+  const root = process.env.OMD_WORK_ROOT ?? (process.platform === 'darwin' ? '/private/tmp' : realpathSync(tmpdir()));
   const local = [...(installed ? [installed] : []), ...built(root)].sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
   if (local) {
     if (local !== installed) process.stderr.write(`Using omd-runner from ${local}; set OMD_TEST_RUNNER to choose another\n`);
@@ -37,6 +38,17 @@ function locate() {
 }
 
 export const runner = locate();
+
+export async function holdStoreLock(store) {
+  const path = join(store, 'store.lock');
+  if (process.platform === 'darwin') {
+    const held = openSync(path, constants.O_WRONLY | constants.O_CREAT | 0x20);
+    return () => closeSync(held);
+  }
+  const child = spawn('flock', ['-xn', path, 'sh', '-c', 'echo locked; read _'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  await once(child.stdout, 'data');
+  return () => { child.stdin.end(); return once(child, 'close'); };
+}
 const host = readFileSync(new URL('../runtime/omd/src/mods.rs', import.meta.url), 'utf8');
 const table = name => host.match(new RegExp(`pub const ${name}: &\\[[^\\]]*\\] = &\\[([\\s\\S]*?)\\];`))[1];
 const pairs = name => Object.fromEntries([...table(name).matchAll(/\("([a-z_]+)", "([a-z_.]+)"\)/g)].map(match => [match[1], match[2]]));

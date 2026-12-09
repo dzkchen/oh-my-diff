@@ -135,8 +135,8 @@ Change settings in `/mods`.
 
 ## Needs and limits
 
-- macOS only, like OMD itself.
-- GitHub monitors need `gh` on your `PATH` (or in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`), logged in.
+- GitHub monitors need `gh` on your `PATH` (or in `/opt/homebrew/bin`, `/home/linuxbrew/.linuxbrew/bin`,
+  `/usr/local/bin`, `/usr/bin`), logged in.
 - Timeouts run from 10 seconds to 24 hours. A thread uses one timer for all its monitors (the host allows 16 timers
   per mod across threads). Each files monitor uses one watch, and the host allows 16 watches per mod across threads.
   Each GitHub monitor uses one background process: 5 per mod and 8 in total, so a sixth fails to start with a

@@ -104,10 +104,11 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 
 ## Tested and not tested
 
-OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
+OMD is tested on Apple Silicon macOS with Codex 0.175.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
-Linux and Intel macOS are unsupported, and the installer refuses them.
+OMD also runs on Linux (x86_64 and aarch64); [Linux environments tested](#linux-environments-tested) lists the
+distributions, kernels and containers that were tested. Intel macOS is unsupported, and the installer refuses it.
 
 Not tested:
 
@@ -116,3 +117,65 @@ Not tested:
 - Upgrading from an earlier OMD release.
 - Artifact reading and code execution together in one live task.
 - Every combination of mods, plugins and options.
+
+## Linux environments tested
+
+These results are from 2026-12-06. [Linux](../../docs/install.md#linux) lists the requirements and explains the
+sandbox layers.
+
+OMD builds static musl binaries for `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`, packed as
+`oh-my-diff-VERSION-TARGET.tar.xz` with `omd-release-TARGET.json`. The aarch64 release binaries were built and run
+on Alpine 3.25 and Debian. The x86_64 binaries were built only in CI, on `ubuntu-24.04`.
+
+On Ubuntu 24.04 (aarch64), these pass: the `codex-omd`, `codex-omd-extension` and `codex-omd-sandbox`
+crate tests, `mise run mods:test` (772 of 773, one skipped), the Python suite (244 tests),
+`mod_host_check --scenarios` and the client acceptance. The TUI's mod and `/status` tests compile. Landlock ABIs 1 to
+6 were tested by forcing the ABI with `OMD_SANDBOX_ABI`.
+
+On 2026-12-09, with Codex `0.175.0`, the `codex-omd-sandbox` crate tests, the `codex-omd` process and sandbox
+tests (Landlock ABIs 1, 4, 6 and the kernel's own) and `tests/test_linux_sandbox.py` passed again on Ubuntu 24.04
+(aarch64), and the CLI, TUI, core, app server and OMD crates compiled with their tests.
+
+The Docker rows ran the sandbox suite inside Docker containers of seven distributions: Ubuntu 22.04 and 24.04,
+Debian 12 and 13, Fedora 45, Rocky Linux 9.9 and Alpine 3.25.
+
+| Environment | Kernel / Landlock ABI | Layer | Socket grants | Result |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04, aarch64 | 7.2.12 / 10 | Full | Work | The suites above pass |
+| Ubuntu 24.04, x86_64 | 6.18.58.1 / 7, Yama `ptrace_scope` 1 | Full | Work | Sandbox suite passes |
+| Docker, default profile | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each distribution |
+| Docker, `--security-opt seccomp=unconfined` | 7.2 / 10 | Mounts only: private mounts and terminals, processes visible | Work | 10 of 10 pass in each distribution |
+| Docker, `--privileged` | 7.2 / 10 | Full | Work | 10 of 10 pass in each distribution |
+| Docker, as a non-root user | 7.2 / 10 | Fallback | Refused (fail closed) | 10 of 10 pass in each distribution |
+
+Terminals walked on 2026-12-06 with the OMD+ and OMD Core profiles installed on Ubuntu 24.04 (aarch64, software
+rendering, synthetic input): xterm, kitty, Alacritty, GNOME Terminal, Konsole, WezTerm and Ghostty under X11, and
+foot and kitty under Wayland (sway). Each reached typeable input, rendered `/status`, `/mods` and the status line,
+survived a resize and exited cleanly. With synthetic input, kitty, Alacritty, Ghostty and foot delivered Enter, Tab
+and Backspace twice; the pinned upstream Codex does the same, and it wasn't checked with a
+physical keyboard.
+
+The installer was run with `install.sh` for both profiles in fresh Ubuntu 24.04, Debian 13 and Alpine 3.25 containers
+(aarch64). `codex` reached typeable input in each, and a manifest signed with another key or an archive with the wrong
+SHA-256 was refused.
+
+Not tested on Linux:
+
+- Physical keyboards, IME, mouse, graphics protocols, tmux and screen in those terminals.
+- `omd update` on Linux.
+- Building the x86_64 release binaries outside CI.
+- The full `codex-tui` test suite.
+- Arch Linux, which has no arm64 image.
+- Distribution kernels such as 5.15 (Ubuntu 22.04), 6.1 (Debian 12) and 5.14 (RHEL 9). Older Landlock ABIs were
+  tested only by forcing `OMD_SANDBOX_ABI` on a 7.2 kernel.
+
+Known limitations on Linux:
+
+- Socket grants (`network: "loopback"`, `unix_sockets`) need `process_vm_readv` and `pidfd_getfd`. Under Docker's
+  default seccomp profile, Yama `ptrace_scope` 2 or 3, or inside another sandbox, they fail closed.
+- Docker's default seccomp profile, and Ubuntu 23.10 and later without the profile and
+  root-owned helper copy from `omd-package sandbox enable-namespaces` (or with a copy that differs from the installed
+  release's helper), give only the fallback layer.
+- `omd_git`: push and pull can't reach the Secret Service keyring.
+- `omd_awake`: a hold needs `systemd-inhibit` or `gnome-session-inhibit`.
+- `omd_cursor`: the Cursor SDK's own sandbox is off.

@@ -145,8 +145,8 @@ Screen modes enlarge one panel for a while:
   panel can replace Changes, as [`omd_git`](../omd_git/README.md)'s Git tab does. Changes then stays hidden unless
   `panels` lists `changes`.
 - Shell: focusing it focuses its `Start shell` button. `Enter` (or a click) starts the shell after you confirm. If the
-  shell has ended, `Enter` brings the button back. It runs in the session sandbox, which is read-only and, on macOS, has
-  no network. `shell_write` lets it write the workspace, so `git commit` works, and `shell_network` set to `loopback`
+  shell has ended, `Enter` brings the button back. It runs in the session sandbox, which is read-only and has no
+  network. `shell_write` lets it write the workspace, so `git commit` works, and `shell_network` set to `loopback`
   lets it reach services on this computer. The confirmation names what it may do.
 - Your terminals: each `terminals` entry is a panel that runs its program the same way, sandboxed with a scratch
   `HOME`, for example a game (`node demo/snake.mjs`) or a sandboxed `lazygit`. `/workspace start ID` or its button

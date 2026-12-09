@@ -5,7 +5,8 @@ a provider service. Route credentials and origins are in [Credentials](credentia
 request is in [Model requests and streams](model-requests.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Route fields
 
@@ -277,6 +278,10 @@ sidecar last started.
 Sidecars, [provider services](#provider-services) and [request helpers](#request-helper-supervision) start from a
 service grant. The host launches each one from a private, read-only snapshot of the package's loaded entrypoint and
 assets, with their relative paths preserved. Original package paths are denied to the child.
+
+On Linux each one, one-shot or long-running, runs under `omd-sandbox`
+([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)) with its grant's paths. A grant with network
+access has no socket restriction; otherwise the service has no network.
 
 A grant may include `code_roots`. Each entry maps a canonical dependency directory to the SHA-256 of its sorted JSON
 `[relativePath, kind, value]` rows. `kind` is `file` with a content SHA-256 or `link` with an internal relative

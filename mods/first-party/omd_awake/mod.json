@@ -5,9 +5,9 @@
   "api": "1.0.0",
   "state_version": 1,
   "state_scope": "thread",
-  "description": "Replaces Prevent sleep while running with /awake: keeps the Mac awake while agents work, then lets it sleep",
+  "description": "Replaces Prevent sleep while running with /awake: keeps the computer awake while agents work, then lets it sleep",
   "contributes": {
-    "commands": [{ "name": "awake", "description": "Keep the Mac awake while agents work, then let it sleep" }]
+    "commands": [{ "name": "awake", "description": "Keep the computer awake while agents work, then let it sleep" }]
   },
   "license": "MIT",
   "provenance": {"maintainer": "Oh My Diff", "source": "mods/first-party/omd_awake"},
@@ -17,7 +17,7 @@
   "settings_schema": {
     "type": "object",
     "properties": {
-      "enabled": {"type": "boolean", "default": true, "title": "Stay awake", "description": "Keep the Mac awake while turns or subagents run; /awake on|off"},
+      "enabled": {"type": "boolean", "default": true, "title": "Stay awake", "description": "Keep the computer awake while turns or subagents run; /awake on|off"},
       "grace_seconds": {"type": "number", "default": 120, "title": "Grace period", "description": "Seconds to stay awake after the last turn or subagent finishes"},
       "battery_floor": {"type": "number", "default": 20, "title": "Battery floor", "description": "Stop at or below this battery percent while on battery"},
       "max_hours": {"type": "number", "default": 4, "title": "Maximum hours", "description": "Stop after this many hours of continuous work (1 to 24)"}

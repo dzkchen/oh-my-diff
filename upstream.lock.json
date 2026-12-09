@@ -1,10 +1,14 @@
 {
   "repository": "https://github.com/openai/codex.git",
-  "tag": "rust-v0.174.0",
-  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
+  "tag": "rust-v0.175.0",
+  "commit": "e238de1bcd1053af0d24da373a37391f5dd4df63",
   "rust_toolchain": "1.99.1",
-  "verified_target": "aarch64-apple-darwin",
-  "cargo_lock_sha256": "cb9b7cac8bed0ce58befec281079723f6a2f270b985c42fdc8877f4a93071edd",
-  "normalized_cargo_lock_sha256": "159847a9a6d4ab06688dde5111aba7bc3f10b8fa8e678b5e2ef56d690148d366",
-  "normalized_workspace_packages": 182
+  "verified_targets": [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl"
+  ],
+  "cargo_lock_sha256": "0b8a280f02288e0a9a7405ffba9399b97f6c86aca1e8fca7f7499c4f84251d84",
+  "normalized_cargo_lock_sha256": "04d7344bd9fe4ec972183362bc3b2d7c6f21a52edcbc25be14aeb638aaabee9a",
+  "normalized_workspace_packages": 180
 }

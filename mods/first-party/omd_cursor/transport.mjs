@@ -253,7 +253,7 @@ export class Router {
   // Cursor's built-in tools, ambient settings and MCP servers stay off; the agent works in an empty private directory so nothing of the repository leaves except through OMD tools.
   options(model) {
     return { apiKey: this.apiKey, model, tools: ['mcp'], mcpServers: {},
-      local: { cwd: join(this.route.data, 'workspace'), store: this.store, settingSources: [], sandboxOptions: { enabled: true } } };
+      local: { cwd: join(this.route.data, 'workspace'), store: this.store, settingSources: [], sandboxOptions: { enabled: process.platform === 'darwin' } } };
   }
   busy(agentId) {
     return [...this.turns.values()].some(turn => turn.agentId === agentId);

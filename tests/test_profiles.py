@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -112,24 +113,49 @@ class ProfileModeTests(unittest.TestCase):
     def test_the_direct_selection_keeps_the_background_server_off(self):
         record = {"bin_dir": "/omd/bin", "binary": {"installed_path": "/omd/codex"}, "store": "/omd/store", "profile": "full",
                   "activation": {"selection": "direct"}}
-        self.assertIn("-c features.daemon_auto_start=false", profiles.selected_text(record).splitlines()[-1])
+        self.assertIn("--disable daemon_auto_start", profiles.selected_text(record).splitlines()[-1])
 
     def test_the_upstream_package_search_folder_is_found_for_homebrew_and_npm_layouts(self):
+        for target, npm in (("aarch64-apple-darwin", "darwin-arm64"), ("x86_64-unknown-linux-musl", "linux-x64"),
+                            ("aarch64-unknown-linux-musl", "linux-arm64")):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(profiles.support, "host_target", return_value=target):
+                base = Path(temporary).resolve()
+                vendor = f"vendor/{target}"
+                layouts = {"Caskroom/codex/0.167.1": "bin/codex",
+                           f"npm/@openai/codex/node_modules/@openai/codex-{npm}/" + vendor: "../../../../../bin/codex.js",
+                           f"pnpm/@openai/codex-{npm}/" + vendor: "../../../codex/bin/codex.js"}
+                for root, binary in layouts.items():
+                    package = base / root
+                    (package / "codex-path").mkdir(parents=True)
+                    (package / "codex-path/rg").write_text("")
+                    (package / "codex-package.json").write_text(json.dumps({"pathDir": "codex-path"}))
+                    self.assertEqual(profiles.upstream_search_path((package / binary).resolve()), str(package / "codex-path"))
+                (base / "Caskroom/codex/0.167.1/codex-path/rg").unlink()
+                self.assertIsNone(profiles.upstream_search_path(base / "Caskroom/codex/0.167.1/bin/codex"))
+                self.assertIsNone(profiles.upstream_search_path(base / "elsewhere/bin/codex"))
+
+    def test_the_upstream_package_search_ignores_another_targets_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary).resolve()
-            vendor = "vendor/aarch64-apple-darwin"
-            layouts = {"Caskroom/codex/0.167.1": "bin/codex",
-                       "npm/@openai/codex/node_modules/@openai/codex-darwin-arm64/" + vendor: "../../../../../bin/codex.js",
-                       "pnpm/@openai/codex-darwin-arm64/" + vendor: "../../../codex/bin/codex.js"}
-            for root, binary in layouts.items():
-                package = base / root
-                (package / "codex-path").mkdir(parents=True)
-                (package / "codex-path/rg").write_text("")
-                (package / "codex-package.json").write_text(json.dumps({"pathDir": "codex-path"}))
-                self.assertEqual(profiles.upstream_search_path((package / binary).resolve()), str(package / "codex-path"))
-            (base / "Caskroom/codex/0.167.1/codex-path/rg").unlink()
-            self.assertIsNone(profiles.upstream_search_path(base / "Caskroom/codex/0.167.1/bin/codex"))
-            self.assertIsNone(profiles.upstream_search_path(base / "elsewhere/bin/codex"))
+            package = Path(temporary).resolve() / "npm/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl"
+            (package / "codex-path").mkdir(parents=True)
+            (package / "codex-path/rg").write_text("")
+            (package / "codex-package.json").write_text(json.dumps({"pathDir": "codex-path"}))
+            binary = (package / "../../../../../bin/codex.js").resolve()
+            for target, expected in (("x86_64-unknown-linux-musl", str(package / "codex-path")), ("aarch64-unknown-linux-musl", None),
+                                     ("aarch64-apple-darwin", None), (None, None)):
+                with self.subTest(target=target), patch.object(profiles.support, "host_target", return_value=target):
+                    self.assertEqual(profiles.upstream_search_path(binary), expected)
+
+    def test_install_refuses_a_system_or_machine_outside_the_targets(self):
+        for system, machine in (("darwin", "x86_64"), ("linux", "riscv64"), ("win32", "AMD64")):
+            with self.subTest(system=system, machine=machine), tempfile.TemporaryDirectory() as temporary, \
+                    patch("sys.platform", system), patch("platform.machine", return_value=machine):
+                base = Path(temporary)
+                args = argparse.Namespace(prefix=base / "prefix", bin_dir=base / "bin", store=base / "store")
+                with self.assertRaisesRegex(ValueError, r"^this installer supports Apple Silicon macOS and 64-bit Linux \(x86_64 or aarch64\)$"):
+                    profiles.install(args)
+                self.assertEqual(list(base.iterdir()), [])
 
     def test_the_launcher_appends_the_upstream_search_folder_to_path(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -389,6 +415,258 @@ class ProfileModeTests(unittest.TestCase):
             self.assertFalse(prefix.exists())
             self.assertFalse(store.exists())
             self.assertEqual((home / "config.toml").read_text(), 'model = "user-model"\n')
+
+    def test_a_recorded_sandbox_helper_is_checked_doctored_and_removed_with_the_install(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix, bin_dir, record = installed_fixture(Path(temporary).resolve())
+            helper = prefix / "sandbox"
+            helper.write_text("#!/bin/sh\necho sandbox ok\n")
+            helper.chmod(0o755)
+            record |= {"prefix": str(prefix), "sandbox": profiles.stamped(helper)}
+            for key in ("binary", "code_mode_host", "runner", "manager"):
+                record[key].update(profiles.stamped(Path(record[key]["installed_path"])))
+            for details in record["tools"].values():
+                details.update(profiles.stamped(Path(details["installed_path"])))
+            record["launcher_stamps"] = {name: profiles.stamped(bin_dir / name) for name in profiles.LAUNCHERS}
+            with patch.object(profiles, "selected_text", return_value=(bin_dir / "codex").read_text()):
+                profiles.check(record, bin_dir)
+                helper.write_text("changed!!")
+                with self.assertRaisesRegex(profiles.Damaged, "managed artifact changed: .*sandbox"):
+                    profiles.check(record, bin_dir)
+            helper.write_text("#!/bin/sh\necho sandbox ok\n")
+            record["sandbox"] = profiles.stamped(helper)
+            doctored = record | {"profile": "full", "version": "1.0.0", "activation": {"selection": "full"}}
+            with patch.object(profiles, "load", return_value=doctored), patch.object(profiles, "check"), \
+                    patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
+                    patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
+                    patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "x", "")):
+                checks = {item["check"]: item for item in profiles.doctor_checks(prefix, bin_dir)}
+                self.assertEqual((checks["sandbox"]["status"], checks["sandbox"]["detail"]), ("ok", "x"))
+                with patch.object(profiles, "system_helper_current", return_value=True), \
+                        patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "x", "")) as ran:
+                    profiles.doctor_checks(prefix, bin_dir)
+                self.assertIn([str(profiles.SYSTEM_HELPER), "--status"], [call.args[0] for call in ran.call_args_list])
+            with patch.object(profiles, "load", return_value=doctored), patch.object(profiles, "check"), \
+                    patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
+                    patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
+                    patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 1 if command[0] == str(helper) else 0, "", "no landlock")):
+                checks = {item["check"]: item for item in profiles.doctor_checks(prefix, bin_dir)}
+                self.assertEqual((checks["sandbox"]["status"], checks["sandbox"]["detail"]), ("fail", "the sandbox helper exits 1: no landlock"))
+            with contextlib.ExitStack() as stack:
+                for item in uninstalling(record):
+                    stack.enter_context(item)
+                helper.unlink()
+                with self.assertRaisesRegex(ValueError, "missing managed files: .*sandbox"):
+                    profiles.uninstall(prefix, bin_dir)
+                helper.write_text("restored")
+                profiles.uninstall(prefix, bin_dir)
+            self.assertFalse(prefix.exists())
+
+    def test_the_apparmor_profile_attaches_only_to_the_root_owned_system_helper(self):
+        self.assertEqual(profiles.SYSTEM_HELPER, Path("/usr/local/libexec/oh-my-diff/omd-sandbox"))
+        self.assertEqual(profiles.sandbox_profile(), "abi <abi/4.0>,\ninclude <tunables/global>\n\n"
+                         'profile oh-my-diff-sandbox "/usr/local/libexec/oh-my-diff/omd-sandbox" flags=(unconfined) {\n'
+                         "  userns,\n\n  include if exists <local/oh-my-diff-sandbox>\n}\n")
+
+    def test_enable_and_disable_namespaces_run_the_privileged_commands_after_confirmation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            prefix = base / "data/releases/abc/prefix"
+            profile = base / "apparmor.d/oh-my-diff-sandbox"
+            system = base / "libexec/omd-sandbox"
+            (prefix / "artifacts").mkdir(parents=True)
+            (prefix / "artifacts/omd-sandbox").write_text("helper")
+            ran = []
+            tools = {"apparmor_parser": "/usr/sbin/apparmor_parser", "sudo": "/usr/bin/sudo"}
+            restrict = base / "restrict"
+            restrict.write_text("1\n")
+            failing = []
+
+            def run(command, **kwargs):
+                ran.append(command)
+                if command[-2:] == ["-r", str(profile)] and failing:
+                    return subprocess.CompletedProcess(command, 1, "", "File /etc/apparmor.d/x: syntax error")
+                if "-D" in command:
+                    Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(command[-2], command[-1])
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            def confirm(answer, root=1000):
+                return contextlib.ExitStack(), (patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"),
+                                                 patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles, "SYSTEM_HELPER", system),
+                                                 patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.os, "geteuid", return_value=root),
+                                                 patch.object(profiles.shutil, "which", side_effect=lambda name, **kwargs: tools.get(name)),
+                                                 patch.object(profiles.subprocess, "run", side_effect=run), patch.object(profiles, "load", return_value={"sandbox": {"sha256": expected}}),
+                                                 patch.object(profiles.sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value=answer),
+                                                 contextlib.redirect_stderr(io.StringIO()))
+
+            def namespaces(enable, yes, answer="y", root=1000):
+                stack, items = confirm(answer, root)
+                with stack:
+                    for item in items:
+                        stack.enter_context(item)
+                    return profiles.sandbox_namespaces(prefix, enable, yes)
+
+            expected = "0" * 64
+            with self.assertRaisesRegex(ValueError, "changed while it was copied"):
+                namespaces(True, True)
+            self.assertEqual(ran[-1], ["sudo", "rm", "-f", str(system)])
+            ran.clear()
+            expected = profiles.support.digest(prefix / "artifacts/omd-sandbox")
+            self.assertEqual(namespaces(True, False), {"profile": str(profile), "installed": True})
+            copy, install, load = ran
+            self.assertEqual(copy, ["sudo", "install", "-D", "-m", "0755", "-o", "root", "-g", "root", str(prefix / "artifacts/omd-sandbox"), str(system)])
+            self.assertEqual(install[:8], ["sudo", "install", "-m", "0644", "-o", "root", "-g", "root"])
+            self.assertTrue(install[8].endswith("/oh-my-diff-sandbox") and install[8] != str(profile))
+            self.assertEqual(install[-1], str(profile))
+            self.assertEqual(load, ["sudo", "/usr/sbin/apparmor_parser", "-r", str(profile)])
+            ran.clear()
+            failing.append(True)
+            with self.assertRaisesRegex(ValueError, "syntax error.*removed again"):
+                namespaces(True, True)
+            self.assertEqual(ran[-3:], [["sudo", "/usr/sbin/apparmor_parser", "-R", str(profile)], ["sudo", "rm", "-f", str(profile)],
+                                        ["sudo", "rm", "-f", str(system)]])
+            failing.clear()
+            ran.clear()
+            for value in ("0\n", None):
+                if value is None:
+                    restrict.unlink()
+                else:
+                    restrict.write_text(value)
+                with self.assertRaisesRegex(ValueError, "need no AppArmor profile"):
+                    namespaces(True, True)
+                self.assertEqual(ran, [])
+            restrict.write_text("1\n")
+            with self.assertRaisesRegex(ValueError, "Cancelled"):
+                namespaces(True, False, answer="n")
+            self.assertEqual(ran, [])
+            namespaces(True, True, root=0)
+            self.assertEqual(ran[2], ["/usr/sbin/apparmor_parser", "-r", str(profile)])
+            ran.clear()
+            system.unlink()
+            self.assertEqual(namespaces(False, True), {"profile": str(profile), "installed": False})
+            self.assertEqual(ran, [])
+            profile.parent.mkdir()
+            profile.write_text("x")
+            self.assertEqual(namespaces(False, True), {"profile": str(profile), "installed": False})
+            self.assertEqual(ran, [["sudo", "/usr/sbin/apparmor_parser", "-R", str(profile)], ["sudo", "rm", "-f", str(profile)],
+                                   ["sudo", "rm", "-f", str(system)]])
+            ran.clear()
+            profile.unlink()
+            system.write_text("helper")
+            namespaces(False, True)
+            self.assertEqual(len(ran), 3)
+            tools.pop("apparmor_parser")
+            with self.assertRaisesRegex(ValueError, "apparmor_parser isn't installed"):
+                namespaces(True, True)
+
+    def test_namespaces_need_yes_without_a_terminal_and_a_linux_host_with_a_sandbox_helper(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary).resolve() / "prefix"
+            restrict = Path(temporary).resolve() / "restrict"
+            restrict.write_text("1\n")
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="aarch64-apple-darwin"), \
+                    self.assertRaisesRegex(ValueError, "for Linux with AppArmor"):
+                profiles.sandbox_namespaces(prefix, True, True)
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+                    patch.object(profiles, "load", return_value={}), self.assertRaisesRegex(ValueError, "no sandbox helper"):
+                profiles.sandbox_namespaces(prefix, True, True)
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+                    patch.object(profiles, "load", return_value={"sandbox": {}}), self.assertRaisesRegex(ValueError, "omd-sandbox is missing"):
+                profiles.sandbox_namespaces(prefix, True, True)
+            (prefix / "artifacts").mkdir(parents=True)
+            (prefix / "artifacts/omd-sandbox").write_text("helper")
+            with patch.object(profiles, "APPARMOR_RESTRICT", restrict), patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
+                    patch.object(profiles, "load", return_value={"sandbox": {}}), patch.object(profiles.os, "geteuid", return_value=0), \
+                    patch.object(profiles.shutil, "which", return_value="/usr/sbin/apparmor_parser"), \
+                    patch.object(profiles.sys.stdin, "isatty", return_value=False), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaisesRegex(ValueError, "pass --yes"):
+                profiles.sandbox_namespaces(prefix, True, False)
+
+    def test_uninstall_removes_the_profile_with_the_last_generation_and_names_the_command_when_it_cannot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            profile = base / "oh-my-diff-sandbox"
+            system = base / "libexec/omd-sandbox"
+            first, second = base / "data/releases/a/prefix", base / "data/releases/b/prefix"
+            for prefix in (first, second):
+                (prefix / "artifacts").mkdir(parents=True)
+                (prefix / "artifacts/omd-sandbox").write_text("x")
+            record = {"sandbox": {}}
+            with patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles, "SYSTEM_HELPER", system):
+                profile.write_text(profiles.sandbox_profile())
+                system.parent.mkdir()
+                system.write_text("x")
+                self.assertIsNone(profiles.drop_namespace_profile(first, record))
+                (second / "artifacts/omd-sandbox").unlink()
+                self.assertEqual(profiles.drop_namespace_profile(first, record), str(profile))
+                system.write_text("another install's helper")
+                self.assertIsNone(profiles.drop_namespace_profile(first, record))
+                system.write_text("x")
+                self.assertIsNone(profiles.drop_namespace_profile(first, {}))
+                profile.write_text("someone else's profile")
+                self.assertIsNone(profiles.drop_namespace_profile(first, record))
+                with patch.object(profiles, "namespace_plan", side_effect=ValueError("sudo isn't installed")):
+                    self.assertEqual(profiles.remove_namespace_profile(), f"sudo apparmor_parser -R {profile} && sudo rm -f {profile} {system}")
+                with patch.object(profiles.shutil, "which", return_value="/x"), patch.object(profiles.os, "geteuid", return_value=1000), \
+                        patch.object(profiles.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "sudo: a password is required")):
+                    self.assertIn("sudo apparmor_parser -R", profiles.remove_namespace_profile())
+                with patch.object(profiles.shutil, "which", return_value="/x"), patch.object(profiles.os, "geteuid", return_value=1000), \
+                        patch.object(profiles.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as ran:
+                    self.assertIsNone(profiles.remove_namespace_profile())
+                    self.assertEqual([call.args[0][:3] for call in ran.call_args_list], [["sudo", "-n", "/x"], ["sudo", "-n", "rm"], ["sudo", "-n", "rm"]])
+            summary = profiles.uninstall_summary({"preserved_mod_store": "/s", "purge_option": "p", "upstream": "/u", "sandbox_profile_removed": str(profile)})
+            self.assertIn(f"Removed the AppArmor profile {profile}.", summary)
+            summary = profiles.uninstall_summary({"preserved_mod_store": "/s", "purge_option": "p", "upstream": "/u", "sandbox_profile_left": "sudo rm P"})
+            self.assertIn("needs root to remove; run: sudo rm P", summary)
+
+    def test_doctor_reports_the_apparmor_restriction_and_the_profile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            prefix, bin_dir, record = installed_fixture(base)
+            helper = prefix / "sandbox"
+            helper.write_text("x")
+            (prefix / "artifacts").mkdir(exist_ok=True)
+            (prefix / "artifacts/omd-sandbox").write_text("helper")
+            record |= {"sandbox": {"installed_path": str(helper)}, "profile": "full", "version": "1.0.0", "activation": {"selection": "full"}}
+            sysctl, profile, system = base / "restrict", base / "oh-my-diff-sandbox", base / "system-omd-sandbox"
+            outcomes = (("0", None, None, "ok", "doesn't restrict"), ("1", None, None, "warn", "no AppArmor profile allows the sandbox helper"),
+                        ("1", "stale", "helper", "warn", "isn't the one this version writes"),
+                        ("1", "ours", None, "warn", "the system copy of the sandbox helper is out of date"),
+                        ("1", "ours", "older", "warn", "the system copy of the sandbox helper is out of date"),
+                        ("1", "ours", "helper", "ok", f"lets {system} create them"))
+            loaded = base / "loaded"
+            for value, text, copy, status, detail, listing in (*[outcome + (None,) for outcome in outcomes],
+                                                                ("1", "ours", "helper", "ok", "needs root to check", "unreadable"),
+                                                                ("1", "ours", "helper", "ok", f"lets {system} create them", "oh-my-diff-sandbox (unconfined)\n"),
+                                                                ("1", "ours", "helper", "warn", f"hasn't loaded {profile}", "other (enforce)\n")):
+                with self.subTest(value=value, text=text and text[:5], copy=copy, listing=listing):
+                    loaded.unlink(missing_ok=True)
+                    if listing and listing != "unreadable":
+                        loaded.write_text(listing)
+                    sysctl.write_text(value + "\n")
+                    profile.unlink(missing_ok=True)
+                    system.unlink(missing_ok=True)
+                    if text:
+                        with patch.object(profiles, "SYSTEM_HELPER", system):
+                            profile.write_text(profiles.sandbox_profile() if text == "ours" else text)
+                    if copy:
+                        system.write_text(copy)
+                    with patch.object(profiles, "APPARMOR_RESTRICT", sysctl), patch.object(profiles, "APPARMOR_PROFILE", profile), \
+                            patch.object(profiles, "SYSTEM_HELPER", system), patch.object(profiles, "APPARMOR_LOADED", loaded), \
+                            patch.object(profiles, "load", return_value=record), patch.object(profiles, "check"), \
+                            patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
+                            patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
+                            patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", "")):
+                        item = {check["check"]: check for check in profiles.doctor_checks(prefix, bin_dir)}["namespaces"]
+                    self.assertEqual(item["status"], status)
+                    self.assertIn(detail, item["detail"])
+                    self.assertEqual(item["fix"], "omd-package sandbox enable-namespaces" if status == "warn" else None)
+            sysctl.unlink()
+            with patch.object(profiles, "APPARMOR_RESTRICT", sysctl), patch.object(profiles, "load", return_value=record), patch.object(profiles, "check"), \
+                    patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
+                    patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", "")):
+                self.assertNotIn("namespaces", {check["check"] for check in profiles.doctor_checks(prefix, bin_dir)})
 
     def test_uninstall_purge_refuses_shared_codex_state_before_removal(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -848,8 +1126,7 @@ enabled = true
                     else:
                         (bin_dir / name).write_text("user launcher")
                     args = argparse.Namespace(prefix=base / "prefix", bin_dir=bin_dir, store=base / "store")
-                    with patch.object(profiles.platform, "system", return_value="Darwin"), \
-                            patch.object(profiles.platform, "machine", return_value="arm64"), \
+                    with patch.object(profiles.support, "host_target", return_value="x86_64-unknown-linux-musl"), \
                             self.assertRaisesRegex(ValueError, "launcher already exists"):
                         profiles.install(args)
                     self.assertEqual(sorted(path.name for path in base.iterdir()), ["bin"])
@@ -1129,11 +1406,26 @@ enabled = true
         self.assertEqual(commands, [("selection-status",), ("package-disable", "omd_advisor")])
 
     def test_a_deferred_install_leaves_the_store_unchanged_until_a_sync_or_recovery_applies_it(self):
+        self.deferred_install("aarch64-apple-darwin")
+
+    def test_a_linux_install_requires_copies_and_records_the_sandbox_helper(self):
+        for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
+            with self.subTest(target=target):
+                self.deferred_install(target)
+
+    def test_a_linux_install_refuses_a_missing_or_different_sandbox_helper(self):
+        for sandbox in ("missing", "wrong"):
+            with self.subTest(sandbox=sandbox):
+                self.deferred_install("x86_64-unknown-linux-musl", sandbox)
+
+    def deferred_install(self, target, sandbox="ok"):
+        linux = target != "aarch64-apple-darwin"
+        names = ("codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract", *(("omd-sandbox",) if linux else ()))
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()
             artifacts, store, previous = base / "artifacts", base / "store", base / "previous"
             artifacts.mkdir()
-            for name in ("codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract"):
+            for name in names:
                 (artifacts / name).write_text("#!/bin/sh\nexit 0\n")
                 (artifacts / name).chmod(0o755)
             author = base / "mod-api.tgz"
@@ -1153,9 +1445,12 @@ enabled = true
             locked = profiles.support.mods_lock()
             manifest = json.loads((ROOT / "runtime/patches/manifest.json").read_text())["patch"]
             digest = profiles.support.digest
-            release = {"version": "9.9.9", "artifacts": {name: {"sha256": digest(artifacts / name)} for name in (
-                "codex", "codex-code-mode-host", "omd-runner", "omd-mod", "omd", "omd-contract")} | {
+            release = {"version": "9.9.9", "artifacts": {name: {"sha256": digest(artifacts / name)} for name in names} | {
                 "mod-api.tgz": {"sha256": digest(author)}}}
+            if sandbox == "wrong":
+                release["artifacts"]["omd-sandbox"] = {"sha256": "0" * 64}
+            if sandbox == "missing":
+                (artifacts / "omd-sandbox").unlink()
             commands = []
 
             def invoke(_manager, command, target, *arguments):
@@ -1173,14 +1468,18 @@ enabled = true
                                       attach_store=True, previous=previous, defer_store=True)
             before = snapshot()
             with patch.dict(os.environ, {"CODEX_HOME": str(base / "codex-home")}), \
-                    patch.object(profiles.platform, "system", return_value="Darwin"), \
-                    patch.object(profiles.platform, "machine", return_value="arm64"), \
+                    patch.object(profiles.support, "host_target", return_value=target), \
                     patch.object(profiles.support, "digest", side_effect=lambda path: manifest["sha256"] if Path(path) == ROOT / manifest["path"] else digest(path)), \
                     patch.object(profiles.mods_lock, "build", return_value=locked), \
                     patch.object(profiles, "release_lock", return_value=release), \
                     patch.object(profiles, "identity", side_effect=lambda path: {"path": str(path), "sha256": digest(Path(path)), "version": "codex-cli 0"}), \
                     patch.object(profiles.shutil, "which", return_value=str(artifacts / "codex")), \
                     patch.object(profiles, "invoke", side_effect=invoke):
+                if sandbox != "ok":
+                    with self.assertRaisesRegex(ValueError, "^sandbox helper beside the Codex binary differs from the release lock$"):
+                        profiles.install(args)
+                    self.assertEqual(sorted(path.name for path in base.iterdir() if path.name in ("prefix", "bin")), [])
+                    return
                 profiles.install(args)
                 self.assertEqual(snapshot(), before)
                 self.assertLessEqual(set(commands), {"status", "selection-status"})
@@ -1190,6 +1489,12 @@ enabled = true
                 profiles.reconcile(prefix, base / "bin")
             self.assertNotIn("store_pending", profiles.load(prefix))
             self.assertIn("trust-all", commands)
+            record = profiles.load(prefix)
+            self.assertEqual("sandbox" in record, linux)
+            self.assertEqual((prefix / "artifacts/omd-sandbox").is_file(), linux)
+            if linux:
+                self.assertEqual(record["sandbox"]["installed_path"], str(prefix / "artifacts/omd-sandbox"))
+                self.assertEqual(record["sandbox"]["sha256"], digest(artifacts / "omd-sandbox"))
             self.assertEqual({path.name for path in (store / "sources").iterdir() if path.is_dir()}, set(profiles.PLATFORM_PACKAGES))
             self.assertNotEqual((store / "sources/omd_logo/index.ts").read_text(), "old logo")
             self.assertIn("omd_logo", json.loads((store / "package-index.json").read_text())["packages"])
@@ -1267,7 +1572,7 @@ enabled = true
     @unittest.skipUnless(os.environ.get("OMD_TEST_MOD_BIN"), "set OMD_TEST_MOD_BIN for native offline coverage")
     def test_service_import_enable_requires_its_provider_in_isolated_store(self):
         manager = Path(os.environ["OMD_TEST_MOD_BIN"]).resolve()
-        with tempfile.TemporaryDirectory(prefix="omd-profile-selection-", dir="/private/tmp") as temporary:
+        with tempfile.TemporaryDirectory(prefix="omd-profile-selection-", dir=profiles.support.scratch_root()) as temporary:
             base = Path(temporary)
             store = base / "store"
             profiles.invoke(manager, "init", store)
@@ -1310,7 +1615,7 @@ enabled = true
                 self.assertIsNone(result["packages"][0]["error"])
 
     def test_omd_mini_reopens_the_thread_its_switch_request_names(self):
-        with tempfile.TemporaryDirectory(prefix="omd-mini-", dir="/private/tmp") as temporary:
+        with tempfile.TemporaryDirectory(prefix="omd-mini-", dir=profiles.support.scratch_root()) as temporary:
             base = Path(temporary)
             log, exported = base / "runs.log", base / "export.json"
             (base / "codex").write_text(

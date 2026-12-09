@@ -8,9 +8,11 @@ mod ledger;
 mod managed_process;
 mod model_windows;
 mod mods;
+mod sandbox;
 mod workspace_operations;
 mod workspace_watch;
 
+pub use generic_host::sandboxed_command;
 pub use mods::clients;
 pub use mods::validate_tool_schema;
 
