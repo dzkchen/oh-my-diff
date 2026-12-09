@@ -442,6 +442,10 @@ class ProfileModeTests(unittest.TestCase):
                     patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "x", "")):
                 checks = {item["check"]: item for item in profiles.doctor_checks(prefix, bin_dir)}
                 self.assertEqual((checks["sandbox"]["status"], checks["sandbox"]["detail"]), ("ok", "x"))
+                with patch.object(profiles, "system_helper_current", return_value=True), \
+                        patch.object(profiles.subprocess, "run", side_effect=lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "x", "")) as ran:
+                    profiles.doctor_checks(prefix, bin_dir)
+                self.assertIn([str(profiles.SYSTEM_HELPER), "--status"], [call.args[0] for call in ran.call_args_list])
             with patch.object(profiles, "load", return_value=doctored), patch.object(profiles, "check"), \
                     patch.object(profiles, "invoke", return_value={"mods": [], "rejected": []}), \
                     patch.object(profiles.shutil, "which", return_value="/usr/bin/true"), \
@@ -591,9 +595,14 @@ class ProfileModeTests(unittest.TestCase):
             record = {"sandbox": {}}
             with patch.object(profiles, "APPARMOR_PROFILE", profile), patch.object(profiles, "SYSTEM_HELPER", system):
                 profile.write_text(profiles.sandbox_profile())
+                system.parent.mkdir()
+                system.write_text("x")
                 self.assertIsNone(profiles.drop_namespace_profile(first, record))
                 (second / "artifacts/omd-sandbox").unlink()
                 self.assertEqual(profiles.drop_namespace_profile(first, record), str(profile))
+                system.write_text("another install's helper")
+                self.assertIsNone(profiles.drop_namespace_profile(first, record))
+                system.write_text("x")
                 self.assertIsNone(profiles.drop_namespace_profile(first, {}))
                 profile.write_text("someone else's profile")
                 self.assertIsNone(profiles.drop_namespace_profile(first, record))

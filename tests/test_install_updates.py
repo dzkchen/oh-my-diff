@@ -1867,6 +1867,20 @@ class LinuxPreflight(unittest.TestCase):
         self.base.joinpath("no-lsm").unlink()
         self.assertIn("lsm=landlock,<the modules listed by: cat /sys/kernel/security/lsm>", " ".join(self.preflight(landlock=-errno.EOPNOTSUPP)[1].split()))
 
+    def test_wsl_gets_windows_side_landlock_fixes_instead_of_kernel_or_grub_advice(self):
+        self.base.joinpath("no-lsm").write_text("lockdown,capability,landlock,yama\n")
+        uname = lambda release: patch.object(self.module.os, "uname", return_value=types.SimpleNamespace(release=release, machine="x86_64"))
+        with uname("4.4.0-19041-Microsoft"):
+            self.assertIn("wsl --set-version <distro> 2", " ".join(self.preflight(landlock=-errno.ENOSYS)[1].split()))
+        with uname("5.15.153.1-microsoft-standard-WSL2"), patch.object(self.module, "distro_ids", return_value=["ubuntu", "debian"]):
+            missing = " ".join(self.preflight(landlock=-errno.ENOSYS)[1].split())
+            self.assertIn("wsl --update", missing)
+            self.assertNotIn("newer kernel", missing)
+            disabled = " ".join(self.preflight(landlock=-errno.EOPNOTSUPP)[1].split())
+            self.assertIn("kernelCommandLine = lsm=landlock,lockdown,yama under [wsl2] in %UserProfile%\\.wslconfig", disabled)
+            self.assertIn("wsl --shutdown", disabled)
+            self.assertNotIn("grub", disabled)
+
     def test_root_gets_commands_without_sudo(self):
         with patch.object(self.module, "distro_ids", return_value=["debian"]), patch.object(self.module.os, "geteuid", return_value=0):
             self.assertIn("in /etc/default/grub and run update-grub.", " ".join(self.preflight(landlock=-errno.EOPNOTSUPP)[1].split()))
@@ -1915,7 +1929,8 @@ class LinuxPreflight(unittest.TestCase):
         base = {"preserved_stores": "/s", "purge_option": "omd uninstall --purge removes it"}
         self.assertNotIn("AppArmor", self.module.uninstall_text(base))
         text = self.module.uninstall_text(base | {"sandbox_profile_left": "sudo apparmor_parser -R P && sudo rm -f P H"})
-        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed and needs root to remove; run: sudo apparmor_parser -R P && sudo rm -f P H", text)
+        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed, shared by every user on this machine, and needs root "
+                      "to remove; run: sudo apparmor_parser -R P && sudo rm -f P H", text)
 
     def test_install_and_update_note_a_system_sandbox_helper_that_differs_from_the_release(self):
         generation = self.base / "generation"
@@ -1933,6 +1948,29 @@ class LinuxPreflight(unittest.TestCase):
             self.assertFalse(self.module.stale_system_helper(self.base))
         text = self.module.update_text("now", {"version": "1", "profile_label": "OMD+", "active": "x", "changes": {}, "system_helper_stale": True})
         self.assertIn("The system copy of the sandbox helper is out of date; run omd-package sandbox enable-namespaces", text)
+
+    def test_a_user_owned_ssh_keygen_on_path_is_refused(self):
+        planted = self.base / "bin/ssh-keygen"
+        planted.parent.mkdir()
+        planted.write_text("#!/bin/sh\n")
+        planted.chmod(0o755)
+        with patch.object(self.module, "distro_ids", return_value=["nixos"]), \
+                patch.object(self.module.shutil, "which", side_effect=lambda name, path=None: None if path else str(planted)):
+            with self.assertRaisesRegex(ValueError, "ssh-keygen is missing"):
+                self.module.ssh_keygen()
+
+    def test_an_interactive_update_offers_to_refresh_a_stale_system_helper(self):
+        generation = self.base / "generation"
+        result = {"active": str(generation), "upstream": str(self.base / "codex"), "system_helper_stale": True}
+        args = types.SimpleNamespace(json=False, bin_dir=self.base / "bin")
+        for tty, stale, called in ((True, True, True), (False, True, False), (True, False, False)):
+            with self.subTest(tty=tty, stale=stale), patch.object(self.module.sys.stdin, "isatty", return_value=tty), \
+                    patch.object(self.module.subprocess, "run") as ran:
+                self.module.refresh_system_helper(args, result | {"system_helper_stale": stale})
+                self.assertEqual(ran.called, called)
+                if called:
+                    self.assertEqual(ran.call_args.args[0][-6:], ["--prefix", str(generation / "prefix"), "--bin-dir", str(generation / "bin"),
+                                                                  "sandbox", "enable-namespaces"])
 
     def test_ssh_keygen_is_found_on_linux_and_fixed_on_macos(self):
         with patch.object(self.module.shutil, "which", side_effect=lambda name, path=None: "/usr/bin/ssh-keygen" if path else None):

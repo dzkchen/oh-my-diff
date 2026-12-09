@@ -28,6 +28,10 @@ If your Python is older than 3.12, install a newer one:
 brew install python@3.12
 ```
 
+On Linux, Ubuntu 22.04 and Debian 12 ship no Python 3.12 package. Use `mise use -g python@3.12` or
+`uv python install 3.12`, which put `python3.12` on your `PATH`, or `sudo dnf install python3.12` on Fedora and RHEL 9.
+Set `OMD_PYTHON` to choose a particular interpreter.
+
 Some mods and the mod author tools also need Node. [Support](support.md) lists which versions.
 
 ## Choose an install profile
@@ -96,12 +100,13 @@ them with `sudo` (`--yes` skips the question). It copies `omd-sandbox` to the ro
 copy, and loads the profile with `apparmor_parser -r`. It stops without changing anything when that setting isn't 1, and removes
 what it added if `apparmor_parser` fails. The profile doesn't attach to anything in your OMD folder, so a
 program running as you can't gain user namespaces by writing a binary there. Oh My Diff uses the system copy while it is
-byte-identical to the helper of the installed release. After an update changes the helper, run the command again to
-refresh the copy; the installer and `omd update` print a note when the copy differs, and until then the sandbox uses
-its weaker layer. `omd-package sandbox disable-namespaces` unloads and deletes the profile and the copy. `omd doctor`
-reports whether the restriction is set, whether the profile is installed and whether the copy matches this
-installation. `omd uninstall` removes the profile and the copy with the last installation when `sudo` works without a
-prompt; otherwise it prints the commands to run.
+byte-identical to the helper of the installed release. The copy and the profile are machine-wide: every user's Oh My
+Diff uses them while their helper matches. After an update changes the helper, run the command again to refresh the
+copy; `omd update` in a terminal offers to run it, the installer and other updates print a note when the copy differs,
+and until then the sandbox uses its weaker layer. `omd-package sandbox disable-namespaces` unloads and deletes the
+profile and the copy. `omd doctor` reports whether the restriction is set, whether the profile is installed and
+whether the copy matches this installation. `omd uninstall` removes the profile and the copy with the last installation when the copy is this
+installation's helper and `sudo` works without a prompt; otherwise it prints the commands to run.
 
 To check it worked, run:
 
@@ -129,7 +134,8 @@ which ones are on. Esc closes it; if you typed a search, the first Esc clears th
 OMD ships static binaries for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, and the install command
 above works on Linux as it does on macOS. Until the first stable release with Linux packages is out, install a
 nightly instead: take `install.sh` from the newest nightly on the
-[releases page](https://github.com/dzkchen/oh-my-diff/releases) and add `--channel nightly`.
+[releases page](https://github.com/dzkchen/oh-my-diff/releases) and add `--channel nightly`. Once a stable release has
+Linux packages, switch back to the stable channel with `/update` (see [the update settings](#update)).
 
 The
 [compatibility matrix](../mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists the kernels,
@@ -141,6 +147,8 @@ Linux needs:
 - seccomp user notification (Linux 5.0 or later).
 - `ssh-keygen` from the OpenSSH client, to verify the release signature.
 - Python 3.12 or later.
+- On Windows, WSL 2: WSL 1 has no Linux kernel. If Landlock is off there, add `kernelCommandLine = lsm=landlock,...` under
+  `[wsl2]` in `%UserProfile%\.wslconfig` and run `wsl --shutdown`; the installer prints the exact line.
 - Optionally `bubblewrap` (`bwrap`) on `PATH`. Codex sandboxes its own shell commands with it; without it, `codex` starts
   with a warning and uses its bundled copy.
 

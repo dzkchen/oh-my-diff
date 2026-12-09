@@ -819,7 +819,7 @@ def doctor_checks(prefix, bin_dir):
                 + ", so the sandbox uses its weaker layer", ENABLE_NAMESPACES)
     if "sandbox" in record:
         try:
-            helper = subprocess.run([record["sandbox"]["installed_path"], "--status"], stdin=subprocess.DEVNULL, capture_output=True,
+            helper = subprocess.run([str(SYSTEM_HELPER) if system_helper_current(prefix) else record["sandbox"]["installed_path"], "--status"], stdin=subprocess.DEVNULL, capture_output=True,
                                     text=True, timeout=60)
             problem = None if helper.returncode == 0 else f"the sandbox helper exits {helper.returncode}: {(helper.stderr or helper.stdout).strip()[:200]}"
         except (OSError, subprocess.SubprocessError) as error:
@@ -965,7 +965,11 @@ def drop_namespace_profile(prefix, record):
         return None
     if managed and any(path.parent.parent.parent != prefix.parent for path in prefix.parent.parent.glob("*/prefix/artifacts/omd-sandbox")):
         return None
-    return str(APPARMOR_PROFILE)
+    return str(APPARMOR_PROFILE) if system_helper_current(prefix) else None
+
+
+def namespace_removal():
+    return f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
 
 
 def remove_namespace_profile():
@@ -973,7 +977,7 @@ def remove_namespace_profile():
         run_plan(namespace_plan(None, None, False, quiet=True))
         return None
     except (OSError, ValueError, subprocess.SubprocessError):
-        return f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
+        return namespace_removal()
 
 
 def doctor(prefix, bin_dir, codex_args, as_json):
@@ -1009,7 +1013,8 @@ def uninstall_summary(result):
                       "Mod data and saved sign-ins were removed." if purged else f"Mod data stays in {result['preserved_mod_store']}; {result['purge_option']}.",
                       f"codex now runs {result['upstream']}.",
                       *([f"Removed the AppArmor profile {result['sandbox_profile_removed']}."] if result.get("sandbox_profile_removed") else []),
-                      *([f"The AppArmor profile {APPARMOR_PROFILE} needs root to remove; run: {result['sandbox_profile_left']}"]
+                      *([f"The AppArmor profile {APPARMOR_PROFILE} is shared by every user on this machine and needs root to remove; "
+                         f"run: {result['sandbox_profile_left']}"]
                         if result.get("sandbox_profile_left") else [])])
 
 
@@ -1657,6 +1662,7 @@ def remove_plugins(record, prefix):
 def removed(prefix, bin_dir, record):
     journal = prefix / UNINSTALL_JOURNAL
     profile = drop_namespace_profile(prefix, record)
+    shared = not profile and "sandbox" in record and APPARMOR_PROFILE.is_file()
     for name, expected in launchers(record).items():
         if ours(bin_dir / name, expected):
             (bin_dir / name).unlink()
@@ -1673,7 +1679,7 @@ def removed(prefix, bin_dir, record):
             path.unlink()
     journal.unlink()
     prefix.rmdir()
-    left = remove_namespace_profile() if profile else None
+    left = remove_namespace_profile() if profile else namespace_removal() if shared else None
     return {"uninstalled": True, "purged_mod_store" if record.get("purge_mod_store") else "preserved_mod_store": record["store"],
             **({"sandbox_profile_left": left} if left else {"sandbox_profile_removed": profile} if profile else {}),
             "shared_state": record["shared_state"], "upstream": record["upstream"],

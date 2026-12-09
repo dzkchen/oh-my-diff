@@ -30,7 +30,7 @@ if [ -z "$OMD_PYTHON" ] && [ -z "$supported" ]; then
   exit 1
 fi
 if [ -z "$OMD_PYTHON" ] && [ "$(uname -s)" = Linux ]; then
-  echo "omd installer: Python 3.12 or newer is required; install it with your package manager (for example 'sudo apt install python3.12') or with mise, and retry" >&2
+  echo "omd installer: Python 3.12 or newer is required; install it with 'mise use -g python@3.12' or 'uv python install 3.12' (Fedora and RHEL 9: 'sudo dnf install python3.12'), or set OMD_PYTHON to a Python 3.12 or newer, and retry" >&2
   exit 1
 fi
 if [ -z "$OMD_PYTHON" ]; then
@@ -203,10 +203,20 @@ def run(arguments, *, cwd=None, env=None, damaged=False):
     return result.stdout
 
 
+def management(generation, *arguments):
+    return [sys.executable, "-m", "scripts.profiles", "--prefix", generation / "prefix", "--bin-dir", generation / "bin", *arguments]
+
+
 def package(generation, upstream, bin_dir, *arguments):
-    return run([sys.executable, "-m", "scripts.profiles", "--prefix", generation / "prefix",
-                "--bin-dir", generation / "bin", *arguments],
-               cwd=generation / "prefix/management", env=environment(upstream, bin_dir), damaged=True)
+    return run(management(generation, *arguments), cwd=generation / "prefix/management", env=environment(upstream, bin_dir), damaged=True)
+
+
+def refresh_system_helper(args, result):
+    if not result.get("system_helper_stale") or args.json or not sys.stdin.isatty():
+        return
+    generation = Path(result["active"])
+    subprocess.run([str(item) for item in management(generation, "sandbox", "enable-namespaces")], cwd=generation / "prefix/management",
+                   env=environment(Path(result["upstream"]), args.bin_dir))
 
 
 def atomic_symlink(path, target):
@@ -531,7 +541,7 @@ def as_root(command):
 def ssh_keygen():
     if host_target() == MACOS_TARGET:
         return "/usr/bin/ssh-keygen"
-    found = shutil.which("ssh-keygen", path=SYSTEM_PATH) or shutil.which("ssh-keygen")
+    found = shutil.which("ssh-keygen", path=SYSTEM_PATH) or root_owned(shutil.which("ssh-keygen"))
     if found:
         return found
     command = next((OPENSSH_INSTALL[item] for item in distro_ids() if item in OPENSSH_INSTALL), None)
@@ -539,6 +549,18 @@ def ssh_keygen():
          + (f"Install the OpenSSH client:\n\n      {as_root(command)}\n\n    " if command
             else "Install your distribution's OpenSSH client package, which provides ssh-keygen, ")
          + "then run the installer again.")
+
+
+def root_owned(path):
+    if not path:
+        return None
+    real = os.path.realpath(path)
+    try:
+        if any(info.st_uid != 0 or info.st_mode & 0o022 for info in (os.stat(real), os.stat(os.path.dirname(real)))):
+            return None
+    except OSError:
+        return None
+    return real
 
 
 def sandbox_probe():
@@ -576,6 +598,16 @@ def lsm_line():
 
 def landlock_problem(code):
     release = os.uname().release
+    wsl = "microsoft" in release.lower()
+    if wsl and release.endswith("-Microsoft"):
+        return (f"Landlock is missing: WSL 1 (Linux {release}) has no Linux kernel of its own. Convert this distribution to WSL 2 "
+                "from Windows with wsl --set-version <distro> 2, then run the installer again.")
+    if wsl and code == -errno.ENOSYS:
+        return (f"Landlock is missing: the WSL 2 kernel Linux {release} has none. Update it from Windows with wsl --update, "
+                "then run wsl --shutdown and run the installer again.")
+    if wsl and code == -errno.EOPNOTSUPP:
+        return (f"Landlock is built into Linux {release} but turned off. Enable it in the kernel's lsm list: add "
+                f"kernelCommandLine = {lsm_line()} under [wsl2] in %UserProfile%\\.wslconfig on Windows, then run wsl --shutdown.")
     if code == -errno.ENOSYS:
         return (f"Landlock is missing: Linux {release} has none (it needs Linux 5.13 or later built with CONFIG_SECURITY_LANDLOCK). "
                 "Install a newer kernel, then reboot.")
@@ -2066,7 +2098,8 @@ def uninstall_text(result):
     if result.get("restored_upstream"):
         lines.append(f"codex now runs {tilde(result['restored_upstream'])}.")
     if result.get("sandbox_profile_left"):
-        lines.append(f"The AppArmor profile {APPARMOR_PROFILE} is still installed and needs root to remove; run: {result['sandbox_profile_left']}")
+        lines.append(f"The AppArmor profile {APPARMOR_PROFILE} is still installed, shared by every user on this machine, and needs root to remove; "
+                     f"run: {result['sandbox_profile_left']}")
     return "\n".join(lines)
 
 
@@ -2177,6 +2210,7 @@ def main():
         elif args.command == "update" and args.action != "rollback":
             result = manual(args, root, current)
             report(args, result, update_text(args.action or "now", result))
+            refresh_system_helper(args, result)
         elif args.command == "install":
             install(args, root, current, damage)
         elif args.command == "status":
