@@ -31,7 +31,7 @@ use std::time::Instant;
 mod environment;
 pub use environment::{Environment, EnvironmentValues, environment_evidence, validate_environment};
 
-pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
+const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "PATH",
     "HOME",
     "TMPDIR",
@@ -49,7 +49,7 @@ pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "RUBYOPT",
     "PERL5OPT",
 ];
-pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
+const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "DYLD_",
     "LD_",
     "OMD_",
@@ -58,6 +58,34 @@ pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "GPG_",
     "GIT_CONFIG",
 ];
+#[cfg(target_os = "linux")]
+const LINUX_RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
+    "GLIBC_TUNABLES",
+    "LOCPATH",
+    "NLSPATH",
+    "GCONV_PATH",
+    "HOSTALIASES",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+];
+#[cfg(not(target_os = "linux"))]
+const LINUX_RESERVED_EXEC_ENVIRONMENT: &[&str] = &[];
+#[cfg(target_os = "linux")]
+const LINUX_RESERVED_EXEC_PREFIXES: &[&str] = &["MALLOC_"];
+#[cfg(not(target_os = "linux"))]
+const LINUX_RESERVED_EXEC_PREFIXES: &[&str] = &[];
+
+pub fn reserved_exec_name(name: &str) -> bool {
+    RESERVED_EXEC_ENVIRONMENT
+        .iter()
+        .chain(LINUX_RESERVED_EXEC_ENVIRONMENT)
+        .any(|reserved| *reserved == name)
+        || RESERVED_EXEC_PREFIXES
+            .iter()
+            .chain(LINUX_RESERVED_EXEC_PREFIXES)
+            .any(|prefix| name.starts_with(prefix))
+}
 pub const EXEC_DEFAULT_TIMEOUT_MS: u64 = 10_000;
 pub const EXEC_MAX_TIMEOUT_MS: u64 = 120_000;
 pub const EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
@@ -114,7 +142,15 @@ pub struct Host<'a> {
     pub record_changes: bool,
 }
 
-const CREDENTIAL_PATHS: &[&str] = &[
+const CREDENTIAL_FILES: &[&str] = &[
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".config/containers/auth.json",
+    ".claude/.credentials.json",
+];
+
+const CREDENTIAL_DIRECTORIES: &[&str] = &[
     ".ssh",
     ".aws",
     ".gnupg",
@@ -122,10 +158,17 @@ const CREDENTIAL_PATHS: &[&str] = &[
     ".config/gcloud",
     ".docker",
     ".kube",
-    ".netrc",
-    ".git-credentials",
-    ".npmrc",
+    #[cfg(not(target_os = "linux"))]
     "Library/Keychains",
+    ".local/share/keyrings",
+    ".password-store",
+    ".config/rclone",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/vivaldi",
 ];
 
 pub fn secret_like(name: &str) -> bool {
@@ -142,14 +185,61 @@ pub fn codex_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
 }
 
-fn credential_paths() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+pub fn protected_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
+    extra
+        .iter()
+        .cloned()
+        .chain(credential_directories())
+        .chain(credential_paths(CREDENTIAL_FILES))
+        .collect()
+}
+
+fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| cfg!(target_os = "linux") && path.is_absolute())
+}
+
+pub fn credential_directories() -> Vec<PathBuf> {
     codex_home()
         .into_iter()
-        .chain(
-            home.iter()
-                .flat_map(|home| CREDENTIAL_PATHS.iter().map(|path| home.join(path))),
-        )
+        .chain(runtime_dir())
+        .chain(credential_paths(CREDENTIAL_DIRECTORIES))
+        .collect()
+}
+
+pub fn sandbox_locks() -> Option<PathBuf> {
+    runtime_dir()
+        .map(|runtime| runtime.join("omd-sandbox"))
+        .or_else(|| codex_home().map(|home| home.join("omd-sandbox-locks")))
+}
+
+fn credential_paths(names: &'static [&'static str]) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg = |name: &str, folder: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| cfg!(target_os = "linux") && path.is_absolute())
+            .map(|base| (base, format!("{folder}/")))
+    };
+    let relocated = [
+        xdg("XDG_CONFIG_HOME", ".config"),
+        xdg("XDG_DATA_HOME", ".local/share"),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|(base, prefix)| {
+        names
+            .iter()
+            .filter_map(move |path| {
+                path.strip_prefix(prefix.as_str())
+                    .map(|rest| base.join(rest))
+            })
+            .collect::<Vec<_>>()
+    });
+    home.iter()
+        .flat_map(|home| names.iter().map(|path| home.join(path)))
+        .chain(relocated)
         .collect()
 }
 
@@ -312,7 +402,7 @@ fn canonical_root(root: &Path) -> Option<PathBuf> {
 }
 
 pub fn deny_protected(profile: &mut String, protected: &[PathBuf]) -> Result<(), String> {
-    for root in protected.iter().cloned().chain(credential_paths()) {
+    for root in protected_paths(protected) {
         for path in std::iter::once(root.clone()).chain(canonical_root(&root)) {
             let literal = serde_json::to_string(&path.to_string_lossy())
                 .map_err(|error| error.to_string())?;
@@ -783,13 +873,33 @@ impl Drop for Scratch {
 }
 
 pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
+    let fixed = |path: &Path| {
+        path.ancestors()
+            .all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
+                (Some(parent), Some(name)) => parent
+                    .canonicalize()
+                    .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
+                _ => true,
+            })
+    };
+    let launchable = |path: &Path| {
+        let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+        let mut hop = launch.clone();
+        for _ in 0..32 {
+            if !fixed(&hop) {
+                return None;
+            }
+            let Ok(target) = fs::read_link(&hop) else {
+                break;
+            };
+            hop = hop.parent()?.join(target);
+        }
+        let canonical = launch.canonicalize().ok()?;
+        (canonical.is_file() && !crate::agent_writable(&canonical, repository)).then_some(launch)
+    };
     let path = Path::new(name);
     if path.is_absolute() {
-        let canonical = path.canonicalize().ok()?;
-        return (canonical == path
-            && canonical.is_file()
-            && !crate::agent_writable(&canonical, repository))
-        .then_some(canonical);
+        return launchable(path);
     }
     if name.is_empty()
         || name.len() > 64
@@ -799,10 +909,9 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|directory| {
-        let candidate = directory.join(name).canonicalize().ok()?;
-        (candidate.is_file() && !crate::agent_writable(&candidate, repository)).then_some(candidate)
-    })
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .find_map(|directory| launchable(&directory.join(name)))
 }
 
 /// The agent can write the repository, so programs there need an `os_access` path; outside links run as the link so multicall shims dispatch.
@@ -869,6 +978,19 @@ fn unrestricted_command_from(
 ) -> Result<Command, String> {
     let mut command = if access.network {
         Command::new(program)
+    } else if cfg!(target_os = "linux") {
+        let argv = codex_omd_sandbox::Policy {
+            network: codex_omd_sandbox::Network::Unix,
+            container_boundary: codex_omd_sandbox::container_boundary(),
+            ..Default::default()
+        }
+        .wrap(
+            &codex_omd_sandbox::helper()?,
+            vec![program.display().to_string()],
+        )?;
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]);
+        command
     } else if !cfg!(target_os = "macos") {
         return Err("exec_sandbox_unavailable".to_owned());
     } else {
@@ -1241,7 +1363,7 @@ impl Host<'_> {
             return Err(format!("fs_root_not_canonical: {root}"));
         }
         let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(&path);
-        if credential_paths()
+        if protected_paths(&[])
             .into_iter()
             .chain(self.authority.protected().iter().cloned())
             .chain([
@@ -2195,6 +2317,17 @@ mod installation_tests {
         let resolve = |program: &Path| resolve_program(program.to_str().unwrap(), &launch);
         assert_eq!(resolve(&planted), None);
         assert_eq!(resolve(&outside), Some(outside.clone()));
+        let [link, planted_link, into_launch] =
+            [root.join("link"), launch.join("link"), root.join("into")];
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
+        std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
+        assert_eq!(resolve(&link), Some(link.clone()));
+        assert_eq!(resolve(&planted_link), None);
+        assert_eq!(resolve(&into_launch), None);
+        let through_launch = root.join("through");
+        std::os::unix::fs::symlink(&planted_link, &through_launch).unwrap();
+        assert_eq!(resolve(&through_launch), None);
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(resolve(&outside), None);
     }
@@ -2281,6 +2414,40 @@ mod installation_tests {
         assert!(read_configuration("owner").is_some());
         drop(second);
         assert!(read_configuration("owner").is_none());
+    }
+}
+
+#[cfg(test)]
+mod exec_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_linux_reserves_its_loader_and_display_names() {
+        assert!(reserved_exec_name("PATH") && reserved_exec_name("LD_PRELOAD"));
+        assert!(!reserved_exec_name("FIXTURE_VALUE"));
+        for name in ["DISPLAY", "MALLOC_ARENA_MAX"] {
+            assert_eq!(
+                reserved_exec_name(name),
+                cfg!(target_os = "linux"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn credential_directories_leave_out_credential_files() {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return;
+        };
+        let directories = credential_directories();
+        let protected = protected_paths(&[]);
+        assert!(directories.contains(&home.join(".ssh")));
+        assert!(!directories.contains(&home.join(".npmrc")));
+        assert!(protected.contains(&home.join(".npmrc")));
+        assert_eq!(
+            protected.contains(&home.join("Library/Keychains")),
+            !cfg!(target_os = "linux")
+        );
     }
 }
 

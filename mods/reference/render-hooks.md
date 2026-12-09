@@ -5,7 +5,7 @@ a built-in list. How interceptor chains run in general is in [Interceptors](inte
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Render hooks need the `terminal`
-capability and draw in the OMD terminal on Apple Silicon macOS.
+capability and draw in the OMD terminal on Apple Silicon macOS and Linux.
 
 ## Render interceptor and hook results
 

@@ -7,7 +7,8 @@ grant, the operations they allow and how a grant ends. The capability names are 
 [who can issue or widen a grant](capabilities.md#who-can-issue-or-widen-a-grant).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Which capabilities are authority grants
 
@@ -31,7 +32,8 @@ Requires the `os` and `exec` capabilities. `os` without `os_access`, or the reve
 - A program is `*`, a bare name resolved on `PATH` outside the
   [repository](state-and-storage.md#session-directory-and-repository), or an absolute path.
 - A program inside the repository runs only when its absolute path is listed.
-- With `network: false`, unsandboxed runs use a profile that denies IP networking only.
+- With `network: false`, unsandboxed runs use a profile that denies IP networking only. On Linux a seccomp filter
+  denies every socket except Unix sockets and sets `no_new_privs`.
 - Unsandboxed `exec.run`, `process.start` and `terminal.pty` ask once per mod and binary for programs in the
   repository, temporary roots or other agent-writable paths, and again when the binary's hash changes. A callback outside a command waits for
   the answer. System and Homebrew programs outside those roots need only the mod's `os_access` allow-list.
@@ -243,3 +245,6 @@ host refuses these names:
 - `PATH`, `HOME` and `TMPDIR`;
 - shell, loader and interpreter variables;
 - names with the prefix `DYLD_`, `LD_`, `OMD_`, `CODEX_`, `SSH_`, `GPG_` or `GIT_CONFIG`.
+
+On Linux the host also refuses `GLIBC_TUNABLES`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `HOSTALIASES`,
+`DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `DISPLAY` and names with the prefix `MALLOC_`.

@@ -7,6 +7,7 @@ const MIN_HOLD_MS = 60_000;
 const HEAVY_THERMAL_PRESSURE = 2;
 const THERMAL = 'com.apple.system.thermalpressurelevel';
 const LOW_POWER = 'com.apple.system.lowpowermode';
+const LINUX_BATTERY = 'for b in /sys/class/power_supply/BAT*; do [ -r "$b/capacity" ] && echo "$(cat "$b/status") $(cat "$b/capacity")%"; done; true';
 const TITLE = 'Oh My Diff awake';
 const IDLE: Partial<State> = { running: false, lease: null, since: 0, idle_since: 0, paused: null };
 const USAGE = '/awake on|off · grace <seconds> · battery <percent> · hours <1-24>';
@@ -34,13 +35,15 @@ export default function activate(api: ModAPI) {
 
   const safeguard = (state: State): string | null => {
     if (Date.now() - state.since >= hours * 3_600_000) return `reached the ${hours} h limit`;
-    const battery = run('/usr/bin/pmset', ['-g', 'batt']) ?? '';
+    const mac = run('/usr/bin/pmset', ['-g', 'batt']);
+    const battery = mac ?? run('/bin/sh', ['-c', LINUX_BATTERY]) ?? '';
     const level = battery.match(/(\d+)%/);
-    if (battery.includes("'Battery Power'") && level && Number(level[1]) <= floor) return `battery at ${level[1]}%`;
+    const discharging = mac === null ? battery.startsWith('Discharging ') : battery.includes("'Battery Power'");
+    if (discharging && level && Number(level[1]) <= floor) return `battery at ${level[1]}%`;
     const flags = run('/usr/bin/notifyutil', ['-g', THERMAL, '-g', LOW_POWER]) ?? '';
     const flag = (key: string) => Number(flags.split('\n').find(line => line.startsWith(`${key} `))?.slice(key.length + 1) ?? 0);
     if (flag(LOW_POWER) > 0) return 'Low Power Mode is on';
-    if (flag(THERMAL) >= HEAVY_THERMAL_PRESSURE) return 'the Mac is under heavy thermal pressure';
+    if (flag(THERMAL) >= HEAVY_THERMAL_PRESSURE) return 'the computer is under heavy thermal pressure';
     return null;
   };
 
@@ -54,7 +57,7 @@ export default function activate(api: ModAPI) {
     const held = api.host.tryCall('power.hold', { reason: 'Oh My Diff agents are working', max_duration_ms: remaining,
       ...(state.lease ? { lease: state.lease } : {}) });
     if (!held.ok) {
-      if (!state.failed) tell(`Couldn't keep the Mac awake: ${held.error}`, 'error');
+      if (!state.failed) tell(`Couldn't keep the computer awake: ${held.error}`, 'error');
       state.failed = true;
       return;
     }
@@ -85,7 +88,7 @@ export default function activate(api: ModAPI) {
       if (reason) {
         release(state);
         state.paused = reason;
-        tell(`Stopped keeping the Mac awake: ${reason}. It sleeps normally until the agents finish.`);
+        tell(`Stopped keeping the computer awake: ${reason}. It sleeps normally until the agents finish.`);
       } else if (!state.paused) {
         acquire(state);
       }
@@ -125,7 +128,7 @@ export default function activate(api: ModAPI) {
       `Grace ${settings.grace_seconds} s · battery floor ${settings.battery_floor}% · max ${settings.max_hours} h`,
       USAGE,
     ].join('\n') };
-  }, { description: 'Keep the Mac awake while agents work (replaces Prevent sleep while running)', args_hint: 'on|off|grace|battery|hours' });
+  }, { description: 'Keep the computer awake while agents work (replaces Prevent sleep while running)', args_hint: 'on|off|grace|battery|hours' });
   for (const event of ['start', 'resume'] as const) {
     api.on(event, () => {
       const state = load();

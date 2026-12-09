@@ -2,6 +2,7 @@ use super::WARM;
 use super::evaluate_warm;
 use super::sandboxed;
 use serde_json::json;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -555,6 +556,52 @@ fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn os_sandbox_denies_host_files_network_and_children() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let secret = temp.path().join("fixture-secret");
+    std::fs::write(&secret, "synthetic secret\n").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = temp.path().join("socket");
+    let _unix = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let mut outsider = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let mut command = sandboxed(&super::runner_path().unwrap()).unwrap();
+    let output = command
+        .env(
+            "OMD_RUNNER_PROBE",
+            format!(
+                "{}|{}|{}|{}",
+                secret.display(),
+                listener.local_addr().unwrap().port(),
+                socket.display(),
+                outsider.id()
+            ),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = outsider.kill();
+    let _ = outsider.wait();
+    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+    for name in [
+        "read", "write", "tcp", "unix", "signal", "kill0", "fork", "exec",
+    ] {
+        assert!(
+            output.contains(&format!("{name}=denied")),
+            "{name}: {output}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&secret).unwrap(),
+        "synthetic secret\n"
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn os_sandbox_denies_host_files_network_and_children() {
     let temp = tempfile::TempDir::new().unwrap();
     let secret = temp.path().join("fixture-secret");

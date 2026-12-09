@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from unittest import mock
 from scripts import install_support
 from scripts import mods_lock
 from scripts import plugin_lock
+from scripts import release_lock
 
 
 class PluginLockTests(unittest.TestCase):
@@ -50,6 +52,29 @@ class ShippedPatchTests(unittest.TestCase):
                     checked += 1
         self.assertGreater(checked, 20)
 
+
+
+class ReleaseExecutableTests(unittest.TestCase):
+    def test_each_target_accepts_only_its_own_static_executables(self):
+        def elf(machine, *segments):
+            header = bytearray(64)
+            header[:6] = b"\x7fELF\x02\x01"
+            struct.pack_into("<H", header, 18, machine)
+            struct.pack_into("<Q", header, 32, 64)
+            struct.pack_into("<HH", header, 54, 56, len(segments))
+            return bytes(header) + b"".join(struct.pack("<I", kind) + bytes(52) for kind in segments)
+
+        binaries = {"mach-o": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01" + bytes(56),
+                    "aarch64": elf(0xB7, 1, 1), "x86_64": elf(0x3E, 6, 1), "dynamic": elf(0xB7, 6, 3, 1)}
+        expected = {"aarch64-apple-darwin": {"mach-o"}, "aarch64-unknown-linux-musl": {"aarch64"},
+                    "x86_64-unknown-linux-musl": {"x86_64"}}
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, data in binaries.items():
+                (Path(temporary) / name).write_bytes(data)
+            for target, accepted in expected.items():
+                with self.subTest(target=target):
+                    self.assertEqual({name for name in binaries if release_lock.executable_for(Path(temporary) / name, target)},
+                                     accepted)
 
 
 class PublishedCatalogTests(unittest.TestCase):

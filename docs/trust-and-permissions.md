@@ -57,8 +57,8 @@ Mod code runs outside the `codex` process, in `omd-runner`, OMD's mod runner, wh
 engine:
 
 - Each mod package gets its own runner processes, never shared with another package.
-- Each runner runs under a macOS sandbox profile that denies by default. The runner may start only itself, can't write
-  files and has no network.
+- Each runner runs under a sandbox that denies by default: a macOS sandbox profile, or on Linux Landlock and seccomp. The
+  runner may start only itself, can't write files and has no network.
 - V8 limits its old-generation heap to 64 MiB, with string evaluation (`eval`) and WebAssembly code generation off.
   The host separately kills a runner whose physical memory footprint exceeds 512 MiB.
 - A callback is one call from the host into a mod's code. By default, callbacks other than render hooks get fresh

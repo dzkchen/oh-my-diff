@@ -55,7 +55,7 @@ turn it on there (from a shell, `omd install ID` does both). [Support](support.m
 | [`omd_btw`](../mods/first-party/omd_btw/README.md) | Replaces `/btw`: side questions answered from the conversation without entering it, remembered across questions and resumes | |
 | [`omd_lsp_sync`](../mods/first-party/omd_lsp_sync/README.md) | Tells the agent about the errors each of its edits introduces; also go to definition, references and rename | A language server on your `PATH`, such as `pyright-langserver`, `typescript-language-server` or `rust-analyzer` |
 | [`omd_lsp_view`](../mods/first-party/omd_lsp_view/README.md) | Hover, symbols, code actions and formatting in `/lsp` | `omd_lsp_sync` turned on |
-| [`omd_claude_cli`](../mods/first-party/omd_claude_cli/README.md) | Claude models in `/model`, using your Claude plan or API credits | Claude CLI 2.1.307 or later and Node; see [use other providers](use-other-providers.md#use-claude) |
+| [`omd_claude_cli`](../mods/first-party/omd_claude_cli/README.md) | Claude models in `/model`, using your Claude plan or API credits | Claude CLI 2.1.307 or later and Node; see [use other providers](use-other-providers.md#use-claude). |
 | [`omd_profiles`](../mods/first-party/omd_profiles/README.md) | Switch between ChatGPT accounts, API keys and compatible providers | Node; see [use other providers](use-other-providers.md#use-an-api-key-or-another-provider) |
 | [`omd_cursor`](../mods/first-party/omd_cursor/README.md) | Cursor models in `/model`, using your Cursor account; `/cursor` | A Cursor account, Node and `pnpm`; see [use other providers](use-other-providers.md#use-cursor) |
 | [`omd_workflow`](../mods/first-party/omd_workflow/README.md) | Workflow checkpoints and completion checks | A contract and routes: turn the mod on, run `/omd_workflow:routes`, then `omd-package contract list` and `omd-package contract select ID@VERSION` |
@@ -67,10 +67,10 @@ turn it on there (from a shell, `omd install ID` does both). [Support](support.m
 | [`omd_workspace`](../mods/first-party/omd_workspace/README.md) | Arranges Git changes, a shell, terminal programs and mod panels around the chat. Pick a layout with `/workspace`, move and resize with the keyboard or mouse, and show or hide panels with F6 | `git` on your `PATH` for the Changes panel |
 | [`omd_lazygit`](../mods/first-party/omd_lazygit/README.md) | Runs lazygit in the session, full screen or as a workspace panel; its edits open in your editor or become `@path` mentions; `/lazygit` | `lazygit` on your `PATH`, allowed to run outside the sandbox; uses the experimental terminal pane API |
 | [`omd_yazi`](../mods/first-party/omd_yazi/README.md) | Runs the yazi file manager in the session; the files you pick become `@path` mentions; `/yazi` | `yazi` on your `PATH`, allowed to run outside the sandbox; uses the experimental terminal pane API |
-| [`omd_git`](../mods/first-party/omd_git/README.md) | A lazygit-style Git panel in the workspace dock: stage files and hunks, branches, commits, stash, push and pull; `/git` | `omd_workspace` turned on and `git` on your `PATH` |
+| [`omd_git`](../mods/first-party/omd_git/README.md) | A lazygit-style Git panel in the workspace dock: stage files and hunks, branches, commits, stash, push and pull; `/git` | `omd_workspace` turned on and `git` on your `PATH`. On Linux, push and pull can't reach the Secret Service keyring |
 | [`omd_files`](../mods/first-party/omd_files/README.md) | A file manager in the workspace dock with parent, current-folder and preview columns, tabs, search, frequently used files and file operations; `/files` | `omd_workspace` turned on; `omd_frecency` for the jump list |
 | [`omd_plan_removal`](../mods/first-party/omd_plan_removal/README.md) | Removes `/plan` and plan mode, also for apps that connect to Codex such as T3 Code | |
-| [`omd_awake`](../mods/first-party/omd_awake/README.md) | `/awake` replaces Codex's Prevent sleep while running: keeps the Mac awake while turns or subagents run, and lets it sleep once they finish | macOS |
+| [`omd_awake`](../mods/first-party/omd_awake/README.md) | `/awake` replaces Codex's Prevent sleep while running: keeps the computer awake while turns or subagents run, and lets it sleep once they finish | macOS, or on Linux `systemd-inhibit` or `gnome-session-inhibit` |
 | [`omd_verify_stop`](../mods/first-party/omd_verify_stop/README.md) | When the agent stops after editing code without a passing test or check, asks it once to verify, and once more to fix a failed check | The autonomous grant |
 | [`omd_edit_guard`](../mods/first-party/omd_edit_guard/README.md) | Syntax-checks each file an edit or shell command changes and tells the model at once when the edit broke it (Python, JSON, JavaScript, shell, Ruby, PHP, Go) | The checker on the sandbox's `PATH` |
 | [`omd_loop_guard`](../mods/first-party/omd_loop_guard/README.md) | Tells the agent when a tool call keeps returning the same error or output, so it changes approach instead of looping | |
@@ -99,4 +99,4 @@ describes it and the experimental plugins. OMD Core includes none.
 
 ## Not included
 
-OMD has no desktop app, VS Code extension, Linux build or hosted service.
+OMD has no desktop app, VS Code extension or hosted service, and no Intel Mac build ([Support](support.md#platforms)).

@@ -27,6 +27,7 @@ codex-model-provider-info = { workspace = true }
 codex-models-manager = { workspace = true }
 codex-network-proxy = { workspace = true }
 codex-omd = { workspace = true }
+codex-omd-sandbox = { workspace = true }
 codex-protocol = { workspace = true }
 codex-tools = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
@@ -42,6 +43,12 @@ sha2 = { workspace = true }
 tempfile = { workspace = true }
 codex-file-system = { workspace = true }
 codex-sandboxing = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+codex-linux-sandbox = { workspace = true }
+
+[target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+tikv-jemallocator = { workspace = true }
 
 [dev-dependencies]
 codex-login = { workspace = true }

@@ -51,7 +51,7 @@ it.
 | Capability | A name in `mod.json` `capabilities` that allows one group of host operations, events and registrations. See [Capabilities](reference/capabilities.md). |
 | Permission | The user-facing word for a capability. The user docs say permission; the reference says capability. |
 | Authority grant | A capability that gives a mod authority beyond its sandbox, such as `os`, `http` or `approve`. Its scope is declared in the manifest and covered by the trust digest. It can expire and be revoked. See [Authority grants](reference/authority-grants.md). |
-| Sandbox | Two meanings. The session sandbox is the one Codex runs the agent's commands in. `exec.run` uses it too, and an `os` grant runs listed programs outside it (`sandbox: "none"`, see [Running commands](reference/running-commands.md#execrun-with-sandbox-none)). The runner sandbox is the macOS sandbox profile every `omd-runner` process runs under. It denies by default, so a runner can't write files and has no network ([Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md#the-sandbox)). |
+| Sandbox | Two meanings. The session sandbox is the one Codex runs the agent's commands in. `exec.run` uses it too, and an `os` grant runs listed programs outside it (`sandbox: "none"`, see [Running commands](reference/running-commands.md#execrun-with-sandbox-none)). The runner sandbox is the macOS sandbox profile every `omd-runner` process runs under; on Linux the runner locks itself down with Landlock and seccomp ([Runner sandbox on Linux](reference/host-model.md#runner-sandbox-on-linux)). It denies by default, so a runner can't write files and has no network ([Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md#the-sandbox)). |
 | Grant | Used alone, the set of capabilities and secret environment a user trusted for one selection. Other uses always carry a qualifier: authority grant, service grant, route grant file. |
 | Service grant | An entry in `host.json` `services` that lets a mod run a sidecar or provider service, with its program, network, credentials and route. See [Routes](reference/routes.md#provider-services). |
 | Route grant file | A JSON file an operator writes and a route's `grant` names by path and SHA-256, binding the route to a repository, provider, model and URL. See [Routes](reference/routes.md#route-grant-files). |
@@ -134,7 +134,8 @@ environment. For when to write a mod instead of a skill, hook or plugin, see
 Every limit on this page is also in [Limits](reference/limits.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### `OMD_MODE`
 
@@ -354,8 +355,9 @@ turned off in a running host comes back with `/omd` > Reload mods.
 
 ### Runner environment
 
-Each runner process gives mod code the globals below and has the memory limits after them. The manifest
-`environment` field that allows `crypto` is described in [Settings](reference/settings.md#manifest-environment).
+Each runner process gives mod code the globals below and has the memory limits and, on Linux, the sandbox after
+them. The manifest `environment` field that allows `crypto` is described in
+[Settings](reference/settings.md#manifest-environment).
 
 #### Text encoding and `crypto`
 
@@ -394,6 +396,20 @@ ids and versions with plain string and digit comparisons.
 
 Each runner process has a 64 MiB V8 old-space limit, and the host kills a runner whose physical memory
 (ArrayBuffers and other off-heap data included) passes 512 MiB. Either fails the callback with `mod_out_of_memory`.
+On Linux the host measures the runner's lifetime peak resident memory (`VmHWM`) minus its file-backed pages
+(`RssFile`), so the limit means the same as the peak physical footprint macOS reports.
+
+#### Runner sandbox on Linux
+
+On Linux `omd-runner` locks itself down at the start of `main`, before it starts any thread:
+
+- Landlock leaves only `/proc/<own pid>`, `/sys/devices/system/cpu`, `/dev/urandom`, `/dev/random` and `/dev/null`
+  readable.
+- seccomp denies every socket, `exec`, new processes (`clone` without `CLONE_THREAD`) and signals to other
+  processes, plus the system calls the [command sandbox](reference/running-commands.md#the-sandbox-on-linux) denies.
+- `PR_SET_DUMPABLE` and `RLIMIT_CORE` are set to 0.
+
+If it can't apply these, the runner fails closed with `runner_sandbox_unavailable`.
 
 ## Limits
 
@@ -619,7 +635,8 @@ after `1.0.0`. The conformance registry, `mods/conformance/contract.json`, is th
 on this page.
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Stability
 
@@ -964,7 +981,7 @@ packaging and publishing, see [Packaging](reference/packaging.md).
 
 The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report and `dev` loop (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They need Node 24 and run on
-Apple Silicon macOS.
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Author commands
 
@@ -1457,7 +1474,7 @@ or Git step by step, see
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). `packages.*` operations need the
-`packages` capability. The commands run on Apple Silicon macOS.
+`packages` capability. The commands run on Apple Silicon macOS and Linux.
 
 ### Package commands
 
@@ -2046,7 +2063,8 @@ manifest capability allows, and [Capability by operation](#capability-by-operati
 operation needs. How the authority grants are scoped and ended is in [Authority grants](reference/authority-grants.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 A capability is a name in `mod.json` `capabilities` that allows a class of host operations, events and
 registrations. User-facing pages call capabilities permissions. A call or registration outside the package's trusted
@@ -2296,7 +2314,8 @@ grant, the operations they allow and how a grant ends. The capability names are 
 [who can issue or widen a grant](reference/capabilities.md#who-can-issue-or-widen-a-grant).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Which capabilities are authority grants
 
@@ -2320,7 +2339,8 @@ Requires the `os` and `exec` capabilities. `os` without `os_access`, or the reve
 - A program is `*`, a bare name resolved on `PATH` outside the
   [repository](reference/state-and-storage.md#session-directory-and-repository), or an absolute path.
 - A program inside the repository runs only when its absolute path is listed.
-- With `network: false`, unsandboxed runs use a profile that denies IP networking only.
+- With `network: false`, unsandboxed runs use a profile that denies IP networking only. On Linux a seccomp filter
+  denies every socket except Unix sockets and sets `no_new_privs`.
 - Unsandboxed `exec.run`, `process.start` and `terminal.pty` ask once per mod and binary for programs in the
   repository, temporary roots or other agent-writable paths, and again when the binary's hash changes. A callback outside a command waits for
   the answer. System and Homebrew programs outside those roots need only the mod's `os_access` allow-list.
@@ -2533,6 +2553,9 @@ host refuses these names:
 - shell, loader and interpreter variables;
 - names with the prefix `DYLD_`, `LD_`, `OMD_`, `CODEX_`, `SSH_`, `GPG_` or `GIT_CONFIG`.
 
+On Linux the host also refuses `GLIBC_TUNABLES`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `HOSTALIASES`,
+`DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `DISPLAY` and names with the prefix `MALLOC_`.
+
 ## Admission and interception
 
 Use it when a policy mod controls which other packages load, withholds host namespaces from them, or watches and
@@ -2540,7 +2563,8 @@ intercepts other mods' host operations. The interceptor chain itself (order, `re
 [Interceptors](reference/interceptors.md#apiintercept).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Admission and API policy (`admission_api_policy_v1`)
 
@@ -2621,7 +2645,8 @@ how `next`, retries, ordering and failures work, and what the host records. The 
 on the page of the operation it wraps; [Every interceptor surface](#every-interceptor-surface) links to it.
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Registration, chain and failure rules
 
@@ -2838,7 +2863,7 @@ interceptor chain runs is in [Interceptors](reference/interceptors.md); the tool
 
 Mod API `1.0.0`: the `tool` and `tool_specs` interceptors, `tools.check` and `tools.define` are frozen;
 `tools.invoke`, `tools.original`, `tools.list`, `tools.undefine` and the fields marked below are experimental.
-Platform: Apple Silicon macOS.
+Platform: Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Tool calls through interceptors
 
@@ -3070,7 +3095,8 @@ Use it when a mod sends app-server methods with `app.request`, answers a pending
 in [Capabilities](reference/capabilities.md); interceptors in general are in [Interceptors](reference/interceptors.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### App-server bridge (`app_v1`)
 
@@ -3684,7 +3710,8 @@ complete-output artifacts, guards and access checks, and runs against a frozen s
 processes use [Managed processes](reference/managed-processes.md) instead.
 
 Mod API `1.0.0`: `exec.run` is frozen; `exec.output_page`, `environment.read` and the `unix_sockets` capability are
-experimental. Platform: Apple Silicon macOS; `exclusive_workspace` needs a Unix filesystem that reports creation
+experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64), with the sandbox described in
+[The sandbox on Linux](#the-sandbox-on-linux); `exclusive_workspace` needs a Unix filesystem that reports creation
 identity.
 
 ### `exec.run`
@@ -3749,6 +3776,7 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | `exec_concurrency_limit` | The mod already runs 4 commands |
 | `exec_output_artifact_limit` | Stdout exceeds the capture limit with `output_artifact: true` |
 | `exec_cancelled` | The call was cancelled; the host killed the process group |
+| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)) |
 | `capability_denied: <capability>` | `write`, `network`, `unix_sockets` or `sandbox: "none"` without its capability |
 
 #### `exec.run` example
@@ -3761,8 +3789,9 @@ if (run.exit_code !== 0) throw new Error(run.stderr);
 #### `exec.run` program, working directory and environment
 
 - A bare program name resolves on `PATH` outside the
-  [repository](reference/state-and-storage.md#session-directory-and-repository). An absolute path must be canonical and outside it.
-  `sha256` pins the resolved file.
+  [repository](reference/state-and-storage.md#session-directory-and-repository). An absolute path must be outside it. A
+  symbolic link, such as `/bin/sh` on a Linux system with a merged `/usr`, resolves to its target when neither the
+  link nor the target is in the repository. `sha256` pins the resolved file.
 - `cwd` is repository-relative.
 - The environment starts empty except `PATH`, a private `HOME`/`TMPDIR`, `TERM=dumb`, locale variables, the
   declared [`exec_environment` names](reference/authority-grants.md#exec_environment-names) and `env` entries limited to
@@ -3804,6 +3833,72 @@ may connect to. It needs the `unix_sockets` capability (experimental).
   call fails with `exec_socket_unavailable`.
 - The mod never supplies the path and no IP network is added.
 
+#### The sandbox on Linux
+
+On Linux the host runs each sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`: `exec.run`,
+`process.start`, `terminal.pty`, mod commands, buttons and keybindings, and
+[services](reference/routes.md#service-launch-snapshots).
+`omd-sandbox` ships beside `codex` and `omd-runner`. It applies Landlock, seccomp and `no_new_privs` to itself and
+then runs the program, so the process group, cancellation and terminal job control behave as on macOS. It needs
+Landlock (Linux 5.13) and seccomp user notification (Linux 5.0), and uses no setuid helper. Without them the call
+fails closed with `sandbox_unavailable: <reason>`. The program sees `OMD_SANDBOX` naming the layers in force, such
+as `landlock-6 seccomp mounts`.
+
+- Files: as on macOS, the command can read everything except protected and credential paths, and writes only to its
+  write roots and its private `HOME` and `TMPDIR`. On Linux the credential paths add `$XDG_RUNTIME_DIR` (the session
+  bus, keyring, `gpg-agent`, `ssh-agent` and display sockets), `~/.local/share/keyrings`, `~/.password-store`,
+  `~/.config/containers/auth.json`, `~/.config/rclone`, `~/.claude/.credentials.json` and the Firefox, Chrome,
+  Chromium, Brave, Edge and Vivaldi profiles. Landlock can't take a right back below a granted directory, so the
+  host grants the directories around a protected path instead of their common parent. The command can list those
+  parent directories, which shows entry names but not contents. A symbolic link into a protected path is refused.
+- Read-only paths inside a write root (`.git`, `.codex`, `.agents`) and protected paths there use a private user and
+  mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. A missing
+  path gets an empty placeholder for the run so the command can't create it: a directory for read-only paths and
+  credential directories such as `~/.ssh`, a file otherwise. The last sandbox using a placeholder removes it, and the
+  next run removes one that a killed run left behind. The directories above a covered path can't be renamed or moved (`EBUSY`).
+  The command gets its own `/dev/pts`, so it can open new terminals but not the user's. It also runs in its own
+  process namespace with a private `/proc`: it sees and signals only the processes it started, and `ps` inside it
+  lists only those. A small init process passes on signals and reports the program's exit status. `OMD_SANDBOX`
+  includes `mounts` and `pids` when these layers ran, and `/status` shows the layers this machine supports.
+- Where unprivileged user namespaces are blocked, as under Docker's default seccomp profile or on Ubuntu 23.10 and
+  later without an AppArmor profile that allows them, the host splits the write root the same way. Existing files
+  and subdirectories stay writable, but the command can't create an entry directly in the top level of the workspace
+  root or of a write root that contains `.git`. The command can't open `/dev/pts`, so programs that create
+  terminals, such as `tmux` or `script`, fail. It can see, but not signal, the user's other processes.
+- System calls: seccomp denies `ptrace`, `process_vm_readv` and `process_vm_writev`, `io_uring`, `bpf`,
+  `perf_event_open`, `userfaultfd`, the kernel keyring calls (`keyctl`, `add_key`, `request_key`), the `mount`
+  family, `kexec`, new user namespaces (`unshare`, `clone` with `CLONE_NEWUSER`, `setns`; `clone3` returns `ENOSYS`
+  so C libraries fall back to `clone`) and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. As under
+  Seatbelt on macOS, programs that start their own sandbox can't: run Chromium-based browsers with `--no-sandbox`. Below Landlock ABI 3 it also denies
+  truncating a path, and below ABI 5 it allows only terminal and file ioctls on devices. From ABI 6, signals reach
+  only processes in the same sandbox; below ABI 6 the supervisor described under Grants does this.
+- Network: without a network grant the command can create no socket except a Unix stream or seqpacket socket pair,
+  and `connect` and `bind` are denied, so the session D-Bus bus, keyring, `gpg-agent` and display sockets are
+  unreachable. From Landlock ABI 4, Landlock also denies TCP.
+- Grants: `network: "loopback"` and `unix_sockets` start the program under a supervisor, the helper process itself,
+  which receives the program's `connect`, `bind` and `listen` calls through seccomp user notification, copies the
+  address, checks it and makes the call on the program's socket. Loopback allows TCP to and listening on
+  `127.0.0.0/8` and `::1` only; UDP, SCTP, MPTCP and TCP Fast Open sends stay denied. Each granted Unix socket is
+  opened once when the command starts, and a connection reaches it only when the path the program names is that same
+  socket. A socket in a directory the command can write is refused with `sandbox_unavailable`, unless the command
+  can already write everything. Below Landlock ABI 6 every confined command runs under the supervisor, which
+  delivers a signal only to a process inside the sandbox. A supervised program keeps its exit status, receives
+  signals sent to the helper, and dies with it; background processes it leaves behind end when it exits. Where the
+  environment refuses `process_vm_readv` or `pidfd_getfd` (Docker's default seccomp profile, Yama `ptrace_scope` 2
+  or 3, or an enclosing sandbox), a command with a socket grant fails with `sandbox_unavailable`.
+
+#### Container boundary mode (Linux)
+
+Some disposable containers can't run the sandbox: gVisor-based sandboxes, or kernels without Landlock. When the
+container itself is the security boundary, the operator who starts Codex can set
+`OMD_SANDBOX_BOUNDARY=container` in its environment. A mod can't set it: names starting with `OMD_` are reserved
+for `exec_environment`. In this mode mod commands run without Landlock and the supervisor, so they can write
+anywhere the user can, and `network: "loopback"` and `unix_sockets` grant all networking. Commands keep their private
+`HOME` and `TMPDIR`, the environment deny list, a seccomp filter that denies the system calls listed above and
+sockets without a network grant, and read-only and protected paths in write roots where user namespaces work.
+`OMD_SANDBOX` starts with `container-boundary`, and `/status` says mod processes run without OMD confinement. Use it
+only in a container you would discard after the session, never on a workstation.
+
 #### `exec.run` with `sandbox: "none"`
 
 With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` without the session sandbox.
@@ -3820,6 +3915,10 @@ With the `os` grant, `sandbox: "none"` runs a program listed in `os_access` with
   API exists.
 - Limits, timeouts, cancellation and process-group teardown are unchanged.
 - `network`, `unix_sockets`, `guards`, `required_access` and `snapshot` need the sandbox.
+- On Linux, with `os_access.network: false`, the program runs under `omd-sandbox` with a seccomp filter that denies
+  every socket except Unix sockets, as on macOS. The filter also denies `ptrace`, `io_uring`, `bpf`, `perf_event_open`,
+  kernel keyrings and mounting, so debuggers and profilers fail. `no_new_privs` is set, so a setuid program gains no
+  privileges.
 
 The child runs as the user: it can read every user-readable file (including secret files such as `~/.ssh` or
 `~/.codex/auth.json`), change mod stores and control files and start processes the host does not supervise. The host
@@ -4361,7 +4460,8 @@ it, or when a package declares an adapter or the session configures code-mode ke
 terminal raster is described in [Graphics](reference/graphics.md#raster-processes-process_raster_v1).
 
 Mod API `1.0.0`: `process.*` is frozen; raw streams (`process_streams_v1`) are experimental. Platform: Apple Silicon
-macOS, in the native sandbox.
+macOS and Linux (x86_64 and aarch64),
+in the native sandbox ([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)).
 
 The `exec` capability grants `process.which`, `process.start`, `process.exchange`, `process.status`, and
 `process.stop`. The host resolves an installed executable and its hash, verifies that identity at launch, and runs
@@ -4500,6 +4600,9 @@ These rules set what a started process can see and reach.
   restricted.
 - The host terminates the started process's whole process group. Each process gets an owner-only scratch directory,
   and a sandboxed process starts with a cleared host environment.
+- On Linux a sandboxed process runs under `omd-sandbox`, as described in
+  [The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux). An unsandboxed process with
+  `os_access.network: false` runs under it with only the socket filter.
 
 With the `os` grant, `sandbox: "none"` starts a listed program (`path` and `sha256` still pinned) with the same
 environment rules as [unsandboxed `exec.run`](reference/running-commands.md#execrun-with-sandbox-none); `network` comes from
@@ -4559,8 +4662,8 @@ const [listed, commands] = api.host.tryCallAll([['packages.list', null], ['comma
 Use it when a mod reacts to host events: which events exist and what they contain, channels between mods, timers and
 the `api.time` helpers, how background callbacks are delivered, lifecycle events and the classic hook names.
 
-Mod API `1.0.0`: frozen, except the events and fields marked experimental. Platform: every OMD host (Apple Silicon
-macOS).
+Mod API `1.0.0`: frozen, except the events and fields marked experimental. Platform: every OMD host (Apple Silicon macOS
+and Linux (x86_64 and aarch64)).
 
 ### Event index
 
@@ -4957,7 +5060,8 @@ Use it when a mod registers a workflow contract, submits receipts, checks the co
 narrows operations for the rest of a session. The agents that produce receipts are in [Agents](reference/agents.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Registering a contract
 
@@ -5095,7 +5199,7 @@ intercepts spawns or integrates a worker's changes. Receipts that agents produce
 
 Mod API `1.0.0`: `agents.spawn`, `agents.wait`, `agents.result`, `agents.cancel` and `agents.inventory` are frozen;
 `agents.message`, `agents.list`, the spawn `model` field and the entries marked below are experimental. Platform:
-Apple Silicon macOS.
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### `agents.spawn`
 
@@ -5392,7 +5496,8 @@ Use it when a mod messages other live sessions, keeps the Mac awake, queues or c
 prompts the user captured. Session on this page means a live session: one running `codex` process. Reading recorded
 sessions, thread-scoped data and `turns.abort` are in [Thread data and recorded sessions](reference/threads-and-sessions-store.md).
 
-Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS.
+Mod API `1.0.0`: every entry on this page is experimental. Platform: Apple Silicon macOS and Linux
+(x86_64 and aarch64).
 
 ### Peer sessions (`peer_sessions_v1`)
 
@@ -5617,8 +5722,9 @@ bound to, how sidecars reach credentials through the gateway, and the `omd-mod c
 [Authority grants](reference/authority-grants.md#httprequest-redirects-and-credentials).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon
-macOS; what protects them is described in [Protected authority](reference/protected-authority.md).
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64);
+[Protected authority (macOS)](reference/protected-authority.md) describes what protects them on macOS.
 
 Credentials live in a local file store with mode 0600 inside the mod store, and mods reach them only through the
 credential gateway: a mod never reads a token, and the host attaches it only to requests for the enrolled origin.
@@ -5702,7 +5808,8 @@ Messaging live sessions and starting turns are in [Peers, power holds and mod-st
 Host features: `store_thread_v1`, `turn_activity_v1`. The thread-scoped `store.*` operations are in
 [State and storage](reference/state-and-storage.md#store-operations).
 
-Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS.
+Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS and Linux (x86_64
+and aarch64).
 
 ### `turns.abort`
 
@@ -5849,7 +5956,8 @@ a provider service. Route credentials and origins are in [Credentials](reference
 request is in [Model requests and streams](reference/model-requests.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Route fields
 
@@ -6122,6 +6230,10 @@ Sidecars, [provider services](#provider-services) and [request helpers](#request
 service grant. The host launches each one from a private, read-only snapshot of the package's loaded entrypoint and
 assets, with their relative paths preserved. Original package paths are denied to the child.
 
+On Linux each one, one-shot or long-running, runs under `omd-sandbox`
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)) with its grant's paths. A grant with network
+access has no socket restriction; otherwise the service has no network.
+
 A grant may include `code_roots`. Each entry maps a canonical dependency directory to the SHA-256 of its sorted JSON
 `[relativePath, kind, value]` rows. `kind` is `file` with a content SHA-256 or `link` with an internal relative
 target. Verified bytes are copied without reopening the source. `OMD_SERVICE_ROOT` names the snapshot root, under
@@ -6211,7 +6323,8 @@ stage that runs on the exact bytes sent is [Final-request policy](reference/fina
 model itself uses [One-shot model calls and forks](reference/model-calls.md).
 
 Mod API `1.0.0`: the `model_request` and `response_stream` interceptors and the `model_response` event are frozen.
-Platform: Apple Silicon macOS. OMD's tests cover only the configured fixture providers, not live routes.
+Platform: Apple Silicon macOS and Linux (x86_64 and aarch64). OMD's tests cover only the configured
+fixture providers, not live routes.
 
 Every lead, native subagent and mod worker request passes the `model_request` and `response_stream` interceptors
 (capability `middleware`) before and while it streams; see the
@@ -6346,7 +6459,7 @@ conversation, and prompt cache marks. `api.classify` wraps `model.complete`; see
 To change the model requests that a lead turn or another caller sends, use
 [Model requests and streams](reference/model-requests.md) instead.
 
-Mod API `1.0.0`: `model.complete` is frozen; `model.fork` is experimental. Platform: Apple Silicon macOS.
+Mod API `1.0.0`: `model.complete` is frozen; `model.fork` is experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### `model.complete`
 
@@ -6446,7 +6559,8 @@ The final-request stage runs `model_send` interceptors on the exact body of each
 edit. Use it when a mod must approve, redact or refuse the exact body of every model request. The capability is `request_policy` in [Capabilities](reference/capabilities.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Where `model_send` runs
 
@@ -6607,7 +6721,7 @@ bounded view of each model request, store-time redaction, durable transcript rew
 
 Capabilities are listed in [Capabilities](reference/capabilities.md). Entries are frozen in Mod API `1.0.0` unless marked
 experimental (see the [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)).
-Runs on Apple Silicon macOS.
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Model-bound history (`history_v1`)
 
@@ -6877,7 +6991,8 @@ field, and describes the two screen modes and how the patches of several mods co
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental; the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry) lists the experimental ones. The
-terminal runs on Apple Silicon macOS; [external clients](reference/external-clients.md) draw the same view elsewhere.
+terminal runs on Apple Silicon macOS and Linux; [external clients](reference/external-clients.md) draw the same
+view elsewhere.
 
 The details are on these pages:
 
@@ -7016,7 +7131,7 @@ a built-in list. How interceptor chains run in general is in [Interceptors](refe
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). Render hooks need the `terminal`
-capability and draw in the OMD terminal on Apple Silicon macOS.
+capability and draw in the OMD terminal on Apple Silicon macOS and Linux.
 
 ### Render interceptor and hook results
 
@@ -7173,7 +7288,7 @@ input are in [Terminal input](reference/terminal-input.md); images and rasters a
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They draw in the OMD terminal on
-Apple Silicon macOS and in [external clients](reference/external-clients.md).
+Apple Silicon macOS and Linux, and in [external clients](reference/external-clients.md).
 
 ### Startup presentation (`terminal_welcome_v1`)
 
@@ -7510,7 +7625,7 @@ reacts to `component_event`, guards focus changes with `component_change`, or dr
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They run in the OMD terminal on
-Apple Silicon macOS and in [external clients](reference/external-clients.md).
+Apple Silicon macOS and Linux, and in [external clients](reference/external-clients.md).
 
 ### Input and focus
 
@@ -7814,7 +7929,7 @@ a terminal or client offers is in the [`terminal` event `client`](reference/term
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)); rasters and `terminal.blit` are
-experimental. They draw in the OMD terminal on Apple Silicon macOS and in
+experimental. They draw in the OMD terminal on Apple Silicon macOS and Linux, and in
 [external clients](reference/external-clients.md).
 
 ### `image` component
@@ -8060,7 +8175,7 @@ reports about the terminal itself. Raster updates (`terminal.blit`) are in [Grap
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
 [registry table](reference/stability-and-migration.md#experimental-entries-in-the-registry)). They run in the OMD terminal on
-Apple Silicon macOS. Every `terminal.*` operation except `terminal.pty` needs
+Apple Silicon macOS and Linux. Every `terminal.*` operation except `terminal.pty` needs
 the `terminal` capability; `terminal.pty` needs `pty`.
 
 Operations the terminal UI serves, such as `terminal.panel`, need a running `codex` terminal. `omd-mod command` has no
@@ -8296,7 +8411,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 ```
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
-session sandbox, without network, with a scratch `HOME`.
+session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
 
 `start` accepts:
 
@@ -8440,7 +8556,10 @@ from `sites` can cause that loop, so the host skips the render.
 
 ## Protected authority (macOS)
 
-Use it when you reason about what OMD protects and where that protection ends. For what a user sees, see
+Use it when you reason about what OMD protects and where that protection ends on macOS. On Linux the runner and mod
+commands use Landlock and seccomp instead of Seatbelt; see
+[Runner sandbox on Linux](reference/host-model.md#runner-sandbox-on-linux) and
+[The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux). For what a user sees, see
 [Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md).
 
 Host behavior outside the mod API.
@@ -8457,7 +8576,7 @@ user. It defends against the agent and against accidents.
 | User-only operations and package confirmation | Install, update, trust and credential enrollment need the user in a native confirmation; the agent, a mod's text or a package's scripts can't approve a new capability |
 | Admission budgets | A mod can't flood the host: host-call, runner-time and queue limits ([Limits](reference/limits.md)) |
 | Credential gateway and redaction | Mods and sidecars use credentials only through the host, bound to an origin; tokens and secrets are redacted from output and logs |
-| Seatbelt runner | Each `omd-runner` runs under a deny-by-default macOS sandbox profile, with `eval` and WebAssembly code generation off |
+| Seatbelt runner | On macOS each `omd-runner` runs under a deny-by-default sandbox profile, with `eval` and WebAssembly code generation off. On Linux it locks itself down with Landlock and seccomp ([Runner sandbox on Linux](reference/host-model.md#runner-sandbox-on-linux)) |
 | Source pins | User-scope source edits reload under the existing declared grants. Project-scope mods, and user-scope mods inside a repository an agent session can write, pin the exact source digest: changed source stays unloaded (`source_changed`) until the user trusts it again |
 | Program pins | Programs in the repository, temporary roots or other agent-writable paths are pinned by hash. System and Homebrew programs outside those roots use the mod's allow-list without a hash prompt |
 
@@ -8494,7 +8613,7 @@ To bundle a mod in a plugin step by step, see
 
 Mod API `1.0.0`: the descriptor and `omd COMMAND` are experimental (see
 [Stability and migration](reference/stability-and-migration.md#experimental-features-without-a-registry-entry)). Platform:
-Apple Silicon macOS.
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ### Plugin component descriptor
 
@@ -8556,7 +8675,7 @@ client of its own; a mod ships its adapter (see [Client adapters](#client-adapte
 [Build an external client](../docs/mod-authors/build-a-client.md).
 
 In Mod API `1.0.0` the `omd/*` methods are experimental and need the `experimentalApi` opt-in
-([Initialize and errors](reference/omd-client-protocol.md#initialize-and-errors)). The host runs on Apple Silicon macOS, and
+([Initialize and errors](reference/omd-client-protocol.md#initialize-and-errors)). The host runs on Apple Silicon macOS and Linux, and
 the client SDK runs in browsers and Node.
 
 ### Transports and auth
@@ -8650,7 +8769,8 @@ host's notifications and server requests, action tokens, epochs and reconnecting
 delegation. Transports, adapters and the SDK are in [External clients](reference/external-clients.md); the steps to build a
 client are in [Build an external client](../docs/mod-authors/build-a-client.md).
 
-In Mod API `1.0.0` every `omd/*` method is experimental. The host runs on Apple Silicon macOS.
+In Mod API `1.0.0` every `omd/*` method is experimental. The host runs on Apple Silicon macOS and
+Linux (x86_64 and aarch64).
 
 ### Initialize and errors
 

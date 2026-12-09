@@ -7,7 +7,7 @@ packaging and publishing, see [Packaging](packaging.md).
 
 The author commands and test helpers are frozen in Mod API `1.0.0` except the experimental `cost` report and `dev` loop (see the
 [registry table](stability-and-migration.md#experimental-entries-in-the-registry)). They need Node 24 and run on
-Apple Silicon macOS.
+Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Author commands
 

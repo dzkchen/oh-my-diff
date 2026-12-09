@@ -35,6 +35,7 @@ fn program_matches(pattern: &str, program: &str, repository: &std::path::Path) -
             && !pattern.contains('/')
             && name
                 .and_then(|name| codex_omd::host::resolve_program(name, repository))
+                .and_then(|resolved| resolved.canonicalize().ok())
                 .is_some_and(|resolved| path.canonicalize().is_ok_and(|real| real == resolved))
 }
 

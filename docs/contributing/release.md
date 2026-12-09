@@ -68,24 +68,55 @@ package before publishing, dry-run after the squash merge so the tag can reuse t
 6. The tag runs `release.yml`. It checks that the tag is on `main` and that versions and changelog agree, reuses a
    qualifying dry run or validates from scratch, then signs and publishes a draft release and makes it live.
    The installer and `omd update` read the live release. An
-   `-rc.N` tag is a prerelease, offered on the prerelease channel. Then the `smoke` job downloads VERSION's
-   `omd-release.json`, its signature, `install.sh` and archive with `curl`, checks the signature and the archive's
-   SHA-256, and pipes that `install.sh` to `sh` with `--asset-url` and `--asset-sha256` from the manifest, in an
-   empty home without the workflow's GitHub token. It checks that VERSION is installed and retries the install once in
+   `-rc.N` tag is a prerelease, offered on the prerelease channel. Then a `smoke` job per target (`macos-15`,
+   `ubuntu-24.04` and `ubuntu-24.04-arm`) downloads VERSION's manifest for that target, its signature, `install.sh`
+   and archive with `curl`, checks the signature and the archive's SHA-256, and pipes that `install.sh` to `sh` with
+   `--asset-url` and `--asset-sha256` from the manifest, in an empty home without the workflow's GitHub token. It checks that VERSION is installed and retries the install once in
    a fresh home. If the signature or archive check fails, or both installs fail, it withdraws the release as in
    [Withdraw a release](#withdraw-a-release) and the workflow fails. If the assets can't be downloaded at all, the job
    fails and the release stays. Dry runs skip it. To run the same check on your Mac without withdrawing anything (it
    installs into a temporary home and prints the withdrawal commands it would run), use
-   `python3 .github/scripts/ci.py smoke --version VERSION --dry-run`; VERSION can be any published release.
+   `python3 .github/scripts/ci.py smoke --version VERSION --dry-run`; VERSION can be any published release. On Linux,
+   add `--target x86_64-unknown-linux-musl` or `--target aarch64-unknown-linux-musl`.
 7. Check that the release is live:
 
    ```sh
    gh release view vVERSION
    ```
 
+## Release targets
+
+A release has one archive per target: `aarch64-apple-darwin`, `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`. Each archive, `oh-my-diff-VERSION-TARGET.tar.xz`, has its own signed manifest with the
+same fields: `omd-release.json` for macOS, kept so that installed 1.7.0 releases keep updating, and
+`omd-release-TARGET.json` for each Linux target. One `SHA256SUMS` and one `provenance.json` cover every target, and
+publication refuses a package that lacks one. The Linux archives carry static musl binaries: everything the macOS
+archive ships plus `omd-sandbox`, the helper that runs sandboxed mod commands. They don't bundle `bwrap`.
+
+Each payload holds the release lock of its own target as `runtime/release.lock.json`. CI writes it with
+`python3 -m scripts.release_lock --artifact-dir DIR --write --version VERSION --target TARGET`; only the macOS lock is
+committed. A lock checks that every binary is an executable for its target (a static ELF for Linux) and records the
+build provenance, which for a Linux target names the compiler host, the target, the Zig version and the musl linker.
+`upstream.lock.json` lists the targets as `verified_targets`, and `upstream-binaries.lock.json` pins the upstream Codex
+archive of each target that acceptance installs over.
+
+To build a Linux release on a Linux machine of the same architecture, with Zig 0.14.0 on `PATH` and `sudo` for the
+packages upstream's script installs:
+
+```sh
+python3 .github/scripts/build.py setup NAME
+python3 .github/scripts/build.py musl-tools NAME --target aarch64-unknown-linux-musl
+python3 .github/scripts/build.py v8 NAME --target aarch64-unknown-linux-musl
+python3 .github/scripts/build.py artifacts NAME --target aarch64-unknown-linux-musl
+```
+
+`musl-tools` runs the pinned upstream `.github/scripts/install-musl-build-tools.sh` from the scratch tree (musl-gcc as
+the linker, Zig `cc` wrappers, static libcap and OpenSSL) and saves its settings in `WORK/omd-bNAME/musl-TARGET.env`.
+Cargo commands with `--target TARGET` load that file. Use `x86_64-unknown-linux-musl` on an x86-64 machine.
+
 ## Validation time
 
-A tag reuses a release dry run only when GitHub reports success for `check`, all six validation jobs and `publish`
+A tag reuses a release dry run only when GitHub reports success for `check`, every validation job and `publish`
 in one completed attempt on `main` at the exact tagged commit. The dry run must still have one unexpired `package`
 artifact. The tag pins that artifact's ID, checks the downloaded package's commit, version and checksums, then
 signs and publishes it. The `release` environment supplies the signing key only during publication.
@@ -97,8 +128,8 @@ can select a retained artifact or validate again. Successful nightlies do not qu
 an uncached build with the release version.
 
 For a full validation, native, core and lint jobs reuse compiler caches seeded by nightly validation. The shipped
-binaries compile cleanly in the `build` job and undergo provenance, packaging and acceptance checks. Release builds
-select only the seven shipped binaries; test setup selects only the required host and MCP fixture binaries. Runner
+binaries compile cleanly in the `build` and `package-TARGET` jobs and undergo provenance, packaging and acceptance
+checks. Release builds select only the shipped binaries; test setup selects only the required host and MCP fixture binaries. Runner
 queues and fresh compilation still affect elapsed time; the reuse path needs a hosted run to measure its savings.
 
 ## Publish first-party mod updates
@@ -157,7 +188,7 @@ replaces it. Never delete a bundle release; a ruleset keeps its tag. Users who a
 
 ## How releases are signed
 
-Publication signs `omd-release.json` (`ssh-keygen -Y sign`, namespace `oh-my-diff-release`) with the
+Publication signs `omd-release.json` and each `omd-release-TARGET.json` (`ssh-keygen -Y sign`, namespace `oh-my-diff-release`) with the
 `OMD_RELEASE_SIGNING_KEY` secret. Mod bundles sign `omd-mods.json` with the same key in the namespace
 `oh-my-diff-mods`, so neither manifest passes for the other. A signature verifies when any key in the pinned list
 `RELEASE_KEYS` made it. The installer (`scripts/omd_installer.py`, which `install.sh` carries) has its own copy of the list, because it
