@@ -16,6 +16,14 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
 
+#[cfg(all(
+    target_os = "linux",
+    target_env = "musl",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 const BOOTSTRAP: &str = include_str!("bootstrap.js");
 const DISPATCH: &str = include_str!("dispatch.js");
 const STEP: &str = include_str!("step.js");
@@ -1077,6 +1085,14 @@ fn probe(targets: &str) -> ! {
     report(
         "signal",
         if unsafe { libc::kill(pid, 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        },
+    );
+    report(
+        "kill0",
+        if unsafe { libc::kill(0, 0) } == 0 {
             Ok(())
         } else {
             Err(std::io::Error::last_os_error())

@@ -930,7 +930,7 @@ impl Services {
         let job = tokio::spawn(async move {
             let result = tokio::time::timeout(
                 timeout,
-                execution::command(&task, output_bytes, &config, supervised, timeout),
+                execution::command(&task, output_bytes, &config, supervised, timeout, true),
             )
             .await
             .map_err(|_| "sidecar_deadline".to_string())??;
@@ -1041,7 +1041,7 @@ fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, St
 
 #[cfg(target_os = "linux")]
 fn request_argv(config: &Config, command: Vec<String>) -> Result<Vec<String>, String> {
-    execution::sandboxed_argv(config, command)
+    execution::sandboxed_argv(config, command, true)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

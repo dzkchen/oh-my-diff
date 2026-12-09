@@ -35,6 +35,31 @@ fn protected_paths_split_their_ancestors_and_refuse_symlinks() {
 }
 
 #[test]
+fn a_missing_entry_directly_in_a_write_root_keeps_its_own_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let names = |path: &Path| -> Vec<std::ffi::OsString> {
+        missing_chain(path, std::slice::from_ref(&root))
+            .into_iter()
+            .map(PathBuf::into_os_string)
+            .collect()
+    };
+    assert_eq!(names(&root.join(".npmrc")), [root.join(".npmrc").into_os_string()]);
+    assert_eq!(
+        names(&root.join(".config/gh")),
+        [
+            root.join(".config").into_os_string(),
+            root.join(".config/gh").into_os_string()
+        ]
+    );
+}
+
+#[test]
+fn lock_names_stay_the_same_across_builds() {
+    assert_eq!(lock_name(Path::new("/home/user/.codex")), "4fe4e5d3e4feab6f.lock");
+}
+
+#[test]
 fn read_only_paths_inside_write_roots_keep_reads_only() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

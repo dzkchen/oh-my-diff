@@ -244,6 +244,7 @@ host refuses these names:
 
 - `PATH`, `HOME` and `TMPDIR`;
 - shell, loader and interpreter variables;
-- `GLIBC_TUNABLES`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `HOSTALIASES`, `DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`
-  and `DISPLAY`;
-- names with the prefix `DYLD_`, `LD_`, `MALLOC_`, `OMD_`, `CODEX_`, `SSH_`, `GPG_` or `GIT_CONFIG`.
+- names with the prefix `DYLD_`, `LD_`, `OMD_`, `CODEX_`, `SSH_`, `GPG_` or `GIT_CONFIG`.
+
+On Linux the host also refuses `GLIBC_TUNABLES`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `HOSTALIASES`,
+`DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `DISPLAY` and names with the prefix `MALLOC_`.

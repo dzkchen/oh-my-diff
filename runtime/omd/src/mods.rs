@@ -2568,10 +2568,7 @@ impl ModPackage {
                         byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
                     })
                     || name.as_bytes()[0].is_ascii_digit()
-                    || crate::host::RESERVED_EXEC_ENVIRONMENT.contains(&name.as_str())
-                    || crate::host::RESERVED_EXEC_PREFIXES
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix))
+                    || crate::host::reserved_exec_name(name)
             })
             || !self.exec_environment.is_empty() && !self.capabilities.iter().any(|c| c == "exec")
         {

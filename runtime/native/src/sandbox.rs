@@ -140,6 +140,7 @@ pub fn linux_policy(
         protected,
         network,
         container_boundary: codex_omd_sandbox::container_boundary(),
+        directories: codex_omd::host::credential_directories(),
         ..codex_omd_sandbox::Policy::default()
     })
 }
@@ -156,5 +157,9 @@ pub fn linux_argv(
     if !policy.container_boundary {
         codex_omd_sandbox::probe()?;
     }
-    policy.wrap(&codex_omd_sandbox::helper()?, argv)
+    codex_omd_sandbox::Policy {
+        locks: codex_omd::host::sandbox_locks(),
+        ..policy.clone()
+    }
+    .wrap(&codex_omd_sandbox::helper()?, argv)
 }

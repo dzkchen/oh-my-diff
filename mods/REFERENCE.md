@@ -2551,9 +2551,10 @@ host refuses these names:
 
 - `PATH`, `HOME` and `TMPDIR`;
 - shell, loader and interpreter variables;
-- `GLIBC_TUNABLES`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `HOSTALIASES`, `DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`
-  and `DISPLAY`;
-- names with the prefix `DYLD_`, `LD_`, `MALLOC_`, `OMD_`, `CODEX_`, `SSH_`, `GPG_` or `GIT_CONFIG`.
+- names with the prefix `DYLD_`, `LD_`, `OMD_`, `CODEX_`, `SSH_`, `GPG_` or `GIT_CONFIG`.
+
+On Linux the host also refuses `GLIBC_TUNABLES`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `HOSTALIASES`,
+`DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `DISPLAY` and names with the prefix `MALLOC_`.
 
 ## Admission and interception
 
@@ -3852,8 +3853,9 @@ as `landlock-6 seccomp mounts`.
   parent directories, which shows entry names but not contents. A symbolic link into a protected path is refused.
 - Read-only paths inside a write root (`.git`, `.codex`, `.agents`) and protected paths there use a private user and
   mount namespace: read-only bind mounts, with protected paths covered by an empty, unreadable `tmpfs`. A missing
-  path gets an empty placeholder for the run so the command can't create it; with `XDG_RUNTIME_DIR` set, the last
-  sandbox using a placeholder removes it. The directories above a covered path can't be renamed or moved (`EBUSY`).
+  path gets an empty placeholder for the run so the command can't create it: a directory for read-only paths and
+  credential directories such as `~/.ssh`, a file otherwise. The last sandbox using a placeholder removes it, and the
+  next run removes one that a killed run left behind. The directories above a covered path can't be renamed or moved (`EBUSY`).
   The command gets its own `/dev/pts`, so it can open new terminals but not the user's. It also runs in its own
   process namespace with a private `/proc`: it sees and signals only the processes it started, and `ps` inside it
   lists only those. A small init process passes on signals and reports the program's exit status. `OMD_SANDBOX`
@@ -3865,7 +3867,9 @@ as `landlock-6 seccomp mounts`.
   terminals, such as `tmux` or `script`, fail. It can see, but not signal, the user's other processes.
 - System calls: seccomp denies `ptrace`, `process_vm_readv` and `process_vm_writev`, `io_uring`, `bpf`,
   `perf_event_open`, `userfaultfd`, the kernel keyring calls (`keyctl`, `add_key`, `request_key`), the `mount`
-  family, `kexec` and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. Below Landlock ABI 3 it also denies
+  family, `kexec`, new user namespaces (`unshare`, `clone` with `CLONE_NEWUSER`, `setns`; `clone3` returns `ENOSYS`
+  so C libraries fall back to `clone`) and the `TIOCSTI` and `TIOCLINUX` terminal-injection ioctls. As under
+  Seatbelt on macOS, programs that start their own sandbox can't: run Chromium-based browsers with `--no-sandbox`. Below Landlock ABI 3 it also denies
   truncating a path, and below ABI 5 it allows only terminal and file ioctls on devices. From ABI 6, signals reach
   only processes in the same sandbox; below ABI 6 the supervisor described under Grants does this.
 - Network: without a network grant the command can create no socket except a Unix stream or seqpacket socket pair,

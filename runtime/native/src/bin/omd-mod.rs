@@ -12,6 +12,14 @@ use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(all(
+    target_os = "linux",
+    target_env = "musl",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 fn open_host(root: &str, in_checkout: bool) -> io::Result<ModHost> {
     let store = store(root)?;
     let repository = if in_checkout {

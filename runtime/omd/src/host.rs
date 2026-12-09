@@ -31,7 +31,7 @@ use std::time::Instant;
 mod environment;
 pub use environment::{Environment, EnvironmentValues, environment_evidence, validate_environment};
 
-pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
+const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "PATH",
     "HOME",
     "TMPDIR",
@@ -48,6 +48,18 @@ pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "PYTHONSTARTUP",
     "RUBYOPT",
     "PERL5OPT",
+];
+const RESERVED_EXEC_PREFIXES: &[&str] = &[
+    "DYLD_",
+    "LD_",
+    "OMD_",
+    "CODEX_",
+    "SSH_",
+    "GPG_",
+    "GIT_CONFIG",
+];
+#[cfg(target_os = "linux")]
+const LINUX_RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "GLIBC_TUNABLES",
     "LOCPATH",
     "NLSPATH",
@@ -57,16 +69,23 @@ pub const RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
     "WAYLAND_DISPLAY",
     "DISPLAY",
 ];
-pub const RESERVED_EXEC_PREFIXES: &[&str] = &[
-    "DYLD_",
-    "LD_",
-    "OMD_",
-    "CODEX_",
-    "SSH_",
-    "GPG_",
-    "GIT_CONFIG",
-    "MALLOC_",
-];
+#[cfg(not(target_os = "linux"))]
+const LINUX_RESERVED_EXEC_ENVIRONMENT: &[&str] = &[];
+#[cfg(target_os = "linux")]
+const LINUX_RESERVED_EXEC_PREFIXES: &[&str] = &["MALLOC_"];
+#[cfg(not(target_os = "linux"))]
+const LINUX_RESERVED_EXEC_PREFIXES: &[&str] = &[];
+
+pub fn reserved_exec_name(name: &str) -> bool {
+    RESERVED_EXEC_ENVIRONMENT
+        .iter()
+        .chain(LINUX_RESERVED_EXEC_ENVIRONMENT)
+        .any(|reserved| *reserved == name)
+        || RESERVED_EXEC_PREFIXES
+            .iter()
+            .chain(LINUX_RESERVED_EXEC_PREFIXES)
+            .any(|prefix| name.starts_with(prefix))
+}
 pub const EXEC_DEFAULT_TIMEOUT_MS: u64 = 10_000;
 pub const EXEC_MAX_TIMEOUT_MS: u64 = 120_000;
 pub const EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
@@ -123,7 +142,15 @@ pub struct Host<'a> {
     pub record_changes: bool,
 }
 
-const CREDENTIAL_PATHS: &[&str] = &[
+const CREDENTIAL_FILES: &[&str] = &[
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".config/containers/auth.json",
+    ".claude/.credentials.json",
+];
+
+const CREDENTIAL_DIRECTORIES: &[&str] = &[
     ".ssh",
     ".aws",
     ".gnupg",
@@ -131,15 +158,11 @@ const CREDENTIAL_PATHS: &[&str] = &[
     ".config/gcloud",
     ".docker",
     ".kube",
-    ".netrc",
-    ".git-credentials",
-    ".npmrc",
+    #[cfg(not(target_os = "linux"))]
     "Library/Keychains",
     ".local/share/keyrings",
     ".password-store",
-    ".config/containers/auth.json",
     ".config/rclone",
-    ".claude/.credentials.json",
     ".mozilla",
     ".config/google-chrome",
     ".config/chromium",
@@ -163,14 +186,36 @@ pub fn codex_home() -> Option<PathBuf> {
 }
 
 pub fn protected_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
-    extra.iter().cloned().chain(credential_paths()).collect()
+    extra
+        .iter()
+        .cloned()
+        .chain(credential_directories())
+        .chain(credential_paths(CREDENTIAL_FILES))
+        .collect()
 }
 
-fn credential_paths() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .filter(|path| cfg!(target_os = "linux") && path.is_absolute());
+        .filter(|path| cfg!(target_os = "linux") && path.is_absolute())
+}
+
+pub fn credential_directories() -> Vec<PathBuf> {
+    codex_home()
+        .into_iter()
+        .chain(runtime_dir())
+        .chain(credential_paths(CREDENTIAL_DIRECTORIES))
+        .collect()
+}
+
+pub fn sandbox_locks() -> Option<PathBuf> {
+    runtime_dir()
+        .map(|runtime| runtime.join("omd-sandbox"))
+        .or_else(|| codex_home().map(|home| home.join("omd-sandbox-locks")))
+}
+
+fn credential_paths(names: &'static [&'static str]) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     let xdg = |name: &str, folder: &str| {
         std::env::var_os(name)
             .map(PathBuf::from)
@@ -184,7 +229,7 @@ fn credential_paths() -> Vec<PathBuf> {
     .into_iter()
     .flatten()
     .flat_map(|(base, prefix)| {
-        CREDENTIAL_PATHS
+        names
             .iter()
             .filter_map(move |path| {
                 path.strip_prefix(prefix.as_str())
@@ -192,13 +237,8 @@ fn credential_paths() -> Vec<PathBuf> {
             })
             .collect::<Vec<_>>()
     });
-    codex_home()
-        .into_iter()
-        .chain(runtime)
-        .chain(
-            home.iter()
-                .flat_map(|home| CREDENTIAL_PATHS.iter().map(|path| home.join(path))),
-        )
+    home.iter()
+        .flat_map(|home| names.iter().map(|path| home.join(path)))
         .chain(relocated)
         .collect()
 }
@@ -362,7 +402,7 @@ fn canonical_root(root: &Path) -> Option<PathBuf> {
 }
 
 pub fn deny_protected(profile: &mut String, protected: &[PathBuf]) -> Result<(), String> {
-    for root in protected.iter().cloned().chain(credential_paths()) {
+    for root in protected_paths(protected) {
         for path in std::iter::once(root.clone()).chain(canonical_root(&root)) {
             let literal = serde_json::to_string(&path.to_string_lossy())
                 .map_err(|error| error.to_string())?;
@@ -1323,7 +1363,7 @@ impl Host<'_> {
             return Err(format!("fs_root_not_canonical: {root}"));
         }
         let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(&path);
-        if credential_paths()
+        if protected_paths(&[])
             .into_iter()
             .chain(self.authority.protected().iter().cloned())
             .chain([
@@ -2374,6 +2414,36 @@ mod installation_tests {
         assert!(read_configuration("owner").is_some());
         drop(second);
         assert!(read_configuration("owner").is_none());
+    }
+}
+
+#[cfg(test)]
+mod exec_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_linux_reserves_its_loader_and_display_names() {
+        assert!(reserved_exec_name("PATH") && reserved_exec_name("LD_PRELOAD"));
+        assert!(!reserved_exec_name("FIXTURE_VALUE"));
+        for name in ["DISPLAY", "MALLOC_ARENA_MAX"] {
+            assert_eq!(reserved_exec_name(name), cfg!(target_os = "linux"), "{name}");
+        }
+    }
+
+    #[test]
+    fn credential_directories_leave_out_credential_files() {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return;
+        };
+        let directories = credential_directories();
+        let protected = protected_paths(&[]);
+        assert!(directories.contains(&home.join(".ssh")));
+        assert!(!directories.contains(&home.join(".npmrc")));
+        assert!(protected.contains(&home.join(".npmrc")));
+        assert_eq!(
+            protected.contains(&home.join("Library/Keychains")),
+            !cfg!(target_os = "linux")
+        );
     }
 }
 

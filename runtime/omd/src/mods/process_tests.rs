@@ -586,7 +586,7 @@ fn os_sandbox_denies_host_files_network_and_children() {
     let _ = outsider.kill();
     let _ = outsider.wait();
     let output = String::from_utf8_lossy(&output.stdout).into_owned();
-    for name in ["read", "write", "tcp", "unix", "signal", "fork", "exec"] {
+    for name in ["read", "write", "tcp", "unix", "signal", "kill0", "fork", "exec"] {
         assert!(
             output.contains(&format!("{name}=denied")),
             "{name}: {output}"

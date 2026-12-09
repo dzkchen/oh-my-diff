@@ -11,7 +11,11 @@ fn run(policy: &Policy, script: &str) -> (i32, String) {
     run_in(policy, script, None)
 }
 
-fn run_in(policy: &Policy, script: &str, runtime: Option<&Path>) -> (i32, String) {
+fn run_in(policy: &Policy, script: &str, locks: Option<&Path>) -> (i32, String) {
+    let policy = Policy {
+        locks: locks.map(Path::to_path_buf),
+        ..policy.clone()
+    };
     let argv = policy
         .wrap(
             Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
@@ -25,8 +29,8 @@ fn run_in(policy: &Policy, script: &str, runtime: Option<&Path>) -> (i32, String
         .unwrap();
     let mut command = Command::new(&argv[0]);
     command.args(&argv[1..]);
-    if let Some(runtime) = runtime {
-        command.env("XDG_RUNTIME_DIR", runtime);
+    if locks.is_some() {
+        command.env_clear();
     }
     let output = command.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout).into_owned()
@@ -634,6 +638,7 @@ fn reviewed_escapes_stay_closed() {
             abi: Some(abi),
             network,
             loopback: network == Network::None,
+            locks: Some(runtime.clone()),
             ..fresh.clone()
         };
         let argv = policy
@@ -652,7 +657,6 @@ fn reviewed_escapes_stay_closed() {
             .unwrap();
         let output = Command::new(&argv[0])
             .args(&argv[1..])
-            .env("XDG_RUNTIME_DIR", &runtime)
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stdout).into_owned()
@@ -909,4 +913,54 @@ fn missing_parents_of_protected_paths_stay_directories() {
     }
     assert!(!home.join(".config").is_file(), "{output}");
     assert!(!home.join(".config/gh").exists(), "{output}");
+}
+
+#[test]
+fn placeholders_take_their_kind_and_leave_without_the_program_environment() {
+    let fixture = Fixture::new();
+    let home = fixture.root.join("bare");
+    let locks = fixture.root.join("locks");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&locks).unwrap();
+    let (ssh, npmrc, codex) = (home.join(".ssh"), home.join(".npmrc"), home.join(".codex"));
+    let kernel = codex_omd_sandbox::probe().unwrap();
+    let policy = Policy {
+        write: vec![home],
+        read_only: vec![codex.clone()],
+        protected: vec![ssh.clone(), npmrc.clone()],
+        directories: vec![ssh.clone()],
+        ..fixture.policy(kernel)
+    };
+    let paths: Vec<String> = [&ssh, &npmrc, &codex]
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let script = format!(
+        "import os\nprint(os.environ['OMD_SANDBOX'])\nfor path in {paths:?}:\n    print(os.path.basename(path), 'directory' if os.path.isdir(path) else 'file' if os.path.exists(path) else 'missing')"
+    );
+    let (code, output) = run_in(&policy, &script, Some(&locks));
+    assert_eq!(code, 0, "{output}");
+    if output.contains(" mounts") {
+        for line in [".ssh directory", ".npmrc file", ".codex directory"] {
+            assert!(output.contains(line), "{line}: {output}");
+        }
+    }
+    for path in [&ssh, &npmrc, &codex] {
+        assert!(!path.exists(), "{} stayed: {output}", path.display());
+    }
+}
+
+#[test]
+fn programs_cannot_create_user_namespaces() {
+    let fixture = Fixture::new();
+    let script = "import ctypes, os, threading\nlibc = ctypes.CDLL(None, use_errno=True)\nprint('unshare', 0 if libc.unshare(0x10000000) == 0 else ctypes.get_errno())\nthread = threading.Thread(target=lambda: None)\nthread.start()\nthread.join()\npid = os.fork()\nif pid == 0:\n    os._exit(7)\nprint('child', os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))";
+    for abi in abis() {
+        let (code, output) = run(&fixture.policy(abi), script);
+        assert_eq!(code, 0, "abi {abi}: {output}");
+        assert!(
+            output.contains(&format!("unshare {}", libc::EPERM)),
+            "abi {abi}: {output}"
+        );
+        assert!(output.contains("child 7"), "abi {abi}: {output}");
+    }
 }

@@ -794,7 +794,6 @@ fn listen_call(listener: i32, request: &Notification) -> Verdict {
     verdict
 }
 
-/// The address when it names a loopback interface.
 fn loopback(storage: &libc::sockaddr_storage) -> Option<()> {
     match i32::from(storage.ss_family) {
         libc::AF_INET => {

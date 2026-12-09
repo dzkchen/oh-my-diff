@@ -68,12 +68,10 @@ pub use crate::supervisor::exec;
 pub use crate::supervisor::grants_available;
 pub use crate::supervisor::supervise;
 
-/// Whether the policy runs its program under the user-notification supervisor.
 pub fn needs_supervisor(policy: &Policy) -> bool {
     effective_abi(policy).is_ok_and(|abi| supervised(abi, policy, false))
 }
 
-/// Whether the policy's program can run in its own pid namespace with a private `/proc`.
 pub fn isolation_available(policy: &Policy) -> bool {
     policy.confine_files && pids_work()
 }
@@ -160,6 +158,7 @@ const SYS_KEXEC_FILE_LOAD: libc::c_long = 320;
 #[cfg(target_arch = "aarch64")]
 const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
 const ST_RELATIME: libc::c_ulong = 0x1000;
+const CLONE_NEWUSER: u32 = libc::CLONE_NEWUSER as u32;
 
 pub(crate) fn filter_rules(abi: u32, policy: &Policy, isolated: bool) -> Vec<Rule> {
     let network = policy.network;
@@ -205,6 +204,20 @@ pub(crate) fn filter_rules(abi: u32, policy: &Policy, isolated: bool) -> Vec<Rul
         tests: vec![Test::Eq(1, TIOCLINUX)],
         action: deny,
     });
+    rules.extend([
+        Rule {
+            nr: libc::SYS_unshare,
+            tests: vec![Test::MaskedEq(0, CLONE_NEWUSER, CLONE_NEWUSER)],
+            action: deny,
+        },
+        Rule {
+            nr: libc::SYS_clone,
+            tests: vec![Test::MaskedEq(0, CLONE_NEWUSER, CLONE_NEWUSER)],
+            action: deny,
+        },
+        Rule::always(libc::SYS_setns, deny),
+        Rule::always(libc::SYS_clone3, seccomp::errno(libc::ENOSYS)),
+    ]);
     if policy.confine_files && abi < 3 {
         rules.push(Rule::always(libc::SYS_truncate, deny));
     }
@@ -440,8 +453,6 @@ fn read_only_bind_from(source: &std::ffi::CStr, target: &std::ffi::CStr) -> bool
         )
 }
 
-const DIRECTORY_NAMES: &[&str] = &[".git", ".codex", ".agents", ".aws"];
-
 fn inside(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
 }
@@ -654,7 +665,6 @@ fn mount_layer(policy: &Policy, in_userns: bool) -> Result<Option<Vec<PathBuf>>,
     Ok(Some(residual))
 }
 
-/// The first missing component of a path whose parent lies inside a write root.
 fn first_missing(path: &Path, writes: &[PathBuf]) -> Option<PathBuf> {
     let missing = path
         .ancestors()
@@ -680,7 +690,13 @@ fn missing_chain(path: &Path, writes: &[PathBuf]) -> Vec<PathBuf> {
         .iter()
         .rev()
         .filter_map(|ancestor| ancestor.strip_prefix(top).ok())
-        .map(|rest| first.join(rest))
+        .map(|rest| {
+            if rest.as_os_str().is_empty() {
+                first.clone()
+            } else {
+                first.join(rest)
+            }
+        })
         .collect()
 }
 
@@ -690,26 +706,31 @@ pub struct Placeholder {
     lock: Option<std::fs::File>,
 }
 
-fn placeholder_locks() -> Option<PathBuf> {
-    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-    let directory = runtime.join("omd-sandbox");
-    (runtime.is_absolute() && runtime.is_dir()).then_some(())?;
-    match std::fs::create_dir(&directory) {
+fn placeholder_locks(directory: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    directory.is_absolute().then_some(())?;
+    match std::fs::DirBuilder::new().mode(0o700).create(directory) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(_) => return None,
     }
-    let metadata = std::fs::symlink_metadata(&directory).ok()?;
+    let metadata = std::fs::symlink_metadata(directory).ok()?;
     use std::os::unix::fs::MetadataExt;
-    (metadata.is_dir() && metadata.uid() == unsafe { libc::getuid() }).then_some(directory)
+    (metadata.is_dir() && metadata.uid() == unsafe { libc::getuid() })
+        .then(|| directory.to_path_buf())
+}
+
+fn lock_name(path: &Path) -> String {
+    let hash = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:016x}.lock")
 }
 
 fn lock_file(directory: &Path, path: &Path) -> Option<std::fs::File> {
-    use std::hash::Hash;
-    use std::hash::Hasher;
     use std::os::unix::fs::OpenOptionsExt;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    path.hash(&mut hasher);
     std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -717,7 +738,7 @@ fn lock_file(directory: &Path, path: &Path) -> Option<std::fs::File> {
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(directory.join(format!("{:016x}.lock", hasher.finish())))
+        .open(directory.join(lock_name(path)))
         .ok()
 }
 
@@ -727,26 +748,35 @@ fn identity(path: &Path) -> Option<String> {
     Some(format!("{} {}", metadata.dev(), metadata.ino()))
 }
 
-/// Creates placeholders for missing read-only and protected paths inside write roots, so the mount layer can cover them.
 pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
     if !policy.confine_files || !namespaces_work() {
         return Ok(Vec::new());
     }
     let writes = canonical_roots(&policy.write);
     let everything = writes.iter().any(|root| root == Path::new("/"));
-    let mut targets: Vec<PathBuf> = policy
-        .read_only
+    let mut targets = Vec::new();
+    let mut directories = Vec::new();
+    let read_only = policy.read_only.iter().map(|path| (path, true));
+    let protected = policy
+        .protected
         .iter()
-        .chain(policy.protected.iter().filter(|_| !everything))
-        .flat_map(|path| missing_chain(path, &writes))
-        .collect();
+        .filter(|_| !everything)
+        .map(|path| (path, policy.directories.contains(path)));
+    for (path, directory) in read_only.chain(protected) {
+        let chain = missing_chain(path, &writes);
+        if directory {
+            directories.extend(chain.last().cloned());
+        }
+        targets.extend(chain);
+    }
     targets.sort();
     targets.dedup();
-    let parents: Vec<PathBuf> = targets
-        .iter()
-        .filter_map(|path| path.parent().map(Path::to_path_buf))
-        .collect();
-    let locks = placeholder_locks();
+    directories.extend(
+        targets
+            .iter()
+            .filter_map(|path| path.parent().map(Path::to_path_buf)),
+    );
+    let locks = policy.locks.as_deref().and_then(placeholder_locks);
     let mut placeholders = Vec::new();
     for path in targets {
         use std::io::Read;
@@ -759,13 +789,9 @@ pub fn prepare(policy: &Policy) -> Result<Vec<Placeholder>, String> {
         if let Some(lock) = &lock {
             unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH) };
         }
-        let directory = parents.contains(&path)
-            || path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| DIRECTORY_NAMES.contains(&name));
-        let created = if directory {
-            std::fs::create_dir(&path)
+        let created = if directories.contains(&path) {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)
         } else {
             std::fs::OpenOptions::new()
                 .write(true)
@@ -845,7 +871,6 @@ pub struct Enforced {
     pub listener: Option<i32>,
 }
 
-/// One line on the layers sandboxed programs get here.
 pub fn summary() -> String {
     match probe() {
         Ok(abi) if pids_work() => {
@@ -900,7 +925,6 @@ fn boundary(policy: &Policy) -> Result<Enforced, String> {
     })
 }
 
-/// Applies the policy to the calling process.
 pub fn enforce(policy: &Policy) -> Result<Enforced, String> {
     if policy.container_boundary {
         return boundary(policy);
@@ -1097,7 +1121,6 @@ pub fn lock_runner(abi: Option<u32>) -> Result<(), String> {
         Rule::always(libc::SYS_fork, deny),
         Rule::always(libc::SYS_vfork, deny),
     ]);
-    filter.push(Rule::always(libc::SYS_clone3, seccomp::errno(libc::ENOSYS)));
     filter.push(Rule {
         nr: libc::SYS_clone,
         tests: vec![Test::MaskedEq(0, libc::CLONE_THREAD as u32, 0)],
@@ -1105,7 +1128,7 @@ pub fn lock_runner(abi: Option<u32>) -> Result<(), String> {
     });
     filter.push(Rule {
         nr: libc::SYS_kill,
-        tests: vec![Test::Ne(0, pid), Test::Ne(0, 0)],
+        tests: vec![Test::Ne(0, pid)],
         action: deny,
     });
     for nr in [

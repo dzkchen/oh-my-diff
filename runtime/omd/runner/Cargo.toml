@@ -22,5 +22,8 @@ uuid = { workspace = true }
 codex-omd-sandbox = { workspace = true }
 v8 = { workspace = true, features = ["v8_enable_sandbox"] }
 
+[target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+tikv-jemallocator = { workspace = true }
+
 [lints]
 workspace = true

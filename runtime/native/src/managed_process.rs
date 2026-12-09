@@ -853,10 +853,7 @@ impl ManagedProcesses {
                     || !key.bytes().all(|byte| {
                         byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
                     })
-                    || codex_omd::host::RESERVED_EXEC_ENVIRONMENT.contains(&key.as_str())
-                    || codex_omd::host::RESERVED_EXEC_PREFIXES
-                        .iter()
-                        .any(|prefix| key.starts_with(prefix))
+                    || codex_omd::host::reserved_exec_name(key)
                     || key == "XDG_CACHE_HOME"
                     || value.as_ref().is_some_and(|value| {
                         value.len() > 1024

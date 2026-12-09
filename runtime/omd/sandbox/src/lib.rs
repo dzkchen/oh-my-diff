@@ -17,7 +17,6 @@ pub use linux::*;
 pub const HELPER: &str = "omd-sandbox";
 pub const BOUNDARY_ENV: &str = "OMD_SANDBOX_BOUNDARY";
 
-/// Whether the operator declared the enclosing container the boundary for mod processes.
 pub fn container_boundary() -> bool {
     std::env::var(BOUNDARY_ENV).is_ok_and(|value| value == "container")
 }
@@ -81,6 +80,10 @@ pub struct Policy {
     pub abi: Option<u32>,
     #[serde(default)]
     pub container_boundary: bool,
+    #[serde(default)]
+    pub directories: Vec<PathBuf>,
+    #[serde(default)]
+    pub locks: Option<PathBuf>,
 }
 
 impl Policy {
