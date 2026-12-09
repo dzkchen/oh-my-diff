@@ -162,6 +162,8 @@ Not tested on Linux:
 - Building the x86_64 release binaries outside CI.
 - The full `codex-tui` test suite.
 - Arch Linux, which has no arm64 image.
+- Distribution kernels such as 5.15 (Ubuntu 22.04), 6.1 (Debian 12) and 5.14 (RHEL 9). Older Landlock ABIs were
+  tested only by forcing `OMD_SANDBOX_ABI` on a 7.2 kernel.
 
 Known limitations on Linux:
 
