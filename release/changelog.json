@@ -1,5 +1,34 @@
 [
   {
+    "version": "1.8.0",
+    "date": "2026-12-09",
+    "title": "Oh My Diff 1.8.0",
+    "summary": "Oh My Diff now runs natively on Linux (x86_64 and aarch64) and updates Codex to 0.175.0.",
+    "sections": [
+      {
+        "label": "Changed",
+        "items": [
+          "Native Linux support (x86_64/aarch64): Landlock+seccomp+namespace sandbox helper, Linux installer/update/uninstall, AppArmor enable-namespaces step, musl packages, CI coverage and docs. (#597)",
+          "Update the Codex pin to 0.175.0 (#598)"
+        ]
+      },
+      {
+        "label": "Fixed",
+        "items": [
+          "Rewrite realtime transcript frames and serialize runner pool tests (#595)",
+          "Mod host, SDK and first-party mod correctness and hot paths (#596)"
+        ]
+      }
+    ],
+    "commits": [
+      "d8e8e58",
+      "8a384e6",
+      "8f4f0e7",
+      "7a0483b",
+      "a5b71ba"
+    ]
+  },
+  {
     "version": "1.7.0",
     "date": "2026-12-05",
     "title": "Oh My Diff 1.7.0",

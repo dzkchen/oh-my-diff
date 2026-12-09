@@ -2,6 +2,20 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.0) — 2026-12-09
+
+Oh My Diff now runs natively on Linux (x86_64 and aarch64) and updates Codex to 0.175.0.
+
+### Changed
+
+- Native Linux support (x86_64/aarch64): Landlock+seccomp+namespace sandbox helper, Linux installer/update/uninstall, AppArmor enable-namespaces step, musl packages, CI coverage and docs. (#597)
+- Update the Codex pin to 0.175.0 (#598)
+
+### Fixed
+
+- Rewrite realtime transcript frames and serialize runner pool tests (#595)
+- Mod host, SDK and first-party mod correctness and hot paths (#596)
+
 ## [1.7.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.7.0) — 2026-12-05
 
 Oh My Diff now runs on Codex 0.174.0, and mod render hooks also draw folded tool rows.
