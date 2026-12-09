@@ -104,7 +104,7 @@ When a mod changes `state_version`, its saved state must be migrated before it r
 
 ## Tested and not tested
 
-OMD is tested on Apple Silicon macOS with Codex 0.174.0, the OMD+ and OMD Core install profiles, and the bundled
+OMD is tested on Apple Silicon macOS with Codex 0.175.0, the OMD+ and OMD Core install profiles, and the bundled
 plugins.
 
 OMD also runs on Linux (x86_64 and aarch64); [Linux environments tested](#linux-environments-tested) lists the
@@ -131,6 +131,10 @@ On Ubuntu 24.04 (aarch64), these pass: the `codex-omd`, `codex-omd-extension` an
 crate tests, `mise run mods:test` (772 of 773, one skipped), the Python suite (244 tests),
 `mod_host_check --scenarios` and the client acceptance. The TUI's mod and `/status` tests compile. Landlock ABIs 1 to
 6 were tested by forcing the ABI with `OMD_SANDBOX_ABI`.
+
+On 2026-12-09, with Codex `0.175.0`, the `codex-omd-sandbox` crate tests, the `codex-omd` process and sandbox
+tests (Landlock ABIs 1, 4, 6 and the kernel's own) and `tests/test_linux_sandbox.py` passed again on Ubuntu 24.04
+(aarch64), and the CLI, TUI, core, app server and OMD crates compiled with their tests.
 
 The Docker rows ran the sandbox suite inside Docker containers of seven distributions: Ubuntu 22.04 and 24.04,
 Debian 12 and 13, Fedora 45, Rocky Linux 9.9 and Alpine 3.25.

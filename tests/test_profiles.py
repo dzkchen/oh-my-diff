@@ -113,7 +113,7 @@ class ProfileModeTests(unittest.TestCase):
     def test_the_direct_selection_keeps_the_background_server_off(self):
         record = {"bin_dir": "/omd/bin", "binary": {"installed_path": "/omd/codex"}, "store": "/omd/store", "profile": "full",
                   "activation": {"selection": "direct"}}
-        self.assertIn("-c features.daemon_auto_start=false", profiles.selected_text(record).splitlines()[-1])
+        self.assertIn("--disable daemon_auto_start", profiles.selected_text(record).splitlines()[-1])
 
     def test_the_upstream_package_search_folder_is_found_for_homebrew_and_npm_layouts(self):
         for target, npm in (("aarch64-apple-darwin", "darwin-arm64"), ("x86_64-unknown-linux-musl", "linux-x64"),
