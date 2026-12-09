@@ -22,6 +22,7 @@ Oh My Diff now runs natively on Linux (x86_64 and aarch64) and updates Codex to 
 - `omd_edit_guard` 1.0.2 also syntax-checks patches that a shell command applies through `apply_patch`.
 - Mod API: `account/rateLimits/read` refuses `threadId`, and `thread/sample` refuses `disableMcp`.
 - `omd_theme` redraws only the rows that changed, and the usage and status line mods skip reading the clock while closed.
+- Install Linux from the stable release (#599)
 
 ### Fixed
 

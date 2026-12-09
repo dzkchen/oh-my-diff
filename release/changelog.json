@@ -23,7 +23,8 @@
           "When a mod forces an ask on an MCP tool call, Codex always prompts, and no conversation-scoped grant is restored, offered or created.",
           "`omd_edit_guard` 1.0.2 also syntax-checks patches that a shell command applies through `apply_patch`.",
           "Mod API: `account/rateLimits/read` refuses `threadId`, and `thread/sample` refuses `disableMcp`.",
-          "`omd_theme` redraws only the rows that changed, and the usage and status line mods skip reading the clock while closed."
+          "`omd_theme` redraws only the rows that changed, and the usage and status line mods skip reading the clock while closed.",
+          "Install Linux from the stable release (#599)"
         ]
       },
       {
@@ -46,7 +47,8 @@
       "8a384e6",
       "8f4f0e7",
       "7a0483b",
-      "a5b71ba"
+      "a5b71ba",
+      "3c8cf7b"
     ]
   },
   {
