@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "upstream": {
-  "tag": "rust-v0.174.0",
-  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+  "tag": "rust-v0.175.0",
+  "commit": "e238de1bcd1053af0d24da373a37391f5dd4df63"
  },
  "requests": {
   "account/bedrock/checkGovCloudRequirements": {
@@ -1254,13 +1254,13 @@
    "scope": "current",
    "fields": [
     "allowInProgressTurn",
-    "disableMcp",
     "effort",
     "expectedTurnId",
     "interruptOnCancel",
     "model",
     "prompt",
     "responsesapiClientMetadata",
+    "stream",
     "threadId",
     "threadSource",
     "turnTrigger"
@@ -1621,6 +1621,7 @@
   "thread/realtime/transcript/done",
   "thread/reverted",
   "thread/rewritten",
+  "thread/sample/textDelta",
   "thread/search/partial",
   "thread/section/changed",
   "thread/settings/updated",
@@ -1920,6 +1921,7 @@
   "features.mcp_2026_07_28",
   "features.mcp_connection_sharing",
   "features.mcp_lazy_stdio_startup",
+  "features.mcp_refresh_reason_telemetry",
   "features.mcp_shared_repl_cwd",
   "features.mcp_tool_list_changed",
   "features.memories",
@@ -1939,6 +1941,8 @@
   "features.output_token_replay",
   "features.per_environment_context",
   "features.personality",
+  "features.pets",
+  "features.pets_creation",
   "features.plugin_discovery_prefetch",
   "features.plugin_hooks",
   "features.plugins",
@@ -2122,6 +2126,7 @@
   "tui.effects",
   "tui.fullscreen_transcript",
   "tui.keymap",
+  "tui.max_conversation_width",
   "tui.model_availability_nux",
   "tui.mouse_scroll_speed",
   "tui.notification_condition",

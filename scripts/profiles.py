@@ -611,7 +611,7 @@ def selected_text(record):
         lines.append("export OMD_MODE=upstream_direct")
     else:
         lines.extend(["export OMD_MODE=omd", f"export OMD_MOD_STORE={shlex.quote(store)}"])
-    flags = ["-c", "features.daemon_auto_start=false"]
+    flags = ["--disable", "daemon_auto_start"]
     for provider in record.get("providers", {}).values() if selection != "direct" else ():
         key = provider["env_key"]
         lines.append(f'{key}="$(cat {shlex.quote(provider["token"])} 2>/dev/null)"; export {key}')

@@ -5791,7 +5791,6 @@ async fn mentioned_files_are_read_after_mention_interceptors_redirect_or_deny_th
         environments: vec![codex_extension_api::TurnInputEnvironment {
             environment_id: "local".into(),
             cwd,
-            is_primary: true,
             fs: &access,
         }],
     };
@@ -5874,7 +5873,6 @@ async fn mentioned_files_use_selected_turn_environment_authority() {
     let local = TurnInputEnvironment {
         environment_id: "local".into(),
         cwd: cwd.clone(),
-        is_primary: true,
         fs: &access,
     };
     let thread_store = ExtensionData::new("thread");

@@ -199,13 +199,13 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "f1f3628a9d9d649c2fa317e4296bbab0b57c9d337130dfa8bab140be51895c01",
-        "mod.json": "f6afacd0920240716b5f455e10bed44f6efb7706a4b8a21ca72671b76fa2590b"
+        "index.ts": "063a11a3d446274e14d1c34cba58aece76bc963657fb04c2a5812051987ebd80",
+        "mod.json": "5ffee2b282e325186f0bf8df81d561d31234f8aaf0c4dd71e4f27d51efa77063"
       },
       "id": "omd_edit_guard",
-      "package_sha256": "2a12631d1c02f21a0277b369e4d8ba7b8035d5c900c282cc5a6e50a5158337f6",
+      "package_sha256": "88373c7726a223a7277d065e7cd83e058e267291958af03e01fe61f139c6c917",
       "source": "mods/first-party/omd_edit_guard",
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     "omd_env_bootstrap": {
       "api": "1.0.0",
