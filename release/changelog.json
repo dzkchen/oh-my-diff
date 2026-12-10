@@ -1,5 +1,24 @@
 [
   {
+    "version": "1.8.1",
+    "date": "2026-12-10",
+    "title": "Oh My Diff 1.8.1",
+    "summary": "Fixes omd update status, channel and rollback on older Python 3.12 and 3.13 releases and makes Ctrl-C at the install profile prompt exit quietly.",
+    "sections": [
+      {
+        "label": "Fixed",
+        "items": [
+          "Make omd update actions work on Python 3.12.3 (#604)"
+        ]
+      }
+    ],
+    "commits": [
+      "475f674",
+      "0717359",
+      "9cdcb31"
+    ]
+  },
+  {
     "version": "1.8.0",
     "date": "2026-12-09",
     "title": "Oh My Diff 1.8.0",
