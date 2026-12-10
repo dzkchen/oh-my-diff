@@ -8,7 +8,8 @@
       {
         "label": "Fixed",
         "items": [
-          "Make omd update actions work on Python 3.12.3 (#604)"
+          "Update: omd update status, channel and rollback work again on Python 3.12.0–3.12.6 and 3.13.0, including Ubuntu 24.04's default Python.",
+          "Install: pressing Ctrl-C at the profile prompt exits quietly."
         ]
       }
     ],
