@@ -1,5 +1,25 @@
 [
   {
+    "version": "1.8.1",
+    "date": "2026-12-10",
+    "title": "Oh My Diff 1.8.1",
+    "summary": "Fixes omd update status, channel and rollback on older Python 3.12 and 3.13 releases and makes Ctrl-C at the install profile prompt exit quietly.",
+    "sections": [
+      {
+        "label": "Fixed",
+        "items": [
+          "Update: omd update status, channel and rollback work again on Python 3.12.0–3.12.6 and 3.13.0, including Ubuntu 24.04's default Python.",
+          "Install: pressing Ctrl-C at the profile prompt exits quietly."
+        ]
+      }
+    ],
+    "commits": [
+      "475f674",
+      "0717359",
+      "9cdcb31"
+    ]
+  },
+  {
     "version": "1.8.0",
     "date": "2026-12-09",
     "title": "Oh My Diff 1.8.0",

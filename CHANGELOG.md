@@ -2,6 +2,15 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.1](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.1) — 2026-12-10
+
+Fixes omd update status, channel and rollback on older Python 3.12 and 3.13 releases and makes Ctrl-C at the install profile prompt exit quietly.
+
+### Fixed
+
+- Update: omd update status, channel and rollback work again on Python 3.12.0–3.12.6 and 3.13.0, including Ubuntu 24.04's default Python.
+- Install: pressing Ctrl-C at the profile prompt exits quietly.
+
 ## [1.8.0](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.0) — 2026-12-09
 
 Oh My Diff now runs natively on Linux (x86_64 and aarch64) and updates Codex to 0.175.0.
