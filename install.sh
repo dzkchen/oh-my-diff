@@ -2160,7 +2160,7 @@ def main():
     parser.add_argument("--purge", action="store_true", help="with uninstall, also remove OMD mod data and saved sign-ins; Codex data stays")
     parser.add_argument("--session", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--unattended", action="store_true", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     if args.action and args.command != "update":
         parser.error("only update takes an action")
     if args.purge and args.command != "uninstall":
@@ -2247,6 +2247,9 @@ if __name__ == "__main__":
     except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
         say(f"  {paint('✗', '31')} {error}")
         raise SystemExit(1) from error
+    except KeyboardInterrupt:
+        say("Cancelled.")
+        raise SystemExit(130) from None
 PY
 }
 install_main "$@"
