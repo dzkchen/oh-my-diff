@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import errno
 import importlib.util
@@ -9,6 +10,8 @@ import pty
 import re
 import select
 import shutil
+import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -2035,6 +2038,36 @@ class ProfilePrompt(unittest.TestCase):
         os.waitpid(pid, 0)
         self.assertEqual(screen.count(b"Profile [1/2]: "), 2)
         self.assertIn(b"error=No profile was chosen", screen)
+
+
+class CommandLine(unittest.TestCase):
+    def test_update_action_may_follow_options_on_every_python(self):
+        module, calls = installer(), []
+        record = lambda args, root, current: calls.append((args.action, args.value)) or {}
+        with tempfile.TemporaryDirectory(prefix="omd-argv-", dir=install_support.scratch_root()) as root, \
+                patch.object(sys, "argv", ["install.sh", "update", "--root", root, "channel", "prerelease"]), \
+                patch.object(argparse.ArgumentParser, "parse_args", side_effect=AssertionError("options before positionals fail on Python 3.12.0-3.12.6")), \
+                patch.object(module, "manual", record), patch.object(module, "report"), patch.object(module, "update_text"), \
+                patch.object(module, "refresh_system_helper"):
+            module.main()
+        self.assertEqual(calls, [("channel", "prerelease")])
+
+    def test_interrupt_exits_quietly(self):
+        with tempfile.TemporaryDirectory(prefix="omd-sigint-", dir=install_support.scratch_root()) as root, \
+                socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen()
+            process = subprocess.Popen([sys.executable, "-I", ROOT / "scripts/omd_installer.py", "install", "--root", Path(root) / "omd",
+                                        "--releases-url", f"https://127.0.0.1:{server.getsockname()[1]}/"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            server.settimeout(20)
+            connection, _ = server.accept()
+            process.send_signal(signal.SIGINT)
+            output = process.communicate(timeout=20)
+            connection.close()
+        self.assertEqual(process.returncode, 130)
+        self.assertNotIn("Traceback", output[1])
+        self.assertEqual(output[1].strip().splitlines()[-1], "Cancelled.")
 
 
 if __name__ == "__main__":
