@@ -104,7 +104,7 @@ jobs:
   smoke:
     name: smoke-${{ matrix.target }}
     needs: [check, publish]
-    if: github.event_name == 'push' && needs.publish.result == 'success'
+    if: always() && !cancelled() && github.event_name == 'push' && needs.publish.result == 'success'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:

@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index ddb48365cdeedf424abc11c415c360ef631ad07e..c5f26b936f723d91418bb58e783ed2e1a47db4cb 100644
+index ddb48365cdeedf424abc11c415c360ef631ad07e..e77cb5de899bf1c66d08d39804e8e212fe265972 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -479,6 +479,17 @@ version = "1.5.0"
@@ -138,7 +138,7 @@ index ddb48365cdeedf424abc11c415c360ef631ad07e..c5f26b936f723d91418bb58e783ed2e1
 
 +[[package]]
 +name = "codex-omd"
-+version = "1.8.0"
++version = "1.8.1"
 +dependencies = [
 + "base64 0.22.1",
 + "codex-core-plugin-common",
@@ -211,7 +211,7 @@ index ddb48365cdeedf424abc11c415c360ef631ad07e..c5f26b936f723d91418bb58e783ed2e1
 +
 +[[package]]
 +name = "codex-omd-runner"
-+version = "1.8.0"
++version = "1.8.1"
 +dependencies = [
 + "aws-lc-rs",
 + "base64 0.22.1",
@@ -45456,7 +45456,7 @@ index 85f83260c6c4c7c386fcc6a95fc8059db2143525..3b084c367c01e18342dbd128f2d6a56e
 +    .await?
 +}
 diff --git a/codex-rs/tui/src/app/tests.rs b/codex-rs/tui/src/app/tests.rs
-index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3a0fe6931 100644
+index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..aaaba9257b6dc06420731238c3bd2e704d1dde83 100644
 --- a/codex-rs/tui/src/app/tests.rs
 +++ b/codex-rs/tui/src/app/tests.rs
 @@ -131,8 +131,10 @@ mod worktree_background_terminals_tests;
@@ -45496,7 +45496,22 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
              "{reopened}"
          );
          assert_eq!(
-@@ -6028,6 +6031,19 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
+@@ -4985,9 +4988,13 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
+     keys!(prefix, zoom);
+     keys!(prefix, KeyCode::Char('=').into());
+     let equalized = side_frame(&mut app, &mut tui, even)?;
++    let frames = format!("Zoomed\n{zoomed}\nRestored\n{restored}\nEqualized\n{equalized}");
+     assert_app_snapshot!(
+         "keyboard_pane_widths",
+-        format!("Zoomed\n{zoomed}\nRestored\n{restored}\nEqualized\n{equalized}")
++        regex_lite::Regex::new(r"Working \(\d+s")
++            .expect("elapsed pattern")
++            .replace_all(&frames, "Working (0s")
++            .into_owned()
+     );
+     assert_eq!(divider_at(&tui, 0), 99);
+
+@@ -6028,6 +6035,19 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
          .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
      let turn = next_user_turn_op(&mut ops);
      app.submit_thread_op(&mut server, thread_id, turn).await?;
@@ -45516,7 +45531,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      server.startup_interrupt(thread_id).await?;
      let settings = next_thread_settings_updated(&mut server, thread_id).await;
      app.enqueue_thread_notification(
-@@ -6072,9 +6088,12 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
+@@ -6072,9 +6092,12 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
          next_history_message(&mut events),
          @"■ Changing directories with a named profile is not supported."
      );
@@ -45532,7 +45547,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      while events.try_recv().is_ok() {}
      app.chat_widget
          .restore_user_message_to_composer("busy".into());
-@@ -6089,10 +6108,18 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
+@@ -6089,10 +6112,18 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
          *active_permission_profile = Some(ActivePermissionProfile::new("stale-profile"));
      }
      app.submit_thread_op(&mut server, thread_id, turn).await?;
@@ -45551,7 +45566,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      while events.try_recv().is_ok() {}
      app.chat_widget
          .set_queue_autosend_suppressed(/*suppressed*/ true);
-@@ -6113,9 +6140,12 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
+@@ -6113,9 +6144,12 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() ->
      );
      app.handle_event(&mut tui, &mut server, AppEvent::SettingsSelectionSettled)
          .await?;
@@ -45567,7 +45582,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      assert!(!app.chat_widget.has_queued_follow_up_messages());
      let _ = next_user_turn_op(&mut ops);
      server.shutdown().await?;
-@@ -7005,6 +7035,31 @@ async fn inactive_thread_exec_approval_preserves_context() {
+@@ -7005,6 +7039,31 @@ async fn inactive_thread_exec_approval_preserves_context() {
      );
  }
 
@@ -45599,7 +45614,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
  #[tokio::test]
  async fn inactive_thread_exec_approval_splits_shell_wrapped_command() {
      let app = make_test_app().await;
-@@ -7199,7 +7254,17 @@ async fn active_thread_file_change_approval_recovers_buffered_changes() {
+@@ -7199,7 +7258,17 @@ async fn active_thread_file_change_approval_recovers_buffered_changes() {
      let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 100);
      let destination = app.chat_widget.config_ref().cwd.join("visible-target.md");
      assert!(rendered.contains("Description: Apply proposed file edits"));
@@ -45618,7 +45633,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      app_server.shutdown().await.expect("shutdown app server");
  }
 
-@@ -8159,7 +8224,7 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
+@@ -8159,7 +8228,7 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
              .store
              .lock()
              .await
@@ -45627,7 +45642,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      );
 
      app.enqueue_thread_notification(
-@@ -8188,7 +8253,7 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
+@@ -8188,7 +8257,7 @@ async fn side_parent_status_prioritizes_input_over_approval() -> Result<()> {
              .store
              .lock()
              .await
@@ -45636,7 +45651,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      );
      assert_snapshot!(
          format!("{input_footer}\n{approval_footer}\n{cleared_footer}"),
-@@ -9107,6 +9172,7 @@ async fn ctrl_l_preserves_the_transcript_and_draft_after_clearing_the_screen() -
+@@ -9107,6 +9176,7 @@ async fn ctrl_l_preserves_the_transcript_and_draft_after_clearing_the_screen() -
  async fn make_test_app() -> Box<App> {
      let (mut chat_widget, app_event_tx, _rx, _op_rx) =
          boxed_future!(make_chatwidget_manual_with_sender()).await;
@@ -45644,7 +45659,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      let test_codex_home = chat_widget.test_codex_home.take();
      let config = chat_widget.config_ref().clone();
      let file_search = FileSearchManager::new(config.cwd.to_path_buf(), app_event_tx.clone());
-@@ -9216,6 +9282,8 @@ async fn make_test_app() -> Box<App> {
+@@ -9216,6 +9286,8 @@ async fn make_test_app() -> Box<App> {
          pending_managed_worktree_created: None,
          pending_managed_worktree_transition: None,
          pending_managed_worktree_attach: None,
@@ -45653,7 +45668,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
          startup_protected_input_boundary: false,
          startup_pending_protected_request: false,
          account_email_request_id: None,
-@@ -9237,6 +9305,7 @@ pub(super) async fn make_test_app_with_channels() -> (
+@@ -9237,6 +9309,7 @@ pub(super) async fn make_test_app_with_channels() -> (
  ) {
      let (mut chat_widget, app_event_tx, rx, op_rx) =
          boxed_future!(make_chatwidget_manual_with_sender()).await;
@@ -45661,7 +45676,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      let test_codex_home = chat_widget.test_codex_home.take();
      let config = chat_widget.config_ref().clone();
      let file_search = FileSearchManager::new(config.cwd.to_path_buf(), app_event_tx.clone());
-@@ -9347,6 +9416,8 @@ pub(super) async fn make_test_app_with_channels() -> (
+@@ -9347,6 +9420,8 @@ pub(super) async fn make_test_app_with_channels() -> (
              pending_managed_worktree_created: None,
              pending_managed_worktree_transition: None,
              pending_managed_worktree_attach: None,
@@ -45670,7 +45685,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
              startup_protected_input_boundary: false,
              startup_pending_protected_request: false,
              account_email_request_id: None,
-@@ -11621,6 +11692,163 @@ async fn remembered_current_cwd_stays_at_launch_across_in_app_resumes() -> Resul
+@@ -11621,6 +11696,163 @@ async fn remembered_current_cwd_stays_at_launch_across_in_app_resumes() -> Resul
      Ok(())
  }
 
@@ -45834,7 +45849,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
  #[tokio::test]
  async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place() -> Result<()> {
      // Allocate the whole scenario before Tokio polls it on the test thread.
-@@ -11634,6 +11862,10 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
+@@ -11634,6 +11866,10 @@ async fn prompt_edit_reverts_earlier_and_first_visible_prompts_in_place_scenario
      use codex_protocol::protocol::ItemCompletedEvent;
      use codex_protocol::user_input::UserInput;
      let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
@@ -45845,7 +45860,7 @@ index e85509feb7ee4521b60bcc7b9fffa2db9c2b4398..3bfae8758854288103128348c67214e3
      let config = app.chat_widget.config_ref().clone();
      let filename_ts = "2025-01-05T12-00-00";
      let source_thread_id = app_test_support::create_fake_paginated_rollout(
-@@ -12889,6 +13121,44 @@ async fn changing_cyber_model_reasoning_preserves_selected_permissions() {
+@@ -12889,6 +13125,44 @@ async fn changing_cyber_model_reasoning_preserves_selected_permissions() {
      .await;
  }
 
@@ -117062,13 +117077,13 @@ index 0000000000000000000000000000000000000000..dd496cdda94c4f63dd7cf24839b7e01c
 +)
 diff --git a/codex-rs/omd/Cargo.toml b/codex-rs/omd/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a8b383cdc401d3b438a6a0060d7ca970a90f7dc
+index 0000000000000000000000000000000000000000..ae0c80356a3a5919cea791b0c491a88e8aac3ffe
 --- /dev/null
 +++ b/codex-rs/omd/Cargo.toml
 @@ -0,0 +1,30 @@
 +[package]
 +name = "codex-omd"
-+version = "1.8.0"
++version = "1.8.1"
 +edition = "2024"
 +rust-version = "1.95"
 +license = "Apache-2.0"
@@ -117141,13 +117156,13 @@ index 0000000000000000000000000000000000000000..e60353e4c93c79280f009f9d5728cd61
 +)
 diff --git a/codex-rs/omd/runner/Cargo.toml b/codex-rs/omd/runner/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..c6d2111fe83e6b658d431bfd9c3b78279ad26850
+index 0000000000000000000000000000000000000000..89dc4ff4ca536bdca5138e5cc23290d2d7c6f18a
 --- /dev/null
 +++ b/codex-rs/omd/runner/Cargo.toml
 @@ -0,0 +1,29 @@
 +[package]
 +name = "codex-omd-runner"
-+version = "1.8.0"
++version = "1.8.1"
 +edition = "2024"
 +rust-version = "1.95"
 +license = "Apache-2.0"
