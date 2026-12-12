@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.8.2",
+    "date": "2026-12-12",
+    "title": "Oh My Diff 1.8.2",
+    "summary": "Oh My Diff now builds on Codex 0.177.1.",
+    "sections": [
+      {
+        "label": "New",
+        "items": [
+          "Update Codex to 0.177.1 (#606)"
+        ]
+      }
+    ],
+    "commits": [
+      "56f405e",
+      "1a5ed76"
+    ]
+  },
+  {
     "version": "1.8.1",
     "date": "2026-12-10",
     "title": "Oh My Diff 1.8.1",
