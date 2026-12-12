@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.177.1.patch",
-    "sha256": "1ff11654ed92b7db1a6fff65d6ca39b832ea9be2b6a022dc6b9c1b6b08f828f4"
+    "sha256": "d934737c16c4b9897a2f060834225a1ba0ae4af832e840e471da3ff7b070ff80"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -3556,6 +3556,10 @@
     "codex-rs/tui/src/worktree_browser.rs": {
       "before": "85b6fc2e4b662f5a5ffba5fa5ba6cbc0d6014d9b65658690f9abef25c3505b91",
       "after": "9a731c21ebeed7b264c96720e7c807236007b72fc5f7fc938e3b7cf15c0a2147"
+    },
+    "codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap": {
+      "before": "d79afce24a4a1d2046828e1136f6f910d702de525a4ec99697a98f8aa8ff6bf9",
+      "after": "78420096f02c42adbb62c9683040fa2862ce9b4aad2d7b936ba9dccac5443fb9"
     },
     "codex-rs/utils/pty/src/pipe.rs": {
       "before": "8067f4d5005d9820baa6b7c5f890e842d43b9a726811320770ba1a9754313af4",

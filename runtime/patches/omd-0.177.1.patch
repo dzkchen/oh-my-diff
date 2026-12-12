@@ -65092,6 +65092,17 @@ index aa3664d09746ae4eb8c4e0e643e9b2d9f261f2ec..4029ba9cdc0a833f4c69ac1863791cab
      })
      .await?
  }
+diff --git a/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap b/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
+index 81757d43933b164a770fd6a4a5127e3714d1df46..6085c40caca736acbb20a12fb3ca22f9f488e4c8 100644
+--- a/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
++++ b/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
+@@ -3,5 +3,5 @@ source: tui/tests/suite/sixel_geometry_tests.rs
+ assertion_line: 74
+ expression: "terminal.screen_contents().lines().filter(|line|\nline.contains(\"palette-draft\") ||\nline.contains(\"PNG ·\")).map(str::trim_end).collect::<Vec<_>>().join(\"\\n\")"
+ ---
+-  >_ OpenAI Codex (v0.0.0)                                                     │ PNG · 32 × 24
++  >_ OpenAI Codex (v0.177.1)                                                   │ PNG · 32 × 24
+ › palette-draft                                                                │
 diff --git a/codex-rs/utils/pty/src/pipe.rs b/codex-rs/utils/pty/src/pipe.rs
 index 990ebe0a66a301d645422b57300afecf10d90ddc..0f80e92fdd150de8712c97657d4c7e68523fe636 100644
 --- a/codex-rs/utils/pty/src/pipe.rs
