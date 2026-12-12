@@ -1,37 +1,37 @@
 {
   "artifacts": {
     "codex": {
-      "bytes": 335540704,
-      "sha256": "2bb9715b126d2d2dbbc5f6397723b5ae548a20f8e0c42d70a35fff1ff24b3106"
+      "bytes": 335642896,
+      "sha256": "ca057e61a0e01f72857e18bcbf88db081957c3ed12b1e95b0a955eb99bbe79fc"
     },
     "codex-code-mode-host": {
-      "bytes": 61086072,
-      "sha256": "2ca7d907cfba9765ac0a29a4716c73825c240ddf4cf3416a535651b8fb9bca5b"
+      "bytes": 61086168,
+      "sha256": "be6c907d583eb6fa9ac519229a896023deba189254829c16ed8020879744bfc6"
     },
     "mod-api.tgz": {
       "bytes": 451963,
-      "sha256": "77ebb0460e326b4ec6276dcbcc71d780e8bd3c2a8e8218545fe40521957da3fe"
+      "sha256": "d5d4196b15c25aa83d108b261968f344202d52d5fec44b9b3d07c5dde56ee964"
     },
     "omd": {
-      "bytes": 6283472,
-      "sha256": "aff246fa71f0fd5f21e583a322d453f52a97da4609f339f51305514d0e783411"
+      "bytes": 6283392,
+      "sha256": "9e5ac201914194ff689458f11371119594cad6c632c1766b782580b1b50f852b"
     },
     "omd-contract": {
       "bytes": 4650672,
-      "sha256": "373eef352dcbf5e38fb637639735be39c10c89deb856716cad7cd66b1aa68868"
+      "sha256": "6d026517425935fe2ce951bb5a7fba2aa56419813a7726b0a0bf9651e99e9ab8"
     },
     "omd-mod": {
-      "bytes": 13216304,
-      "sha256": "8656edc5bc0d88af77722f8cf1725b6359866b305d6721afc54701d5a60f237d"
+      "bytes": 13217648,
+      "sha256": "9a725dffa91ecea151c972972b2e22664076cdc6ebc078c1e577e70f42dcf971"
     },
     "omd-runner": {
       "bytes": 51443480,
-      "sha256": "479b14d2e9f5b512e87c97286f8f791484ce2a458d1f8e05ebeb150388aef603"
+      "sha256": "240257625f480bef16631d7c1f648f0d0e05e61babf6dd4101c15f2c586b2255"
     }
   },
   "build_provenance": {
     "inputs": {
-      "cargo_lock_sha256": "f00953b6d2803060fead461553fc0963631f194cc4160535149c2697c2938aa2",
+      "cargo_lock_sha256": "58821152dc02ae56bf90c92079006e2bb1571113023549d5fc36a58cc4694e57",
       "configuration": {
         "cargo_arguments": [
           "build",
@@ -74,36 +74,36 @@
           "RUSTY_V8_SRC_BINDING_PATH": "b9d5652ebca515eb2bf4c2ee4a6551b2567117b5aa720f430d2032616dd7e3b5",
           "RUST_MIN_STACK": "16777216"
         },
-        "environment_sha256": "bfd7a51c87dcc06351134a4672dd62e83afd1472b57bf5f384645e586e70c14d",
+        "environment_sha256": "fe2c35d808e65dbcce12c05328f23dff9812bb6f18ea04891063fb58da18dfb4",
         "rustc_wrapper": null
       },
-      "normalized_cargo_lock_sha256": "d4d8b333a823d143a9a07018078bf70401f58fdf39265a8740969f40b6894d54",
-      "runtime_patch_sha256": "06b2cb89715e52c4089dad90626d01867c56b0713d35a320b6ce41bca702e22d",
+      "normalized_cargo_lock_sha256": "65c0f74aa70fa209494a5e36fe77c858ed334d95af9ef06d6eec93e7aeb39733",
+      "runtime_patch_sha256": "1fe0e260d33929a13ecc306d543c29f895200a22bd39d3db0d5a1b9f9fe9ad20",
       "rust_toolchain": "1.99.1",
       "target": "aarch64-apple-darwin",
-      "upstream_commit": "68bee04c62461278e97c4b88a9b04770aaa8539b"
+      "upstream_commit": "58a34cdec07973026e933ce8ee6d436df11d22b9"
     },
     "schema": 1,
     "signed": {
-      "codex": "2bb9715b126d2d2dbbc5f6397723b5ae548a20f8e0c42d70a35fff1ff24b3106",
-      "codex-code-mode-host": "2ca7d907cfba9765ac0a29a4716c73825c240ddf4cf3416a535651b8fb9bca5b",
-      "omd": "aff246fa71f0fd5f21e583a322d453f52a97da4609f339f51305514d0e783411",
-      "omd-contract": "373eef352dcbf5e38fb637639735be39c10c89deb856716cad7cd66b1aa68868",
-      "omd-mod": "8656edc5bc0d88af77722f8cf1725b6359866b305d6721afc54701d5a60f237d",
-      "omd-runner": "479b14d2e9f5b512e87c97286f8f791484ce2a458d1f8e05ebeb150388aef603"
+      "codex": "ca057e61a0e01f72857e18bcbf88db081957c3ed12b1e95b0a955eb99bbe79fc",
+      "codex-code-mode-host": "be6c907d583eb6fa9ac519229a896023deba189254829c16ed8020879744bfc6",
+      "omd": "9e5ac201914194ff689458f11371119594cad6c632c1766b782580b1b50f852b",
+      "omd-contract": "6d026517425935fe2ce951bb5a7fba2aa56419813a7726b0a0bf9651e99e9ab8",
+      "omd-mod": "9a725dffa91ecea151c972972b2e22664076cdc6ebc078c1e577e70f42dcf971",
+      "omd-runner": "240257625f480bef16631d7c1f648f0d0e05e61babf6dd4101c15f2c586b2255"
     },
     "unsigned": {
-      "codex": "dafc3c05c31a4271148d3bb848e1e85fa5229b3a91f4e364f177296927693681",
-      "codex-code-mode-host": "a74c6b004f0faf3b6d69367677c0ab982bbcc00f6cb821b173642f68e2847981",
-      "omd": "3ed592c88300fc03ba3a214357082707482a0231c6172cab493d52186bba109e",
-      "omd-contract": "90837398f2b2cd0f031d807ab6146bd567ec7fe6bed2c1002773c56dccafabb0",
-      "omd-mod": "1a2eb40078dbbdfb28b54d02907c823b339d8da17c0539560b649e803f72bbe2",
-      "omd-runner": "d0689ce277e862851eb79a610283db27ed44dd861d49b5fb9d693d22058a4a18"
+      "codex": "65df11a5e1f241cbb518506422bece9fb11755fcbc3f04fa38f6759cb4969552",
+      "codex-code-mode-host": "09e5f606a9ce39ba4198f94a2fe2f47914b351482380a6050193ebb70192fdaa",
+      "omd": "56bf024d43f2c2f38ef5e8551800d50aaccf0e617dbccef8232e8c6370b8a883",
+      "omd-contract": "a5c2d7425722a4ee9ee049ea728c6dd0e77393f811cb06f1cceb92bf9600b88a",
+      "omd-mod": "e551bd15f9405054da188a1b83e9936adcfd2f6f63fc661614231b24a314f15d",
+      "omd-runner": "8048cf6a8967ca1e6fdca20542d01ddcd64cb7dbab71bef001317e95c3caa2f3"
     }
   },
   "mod_api": "1.0.0",
   "node": "24.22.1",
-  "normalized_cargo_lock_sha256": "d4d8b333a823d143a9a07018078bf70401f58fdf39265a8740969f40b6894d54",
+  "normalized_cargo_lock_sha256": "65c0f74aa70fa209494a5e36fe77c858ed334d95af9ef06d6eec93e7aeb39733",
   "platform_tools": [
     "omd",
     "omd-contract"
@@ -154,11 +154,11 @@
       "plugin_sources": []
     }
   },
-  "runtime_patch_sha256": "06b2cb89715e52c4089dad90626d01867c56b0713d35a320b6ce41bca702e22d",
+  "runtime_patch_sha256": "1fe0e260d33929a13ecc306d543c29f895200a22bd39d3db0d5a1b9f9fe9ad20",
   "rust_toolchain": "1.99.1",
   "schema": 1,
   "target": "aarch64-apple-darwin",
-  "upstream_commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
-  "upstream_tag": "rust-v0.177.1",
+  "upstream_commit": "58a34cdec07973026e933ce8ee6d436df11d22b9",
+  "upstream_tag": "rust-v0.177.3",
   "version": "1.8.2"
 }

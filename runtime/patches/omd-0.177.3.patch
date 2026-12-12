@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 2025a09710ae504c7dcab84697c64b44aaf887f6..b9c75caec81e1562843a5e22b35e66b3da8b35e3 100644
+index 25172324eeeb4ccd9f905d9f9f26e66a24a29f1f..77be0766b9cbec722213dabffe060490a61e5d28 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -480,6 +480,17 @@ version = "1.5.0"
@@ -163,7 +163,7 @@ index 2025a09710ae504c7dcab84697c64b44aaf887f6..b9c75caec81e1562843a5e22b35e66b3
 +
 +[[package]]
 +name = "codex-omd-extension"
-+version = "0.177.1"
++version = "0.177.3"
 +dependencies = [
 + "base64 0.22.1",
 + "bytes",
@@ -239,7 +239,7 @@ index 2025a09710ae504c7dcab84697c64b44aaf887f6..b9c75caec81e1562843a5e22b35e66b3
 +
  [[package]]
  name = "codex-otel"
- version = "0.177.1"
+ version = "0.177.3"
 @@ -5377,6 +5531,7 @@ dependencies = [
   "pulldown-cmark",
   "serde",
@@ -897,7 +897,7 @@ index 2025a09710ae504c7dcab84697c64b44aaf887f6..b9c75caec81e1562843a5e22b35e66b3
  name = "x11rb"
  version = "0.13.2"
 diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
-index 826fdad1371be9a7b90264888231f2fc7a7471b2..d2fae970b3d36674a0237abee43dde56b8d1d2cc 100644
+index 7c2c77f990539a2e8252b22a3c18c31a5e7bdd3c..6ae8446a2238a25a8a204c042eaa71ba219b9ad0 100644
 --- a/codex-rs/Cargo.toml
 +++ b/codex-rs/Cargo.toml
 @@ -1,5 +1,9 @@
@@ -20959,7 +20959,7 @@ index 512b8fbfe9ba10e1d9765faf014d50b61a9065e1..29cc3b7d7571554602ba0d56d6d2d574
      Ok(())
  }
 diff --git a/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_config_failure_human_output.snap b/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_config_failure_human_output.snap
-index f2a7e97d2b8ae05f4630fc6a81891c228f6b7862..e7ea90309bd3e2fe8845ea93e9c339a34c8492d8 100644
+index f2a7e97d2b8ae05f4630fc6a81891c228f6b7862..c15e4ff83822a50c12d7d94c7de654bef74a31d3 100644
 --- a/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_config_failure_human_output.snap
 +++ b/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_config_failure_human_output.snap
 @@ -2,7 +2,7 @@
@@ -20967,12 +20967,12 @@ index f2a7e97d2b8ae05f4630fc6a81891c228f6b7862..e7ea90309bd3e2fe8845ea93e9c339a3
  expression: stdout
  ---
 -Codex Doctor v0.0.0
-+Codex Doctor v0.177.1
++Codex Doctor v0.177.3
 
  Notes
     [XX] config       config could not be loaded - Fix the reported config error, then rerun codex doctor.
 diff --git a/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_human_output.snap b/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_human_output.snap
-index 996f43b992dcb23a9bf0df1b7d9d8ef4f5ddf7ab..c19ed6b8ba34d8887218aa1bddd254ae1034ad95 100644
+index 996f43b992dcb23a9bf0df1b7d9d8ef4f5ddf7ab..42ee373f646f31961ee3c49a808e897708c442b3 100644
 --- a/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_human_output.snap
 +++ b/codex-rs/cli/tests/snapshots/doctor_enterprise_network__network_only_human_output.snap
 @@ -2,7 +2,7 @@
@@ -20980,7 +20980,7 @@ index 996f43b992dcb23a9bf0df1b7d9d8ef4f5ddf7ab..c19ed6b8ba34d8887218aa1bddd254ae
  expression: stdout
  ---
 -Codex Doctor v0.0.0
-+Codex Doctor v0.177.1
++Codex Doctor v0.177.3
 
  Configuration
    [ok] config       loaded
@@ -28050,7 +28050,7 @@ index fc355451947901812ee3f42dff34fd71ae0b355a..5c45ac8effd1895a05ce8024f0d099f7
 +    );
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ecac49e2b1 100644
+index cb66dd82d8056b1e1c945b460926f0154eff3d84..94da534df772170d6d3738d6567cdd584d2604a3 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -178,6 +178,7 @@ use codex_protocol::request_permissions::PermissionGrantScope;
@@ -28607,7 +28607,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          self.maybe_mirror_event_text_to_realtime(&legacy_source)
              .await;
          self.maybe_clear_realtime_handoff_for_event(&legacy_source)
-@@ -3000,8 +3331,154 @@ impl Session {
+@@ -3000,8 +3331,159 @@ impl Session {
                  id: turn_context.sub_id.clone(),
                  msg: legacy,
              };
@@ -28721,16 +28721,21 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 +            return;
 +        }
 +        let (pending, question_ids) = {
-+            let active = self.active_turn.lock().await;
-+            let Some(active) = active.as_ref() else {
++            let Some((prompts, turn_state)) = self
++                .active_turn
++                .lock()
++                .await
++                .as_ref()
++                .map(|active| (active.prompts.clone(), Arc::clone(&active.turn_state)))
++            else {
 +                return;
 +            };
-+            let mut turn_state = active.turn_state.lock().await;
++            let mut turn_state = turn_state.lock().await;
 +            loop {
 +                let Some((id, question_ids)) = turn_state.take_oldest_pending_question_ids() else {
 +                    return;
 +                };
-+                if let Some(pending) = active.prompts.questions.take(id) {
++                if let Some(pending) = prompts.questions.take(id) {
 +                    break (pending, question_ids);
 +                }
 +            }
@@ -28763,7 +28768,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
      }
 
      /// Classifies terminal results for native parent delivery and opted-in hosts.
-@@ -3163,6 +3640,7 @@ impl Session {
+@@ -3163,6 +3645,7 @@ impl Session {
      pub(crate) async fn send_event_raw(&self, event: Event) {
          // Keep event persistence out of callers' stack frames.
          Box::pin(self.send_event_raw_with_persistence(
@@ -28771,7 +28776,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              event,
              /*persist*/ true,
              /*metadata*/ None,
-@@ -3181,12 +3659,13 @@ impl Session {
+@@ -3181,12 +3664,13 @@ impl Session {
                  true
              }
          };
@@ -28786,7 +28791,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          event: Event,
          persist: bool,
          metadata: Option<RolloutEventMetadata>,
-@@ -3217,7 +3696,9 @@ impl Session {
+@@ -3217,7 +3701,9 @@ impl Session {
              None => (None, None),
          };
          if let Some(effects) = before_event
@@ -28797,7 +28802,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3227,13 +3708,16 @@ impl Session {
+@@ -3227,13 +3713,16 @@ impl Session {
                  event: event.msg.clone(),
                  metadata,
              }];
@@ -28816,7 +28821,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3845,7 +4329,7 @@ impl Session {
+@@ -3845,7 +4334,7 @@ impl Session {
          let sandbox_context = environment.sandbox_context(/*additional_permissions*/ None);
          let context = sandbox_context.policy_context();
          {
@@ -28825,7 +28830,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                  exec_requirement: None,
                  review_context: crate::guardian::GuardianReviewContext::from(step_context),
                  cancellation_token: Some(cancellation_token.clone()),
-@@ -3856,6 +4340,30 @@ impl Session {
+@@ -3856,6 +4345,30 @@ impl Session {
                  retry_reason: None,
                  network_approval_context: None,
              };
@@ -28856,7 +28861,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              let decision = tokio::select! {
                  biased;
                  _ = cancellation_token.cancelled() => return None,
-@@ -3977,17 +4485,22 @@ impl Session {
+@@ -3977,17 +4490,22 @@ impl Session {
          // Roots that preserve review evidence verify the answer before the tool resumes.
          let mut verify_on_return = verify.then(|| prompt.clone());
          let verify_on_accept = verify_on_return.take_if(|_| self.preserve_review_writes);
@@ -28871,7 +28876,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 -                tx_response,
 -                verify_on_accept,
 -            });
-+        let registration = {
++        let (registration, turn_state) = {
 +            let active = self.active_turn.lock().await;
 +            let active = active.as_ref()?;
 +            let registration = active
@@ -28881,16 +28886,16 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 +                    tx_response,
 +                    verify_on_accept,
 +                });
-+            active.turn_state.lock().await.insert_pending_question_ids(
-+                registration.id,
-+                prompt.questions.iter().map(|q| q.id.clone()).collect(),
-+            );
-+            registration
++            (registration, Arc::clone(&active.turn_state))
 +        };
++        turn_state.lock().await.insert_pending_question_ids(
++            registration.id,
++            prompt.questions.iter().map(|q| q.id.clone()).collect(),
++        );
 
          turn_context
              .turn_metadata_state
-@@ -4014,18 +4527,20 @@ impl Session {
+@@ -4014,18 +4532,20 @@ impl Session {
      pub(crate) async fn answer_question(&self, id: Uuid, response: RequestUserInputResponse) {
          let (pending, acceptance_order) = {
              let active = self.active_turn.lock().await;
@@ -28915,7 +28920,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          };
          // Publish the answer before waking the cancellable tool waiter.
          if let Some(event) = accepted.verified_answer(pending.verify_on_accept) {
-@@ -4379,6 +4894,10 @@ impl Session {
+@@ -4379,6 +4899,10 @@ impl Session {
          let policy: codex_utils_output_truncation::TruncationPolicy =
              model_info.truncation_policy.into();
          for envelope in &mut items {
@@ -28926,7 +28931,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              if matches!(
                  envelope.item,
                  ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
-@@ -4393,6 +4912,26 @@ impl Session {
+@@ -4393,6 +4917,26 @@ impl Session {
          let has_user_turn_boundary = items
              .iter()
              .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
@@ -28953,7 +28958,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          // Prepare settings before publishing review evidence so there is no await
          // between recording the revision and handing the append to the session.
          let prepare_before_recording = realtime.is_some() || self.preserve_review_writes;
-@@ -4469,7 +5008,10 @@ impl Session {
+@@ -4469,7 +5013,10 @@ impl Session {
                          &turn_context.sub_id,
                          envelope,
                          prepared,
@@ -28965,7 +28970,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                          policy,
                      )
                      .await?;
-@@ -4485,7 +5027,10 @@ impl Session {
+@@ -4485,7 +5032,10 @@ impl Session {
                      .record_realtime_chunk_input(
                          &mut state,
                          envelope.clone(),
@@ -28977,7 +28982,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                          policy,
                      )
                      .await?;
-@@ -4547,13 +5092,17 @@ impl Session {
+@@ -4547,13 +5097,17 @@ impl Session {
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
              if let Some(write) = review_write {
@@ -28999,7 +29004,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              }
              drop(settings_guard);
          }
-@@ -4592,13 +5141,14 @@ impl Session {
+@@ -4592,13 +5146,14 @@ impl Session {
                  .await;
          }
 
@@ -29015,7 +29020,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          world_state_snapshot: WorldStateSnapshot,
          world_state_item: Option<WorldStateItem>,
      ) {
-@@ -4609,8 +5159,11 @@ impl Session {
+@@ -4609,8 +5164,11 @@ impl Session {
              .set_world_state_baseline(world_state_snapshot);
          // Record the patch after the context it describes is present in model history.
          if let Some(world_state_item) = world_state_item {
@@ -29029,7 +29034,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          }
      }
 
-@@ -4769,6 +5322,7 @@ impl Session {
+@@ -4769,6 +5327,7 @@ impl Session {
          let inherited_environments = inherited_environments.unwrap_or_else(|| environments.clone());
          // Keep both preparation futures off caller stacks while they are live together.
          let load_agents_md = Box::pin(async {
@@ -29037,7 +29042,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              let (loaded_agents_md, warnings) = self
                  .services
                  .agents_md_manager
-@@ -4776,6 +5330,27 @@ impl Session {
+@@ -4776,6 +5335,27 @@ impl Session {
                  .or_cancel(cancellation_token)
                  .await?;
              self.emit_instruction_warnings(warnings).await;
@@ -29065,7 +29070,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              loaded_agents_md
          });
          let prepare_tools = Box::pin(async {
-@@ -5152,12 +5727,15 @@ impl Session {
+@@ -5152,12 +5732,15 @@ impl Session {
              result_write = delivery.consumed(self.thread_id);
          }
          let saved = self
@@ -29087,7 +29092,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              .await;
          if saved
              && self.live_thread().is_some()
-@@ -5247,6 +5825,7 @@ impl Session {
+@@ -5247,6 +5830,7 @@ impl Session {
 
      pub(crate) async fn replace_compacted_history<'a>(
          &self,
@@ -29095,7 +29100,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          mut items: Vec<ResponseItemEnvelope>,
          reference_context_item: TurnContextItem,
          world_state_baseline: WorldStateSnapshot,
-@@ -5272,10 +5851,19 @@ impl Session {
+@@ -5272,10 +5856,19 @@ impl Session {
                  )
              })
          {
@@ -29119,7 +29124,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          }
          // Wait for accepted updates to finish persisting, then keep later updates from
          // overtaking the current settings snapshot while its checkpoint is written.
-@@ -5438,7 +6026,8 @@ impl Session {
+@@ -5438,7 +6031,8 @@ impl Session {
              // The frozen turn context must not override current settings in persisted metadata.
              RolloutItem::EventMsg(thread_settings::applied_event(self).await),
          ];
@@ -29129,7 +29134,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          {
              let mut state = self.state.lock().await;
              state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-@@ -5520,6 +6109,10 @@ impl Session {
+@@ -5520,6 +6114,10 @@ impl Session {
          let mut developer_sections = Vec::new();
          let context_contributors = self.services.extensions.context_contributors().to_vec();
 
@@ -29140,7 +29145,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5529,6 +6122,7 @@ impl Session {
+@@ -5529,6 +6127,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -29148,7 +29153,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                  })
                  .await
              {
-@@ -5626,6 +6220,10 @@ impl Session {
+@@ -5626,6 +6225,10 @@ impl Session {
                  }
              }
          }
@@ -29159,7 +29164,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5635,6 +6233,7 @@ impl Session {
+@@ -5635,6 +6238,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -29167,7 +29172,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                  })
                  .await
              {
-@@ -5827,26 +6426,31 @@ impl Session {
+@@ -5827,26 +6431,31 @@ impl Session {
          (updates, snapshot)
      }
 
@@ -29214,7 +29219,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              error!("failed to record rollout items: {e:#}");
              if runtime.suspension_root().is_some() {
                  runtime.record_shutdown_failure(
-@@ -5865,7 +6469,12 @@ impl Session {
+@@ -5865,7 +6474,12 @@ impl Session {
 
      pub(crate) async fn clone_history(&self) -> ContextManager {
          let state = self.state.lock().await;
@@ -29228,7 +29233,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
      }
 
      /// Captures the history lifetime without exposing mutable session state.
-@@ -5959,6 +6568,7 @@ impl Session {
+@@ -5959,6 +6573,7 @@ impl Session {
                  .collect();
          let turn_context_item = step_context.to_turn_context_item();
          self.replace_compacted_history(
@@ -29236,7 +29241,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              context_items,
              turn_context_item,
              world_state_snapshot,
-@@ -6104,8 +6714,11 @@ impl Session {
+@@ -6104,8 +6719,11 @@ impl Session {
          }
          // Persist state only after any model-visible context generated from it.
          if let Some(world_state_item) = world_state_item {
@@ -29250,7 +29255,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          }
          // A snapshot-only change does not require a duplicate TurnContext record.
          if only_world_state_changed {
-@@ -6131,7 +6744,8 @@ impl Session {
+@@ -6131,7 +6749,8 @@ impl Session {
                  thread_settings::applied_event(self).await,
              ));
          }
@@ -29260,7 +29265,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 
          // Advance the persisted-settings baseline even when this turn emitted no model-visible
          // context items.
-@@ -6243,7 +6857,7 @@ impl Session {
+@@ -6243,7 +6862,7 @@ impl Session {
              self.forward_guardian_usage(turn_context, model, response_id, usage, incomplete_error)
                  .await;
          }
@@ -29269,7 +29274,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              .await;
      }
 
-@@ -6274,9 +6888,14 @@ impl Session {
+@@ -6274,9 +6893,14 @@ impl Session {
              );
              // Let the parent finish the write without delaying the review verdict.
              if let Some(write) = session.track_code_mode_message() {
@@ -40988,7 +40993,7 @@ index 5271070cc6241f7c4e440e59d8d638345fe47388..3954e71666071012d3bcb86b8285c9f2
  }
 
 diff --git a/codex-rs/model-provider-info/src/lib.rs b/codex-rs/model-provider-info/src/lib.rs
-index 110c42ab84206b3ee495d70fbcddc1d4d30d8216..00477b02387497638daf50bb2b4ddd02c7ec225d 100644
+index 7b3edbbb22d25e7734648599c62637567de11fc2..e5bd378dd82e295b5ae15569389198e7efdfea39 100644
 --- a/codex-rs/model-provider-info/src/lib.rs
 +++ b/codex-rs/model-provider-info/src/lib.rs
 @@ -71,6 +71,43 @@ pub fn read_managed_residency_requirement() -> Option<ResidencyRequirement> {
@@ -45523,7 +45528,7 @@ index 01269a390bf9df40a71d62f2d65bf8b7e087c9d5..e40982a6dd7c830f86e4277aaac9123d
      .unwrap();
      app.insert_history_cell(&mut tui, Box::new(cell));
 diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__daemon_menu__tests__daemon_cli_confirmation.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__daemon_menu__tests__daemon_cli_confirmation.snap
-index 4a946119946cae246bfb2721f7abc9b363c1df3b..6eed10a665b7ac664366b66d9fb522ad7b05c907 100644
+index 4a946119946cae246bfb2721f7abc9b363c1df3b..c0509b6bca291a049169b6f6fc2e6cf1c9c0bb81 100644
 --- a/codex-rs/tui/src/app/snapshots/codex_tui__app__daemon_menu__tests__daemon_cli_confirmation.snap
 +++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__daemon_menu__tests__daemon_cli_confirmation.snap
 @@ -1,6 +1,5 @@
@@ -45538,12 +45543,12 @@ index 4a946119946cae246bfb2721f7abc9b363c1df3b..6eed10a665b7ac664366b66d9fb522ad
 
                  Update daemon and exit Codex?
 -                Use this CLI package v0.0.0 from /x/cli-build/bin/codex. Copy the
-+                Use this CLI package v0.177.1 from /x/cli-build/bin/codex. Copy the
++                Use this CLI package v0.177.3 from /x/cli-build/bin/codex. Copy the
                  complete package and pin it against automatic updates.
                  This may restart the daemon and interrupt active or queued work.
                  Codex exits to update in this terminal. Relaunch it afterward.
 diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__empty_state_animation_tests__fresh_thread_header.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__empty_state_animation_tests__fresh_thread_header.snap
-index 789d6e4bda5306a29a152bb46f1b450ca822fede..ea52a829c7b13137f541eb89c1ee9d0e27fdced3 100644
+index 789d6e4bda5306a29a152bb46f1b450ca822fede..82098219822be427aba17db4dbec77e036cc9626 100644
 --- a/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__empty_state_animation_tests__fresh_thread_header.snap
 +++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__empty_state_animation_tests__fresh_thread_header.snap
 @@ -1,10 +1,10 @@
@@ -45555,7 +45560,7 @@ index 789d6e4bda5306a29a152bb46f1b450ca822fede..ea52a829c7b13137f541eb89c1ee9d0e
  enabled:
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
 
@@ -45564,12 +45569,12 @@ index 789d6e4bda5306a29a152bb46f1b450ca822fede..ea52a829c7b13137f541eb89c1ee9d0e
  disabled:
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
 
 diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__sidebar_subagents__status__tests__watch_only_subagent.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__sidebar_subagents__status__tests__watch_only_subagent.snap
-index dd175843d2ecdbd22ef35f18e7281033e0ae72b5..ec9f0ca47bb31e136b2920fe3587d1dba8968246 100644
+index 4843836cc924a920cbea9757b5a4d5a50ecf8329..fd51c4a5f7adc89cb8d7cadc2e45f7779a8e432d 100644
 --- a/codex-rs/tui/src/app/snapshots/codex_tui__app__sidebar_subagents__status__tests__watch_only_subagent.snap
 +++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__sidebar_subagents__status__tests__watch_only_subagent.snap
 @@ -1,11 +1,11 @@
@@ -45580,15 +45585,15 @@ index dd175843d2ecdbd22ef35f18e7281033e0ae72b5..ec9f0ca47bb31e136b2920fe3587d1db
  ---
                                                                                                                         │ reviewer      ×                                      +  ›
 -  >_ OpenAI Codex (v0.0.0)                                                                                             │esc back to agents · Watch only
-+  >_ OpenAI Codex (v0.177.1)                                                                                           │esc back to agents · Watch only
++  >_ OpenAI Codex (v0.177.3)                                                                                           │esc back to agents · Watch only
       /tmp/project                                                                                                      │
 -                                                                                                                       │  >_ OpenAI Codex (v0.0.0)
-+                                                                                                                       │  >_ OpenAI Codex (v0.177.1)
++                                                                                                                       │  >_ OpenAI Codex (v0.177.3)
    To get started, describe a task or try one of these commands:                                                        │     /
                                                                                                                         │
    /init - create an AGENTS.md file with instructions for Codex                                                         │
 diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__tests__app_server_thread_replacement_clears_previous_transcript_before_replay-2.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__tests__app_server_thread_replacement_clears_previous_transcript_before_replay-2.snap
-index 8aa1bca71b37199ea5aa9956871c68de2b0c1dc5..6081cbe241b3b3a42977bd3d66487d14b2f8dbe5 100644
+index 8aa1bca71b37199ea5aa9956871c68de2b0c1dc5..99ebf0dd2736d763153c52f126581502fd07d514 100644
 --- a/codex-rs/tui/src/app/snapshots/codex_tui__app__tests__app_server_thread_replacement_clears_previous_transcript_before_replay-2.snap
 +++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__tests__app_server_thread_replacement_clears_previous_transcript_before_replay-2.snap
 @@ -1,10 +1,9 @@
@@ -45599,7 +45604,7 @@ index 8aa1bca71b37199ea5aa9956871c68de2b0c1dc5..6081cbe241b3b3a42977bd3d66487d14
  ---
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       <thread cwd>
 
 
@@ -46591,7 +46596,7 @@ index a53285b7c2b76e0d6f2b13276c824fe0a7777e8e..fd9940a42724f9386d44e3b4b9bbbc20
                  agent_message_delta_notification(id, "new-turn", "new-item", "fresh delivery"),
              ));
 diff --git a/codex-rs/tui/src/app/tests/new_session_tests.rs b/codex-rs/tui/src/app/tests/new_session_tests.rs
-index cd635183b2143fcfa45875e487b1b0d8474fc267..c566810d9b0f4b925db34bbe2146bf0f1b1597da 100644
+index cd635183b2143fcfa45875e487b1b0d8474fc267..6a9c366f72923a0778002355f11241e299db2505 100644
 --- a/codex-rs/tui/src/app/tests/new_session_tests.rs
 +++ b/codex-rs/tui/src/app/tests/new_session_tests.rs
 @@ -325,7 +325,7 @@ async fn cloud_fresh_session_refreshes_account_without_project_config() -> Resul
@@ -46608,7 +46613,7 @@ index cd635183b2143fcfa45875e487b1b0d8474fc267..c566810d9b0f4b925db34bbe2146bf0f
          insta::allow_duplicates! {
              insta::assert_snapshot!(normalize_snapshot_paths(history).trim(), @"
 -            >_ OpenAI Codex (v0.0.0)
-+            >_ OpenAI Codex (v0.177.1)
++            >_ OpenAI Codex (v0.177.3)
                   /tmp/project
              ");
          }
@@ -47279,7 +47284,7 @@ index 3920475b4060c76d4e17c1c72a7cfdec4c32239b..a63de7f1e3b15f49e1999b44a2335ce3
 -  Service v2.0.0 ≠ Codex CLI v0.0.0 · /daemon
 +  ? help · esc back · ↑/↓ move · enter open · n new
 diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_buffered_replay_reconciles_captions.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_buffered_replay_reconciles_captions.snap
-index ab3a8c84c9889e61267bb7d72e9963311b8e434f..889ae4db0868d7c36cafc202275f0de1614bc940 100644
+index ab3a8c84c9889e61267bb7d72e9963311b8e434f..f84603c012ee4eaaf9dedb5e3d3312916506d7a7 100644
 --- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_buffered_replay_reconciles_captions.snap
 +++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_buffered_replay_reconciles_captions.snap
 @@ -1,10 +1,9 @@
@@ -47290,12 +47295,12 @@ index ab3a8c84c9889e61267bb7d72e9963311b8e434f..889ae4db0868d7c36cafc202275f0de1
  ---
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
    To get started, describe a task or try one of these commands:
 diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_completed_after_thread_switch.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_completed_after_thread_switch.snap
-index 2ecde209a27287959623a364d840c412cc3b3022..a4c086d13d2d54ed4e0e4f4f34a6820fe08f6ab4 100644
+index 2ecde209a27287959623a364d840c412cc3b3022..26315d54e454d861feaadcf96e5fde60f49d2f7a 100644
 --- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_completed_after_thread_switch.snap
 +++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_completed_after_thread_switch.snap
 @@ -1,10 +1,9 @@
@@ -47306,12 +47311,12 @@ index 2ecde209a27287959623a364d840c412cc3b3022..a4c086d13d2d54ed4e0e4f4f34a6820f
  ---
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
    To get started, describe a task or try one of these commands:
 diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_partial_completed_after_thread_switch.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_partial_completed_after_thread_switch.snap
-index 2cee857aa849a64025fd80eb45bb38a973c962bf..67b516747ad8db7aaf8291a8473faf745ae39ac0 100644
+index 2cee857aa849a64025fd80eb45bb38a973c962bf..b17123b9f8abf07cfb9533eebae5e7e8a7a9a480 100644
 --- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_partial_completed_after_thread_switch.snap
 +++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_partial_completed_after_thread_switch.snap
 @@ -16,7 +16,7 @@ Restored owner:
@@ -47319,12 +47324,12 @@ index 2cee857aa849a64025fd80eb45bb38a973c962bf..67b516747ad8db7aaf8291a8473faf74
    ? for shortcuts
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
    To get started, describe a task or try one of these commands:
 diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_replay_reconciles_matching_captions.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_replay_reconciles_matching_captions.snap
-index 0dfd7333b6acd684d1881dd432fc4f137126b7b0..caa2df69f50e7fe90525c2bcb2b8dbd91bfd8c75 100644
+index 0dfd7333b6acd684d1881dd432fc4f137126b7b0..077e9769d0c5383b1b33f265b04bda43caf5152f 100644
 --- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_replay_reconciles_matching_captions.snap
 +++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__realtime_requests__voice_replay_reconciles_matching_captions.snap
 @@ -1,10 +1,9 @@
@@ -47335,12 +47340,12 @@ index 0dfd7333b6acd684d1881dd432fc4f137126b7b0..caa2df69f50e7fe90525c2bcb2b8dbd9
  ---
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
    To get started, describe a task or try one of these commands:
 diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap
-index 6a47bf2b72c15db36e55aa7f626b9ad94828bbbd..8b49e06114991055b687b9b8ea5475969716f5cb 100644
+index 6a47bf2b72c15db36e55aa7f626b9ad94828bbbd..f61fede26ccfaf55f53e6d25d4ea2a515f2b5a87 100644
 --- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap
 +++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap
 @@ -1,8 +1,8 @@
@@ -47350,12 +47355,12 @@ index 6a47bf2b72c15db36e55aa7f626b9ad94828bbbd..8b49e06114991055b687b9b8ea547596
 +expression: "normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, 120))"
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
 
 diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__startup_tip_in_transcript.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__startup_tip_in_transcript.snap
-index d39259c65be3070205536c1f6403d9778501c83e..555309523227ec7387871be772612d3ff3ea57c0 100644
+index d39259c65be3070205536c1f6403d9778501c83e..85d17635b7b3d44aeec51be803b0e98e823e67f3 100644
 --- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__startup_tip_in_transcript.snap
 +++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__startup_tip_in_transcript.snap
 @@ -1,10 +1,10 @@
@@ -47367,7 +47372,7 @@ index d39259c65be3070205536c1f6403d9778501c83e..555309523227ec7387871be772612d3f
  80 columns
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
  • Conversation continues here.
@@ -47376,12 +47381,12 @@ index d39259c65be3070205536c1f6403d9778501c83e..555309523227ec7387871be772612d3f
  32 columns
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
  • Conversation continues here.
 diff --git a/codex-rs/tui/src/app/tests/startup_defaults_tests.rs b/codex-rs/tui/src/app/tests/startup_defaults_tests.rs
-index 2e9488e8c566e31d3f6d753c8bfe8c1232f485a0..8375cd2f730b6f479249366c0bfea37429574608 100644
+index 810e8d8d787ec1571c97672817b8b8c0681da367..c69944747a0b5c29122b7f9b5a2b739dc0d6d3a1 100644
 --- a/codex-rs/tui/src/app/tests/startup_defaults_tests.rs
 +++ b/codex-rs/tui/src/app/tests/startup_defaults_tests.rs
 @@ -688,7 +688,7 @@ requires_openai_auth = false
@@ -60183,7 +60188,7 @@ index ac64947c8c3ac74cd38396edd6d14dd8df11a1d8..51745da45fbfe078ff15fd4120c20e4a
      }
  }
 diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap
-index a9dd9cac784bd0993eb09bc518071a1e253f0ae2..f1bed95de0c148064c127abf68bfc3b14912b16c 100644
+index a9dd9cac784bd0993eb09bc518071a1e253f0ae2..d4cacd12cee8de289d34f657e6703d7b6b53be8f 100644
 --- a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap
 +++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap
 @@ -3,7 +3,7 @@ source: tui/src/history_cell/tests.rs
@@ -60191,12 +60196,12 @@ index a9dd9cac784bd0993eb09bc518071a1e253f0ae2..f1bed95de0c148064c127abf68bfc3b1
  ---
  ╭─────────────────────────────────────────────────╮
 -│ ✨ Update available! 0.0.0 -> 9.9.9             │
-+│ ✨ Update available! 0.177.1 -> 9.9.9           │
++│ ✨ Update available! 0.177.3 -> 9.9.9           │
  │ Run pnpm add -g @openai/codex to update.        │
  │                                                 │
  │ See full release notes:                         │
 diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap
-index e5cc9a0cecf082a98967e33e8019e28a39af5f2a..68ec88f3b669896c94aa0387c7e31cf0b5378728 100644
+index e5cc9a0cecf082a98967e33e8019e28a39af5f2a..fd3e518f492f69c0f764aed32203ef8be3f985cb 100644
 --- a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap
 +++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap
 @@ -1,10 +1,9 @@
@@ -60207,12 +60212,12 @@ index e5cc9a0cecf082a98967e33e8019e28a39af5f2a..68ec88f3b669896c94aa0387c7e31cf0
  ---
 
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
       /tmp/project
 
    Tip: Model just became available
 diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap
-index 8f1548cf880c02ca1be6f43e8cfe165dd5d01306..c34904dc53401f92b8b691302947b8cbd0af33bd 100644
+index 8f1548cf880c02ca1be6f43e8cfe165dd5d01306..5d2e5988716595b2a61e4ff715093698b16dd4b9 100644
 --- a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap
 +++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap
 @@ -3,7 +3,7 @@ source: tui/src/history_cell/tests.rs
@@ -60220,12 +60225,12 @@ index 8f1548cf880c02ca1be6f43e8cfe165dd5d01306..c34904dc53401f92b8b691302947b8cb
  ---
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 -│ ✨ Update available! 0.0.0 -> 9.9.9                                                                        │
-+│ ✨ Update available! 0.177.1 -> 9.9.9                                                                      │
++│ ✨ Update available! 0.177.3 -> 9.9.9                                                                      │
  │ Run sh -c 's=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 eval "$s"' to   │
  │ update.                                                                                                    │
  │                                                                                                            │
 diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap
-index fb15a05775d4063e2780ba29d0ae15e9ad5297c8..ac34838eeade031c065cc144a26af585cab9901f 100644
+index fb15a05775d4063e2780ba29d0ae15e9ad5297c8..1e4a1c22bf44e788172d100c7274554320a66540 100644
 --- a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap
 +++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap
 @@ -3,7 +3,7 @@ source: tui/src/history_cell/tests.rs
@@ -60233,7 +60238,7 @@ index fb15a05775d4063e2780ba29d0ae15e9ad5297c8..ac34838eeade031c065cc144a26af585
  ---
  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 -│ ✨ Update available! 0.0.0 -> 9.9.9                                                                        │
-+│ ✨ Update available! 0.177.1 -> 9.9.9                                                                      │
++│ ✨ Update available! 0.177.3 -> 9.9.9                                                                      │
  │ Run powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm                               │
  │ https://chatgpt.com/codex/install.ps1 | iex' to update.                                                    │
  │                                                                                                            │
@@ -61058,7 +61063,7 @@ index ef63335e7ea6ed8542485f2a1dfcd07d9f1c3fd7..2c8ecf86643025e646be7f13d57fff16
              | SlashCommand::Statusline
              | SlashCommand::AutoReview
 diff --git a/codex-rs/tui/src/snapshots/codex_tui__app__tests__hide_and_reopen_side_conversation.snap b/codex-rs/tui/src/snapshots/codex_tui__app__tests__hide_and_reopen_side_conversation.snap
-index 8506b76b88d889fb9ad59fd422e59d7e3ce1c872..40860574a9d8c7d205927fa9bed88251b5ca4627 100644
+index bf7813eaf8c43ce28b918942970def8042366ec3..5215cd1c05438659cd3f87cc140ad641af6a7c96 100644
 --- a/codex-rs/tui/src/snapshots/codex_tui__app__tests__hide_and_reopen_side_conversation.snap
 +++ b/codex-rs/tui/src/snapshots/codex_tui__app__tests__hide_and_reopen_side_conversation.snap
 @@ -33,14 +33,14 @@ parent-27                                                      │child-27
@@ -61073,7 +61078,7 @@ index 8506b76b88d889fb9ad59fd422e59d7e3ce1c872..40860574a9d8c7d205927fa9bed88251
                                                                 │
  › parent draft-                                                │› child draft!
                                                                 │
-   GPT-6.2-Sol default                                          │  GPT-6.2-Sol default · Agent
+   GPT-6.3-Astra default                                        │  GPT-6.3-Astra default · Agent
 -                                                               │
 +                                                               │  tab to queue
 
@@ -61090,11 +61095,11 @@ index 8506b76b88d889fb9ad59fd422e59d7e3ce1c872..40860574a9d8c7d205927fa9bed88251
 
  › child draft!
 
-   GPT-6.2-Sol default · Agent
+   GPT-6.3-Astra default · Agent
 -  Side from main thread · ⌃/ to switch · ⌃c to close
 +  tab to queue message · Side from main thread · ⌃/ to switch · ⌃c to close
 diff --git a/codex-rs/tui/src/snapshots/codex_tui__app__tests__keyboard_pane_widths.snap b/codex-rs/tui/src/snapshots/codex_tui__app__tests__keyboard_pane_widths.snap
-index 358fc3869aa266d63fef581459bbf3e078390e1a..7ceb3cc7bf7e4a9dd48eda402126c3270421c365 100644
+index 27486807d3d05afbcece99926e8157ece7a2e4de..4d05c501e16d640d610171d4cb163bb222651d17 100644
 --- a/codex-rs/tui/src/snapshots/codex_tui__app__tests__keyboard_pane_widths.snap
 +++ b/codex-rs/tui/src/snapshots/codex_tui__app__tests__keyboard_pane_widths.snap
 @@ -14,13 +14,13 @@ Zoomed
@@ -61107,7 +61112,7 @@ index 358fc3869aa266d63fef581459bbf3e078390e1a..7ceb3cc7bf7e4a9dd48eda402126c327
 
  › xchild draft!
 
-   GPT-6.2-Sol default · Agent
+   GPT-6.3-Astra default · Agent
 -  tab to queue message · esc to interrupt · Side from main thread · ⌃/ to switch · ⌃c to close
 +  tab to queue message · Side from main thread · ⌃/ to switch · ⌃c to close
  Restored
@@ -61123,7 +61128,7 @@ index 358fc3869aa266d63fef581459bbf3e078390e1a..7ceb3cc7bf7e4a9dd48eda402126c327
                                                                                                                                                                                                       │
  › xparent draft-!                                                                                                                                                                                    │› xchild draft!
    second line                                                                                                                                                                                        │
-   GPT-6.2-Sol default                                                                                                                                                                                │  GPT-6.2-Sol default · Agent
+   GPT-6.3-Astra default                                                                                                                                                                              │  GPT-6.3-Astra default · Agent
 -                                                                                                                                                                                                     │  tab to queue message · esc to interrupt · Side from main thread · ⌃/ to switch · ⌃c to close
 +                                                                                                                                                                                                     │  tab to queue message · Side from main thread · ⌃/ to switch · ⌃c to close
  Equalized
@@ -61139,7 +61144,7 @@ index 358fc3869aa266d63fef581459bbf3e078390e1a..7ceb3cc7bf7e4a9dd48eda402126c327
                                                                                                     │
  › xparent draft-!                                                                                  │› xchild draft!
    second line                                                                                      │
-   GPT-6.2-Sol default                                                                              │  GPT-6.2-Sol default · Agent
+   GPT-6.3-Astra default                                                                            │  GPT-6.3-Astra default · Agent
 -                                                                                                   │  tab to queue message · esc to interrupt · Side from main thread · ⌃/ to switch · ⌃c to close
 +                                                                                                   │  tab to queue message · Side from main thread · ⌃/ to switch · ⌃c to close
 diff --git a/codex-rs/tui/src/snapshots/codex_tui__startup_draft__layout__tests__owned_startup_layout.snap b/codex-rs/tui/src/snapshots/codex_tui__startup_draft__layout__tests__owned_startup_layout.snap
@@ -61160,7 +61165,7 @@ index ce2aa2af9738a58402bd169d37ffb68b527f5552..071209a023ae3ce8639e1558b02df5a2
                                                  
                                                  
 diff --git a/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_picker_selected_28x12.snap b/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_picker_selected_28x12.snap
-index 53c8053051ed137cd64a19611d6f7dee8ca284a1..f4b9276441c585905b67251526016bca98452848 100644
+index 53c8053051ed137cd64a19611d6f7dee8ca284a1..bae19ba1efe6a653b0d88b8a0da9716849a90b4a 100644
 --- a/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_picker_selected_28x12.snap
 +++ b/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_picker_selected_28x12.snap
 @@ -3,8 +3,8 @@ source: tui/src/update_prompt.rs
@@ -61170,12 +61175,12 @@ index 53c8053051ed137cd64a19611d6f7dee8ca284a1..f4b9276441c585905b67251526016bca
 -  Update available · 0.0.0
 -  → 9.9.9
 +  Update available ·
-+  0.177.1 → 9.9.9
++  0.177.3 → 9.9.9
    Release notes:
    https://github.com/opena
    i/codex/releases/latest
 diff --git a/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_prompt_modal.snap b/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_prompt_modal.snap
-index b547642270e9b9c612d1b62ccedf6d305b9b84d0..2cfbdbce9fac41234bb0a866bae7556cfecfe6fd 100644
+index b547642270e9b9c612d1b62ccedf6d305b9b84d0..2386b18b529e2b0f4885a3421d64458f6bcda093 100644
 --- a/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_prompt_modal.snap
 +++ b/codex-rs/tui/src/snapshots/codex_tui__update_prompt__tests__update_prompt_modal.snap
 @@ -3,7 +3,7 @@ source: tui/src/update_prompt.rs
@@ -61183,7 +61188,7 @@ index b547642270e9b9c612d1b62ccedf6d305b9b84d0..2cfbdbce9fac41234bb0a866bae7556c
  ---
 
 -  Update available · 0.0.0 → 9.9.9
-+  Update available · 0.177.1 → 9.9.9
++  Update available · 0.177.3 → 9.9.9
    Release notes: https://github.com/openai/codex/releases/latest
 
  › 1. Update now (runs `npm install -g @openai/codex`)                           
@@ -62114,7 +62119,7 @@ index 39754e22e37d9e79e7e7a5761071aa9f95c6544b..6e0e2d2c1c777851bd2ee5430cefb47f
 
          let rows = match compose_rate_limit_data_many(&[other], now) {
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_not_required.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_not_required.snap
-index c19e1d65f570fa72215bd2d07824cea5317996db..a2f971a8f1e9715d50371d14ec26ddc76655f880 100644
+index c19e1d65f570fa72215bd2d07824cea5317996db..38ed6c50f5f95b555324090a01d595504190b052 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_not_required.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_not_required.snap
 @@ -2,7 +2,7 @@
@@ -62122,12 +62127,12 @@ index c19e1d65f570fa72215bd2d07824cea5317996db..a2f971a8f1e9715d50371d14ec26ddc7
  expression: rendered
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Model:           gpt-5.6-sol (reasoning none, summaries auto)
    Model provider:  server-ollama
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_required.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_required.snap
-index 5f2ae9ef3cf9686ce843bc1bc967142231525326..f8b6dd9eb14abed08eb48f69182ef8e734a93bbb 100644
+index 5f2ae9ef3cf9686ce843bc1bc967142231525326..1734baa62c2c6246dff74ba9ea296106d6d7f1ff 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_required.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_server_auth_required.snap
 @@ -2,7 +2,7 @@
@@ -62135,12 +62140,12 @@ index 5f2ae9ef3cf9686ce843bc1bc967142231525326..f8b6dd9eb14abed08eb48f69182ef8e7
  expression: rendered
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap
-index e9c8082a19eb3a93259cf35525a76b84712efbc5..a258af452a99ddaeb6c0bd7ab0067bffe4428c1e 100644
+index e9c8082a19eb3a93259cf35525a76b84712efbc5..38d6b1234d50dba57c19212b37b1e9091870038a 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap
 @@ -2,7 +2,7 @@
@@ -62148,12 +62153,12 @@ index e9c8082a19eb3a93259cf35525a76b84712efbc5..a258af452a99ddaeb6c0bd7ab0067bff
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server.snap
-index 19a8abf40b4b26a326f951f75010b9086cacbf0e..e83eb150e3653d29dc96028f3ce7b0f899b1107b 100644
+index 19a8abf40b4b26a326f951f75010b9086cacbf0e..293162972e5c3ad206659a34654752f994c30bcf 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server.snap
 @@ -2,7 +2,7 @@
@@ -62161,12 +62166,12 @@ index 19a8abf40b4b26a326f951f75010b9086cacbf0e..e83eb150e3653d29dc96028f3ce7b0f8
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server_with_version.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server_with_version.snap
-index 29a1b46080932473a34dac9945dc5c191e99de4e..d77c15f2e1b18307daf68bcec4103780bd24a35d 100644
+index 29a1b46080932473a34dac9945dc5c191e99de4e..049458d21653c169fac2f3ce76975616a0a5da4c 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server_with_version.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cloud_server_with_version.snap
 @@ -2,7 +2,7 @@
@@ -62174,12 +62179,12 @@ index 29a1b46080932473a34dac9945dc5c191e99de4e..d77c15f2e1b18307daf68bcec4103780
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap
-index 75bb54e343ab21af71581a46043afe15624a08c5..d9f20a76614a8178e0bc04de5e88001a1207fdff 100644
+index 75bb54e343ab21af71581a46043afe15624a08c5..e558d0e194be25122a76b012b534a424fea1b90d 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap
 @@ -2,7 +2,7 @@
@@ -62187,12 +62192,12 @@ index 75bb54e343ab21af71581a46043afe15624a08c5..d9f20a76614a8178e0bc04de5e88001a
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap
-index ca64854f084ee7d6f260e791bcb4afb847a6c556..ff21dee4ae926404c63eb97bf70d678bd29ad188 100644
+index ca64854f084ee7d6f260e791bcb4afb847a6c556..1df83c75f4abcef86c77b792edddeade27dcc9d2 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap
 @@ -2,7 +2,7 @@
@@ -62200,12 +62205,12 @@ index ca64854f084ee7d6f260e791bcb4afb847a6c556..ff21dee4ae926404c63eb97bf70d678b
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap
-index 4392d3d50948b56e3d1de3bf44f4ad705d5ee858..575ed8b7ae5adcc93781ff973b62f6c22dccf6e3 100644
+index 4392d3d50948b56e3d1de3bf44f4ad705d5ee858..fcbffc59060cb2cb2f432df9c15640a461514363 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap
 @@ -2,7 +2,7 @@
@@ -62213,12 +62218,12 @@ index 4392d3d50948b56e3d1de3bf44f4ad705d5ee858..575ed8b7ae5adcc93781ff973b62f6c2
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap
-index 6bec06a285e0a7e06652dac3a42ca60bd21f2bbf..c2043e32361170194a87b60bbae031b52941e540 100644
+index 6bec06a285e0a7e06652dac3a42ca60bd21f2bbf..b13adb9ec4fe1a9f2bdb191f6fc3b3d5ef70baa2 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap
 @@ -2,7 +2,7 @@
@@ -62226,12 +62231,12 @@ index 6bec06a285e0a7e06652dac3a42ca60bd21f2bbf..c2043e32361170194a87b60bbae031b5
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap
-index bac7856e4bb1d3d6886223be94aba7dbd96dd982..124d184906dfc105f78bf46296d3fd44c4004c6a 100644
+index bac7856e4bb1d3d6886223be94aba7dbd96dd982..d9422f759e3aff70be5e95b6d4914d892f60705b 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap
 @@ -2,7 +2,7 @@
@@ -62239,12 +62244,12 @@ index bac7856e4bb1d3d6886223be94aba7dbd96dd982..124d184906dfc105f78bf46296d3fd44
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_local_background_server.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_local_background_server.snap
-index 5d124a64a3dc7173632698fc611f2f1cdef1b9df..165e54a772006d506dbdd1caf19c87b0f6935415 100644
+index 5d124a64a3dc7173632698fc611f2f1cdef1b9df..b26b04df5851788858d013d05e965d153a23d03e 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_local_background_server.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_local_background_server.snap
 @@ -2,7 +2,7 @@
@@ -62252,12 +62257,12 @@ index 5d124a64a3dc7173632698fc611f2f1cdef1b9df..165e54a772006d506dbdd1caf19c87b0
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server.snap
-index d433e6ce94ea11ee32a16317859dd1137f8bb466..5c3fb0084c5292dfdd9a708f496cfde343966e59 100644
+index d433e6ce94ea11ee32a16317859dd1137f8bb466..467c7bcf54ed42fa69e0683dba69af1c7d8f10cc 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server.snap
 @@ -2,7 +2,7 @@
@@ -62265,12 +62270,12 @@ index d433e6ce94ea11ee32a16317859dd1137f8bb466..5c3fb0084c5292dfdd9a708f496cfde3
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server_without_version.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server_without_version.snap
-index d562f7518afa2e4ee4410318f8c21adb77a8e10f..1a1c486ea7dd48a20f0def8436320ee4225e6968 100644
+index d562f7518afa2e4ee4410318f8c21adb77a8e10f..b12d229b6687fef430f8aef55eec4de4e09e7d45 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server_without_version.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_remote_server_without_version.snap
 @@ -2,7 +2,7 @@
@@ -62278,12 +62283,12 @@ index d562f7518afa2e4ee4410318f8c21adb77a8e10f..1a1c486ea7dd48a20f0def8436320ee4
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap
-index 5458c2b88af0e5c3a339d4b0c7e50a775817d189..553e0830387315c24d53d8b928f61114eb70d24e 100644
+index 5458c2b88af0e5c3a339d4b0c7e50a775817d189..0ffc3b253cf36e6ad8047c12e0afa6842249cced 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap
 @@ -2,7 +2,7 @@
@@ -62291,12 +62296,12 @@ index 5458c2b88af0e5c3a339d4b0c7e50a775817d189..553e0830387315c24d53d8b928f61114
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap
-index e46e0003a4ccb9b6c6e3fdd9078ae1eb7805a250..805b22c86d66417bf779c3728f05558495de6e7c 100644
+index e46e0003a4ccb9b6c6e3fdd9078ae1eb7805a250..8c04177c72e1b63c940f142b04346a022a507afb 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap
 @@ -2,7 +2,7 @@
@@ -62304,12 +62309,12 @@ index e46e0003a4ccb9b6c6e3fdd9078ae1eb7805a250..805b22c86d66417bf779c3728f055584
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap
-index d1a18af5e9de644f31887799bbdeaba023667472..f1b9cb02626731866abdf619b58d88099b574caa 100644
+index d1a18af5e9de644f31887799bbdeaba023667472..410fcfa827a29f40aea1b89266116a1fe5cfc5c0 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap
 @@ -2,7 +2,7 @@
@@ -62317,12 +62322,12 @@ index d1a18af5e9de644f31887799bbdeaba023667472..f1b9cb02626731866abdf619b58d8809
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap
-index 6273cb3aa55940a3498818cde2ba87c1a776d39a..eed9f8bd57b2a7f3fb2fc60441b149c85341f0f5 100644
+index 6273cb3aa55940a3498818cde2ba87c1a776d39a..d60d48772e8fc7ee61ce1934dca7e8a9ff299b2d 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap
 @@ -2,7 +2,7 @@
@@ -62330,12 +62335,12 @@ index 6273cb3aa55940a3498818cde2ba87c1a776d39a..eed9f8bd57b2a7f3fb2fc60441b149c8
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap
-index 8ba83b932d754b3e8311a615e3562bedd3fd07d1..9e9b4dbef7409679e4b4bd9987cc7803e1a00459 100644
+index 8ba83b932d754b3e8311a615e3562bedd3fd07d1..f6224c7ea955b101c20412eb198e74eeeec0230d 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap
 @@ -2,7 +2,7 @@
@@ -62343,12 +62348,12 @@ index 8ba83b932d754b3e8311a615e3562bedd3fd07d1..9e9b4dbef7409679e4b4bd9987cc7803
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap
-index eeda71edc4b45158d34871f53894a7dacf3c19e7..763023f378e809db83fb559171ab0254d2151a71 100644
+index eeda71edc4b45158d34871f53894a7dacf3c19e7..bead0201154472cde953eca41858c9df4822d335 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap
 @@ -2,7 +2,7 @@
@@ -62356,12 +62361,12 @@ index eeda71edc4b45158d34871f53894a7dacf3c19e7..763023f378e809db83fb559171ab0254
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap
-index 7a91295ca24f36dac55c6d4300707664b0dcfde2..063fc069afe5bfa7197ec78f99d34940e5cdac15 100644
+index 7a91295ca24f36dac55c6d4300707664b0dcfde2..bded11ada05f7ec66611bcb154c762004fa96a1b 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap
 @@ -2,7 +2,7 @@
@@ -62369,12 +62374,12 @@ index 7a91295ca24f36dac55c6d4300707664b0dcfde2..063fc069afe5bfa7197ec78f99d34940
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_halfwidth_kana_in_narrow_terminal.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_halfwidth_kana_in_narrow_terminal.snap
-index 404e61cf78d831d6d64e010bb520010abeed3c36..d32d3c8d567c05f9b06326af73604a6b7527162e 100644
+index 404e61cf78d831d6d64e010bb520010abeed3c36..cfe1579eace0aa0efcb607cdc37c429634525acf 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_halfwidth_kana_in_narrow_terminal.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_halfwidth_kana_in_narrow_terminal.snap
 @@ -2,7 +2,7 @@
@@ -62382,12 +62387,12 @@ index 404e61cf78d831d6d64e010bb520010abeed3c36..d32d3c8d567c05f9b06326af73604a6b
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage
    for up-to-date
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_in_narrow_terminal.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_in_narrow_terminal.snap
-index c57faf1f93e192b23c16901248a52c63456d944d..e42349d7a3d6c2a507de81921cc866d328dae9aa 100644
+index c57faf1f93e192b23c16901248a52c63456d944d..dcee0ac5b1075fa385ea951114f663ad94ce5836 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_in_narrow_terminal.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_truncates_in_narrow_terminal.snap
 @@ -2,7 +2,7 @@
@@ -62395,12 +62400,12 @@ index c57faf1f93e192b23c16901248a52c63456d944d..e42349d7a3d6c2a507de81921cc866d3
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap
-index ab8dfc127aed971481c9373d781bf6276c9aca92..dae492ae221f3667985643bc7d4078a5c3de36d2 100644
+index ab8dfc127aed971481c9373d781bf6276c9aca92..b16f5cd03d4e5eff3fb69118eecb90fb3d88f7df 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap
 @@ -2,7 +2,7 @@
@@ -62408,12 +62413,12 @@ index ab8dfc127aed971481c9373d781bf6276c9aca92..dae492ae221f3667985643bc7d4078a5
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap
-index 049fde6d775e1865f57e206eab2dfbd566d0e63b..d42cabbea4895f1b342d9b2cbb518d09db849b6f 100644
+index 049fde6d775e1865f57e206eab2dfbd566d0e63b..e5df26693e37e405e0ff1fb9bdb1cb8168f46f22 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap
 @@ -2,7 +2,7 @@
@@ -62421,12 +62426,12 @@ index 049fde6d775e1865f57e206eab2dfbd566d0e63b..d42cabbea4895f1b342d9b2cbb518d09
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for up-to-date
    information on rate limits and credits
 diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_wraps_enterprise_monthly_credit_details_in_narrow_terminal.snap b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_wraps_enterprise_monthly_credit_details_in_narrow_terminal.snap
-index 9af60694946ef7ff601f2a6a36fb629c1ca872e4..de3d624b214dedc46f00bdfc6b131510e88ba221 100644
+index 9af60694946ef7ff601f2a6a36fb629c1ca872e4..76998197d1f12bf672b8993a13a8fbe279359c0b 100644
 --- a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_wraps_enterprise_monthly_credit_details_in_narrow_terminal.snap
 +++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_wraps_enterprise_monthly_credit_details_in_narrow_terminal.snap
 @@ -2,7 +2,7 @@
@@ -62434,7 +62439,7 @@ index 9af60694946ef7ff601f2a6a36fb629c1ca872e4..de3d624b214dedc46f00bdfc6b131510
  expression: sanitized
  ---
 -  >_ OpenAI Codex (v0.0.0)
-+  >_ OpenAI Codex (v0.177.1)
++  >_ OpenAI Codex (v0.177.3)
 
    Visit https://chatgpt.com/settings/usage for
    up-to-date
@@ -65087,6 +65092,17 @@ index aa3664d09746ae4eb8c4e0e643e9b2d9f261f2ec..4029ba9cdc0a833f4c69ac1863791cab
      })
      .await?
  }
+diff --git a/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap b/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
+index 81757d43933b164a770fd6a4a5127e3714d1df46..69b28c3b1dc709bfe31d52b13f16510b6a3c4dd2 100644
+--- a/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
++++ b/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
+@@ -3,5 +3,5 @@ source: tui/tests/suite/sixel_geometry_tests.rs
+ assertion_line: 74
+ expression: "terminal.screen_contents().lines().filter(|line|\nline.contains(\"palette-draft\") ||\nline.contains(\"PNG ·\")).map(str::trim_end).collect::<Vec<_>>().join(\"\\n\")"
+ ---
+-  >_ OpenAI Codex (v0.0.0)                                                     │ PNG · 32 × 24
++  >_ OpenAI Codex (v0.177.3)                                                   │ PNG · 32 × 24
+ › palette-draft                                                                │
 diff --git a/codex-rs/utils/pty/src/pipe.rs b/codex-rs/utils/pty/src/pipe.rs
 index 990ebe0a66a301d645422b57300afecf10d90ddc..0f80e92fdd150de8712c97657d4c7e68523fe636 100644
 --- a/codex-rs/utils/pty/src/pipe.rs
@@ -76272,13 +76288,13 @@ index 0000000000000000000000000000000000000000..6c44c5e1a9ca4ca9112bbb7d872c06b4
 +)
 diff --git a/codex-rs/ext/omd/Cargo.toml b/codex-rs/ext/omd/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ad31c8e83bdf5205dfa7ecb0d416f5137d4a019
+index 0000000000000000000000000000000000000000..3d1b0dc82c9fb1f474b8825dceb92d12d05a8c4d
 --- /dev/null
 +++ b/codex-rs/ext/omd/Cargo.toml
 @@ -0,0 +1,58 @@
 +[package]
 +name = "codex-omd-extension"
-+version = "0.177.1"
++version = "0.177.3"
 +edition = "2024"
 +license = "Apache-2.0"
 +
@@ -127518,15 +127534,15 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +}
 diff --git a/codex-rs/omd/src/app_routes.json b/codex-rs/omd/src/app_routes.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..60f6ddb8ebbef9cd5850fb2f59c88d4bc18cd19c
+index 0000000000000000000000000000000000000000..a62c46547a8be5fae99918a2912d5c3d52be2270
 --- /dev/null
 +++ b/codex-rs/omd/src/app_routes.json
 @@ -0,0 +1,2196 @@
 +{
 + "schema": 1,
 + "upstream": {
-+  "tag": "rust-v0.177.1",
-+  "commit": "68bee04c62461278e97c4b88a9b04770aaa8539b"
++  "tag": "rust-v0.177.3",
++  "commit": "58a34cdec07973026e933ce8ee6d436df11d22b9"
 + },
 + "requests": {
 +  "account/bedrock/checkGovCloudRequirements": {
@@ -143977,7 +143993,7 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1435eaf8baf622d15dd5a0ef569aa6bc1e1d6d9b
+index 0000000000000000000000000000000000000000..13bea20264cc1a786ebab45e877b90d7cd480cf7
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
 @@ -0,0 +1,7536 @@
@@ -144107,7 +144123,7 @@ index 0000000000000000000000000000000000000000..1435eaf8baf622d15dd5a0ef569aa6bc
 +pub use store::Trust;
 +pub(crate) use store::lock as store_lock;
 +
-+pub const CODEX_HOST_RELEASE: &str = "0.177.1";
++pub const CODEX_HOST_RELEASE: &str = "0.177.3";
 +/// The OMD product release: the `codex-omd` crate version is the release version (`release.py check` enforces it).
 +pub const OMD_HOST_RELEASE: &str = env!("CARGO_PKG_VERSION");
 +pub const MOD_API_VERSION: &str = "1.0.0";
