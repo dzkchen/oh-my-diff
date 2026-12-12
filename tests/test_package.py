@@ -14,7 +14,7 @@ PROVENANCE = {'schema': 1, 'inputs': {'runtime_patch_sha256': 'fixture'}, 'signe
 def extracted(root):
     artifacts = root / 'artifacts'
     artifacts.mkdir()
-    for name in release_artifacts.BINARIES + (package.release.AUTHOR_ARCHIVE,):
+    for name in release_artifacts.binaries(release_artifacts.DARWIN) + (package.release.AUTHOR_ARCHIVE,):
         (artifacts / name).write_text(name)
     (artifacts / build_provenance.RECORD).write_text(json.dumps(PROVENANCE))
     record = {'version': 'fixture', 'target': 'fixture', 'upstream_tag': 'fixture',
@@ -44,7 +44,7 @@ class PayloadInstallTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, 'compression failed'):
                     extracted(root)
             self.assertFalse((root / 'package.tar.xz').exists())
-            self.assertFalse((root / package.RELEASE_MANIFEST).exists())
+            self.assertFalse((root / release_artifacts.manifest_name(release_artifacts.DARWIN)).exists())
             with patch.object(package.release, 'build', return_value=json.loads((root / 'lock.json').read_text())), \
                     patch.object(package.release, 'OUTPUT', root / 'lock.json'), \
                     patch.object(package, 'copy_sources'):

@@ -688,12 +688,17 @@ async fn scoped_environment_session_dispatch_rejects_a_different_captured_source
     })
     .unwrap();
     assert_eq!(value["values"]["FIXTURE_VALUE"]["value"], "scoped");
-    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > scoped-policy-proof"], "write": true});
+    std::fs::create_dir_all(fixture.lead.host.repository.join("proof")).unwrap();
+    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > proof/scoped-policy-proof"], "write": true});
     let result = call(&source, "exec.run", write.clone()).unwrap();
     assert_eq!(result["exit_code"], 0);
-    let proof = fixture.lead.host.repository.join("scoped-policy-proof");
+    let proof = fixture
+        .lead
+        .host
+        .repository
+        .join("proof/scoped-policy-proof");
     assert_eq!(std::fs::read_to_string(&proof).unwrap(), "forbidden");
-    std::fs::remove_file(&proof).unwrap();
+    std::fs::remove_dir_all(proof.parent().unwrap()).unwrap();
     let policy =
         serde_json::to_value(codex_protocol::models::PermissionProfile::read_only()).unwrap();
     let read = codex_omd::host::session_call(
@@ -2547,6 +2552,36 @@ fn timer_delivery_budget_coalesces_keys_and_does_not_block_other_owners() {
     assert!(
         matches!(delivery::next_pending(&state, now + std::time::Duration::from_millis(16)), Some(delivery::Pending::Timer { key, .. }) if key == "two")
     );
+}
+
+#[test]
+fn watch_batches_coalesce_so_a_busy_watch_cannot_crowd_out_process_exits() {
+    let state = State::default();
+    let thread = ThreadId::new();
+    for index in 0..1100 {
+        delivery::push(
+            &state,
+            delivery::Pending::Watch {
+                thread,
+                owner: "a".into(),
+                watch: "w".into(),
+                paths: vec![format!("{}.txt", index % 100)],
+                include_ignored: false,
+            },
+        );
+    }
+    assert!(delivery::push(
+        &state,
+        delivery::Pending::Process {
+            thread,
+            owner: "a".into(),
+            session: "s".into(),
+            bytes: None,
+        },
+    ));
+    let pending = state.pending.lock().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(&pending[0], delivery::Pending::Watch { paths, .. } if paths.len() == 100));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5756,7 +5791,6 @@ async fn mentioned_files_are_read_after_mention_interceptors_redirect_or_deny_th
         environments: vec![codex_extension_api::TurnInputEnvironment {
             environment_id: "local".into(),
             cwd,
-            is_primary: true,
             fs: &access,
         }],
     };
@@ -5839,7 +5873,6 @@ async fn mentioned_files_use_selected_turn_environment_authority() {
     let local = TurnInputEnvironment {
         environment_id: "local".into(),
         cwd: cwd.clone(),
-        is_primary: true,
         fs: &access,
     };
     let thread_store = ExtensionData::new("thread");

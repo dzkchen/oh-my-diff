@@ -209,6 +209,7 @@ pub(super) fn isolated(
     ]
     .into_iter()
     .map(PathBuf::from)
+    .chain(git().parent().map(Path::to_path_buf))
     .filter(|p| p.exists());
     let allowed_reads: Vec<_> = reads
         .iter()
@@ -275,7 +276,7 @@ pub(super) fn isolated(
         ("PATH".into(), path),
         ("HOME".into(), root.display().to_string()),
         ("TMPDIR".into(), root.join(".omd-tmp").display().to_string()),
-        ("LANG".into(), "en_US.UTF-8".into()),
+        ("LANG".into(), LANG.into()),
         ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
         ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
     ]);
@@ -301,6 +302,75 @@ pub(super) fn isolated(
 }
 
 const ONE_SHOT: Duration = Duration::from_secs(300);
+#[cfg(target_os = "macos")]
+const LANG: &str = "en_US.UTF-8";
+#[cfg(not(target_os = "macos"))]
+const LANG: &str = "C.UTF-8";
+
+#[cfg(target_os = "macos")]
+fn git() -> PathBuf {
+    PathBuf::from("/Library/Developer/CommandLineTools/usr/bin/git")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn git() -> PathBuf {
+    let system = Path::new("/usr/bin/git");
+    std::iter::once(system.to_path_buf())
+        .chain(
+            std::env::var_os("PATH")
+                .iter()
+                .flat_map(std::env::split_paths)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("git")),
+        )
+        .find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))
+        .unwrap_or_else(|| system.to_path_buf())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn sandboxed_argv(
+    config: &Config,
+    argv: Vec<String>,
+    scratch: bool,
+) -> Result<Vec<String>, String> {
+    let profile = config.permissions.effective_permission_profile();
+    let network = if profile.network_sandbox_policy().is_enabled() {
+        codex_omd_sandbox::Network::All
+    } else {
+        codex_omd_sandbox::Network::None
+    };
+    let mut policy = crate::sandbox::linux_policy(
+        &profile.file_system_sandbox_policy(),
+        config.cwd.as_path(),
+        &[],
+        network,
+    )?;
+    let named: Vec<PathBuf> = policy
+        .write
+        .iter()
+        .filter(|path| path.is_file())
+        .cloned()
+        .collect();
+    policy.protected.retain(|path| !named.contains(path));
+    if scratch {
+        let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
+            .iter()
+            .filter_map(|path| Path::new(path).canonicalize().ok())
+            .collect();
+        let carved: Vec<PathBuf> = policy
+            .read
+            .iter()
+            .filter(|path| {
+                let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                !named.contains(&path) && scratch.iter().any(|root| path.starts_with(root))
+            })
+            .cloned()
+            .collect();
+        policy.read_only.extend(carved);
+        policy.write.extend(scratch);
+    }
+    crate::sandbox::linux_argv(&policy, argv)
+}
 
 pub(super) async fn command(
     task: &Task,
@@ -308,15 +378,32 @@ pub(super) async fn command(
     config: &Config,
     argv: Vec<String>,
     limit: Duration,
+    scratch: bool,
 ) -> Result<Value, String> {
     task.check_active().map_err(error)?;
     let remaining = task.remaining().map_err(error)?.0;
     if remaining.is_zero() {
         return Err("task deadline exceeded".into());
     }
+    #[cfg(target_os = "linux")]
+    let (command, profile) = (
+        sandboxed_argv(config, argv.clone(), scratch)?,
+        PermissionProfile::from_runtime_permissions(
+            &FileSystemSandboxPolicy::unrestricted(),
+            NetworkSandboxPolicy::Enabled,
+        ),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (command, profile) = {
+        let _ = scratch;
+        (
+            argv.clone(),
+            config.permissions.effective_permission_profile(),
+        )
+    };
     let result = process_exec_tool_call(
         ExecParams {
-            command: argv.clone(),
+            command,
             cwd: config.cwd.clone(),
             expiration: ExecExpiration::Timeout(remaining.min(limit)),
             capture_policy: ExecCapturePolicy::Controlled {
@@ -331,7 +418,7 @@ pub(super) async fn command(
             arg0: None,
             file_system_helper_sandbox: config.permissions.file_system_helper_sandbox,
         },
-        &config.permissions.effective_permission_profile(),
+        &profile,
         &config.cwd,
         config.permissions.workspace_roots(),
         &config.codex_linux_sandbox_exe,
@@ -356,7 +443,7 @@ pub(super) async fn all_paths(
         output_bytes,
         config,
         vec![
-            "/Library/Developer/CommandLineTools/usr/bin/git".into(),
+            git().display().to_string(),
             "-c".into(),
             "core.fsmonitor=false".into(),
             "-c".into(),
@@ -368,6 +455,7 @@ pub(super) async fn all_paths(
             "-z".into(),
         ],
         ONE_SHOT,
+        false,
     )
     .await?;
     if output["exit_code"] != 0 || output["stdout_truncated"] != false {
@@ -451,16 +539,13 @@ pub(super) async fn apply_candidate(
     candidate
         .write_new(&delta.join("b"), bytes)
         .map_err(error)?;
+    let program = git().display().to_string();
     let git = |args: &[&str]| {
-        [
-            "/Library/Developer/CommandLineTools/usr/bin/git",
-            "-c",
-            "core.fsmonitor=false",
-        ]
-        .iter()
-        .chain(args)
-        .map(|arg| (*arg).to_owned())
-        .collect::<Vec<String>>()
+        [program.as_str(), "-c", "core.fsmonitor=false"]
+            .iter()
+            .chain(args)
+            .map(|arg| (*arg).to_owned())
+            .collect::<Vec<String>>()
     };
     let diff = command(
         task,
@@ -478,6 +563,7 @@ pub(super) async fn apply_candidate(
             "b",
         ]),
         ONE_SHOT,
+        false,
     )
     .await?;
     let patch = delta.join("candidate.patch");
@@ -494,6 +580,7 @@ pub(super) async fn apply_candidate(
         &isolated(parent, &host.repository, &[], denied, true)?,
         git(&["apply", "-p2", "--binary", &patch.display().to_string()]),
         ONE_SHOT,
+        false,
     )
     .await
 }
@@ -501,6 +588,29 @@ pub(super) async fn apply_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn only_provider_services_write_the_shared_temporary_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let parent = codex_core::config::ConfigBuilder::default()
+            .codex_home(root.join("codex"))
+            .loader_overrides(
+                codex_core::config::LoaderOverrides::without_managed_config_for_tests(),
+            )
+            .build()
+            .await
+            .unwrap();
+        let config = isolated(&parent, &root, &[], &[], false).unwrap();
+        let writes_tmp = |scratch| {
+            let argv = sandboxed_argv(&config, vec!["/bin/true".into()], scratch).unwrap();
+            let policy: codex_omd_sandbox::Policy = serde_json::from_str(&argv[2]).unwrap();
+            policy.write.contains(&PathBuf::from("/tmp"))
+        };
+        assert!(!writes_tmp(false));
+        assert!(writes_tmp(true));
+    }
 
     #[test]
     fn isolated_commands_keep_platform_reads_without_reopening_parent_denials() {
@@ -618,6 +728,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let socket = root.join("integration.sock");
+        let scratch = root.join("scratch");
+        std::fs::create_dir(&scratch).unwrap();
         let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         for granted in [false, true] {
             let sockets = if granted {
@@ -640,7 +752,7 @@ mod tests {
                     write: false,
                     loopback: false,
                     unix_sockets: &sockets,
-                    scratch: &root,
+                    scratch: &scratch,
                 },
             )
             .unwrap()

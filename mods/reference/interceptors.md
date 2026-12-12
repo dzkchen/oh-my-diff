@@ -5,7 +5,8 @@ how `next`, retries, ordering and failures work, and what the host records. The 
 on the page of the operation it wraps; [Every interceptor surface](#every-interceptor-surface) links to it.
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Registration, chain and failure rules
 

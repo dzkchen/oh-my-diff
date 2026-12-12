@@ -55,9 +55,9 @@ Experimental mods and ports require a separate `omd install ID`.
 ## Mods run in their own processes
 
 The host runs inside the `codex` process. Mod code runs outside it, in `omd-runner`, OMD's mod runner. Each mod
-package gets its own runner process, and macOS sandboxes each runner so it can't write files or use the network. A mod
-reaches anything outside its runner only through host calls, the requests it makes to the host to read a file, run a
-program or draw on screen. The host checks each call against the permissions you granted. If a runner crashes, Codex
+package gets its own runner process, and the operating system sandboxes each runner (Seatbelt on macOS, Landlock and
+seccomp on Linux) so it can't write files or use the network. A mod reaches anything outside its runner only through
+host calls, the requests it makes to the host to read a file, run a program or draw on screen. The host checks each call against the permissions you granted. If a runner crashes, Codex
 keeps running.
 [Trust and permissions](trust-and-permissions.md#the-sandbox) describes the sandbox and the runner's limits.
 
@@ -86,7 +86,7 @@ numbers will differ.
 
 ## Mods, plugins, skills and hooks
 
-Codex `0.174.0` already has plugins, skills and hooks. A mod is for the changes they can't make.
+Codex `0.177.1` already has plugins, skills and hooks. A mod is for the changes they can't make.
 
 | Use | For |
 | --- | --- |
@@ -95,7 +95,7 @@ Codex `0.174.0` already has plugins, skills and hooks. A mod is for the changes 
 | A plugin | Tools or services Codex can call, optionally with an MCP server (a program that offers tools over the Model Context Protocol) |
 | A mod | Changing how `codex` itself behaves or looks: commands, screens, requests, tool calls |
 
-Codex `0.174.0` plugins bundle skills, prompts, MCP servers and hook files. Codex hooks are external commands or MCP
+Codex `0.177.1` plugins bundle skills, prompts, MCP servers and hook files. Codex hooks are external commands or MCP
 tools that return a decision: block a call, add context, or rewrite a tool's input.
 
 A hook can't store state between calls, stream output, draw on screen, choose which model answers or run an agent.

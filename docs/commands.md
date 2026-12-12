@@ -20,7 +20,7 @@ before a task can finish.
 ## `omd`
 
 Run `omd` with no arguments for a short summary, `omd help --all` for every command and flag, or `omd --version`
-(`-V`) for the OMD, Codex and mod API versions, for example `oh-my-diff 1.5.5 (Codex 0.174.0, mod API 1.0.0)`.
+(`-V`) for the OMD, Codex and mod API versions, for example `oh-my-diff 1.5.5 (Codex 0.177.1, mod API 1.0.0)`.
 
 ### Mods
 
@@ -162,7 +162,7 @@ The install command in [Install Oh My Diff](install.md#install) runs `install.sh
 | `--channel stable\|prerelease\|nightly` | `stable` | Which release to install |
 | `--root DIR` | `~/.local/share/oh-my-diff` | Where OMD keeps releases and mod stores |
 | `--bin-dir DIR` | `~/.local/bin` | Where the `codex`, `omd` and other commands go |
-| `--upstream PATH` | `codex` on your `PATH`, else the one in the bin folder | The upstream Codex executable OMD builds on: Codex 0.174.x, from `npm install -g @openai/codex@0.174` or Homebrew |
+| `--upstream PATH` | `codex` on your `PATH`, else the one in the bin folder | The upstream Codex executable OMD builds on: Codex 0.177.x, from `npm install -g @openai/codex@0.177` or Homebrew |
 | `--yes` | asks in a terminal | Answer yes to the installer's prompts: update despite incompatible mods, replace a damaged installation (install) or remove one (uninstall) |
 | `--json` | text | Print the result as JSON instead of a sentence |
 | `uninstall --purge` | mod data stays without `--purge` | Remove OMD's mod stores and saved sign-ins too; Codex data stays |

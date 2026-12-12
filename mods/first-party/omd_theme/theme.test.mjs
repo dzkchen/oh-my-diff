@@ -70,6 +70,8 @@ const ready = (prefs, extra) => {
 };
 const decode = packed => Buffer.from(packed, 'base64');
 const frameData = (run, drawn = -1, width = 0, height = 0, look = '0', misses = 0) => ({ run, drawn, width, height, look, misses });
+const bare = ({ rows, ...data }) => data;
+const schedules = frame => frame.of('events.schedule').map(item => ({ ...item, data: bare(item.data) }));
 const tick = (state, data, ms, overrides) => call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms }, overrides);
 
 const KEY = `fxe5hx-0-0-0-120-44`;
@@ -84,7 +86,7 @@ test('resizing leaves the running chain in charge, which repaints the whole new 
   assert.deepEqual([resized.state.view.raster, resized.state.run, resized.calls], [state.view.raster, NOW, []]);
   const frame = tick(resized.state, old, NOW + 1516);
   assert.equal(frame.of('terminal.blit').reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 140 * 44);
-  assert.deepEqual(frame.of('events.schedule')[0].data, frameData(NOW, 0, 140, 44, 'fxe5hx-0-0-0-140-44'));
+  assert.deepEqual(bare(frame.of('events.schedule')[0].data), frameData(NOW, 0, 140, 44, 'fxe5hx-0-0-0-140-44'));
 });
 
 test('rapid resizing preserves animation time and the frozen frame during a turn', () => {
@@ -107,7 +109,7 @@ test('rapid resizing preserves animation time and the frozen frame during a turn
 
 test('the scene goes under the whole screen and hides the welcome mark on a fresh session', () => {
   const start = started();
-  assert.deepEqual(start.of('events.schedule'), [{ key: 'frame', data: frameData(NOW), delay_ms: 16 }]);
+  assert.deepEqual(schedules(start), [{ key: 'frame', data: frameData(NOW), delay_ms: 16 }]);
   const view = draw(start.state).value;
   assert.deepEqual(view.underlay, { raster: 'omd_theme_t1' });
   assert.deepEqual([view.welcome, view.sites], [{ show_while_composing: true, hidden: true }, undefined]);
@@ -205,21 +207,21 @@ test('the frame chain blits the screen in bands, then only the changed rows, mer
   assert.ok(cells.some(cell => cell.x < 90 && cell.glyph !== 32) && cells.every(cell => cell.x < 90 || cell.glyph === 32));
   assert.equal(docked.of('events.schedule')[0].data.look, 'fxe5hx-0-0-0-90-44');
   const [next] = first.of('events.schedule');
-  assert.deepEqual(next.data, frameData(NOW, 1, 120, 44, KEY));
+  assert.deepEqual(bare(next.data), frameData(NOW, 1, 120, 44, KEY));
   assert.ok(next.delay_ms > 0 && next.delay_ms <= 250);
   const second = tick(state, next.data, NOW + 266);
   const diffs = second.of('terminal.blit');
   assert.ok(diffs.length > 0 && diffs.length < 44 && diffs.every(blit => blit.rect.x + blit.rect.width <= 120 && blit.rect.width * blit.rect.height <= 14_000));
   diffs.forEach(blit => assert.equal(decode(blit.packed).length, blit.rect.width * blit.rect.height * 12));
   const [after] = second.of('events.schedule');
-  assert.deepEqual(after.data, frameData(NOW, 2, 120, 44, KEY));
+  assert.deepEqual(bare(after.data), frameData(NOW, 2, 120, 44, KEY));
   assert.ok(after.delay_ms > 0 && after.delay_ms <= 125);
   assert.deepEqual(tick(state, frameData(NOW - 1, 2, 120, 44, KEY), NOW + 300).calls, []);
   const restarted = tick(state, next.data, NOW + 266, { 'terminal.blit': () => ({ frame: 1, queued: 1, frame_ms: 16 }) });
-  assert.deepEqual(restarted.of('events.schedule')[0].data, frameData(NOW, 2, 120, 44, KEY));
+  assert.deepEqual(bare(restarted.of('events.schedule')[0].data), frameData(NOW, 2, 120, 44, KEY));
   assert.deepEqual(restarted.of('terminal.blit').at(-1).rect, { x: 0, y: 0, width: 120, height: 44 });
   const hidden = tick(state, next.data, NOW + 266, { 'terminal.blit': () => ({ status: 'backpressure', retry_after_ms: 250 }) });
-  assert.deepEqual(hidden.of('events.schedule'), [{ key: 'frame', data: frameData(NOW, -1, 120, 44, KEY, 1), delay_ms: 1000 }]);
+  assert.deepEqual(schedules(hidden), [{ key: 'frame', data: frameData(NOW, -1, 120, 44, KEY, 1), delay_ms: 1000 }]);
 });
 
 test('a turn darkens and pauses the scene, a still scene draws once, and both only probe for a restart', () => {
@@ -227,20 +229,20 @@ test('a turn darkens and pauses the scene, a still scene draws once, and both on
   const behind = call({ event: 'turn_start', payload: { turn_id: 'a' }, state: draw(state, { phase: 'started' }).state }).state;
   const shaded = tick(behind, frameData(NOW, 1, 120, 44, KEY), NOW + 5000);
   assert.equal(shaded.of('terminal.blit').reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 120 * 44);
-  assert.deepEqual(shaded.of('events.schedule'), [{ key: 'frame', data: frameData(NOW, 1, 120, 44, BEHIND_KEY), delay_ms: 400 }]);
+  assert.deepEqual(schedules(shaded), [{ key: 'frame', data: frameData(NOW, 1, 120, 44, BEHIND_KEY), delay_ms: 400 }]);
   const held = tick(behind, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500, { 'terminal.blit': () => ({ frame: 1, queued: 0, frame_ms: 16 }) });
   assert.deepEqual([held.of('terminal.blit').map(blit => blit.rect), held.of('events.schedule')[0].data], [[{ x: 0, y: 0, width: 1, height: 1 }], frameData(NOW, 1, 120, 44, BEHIND_KEY)]);
   const lost = tick(behind, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500, { 'terminal.blit': () => ({ frame: 1, queued: 1, frame_ms: 16 }) });
-  assert.deepEqual(lost.of('events.schedule')[0].data, frameData(NOW, 1, 120, 44, BEHIND_KEY));
+  assert.deepEqual(bare(lost.of('events.schedule')[0].data), frameData(NOW, 1, 120, 44, BEHIND_KEY));
   assert.deepEqual(lost.of('terminal.blit').at(-1).rect, { x: 0, y: 0, width: 120, height: 44 });
   const restless = { ...behind, prefs: { ...behind.prefs, calm: false } };
-  assert.deepEqual(tick(restless, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500).of('events.schedule')[0].data, frameData(NOW, 52, 120, 44, BEHIND_KEY));
+  assert.deepEqual(bare(tick(restless, frameData(NOW, 1, 120, 44, BEHIND_KEY), NOW + 6500).of('events.schedule')[0].data), frameData(NOW, 52, 120, 44, BEHIND_KEY));
 
   const quiet = draw(state, { reduced_motion: true }).state;
   const still = tick(quiet, frameData(NOW), NOW + 16);
   assert.ok(still.of('terminal.blit').length > 0);
   const poll = still.of('events.schedule')[0];
-  assert.deepEqual(poll, { key: 'frame', data: frameData(NOW, 0, 120, 44, KEY), delay_ms: 1500 });
+  assert.deepEqual(schedules(still)[0], { key: 'frame', data: frameData(NOW, 0, 120, 44, KEY), delay_ms: 1500 });
   const kept = tick(still.state, poll.data, NOW + 1600);
   assert.deepEqual(kept.calls.map(item => item.operation), ['terminal.blit', 'events.schedule']);
   const corner = decode(still.of('terminal.blit')[0].packed).subarray(0, 12);
@@ -312,7 +314,7 @@ test('no scene starts no frame chain, stops pending ticks, and choosing a scene 
   const wake = chosen.of('events.publish')[0];
   const woken = call({ event: 'channel', payload: { channel: `omd_theme/${wake.channel}`, data: wake.data }, state: chosen.state });
   const [first] = woken.of('events.schedule');
-  assert.deepEqual(first.data, frameData(NOW + 100));
+  assert.deepEqual(bare(first.data), frameData(NOW + 100));
   assert.ok(tick(woken.state, first.data, NOW + 116).of('terminal.blit').length > 0);
 });
 
@@ -322,7 +324,7 @@ test('every scene animates in single-width glyphs at narrow and wide sizes', asy
     for (const [width, height] of [[56, 6], [200, 30]]) {
       const a = compose(id, null, 1, width, height, 1.8, null, 30);
       const b = compose(id, null, 1, width, height, 1.8, null, 30.5);
-      assert.ok(scenes.changed(a, b).length > 0, `${id} ${width}x${height} moves`);
+      assert.notDeepEqual(scenes.rowDigests(a), scenes.rowDigests(b), `${id} ${width}x${height} moves`);
       for (const code of a.glyph) assert.ok(code >= 32 && code !== 127 && String.fromCodePoint(code).length === 1, `${id} glyph ${code}`);
     }
   }
@@ -479,7 +481,7 @@ test('the chain survives a wake that beats its state write and a failed reschedu
   const back = call({ event: 'focus', state: idle, payload: { focused: true, idle: false }, virtual_time_ms: NOW + 2000 });
   const early = call({ event: 'channel', state: idle, payload: { channel: 'omd_theme/wake', data: back.state.run } });
   const [retry] = early.of('events.schedule');
-  assert.deepEqual(retry.data, frameData(back.state.run));
+  assert.deepEqual(bare(retry.data), frameData(back.state.run));
   assert.deepEqual(tick(idle, retry.data, NOW + 2016).of('events.schedule')[0].data, frameData(back.state.run, -1, 0, 0, '0', 1));
   assert.ok(tick(back.state, retry.data, NOW + 2016).of('terminal.blit').length > 0);
   assert.deepEqual(tick(state, frameData(NOW), NOW + 16, { 'events.schedule': () => { throw new Error('timer_limit'); } }).error, undefined);
@@ -550,7 +552,7 @@ test('the chain keeps drawing when terminal-thread callbacks can make no host ca
   assert.equal(state.run, NOW);
   const frame = tick(state, key, NOW + 800_000);
   assert.equal(frame.of('terminal.blit').reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 180 * 50);
-  assert.deepEqual(frame.of('events.schedule')[0].data, frameData(NOW, 6400, 180, 50, 'fxe5hx-1-0-0-180-50'));
+  assert.deepEqual(bare(frame.of('events.schedule')[0].data), frameData(NOW, 6400, 180, 50, 'fxe5hx-1-0-0-180-50'));
 });
 
 test('a turn ending after display idle resumes the scene, but not in a background terminal', () => {
@@ -558,7 +560,7 @@ test('a turn ending after display idle resumes the scene, but not in a backgroun
   const idle = call({ event: 'focus', state, payload: { focused: true, idle: true } }).state;
   const ended = call({ event: 'turn_end', state: idle, payload: { turn_id: 'a', outcome: 'completed' }, virtual_time_ms: NOW + 600_000 });
   assert.equal(ended.state.inactive, false);
-  assert.deepEqual(ended.of('events.schedule'), [{ key: 'frame', data: frameData(NOW + 600_000), delay_ms: 16 }]);
+  assert.deepEqual(schedules(ended), [{ key: 'frame', data: frameData(NOW + 600_000), delay_ms: 16 }]);
   const hidden = call({ event: 'focus', state, payload: { focused: false } }).state;
   assert.deepEqual(call({ event: 'turn_end', state: hidden, payload: { turn_id: 'a', outcome: 'completed' } }).of('events.schedule'), []);
 });

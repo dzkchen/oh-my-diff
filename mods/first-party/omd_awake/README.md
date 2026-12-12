@@ -1,7 +1,7 @@
 # omd_awake
 
-Keeps the Mac awake while a turn, a subagent (a helper agent the main agent starts) or an automation run is working,
-and lets it sleep a short while after they finish. It's experimental, and no install profile includes it.
+Keeps the computer awake while a turn, a subagent (a helper agent the main agent starts) or an automation run is
+working, and lets it sleep a short while after they finish. It's experimental, and no install profile includes it.
 
 ## Turn it on
 
@@ -14,7 +14,7 @@ omd mods enable omd_awake
 
 [Manage mods](../../../docs/manage-mods.md) covers the other ways to install and turn on a mod.
 
-It asks for the `power` grant (keep the Mac awake).
+It asks for the `power` grant (keep the computer awake).
 
 ## Use it
 
@@ -22,10 +22,11 @@ It asks for the `power` grant (keep the Mac awake).
 the session: no `/experimental` row, no `codex features list` entry, and `prevent_idle_sleep` in `config.toml` has no
 effect. Turning the mod off brings it back as you left it.
 
-It prevents idle sleep (like `caffeinate -i`) and the display can still turn off. Closing the lid sleeps the Mac as
-usual: OMD no longer keeps a closed Mac running, and `lid_closed` holds are answered with `lid_closed: false`.
+It prevents idle sleep (like `caffeinate -i` on macOS; on Linux through `systemd-inhibit` or `gnome-session-inhibit`)
+and the display can still turn off. Closing the lid sleeps the computer as usual: OMD no longer keeps a closed laptop
+running, and `lid_closed` holds are answered with `lid_closed: false`.
 
-While it keeps the Mac awake, the mod has a hold on sleep. The commands and status line call that holding.
+While it keeps the computer awake, the mod has a hold on sleep. The commands and status line call that holding.
 
 | Command | What it does |
 | --- | --- |
@@ -42,13 +43,15 @@ For example, `/awake battery 40` stops holding at 40% battery. A change applies 
 - Every hold ends when the agents finish and the grace period passes, when you turn off the mod, when the session
   ends and when OMD exits or crashes.
 - It checks once a minute and renews the hold each time. A safeguard releases the hold, shows a
-  toast and sends a desktop notification. The Mac then sleeps normally until the agents go idle, and the next turn
+  toast and sends a desktop notification. The computer then sleeps normally until the agents go idle, and the next turn
   after that holds again.
 
 ### Safeguards
 
-- Battery at or below `battery_floor` while on battery (`pmset -g batt`).
-- Low Power Mode on, or heavy thermal pressure (macOS's `thermalpressurelevel` and `lowpowermode` notifications).
+- Battery at or below `battery_floor` while on battery (`pmset -g batt` on macOS, `/sys/class/power_supply` on
+  Linux).
+- On macOS, Low Power Mode on, or heavy thermal pressure (the `thermalpressurelevel` and `lowpowermode`
+  notifications).
 - `max_hours` of continuous holding. A hold also expires at the host after that time, even if the mod stops running.
 
 ## Settings
@@ -64,7 +67,8 @@ Change settings in `/mods` or with the `/awake` commands above.
 
 ## Needs and limits
 
-- macOS only.
+- On Linux a hold needs `systemd-inhibit` or `gnome-session-inhibit`. Without either, the hold has no effect and the
+  mod doesn't say so.
 - A subagent that is still running when a turn ends keeps the hold. One that a mod starts while no turn runs is held
   from the next turn.
 - If you turn the mod off, its hold ends at the next event in that session, or at its maximum duration.

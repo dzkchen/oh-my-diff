@@ -1,6 +1,7 @@
 import type { Json, ModAPI } from '../../api.d.ts';
 
-type State = { known: string[]; held: string[] };
+type Held = { path: string; text: string };
+type State = { known: string[]; pending: Held[] };
 type Listing = Map<string, string>;
 
 const SEEN = 512;
@@ -40,9 +41,25 @@ const NOISE = /^\s+at .*$|^Node\.js v.*$|^\(Use `node .*$|^\(node:\d+\) Warning:
 
 const EDIT_TOOL = /^apply_patch$|(^|_)(edit|write|create|replace)(_file|_editor)?$/;
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
-const REDIRECT = /(?<![\d=<>&-])>>?\s*(?!&)([^\s;&|<>()]+)/g;
+const REDIRECT = /(?<![\d=<>-])(?:&>>?|(?<!&)>>?)\s*(?!&)([^\s;&|<>()]+)/g;
 const WRITER = /(?:^|\s)(tee|cp|mv|sed|perl)\s+(.*)$/s;
-const IN_PLACE = /(?:^|\s)-[a-zA-Z]*i[\w.]*(?=\s|$)/;
+const IN_PLACE = /(?:^|\s)(?:-[a-zA-Z]*i[\w.]*|--in-place(?:=\S*)?)(?=\s|$)/;
+const SCRIPT_OPTION = { sed: /^(?:-[a-zA-Z]*[ef]|--expression|--file)$/, perl: /^-[a-zA-Z]*[eE]$/ };
+const operands = (tool: 'sed' | 'perl', rest: string) => {
+  const tokens = rest.split(/\s+/).filter(Boolean);
+  const files: string[] = [];
+  let script = false;
+  for (let at = 0; at < tokens.length; at++) {
+    const token = tokens[at];
+    if (SCRIPT_OPTION[tool].test(token)) { at++; script = true; }
+    else if (/^--(?:expression|file)=/.test(token)) script = true;
+    else if (tool === 'sed' && token === '-i' && tokens[at + 1] === '""') at++;
+    else if (token.startsWith('-')) continue;
+    else if (!script) script = true;
+    else files.push(token);
+  }
+  return files.filter(word => word !== "''" && word !== '""');
+};
 const UNSEEN_WRITE = /\.write\(|write_text\(|writeFile/;
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)[\s\S]*?^\s*\2$/gm;
 const SHELL = /^(exec_command|shell|shell_command|local_shell)$/;
@@ -51,17 +68,16 @@ const command = (tool: string, args: Json) => {
   return typeof value === 'string' ? value : Array.isArray(value) ? value.filter(item => typeof item === 'string').join(' ') : '';
 };
 function writes(cmd: string): { created: string[]; changed: string[]; unnamed: boolean; unseen: boolean } {
-  const plain = cmd.replace(HEREDOC, '<<$2$3').replace(QUOTED, "''");
+  const plain = cmd.replace(HEREDOC, '<<$2$3').replace(QUOTED, quoted => quoted.length === 2 ? '""' : "''");
   const created = [...plain.matchAll(REDIRECT)].map(match => match[1]).filter(path => path !== '/dev/null');
   const changed: string[] = [];
   let unnamed = false;
   for (const part of plain.split(/&&|\|\||[;|\n]/)) {
     const [, tool, rest = ''] = WRITER.exec(part.trim()) ?? [];
     const words = rest.split(/\s+/).filter(word => word && !word.startsWith('-'));
-    const files = (tool === 'sed' && !/(?:^|\s)-[ef]\b/.test(rest) ? words.slice(1) : words).filter(word => word !== "''");
     if (tool === 'tee') created.push(...words);
     else if ((tool === 'cp' || tool === 'mv') && words.length > 1) changed.push(words[words.length - 1]);
-    else if ((tool === 'sed' || tool === 'perl') && IN_PLACE.test(rest)) { changed.push(...files); unnamed ||= !files.length; }
+    else if ((tool === 'sed' || tool === 'perl') && IN_PLACE.test(rest)) { const files = operands(tool, rest); changed.push(...files); unnamed ||= !files.length; }
   }
   const named = (paths: string[]) => paths.filter(path => /^[\w./-]+$/.test(path));
   unnamed ||= named(created).length < created.length || named(changed).length < changed.length;
@@ -107,7 +123,8 @@ export default function activate(api: ModAPI) {
       const checker = path && CHECKERS.find(([pattern]) => pattern.test(path))?.[1];
       return path && checker ? [{ path, checker }] : [];
     }).slice(0, FILES);
-    const reports: string[] = [];
+    const reports: Held[] = [];
+    const clean: string[] = [];
     for (const { path, checker } of targets) {
       const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', SCRIPT, 'sh', path, path.slice(path.lastIndexOf('.')), ...checker], timeout_ms: TIMEOUT, max_output_bytes: 16_384 });
       if (!run.ok || run.value.timed_out) continue;
@@ -117,10 +134,11 @@ export default function activate(api: ModAPI) {
       state.known = state.known.filter(entry => entry !== path);
       const failed = code === 5 || code === 6;
       if (code === 0 || code === 3 || (failed && known)) state.known = [...state.known, path].slice(-SEEN);
-      if (code === 3 || (failed && known)) reports.push(text());
-      else if (code === 6) reports.push(`${NEW}${text()}`);
+      if (code === 0) clean.push(path);
+      if (code === 3 || (failed && known)) reports.push({ path, text: text() });
+      else if (code === 6) reports.push({ path, text: `${NEW}${text()}` });
     }
-    return reports;
+    return { reports, clean };
   };
 
   api.intercept('tool', async (e, next) => {
@@ -131,18 +149,21 @@ export default function activate(api: ModAPI) {
     const elsewhere = cmd !== null && (/(?:^|[\s;&|(])(?:cd|pushd)\s/.test(cmd) || typeof field(e.arguments, 'workdir') === 'string');
     const hidden = write && (write.unnamed || write.unseen);
     const named = write && !hidden && !elsewhere ? [...write.created, ...write.changed] : [];
-    const before = write && (hidden || (elsewhere && write.created.length + write.changed.length > 0)) ? listing() : null;
+    const patched = cmd !== null && /(?:^|[\s;&|(])apply_patch\s/.test(cmd) ? edits('apply_patch', cmd) : [];
+    const before = write && (hidden || (elsewhere && write.created.length + write.changed.length + patched.length > 0)) ? listing() : null;
     const result = await next(e);
     const after = before && result.success ? listing() : null;
     const found: [string, boolean][] = !result.success ? []
       : after && before ? [...after].filter(([path, id]) => before.get(path) !== id).map(([path]) => [path, true])
-        : [...named, ...edits(e.tool, e.arguments)].map(path => [path, false]);
-    const loaded: State = { known: [], held: [], ...(api.state.get() as Partial<State> | null) };
+        : [...named, ...(elsewhere ? [] : patched), ...edits(e.tool, e.arguments)].map(path => [path, false]);
+    const stored = api.state.get() as Partial<State> | null;
+    const loaded: State = { known: stored?.known ?? [], pending: stored?.pending ?? [] };
     const state = { ...loaded };
-    const reports = found.length ? check(found, state) : [];
-    const held = caller === 'code_mode' ? [...state.held, ...reports].slice(-FILES) : [];
-    if (JSON.stringify([state.known, held]) !== JSON.stringify([loaded.known, loaded.held])) api.state.set({ known: state.known, held } as unknown as Json);
-    const all = caller === 'model' ? [...state.held, ...reports] : [];
+    const { reports, clean } = found.length ? check(found, state) : { reports: [], clean: [] };
+    const current = [...state.pending.filter(entry => !clean.includes(entry.path) && !reports.some(report => report.path === entry.path)), ...reports];
+    const held = caller === 'code_mode' ? current.slice(-FILES) : [];
+    if (JSON.stringify([state.known, held]) !== JSON.stringify([loaded.known, loaded.pending])) api.state.set({ known: state.known, pending: held } as unknown as Json);
+    const all = caller === 'model' ? current.map(entry => entry.text) : [];
     const introduced = all.filter(entry => !entry.startsWith(NEW));
     const fresh = all.filter(entry => entry.startsWith(NEW)).map(entry => entry.slice(NEW.length));
     const notes = [

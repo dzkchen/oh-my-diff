@@ -2,17 +2,13 @@ use super::WARM;
 use super::evaluate_warm;
 use super::sandboxed;
 use serde_json::json;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 const BUDGET: Duration = Duration::from_secs(2);
-static POOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    POOL.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use super::exclusive_pools;
 
 #[test]
 fn teardown_joins_both_readers_with_writers_still_open() {
@@ -57,7 +53,7 @@ fn teardown_joins_both_readers_with_writers_still_open() {
 
 #[test]
 fn concurrent_inspections_keep_admitted_runners_for_the_first_callback() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     use crate::ModHost;
     use crate::ModOpenOptions;
     use crate::ModStore;
@@ -119,7 +115,7 @@ fn concurrent_inspections_keep_admitted_runners_for_the_first_callback() {
 
 #[test]
 fn mounted_component_refreshes_background_activation_identity() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let mut request = json!({
         "source": "export default api => { const job = api.background('refresh', value => value); api.component('status', {view: () => ({type: 'text', text: job.get().status})}); };",
         "filename": "/fixture/jobs/index.ts", "api": crate::MOD_API_VERSION,
@@ -150,7 +146,7 @@ fn mounted_component_refreshes_background_activation_identity() {
 
 #[test]
 fn reused_process_resets_callback_globals_and_reloads_source() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let mut request = json!({"source":"let count = 0; export default api => api.command('count', () => { globalThis.marker = (globalThis.marker ?? 0) + 1; Array.prototype.marker = (Array.prototype.marker ?? 0) + 1; return { count: ++count, marker: globalThis.marker, intrinsic: [].marker, state: api.state.get() }; });",
         "filename":"/fixture/fresh/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands", "store"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -214,7 +210,7 @@ fn reused_process_resets_callback_globals_and_reloads_source() {
 
 #[test]
 fn reused_process_resends_changed_package_fields_and_replaces_a_runner_that_died_idle() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let mut request = json!({"source":"export default api => api.command('v', () => 1);",
         "filename":"/fixture/kept/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -268,7 +264,7 @@ fn watchdog_kill(key: &str) {
 
 #[test]
 fn a_render_runner_killed_idle_by_the_watchdog_fails_the_next_render_once() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let input = json!({"component":"tool_call"});
     let request = json!({"source":"export default api => api.intercept('render', () => ({ ok: true }));",
         "filename":"/fixture/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["terminal"],
@@ -296,7 +292,7 @@ fn a_render_runner_killed_idle_by_the_watchdog_fails_the_next_render_once() {
 
 #[test]
 fn render_runners_fit_every_rendering_package_without_respawning() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let input = json!({"component":"tool_call"});
     let request = json!({"source":"export default api => api.intercept('render', () => ({ ok: true }));",
         "filename":"/fixture/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["terminal"],
@@ -350,7 +346,7 @@ fn render_runners_fit_every_rendering_package_without_respawning() {
 
 #[test]
 fn reused_process_keeps_each_packages_authority_and_host_identity() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let mut request = json!({"source":"export default api => { if (globalThis.activated) throw new Error('activation_leaked'); globalThis.activated = true; api.command('identity', () => { let writable = true; try { api.state.set(1); } catch { writable = false; } return {settings:api.settings, package:api.package.id, writable, caller:api.host.call('identity')}; }); };",
         "filename":"/fixture/a/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands","store"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -440,7 +436,7 @@ fn a_host_call_batch_is_one_exchange_answered_in_order() {
 
 #[test]
 fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     let mut request = json!({"source":"export default api => api.command('fill', () => { const buffers = []; for (let i = 0; i < 1024; i++) buffers.push(new Uint8Array(1 << 20).fill(1)); return buffers.length; });",
         "filename":"/fixture/memory/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
         "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
@@ -476,7 +472,7 @@ fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
 
 #[test]
 fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
-    let _pool = serial();
+    let _pools = exclusive_pools();
     for mutation in [
         "api.on('terminal', () => {})",
         "api.middleware('approval', () => {})",
@@ -560,6 +556,52 @@ fn render_registration_mutations_are_refused_and_invalidation_retires_runner() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn os_sandbox_denies_host_files_network_and_children() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let secret = temp.path().join("fixture-secret");
+    std::fs::write(&secret, "synthetic secret\n").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = temp.path().join("socket");
+    let _unix = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let mut outsider = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let mut command = sandboxed(&super::runner_path().unwrap()).unwrap();
+    let output = command
+        .env(
+            "OMD_RUNNER_PROBE",
+            format!(
+                "{}|{}|{}|{}",
+                secret.display(),
+                listener.local_addr().unwrap().port(),
+                socket.display(),
+                outsider.id()
+            ),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = outsider.kill();
+    let _ = outsider.wait();
+    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+    for name in [
+        "read", "write", "tcp", "unix", "signal", "kill0", "fork", "exec",
+    ] {
+        assert!(
+            output.contains(&format!("{name}=denied")),
+            "{name}: {output}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&secret).unwrap(),
+        "synthetic secret\n"
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn os_sandbox_denies_host_files_network_and_children() {
     let temp = tempfile::TempDir::new().unwrap();
     let secret = temp.path().join("fixture-secret");

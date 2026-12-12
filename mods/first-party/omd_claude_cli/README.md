@@ -35,9 +35,10 @@ For example, `/claude login work` signs in a second account, whose models appear
 
 Bare `/claude login` uses your normal Claude Code login (`~/.claude`). A named account never touches that login. It
 signs in under its own Claude CLI config directory, `<store>/routes/claude/accounts/NAME` (`CLAUDE_CONFIG_DIR`), with
-its own Keychain item. Each account gets its own route (a model setup in `host.json`), `claude` or `claude-NAME`, and a
-request runs under the account the model belongs to. A model other than an account's default is billed on the shared
-rate. That's the plan, or provider billing if any account uses Console API credits.
+its own saved sign-in (a Keychain item on macOS, `.credentials.json` in that directory on Linux). Each account gets
+its own route (a model setup in `host.json`), `claude` or `claude-NAME`, and a request runs under the account the
+model belongs to. A model other than an account's default is billed on the shared rate.
+That's the plan, or provider billing if any account uses Console API credits.
 
 `/status` shows the plan's 5-hour and weekly limits with reset times, and which billing source is in use. Each account
 has its own row (`Claude`, `Claude (work)`). An expired login or a model your account lacks is refused with a message

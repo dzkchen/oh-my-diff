@@ -78,6 +78,8 @@ pub use outcome::ModCommandOutcome;
 mod package_manager;
 mod process;
 pub use bridge::ModHostCall;
+#[cfg(test)]
+pub(crate) use process::exclusive_pools;
 mod resources;
 mod store;
 pub use resources::ModVirtualReader;
@@ -122,7 +124,7 @@ pub use store::ModStore;
 pub use store::Trust;
 pub(crate) use store::lock as store_lock;
 
-pub const CODEX_HOST_RELEASE: &str = "0.174.0";
+pub const CODEX_HOST_RELEASE: &str = "0.177.1";
 /// The OMD product release: the `codex-omd` crate version is the release version (`release.py check` enforces it).
 pub const OMD_HOST_RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const MOD_API_VERSION: &str = "1.0.0";
@@ -2566,10 +2568,7 @@ impl ModPackage {
                         byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
                     })
                     || name.as_bytes()[0].is_ascii_digit()
-                    || crate::host::RESERVED_EXEC_ENVIRONMENT.contains(&name.as_str())
-                    || crate::host::RESERVED_EXEC_PREFIXES
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix))
+                    || crate::host::reserved_exec_name(name)
             })
             || !self.exec_environment.is_empty() && !self.capabilities.iter().any(|c| c == "exec")
         {

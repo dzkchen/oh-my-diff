@@ -12,7 +12,7 @@ const DELETION = /^\*\*\* Delete File: .*$/gm;
 // Must equal the host's error text (runtime/omd/src/workspace.rs), which is matched verbatim below.
 const INDEX_BOUNDS = 'workspace index exceeds bounds';
 const MENTION = /[\p{L}\p{N}_@+.\/-]{1,240}\.(?:pyi?|[cm]?[jt]sx?|rs|java)(?![\p{L}\p{N}_])/gu;
-const READ_ONLY_TOOLS = new Set(['update_plan', 'view_image', 'tool_search', 'request_user_input', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'list_agents', 'get_context_remaining']);
+const READ_ONLY_TOOLS = new Set(['update_plan', 'view_image', 'tool_search', 'message_userrequest_user_input', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'list_agents', 'get_context_remaining']);
 const strings = (value: Json): string[] => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(strings) : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 const errorText = (entry: string) => entry.slice(entry.indexOf(' ') + 1);
 const difference = (from: string[], minus: string[]) => {

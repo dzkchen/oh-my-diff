@@ -8,12 +8,21 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::io::BufRead;
 use std::io::Write;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
+
+#[cfg(all(
+    target_os = "linux",
+    target_env = "musl",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 const BOOTSTRAP: &str = include_str!("bootstrap.js");
 const DISPATCH: &str = include_str!("dispatch.js");
@@ -28,8 +37,8 @@ const FLAGS: &str = "--single-threaded --no-lazy --disallow-code-generation-from
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
 struct Compiled {
-    code: String,
-    data: Vec<u8>,
+    code: Rc<str>,
+    data: Rc<[u8]>,
 }
 
 /// The fields a reused runner holds, with the request text and assets JSON they add to each callback.
@@ -362,29 +371,35 @@ fn compile<'s>(
     identifier: &str,
     typescript: bool,
 ) -> Option<v8::Local<'s, v8::Module>> {
-    let key = format!("{typescript}:{source}");
-    let cached = CACHE.with_borrow(|(entries, ..)| {
-        entries
-            .get(&key)
-            .map(|entry| (entry.code.clone(), entry.data.clone()))
+    let mut digest = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    digest.update(format!("{typescript}:").as_bytes());
+    digest.update(source.as_bytes());
+    let key = digest
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let cached = CACHE.with_borrow_mut(|(entries, order, _)| {
+        let entry = entries.get(&key)?;
+        if let Some(index) = order.iter().position(|held| *held == key) {
+            order.remove(index);
+            order.push_back(key.clone());
+        }
+        Some((Rc::clone(&entry.code), Rc::clone(&entry.data)))
     });
     // The host lists every module it keeps: stored bytecode where it holds some, `null` otherwise.
     let (offered, stored) = OFFERED
         .with_borrow(|offered| {
             use base64::Engine as _;
-            let offered = offered.as_ref()?;
-            let name = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, key.as_bytes())
-                .as_ref()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            let data = offered.get(&name)?["data"]
-                .as_str()
-                .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
-            Some((name, data))
+            let entry = offered.as_ref()?.get(&key)?;
+            let data = cached.is_none().then(|| entry["data"].as_str()).flatten();
+            let data =
+                data.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok());
+            Some((key.clone(), data))
         })
         .unzip();
-    let stored = stored.flatten().filter(|_| cached.is_none());
+    let stored = stored.flatten();
     let from_store = stored.is_some();
     let (code, data) = match cached {
         Some(entry) => entry,
@@ -410,7 +425,7 @@ fn compile<'s>(
             } else {
                 source.to_owned()
             };
-            (code, stored.unwrap_or_default())
+            (Rc::from(code), Rc::from(stored.unwrap_or_default()))
         }
     };
     let text = string(scope, &code);
@@ -504,11 +519,11 @@ fn compile<'s>(
 }
 
 /// Remembers fresh bytecode in this runner and, when the host asked for this module, reports it to be kept.
-fn record(offered: Option<String>, key: String, code: String, data: &[u8]) {
+fn record(offered: Option<String>, key: String, code: Rc<str>, data: &[u8]) {
     if let Some(name) = offered {
         keep(name, data);
     }
-    remember(key, code, data.to_vec());
+    remember(key, code, Rc::from(data));
 }
 
 fn keep(name: String, data: &[u8]) {
@@ -529,18 +544,22 @@ fn report_compiled() {
     }
 }
 
-fn remember(key: String, code: String, data: Vec<u8>) {
-    let bytes = key.len() + code.len() + data.len();
+fn remember(key: String, code: Rc<str>, data: Rc<[u8]>) {
+    let bytes = code.len() + data.len();
     if bytes > CACHE_LIMIT {
         return;
     }
     CACHE.with_borrow_mut(|(entries, order, total)| {
+        if let Some(entry) = entries.remove(&key) {
+            *total -= entry.code.len() + entry.data.len();
+            order.retain(|held| *held != key);
+        }
         while *total + bytes > CACHE_LIMIT {
             let Some(oldest) = order.pop_front() else {
                 break;
             };
             if let Some(entry) = entries.remove(&oldest) {
-                *total -= oldest.len() + entry.code.len() + entry.data.len();
+                *total -= entry.code.len() + entry.data.len();
             }
         }
         order.push_back(key.clone());
@@ -1036,8 +1055,84 @@ extern "C" fn no_wasm(_: v8::Local<v8::Context>, _: v8::Local<v8::String>) -> bo
     false
 }
 
+/// Test-only: reports which escapes the locked-down runner can make, then exits.
+#[cfg(all(target_os = "linux", debug_assertions))]
+fn probe(targets: &str) -> ! {
+    let mut parts = targets.split('|');
+    let (file, port, socket, pid) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+        parts
+            .next()
+            .and_then(|pid| pid.parse::<i32>().ok())
+            .unwrap_or(1),
+    );
+    let report = |name: &str, result: std::io::Result<()>| match result {
+        Ok(()) => println!("{name}=allowed"),
+        Err(error) => println!("{name}=denied {}", error.raw_os_error().unwrap_or(0)),
+    };
+    report("read", std::fs::read(file).map(drop));
+    report("write", std::fs::write(file, "bad"));
+    report(
+        "tcp",
+        std::net::TcpStream::connect(format!("127.0.0.1:{port}")).map(drop),
+    );
+    report(
+        "unix",
+        std::os::unix::net::UnixStream::connect(socket).map(drop),
+    );
+    report(
+        "signal",
+        if unsafe { libc::kill(pid, 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        },
+    );
+    report(
+        "kill0",
+        if unsafe { libc::kill(0, 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        },
+    );
+    report(
+        "fork",
+        match unsafe { libc::fork() } {
+            0 => std::process::exit(0),
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        },
+    );
+    let _ = std::io::stdout().flush();
+    report(
+        "exec",
+        Err(std::os::unix::process::CommandExt::exec(
+            &mut std::process::Command::new("/bin/true"),
+        )),
+    );
+    std::process::exit(0);
+}
+
 fn main() {
     STARTED.get_or_init(Instant::now);
+    #[cfg(target_os = "linux")]
+    if !codex_omd_sandbox::container_boundary()
+        && let Err(error) = codex_omd_sandbox::lock_runner(
+            std::env::var("OMD_SANDBOX_ABI")
+                .ok()
+                .and_then(|abi| abi.parse().ok()),
+        )
+    {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    if let Some(targets) = std::env::var_os("OMD_RUNNER_PROBE") {
+        probe(&targets.to_string_lossy());
+    }
     if v8::icu::set_common_data_78(deno_core_icudata::ICU_DATA).is_err() {
         eprintln!("mod_runner_failed: ICU data");
         std::process::exit(1);
@@ -1086,7 +1181,6 @@ fn main() {
             continue;
         }
         let reused = request["kept"].is_array();
-        let fresh;
         let assets = if let Some(names) = request["kept"].as_array().cloned() {
             let Some(held) = &mut kept else { break };
             if held.names.as_ref() != Some(&names) {
@@ -1121,8 +1215,7 @@ fn main() {
                     assets: String::new(),
                 });
             }
-            fresh = request["assets"].to_string();
-            fresh.as_str()
+            "null"
         };
         let Some(prepared) = spare.take() else {
             eprintln!("mod_runner_failed: context");

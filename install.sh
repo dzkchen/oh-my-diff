@@ -21,8 +21,16 @@ if [ -z "$OMD_PYTHON" ] && command -v mise >/dev/null 2>&1; then
   candidate=$(mise which python3 2>/dev/null)
   usable "$candidate" && OMD_PYTHON=$candidate
 fi
-if [ -z "$OMD_PYTHON" ] && { [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; }; then
-  echo "omd installer: Oh My Diff supports Apple Silicon macOS only" >&2
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64|Linux/x86_64|Linux/aarch64|Linux/arm64) supported=1 ;;
+  *) supported= ;;
+esac
+if [ -z "$OMD_PYTHON" ] && [ -z "$supported" ]; then
+  echo "omd installer: Oh My Diff supports Apple Silicon macOS and 64-bit Linux (x86_64 or aarch64)" >&2
+  exit 1
+fi
+if [ -z "$OMD_PYTHON" ] && [ "$(uname -s)" = Linux ]; then
+  echo "omd installer: Python 3.12 or newer is required; install it with 'mise use -g python@3.12' or 'uv python install 3.12' (Fedora and RHEL 9: 'sudo dnf install python3.12'), or set OMD_PYTHON to a Python 3.12 or newer, and retry" >&2
   exit 1
 fi
 if [ -z "$OMD_PYTHON" ]; then
@@ -52,6 +60,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import time
 import urllib.error
@@ -69,7 +78,47 @@ MODS_MANIFEST = "omd-mods.json"
 MODS_NAMESPACE = "oh-my-diff-mods"
 MODS_MARKER = ".mods-applying.json"
 RELEASE_HOSTS = ("api.github.com", "localhost", "127.0.0.1")
-TARGET = "aarch64-apple-darwin"
+MACOS_TARGET = "aarch64-apple-darwin"
+TARGETS = {("darwin", "arm64"): MACOS_TARGET,
+           ("linux", "x86_64"): "x86_64-unknown-linux-musl", ("linux", "amd64"): "x86_64-unknown-linux-musl",
+           ("linux", "aarch64"): "aarch64-unknown-linux-musl", ("linux", "arm64"): "aarch64-unknown-linux-musl"}
+SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin"
+OS_RELEASE = ("/etc/os-release", "/usr/lib/os-release")
+LSM_LIST = Path("/sys/kernel/security/lsm")
+PROC_SYS = Path("/proc/sys")
+APPARMOR_PROFILE = Path("/etc/apparmor.d/oh-my-diff-sandbox")
+SYSTEM_HELPER = Path("/usr/local/libexec/oh-my-diff/omd-sandbox")
+STALE_HELPER = "The system copy of the sandbox helper is out of date; run omd-package sandbox enable-namespaces to refresh it."
+SECCOMP_SYSCALLS = {"x86_64": 317, "aarch64": 277}
+LANDLOCK_CREATE_RULESET = 444
+LANDLOCK_CREATE_RULESET_VERSION = 1
+SECCOMP_GET_ACTION_AVAIL = 2
+SECCOMP_RET_USER_NOTIF = 0x7FC00000
+PR_GET_SECCOMP = 21
+OPENSSH_INSTALL = {"debian": "apt install openssh-client", "ubuntu": "apt install openssh-client",
+                   "fedora": "dnf install openssh-clients", "rhel": "dnf install openssh-clients", "centos": "dnf install openssh-clients",
+                   "alpine": "apk add openssh-keygen", "arch": "pacman -S openssh",
+                   "suse": "zypper install openssh-clients", "opensuse": "zypper install openssh-clients"}
+USERNS_PROBE = """import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+uid, gid = os.getuid(), os.getgid()
+NEWUSER_NEWNS, REC_PRIVATE, BIND_REC = 0x10020000, 0x4000 | 0x40000, 0x1000 | 0x4000
+
+
+def mount(source, flags):
+    return libc.mount(source, b"/", None, ctypes.c_ulong(flags), None) == 0
+
+
+def write(path, text):
+    with open(path, "w") as handle:
+        handle.write(text)
+    return True
+
+
+ok = (libc.unshare(NEWUSER_NEWNS) == 0 and write("/proc/self/setgroups", "deny") and write("/proc/self/uid_map", f"{uid} {uid} 1")
+      and write("/proc/self/gid_map", f"{gid} {gid} 1") and mount(None, REC_PRIVATE) and mount(b"/", BIND_REC))
+raise SystemExit(0 if ok else 1)
+"""
 UPDATE_MOD = "omd_update"
 CADENCES = {"daily": 86_400, "weekly": 604_800}
 POLICY = {"checks": ("on", "off"), "auto": ("off", "on"), "channel": ("stable", "prerelease", "nightly"), "cadence": ("daily", "weekly")}
@@ -77,7 +126,7 @@ LINKS = ("codex", "omd-package", "omd-mod-author", "omd", "omd-contract", "omd-m
 UNINSTALL_JOURNAL = ".uninstall.json"
 STORE_SYNC_PENDING = "This release's first-party mod changes apply the next time codex starts with no other OMD session open."
 DAMAGED_EXIT = 3
-UPSTREAM_MINOR = "0.174"
+UPSTREAM_MINOR = "0.177"
 PATH_MARKS = ("# >>> oh my diff >>>", "# <<< oh my diff <<<")
 PROFILE_LABELS = {"platform": "OMD Core", "full": "OMD+"}
 MAX_UNPACKED_BYTES = 1_200_000_000
@@ -133,7 +182,7 @@ def banner(manifest):
     version = f" {manifest['version']}" if manifest else ""
     minor = minor_of(manifest) if manifest else UPSTREAM_MINOR
     side = (paint(f"oh my diff{version}", "1") + paint(" · beta", "2"),
-            paint(f"Codex {minor} with TypeScript mods", "2"), paint("Apple Silicon macOS", "2"))
+            paint(f"Codex {minor} with TypeScript mods", "2"), paint(platform_label(), "2"))
     say()
     for mark, text in zip(MARK if UNICODE else MARK_ASCII, side):
         say(f"  {paint('+', '36')} {paint(mark, '1')}   {text}")
@@ -154,10 +203,20 @@ def run(arguments, *, cwd=None, env=None, damaged=False):
     return result.stdout
 
 
+def management(generation, *arguments):
+    return [sys.executable, "-m", "scripts.profiles", "--prefix", generation / "prefix", "--bin-dir", generation / "bin", *arguments]
+
+
 def package(generation, upstream, bin_dir, *arguments):
-    return run([sys.executable, "-m", "scripts.profiles", "--prefix", generation / "prefix",
-                "--bin-dir", generation / "bin", *arguments],
-               cwd=generation / "prefix/management", env=environment(upstream, bin_dir), damaged=True)
+    return run(management(generation, *arguments), cwd=generation / "prefix/management", env=environment(upstream, bin_dir), damaged=True)
+
+
+def refresh_system_helper(args, result):
+    if not result.get("system_helper_stale") or args.json or not sys.stdin.isatty():
+        return
+    generation = Path(result["active"])
+    subprocess.run([str(item) for item in management(generation, "sandbox", "enable-namespaces")], cwd=generation / "prefix/management",
+                   env=environment(Path(result["upstream"]), args.bin_dir))
 
 
 def atomic_symlink(path, target):
@@ -435,9 +494,194 @@ def shadowing_codex(bin_dir):
 
 
 BASH_PROFILES = (".bash_profile", ".bash_login", ".profile")
+PROC = Path("/proc")
+
+
+def on_linux():
+    return sys.platform.startswith("linux")
+
+
+def host_target():
+    return TARGETS.get(("linux" if on_linux() else sys.platform, platform.machine().lower()))
+
+
+def current_target():
+    found = host_target()
+    if not found:
+        fail(f"Oh My Diff supports Apple Silicon macOS and 64-bit Linux (x86_64 or aarch64); this is {platform.system()} {platform.machine()}.")
+    return found
+
+
+def platform_label():
+    found = host_target()
+    if not found:
+        return "Apple Silicon macOS and 64-bit Linux"
+    return "Apple Silicon macOS" if found == MACOS_TARGET else f"Linux {found.split('-')[0]}"
+
+
+def release_asset(target):
+    return RELEASE_MANIFEST if target == MACOS_TARGET else f"omd-release-{target}.json"
+
+
+def distro_ids():
+    for name in OS_RELEASE:
+        try:
+            lines = Path(name).read_text().splitlines()
+        except OSError:
+            continue
+        values = dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+        return [word for key in ("ID", "ID_LIKE") for item in shlex.split(values.get(key, "")) for word in item.split()]
+    return []
+
+
+def as_root(command):
+    return command if os.geteuid() == 0 else f"sudo {command}"
+
+
+def ssh_keygen():
+    if host_target() == MACOS_TARGET:
+        return "/usr/bin/ssh-keygen"
+    found = shutil.which("ssh-keygen", path=SYSTEM_PATH) or root_owned(shutil.which("ssh-keygen"))
+    if found:
+        return found
+    command = next((OPENSSH_INSTALL[item] for item in distro_ids() if item in OPENSSH_INSTALL), None)
+    fail("ssh-keygen is missing, and Oh My Diff needs it to verify the release signature. "
+         + (f"Install the OpenSSH client:\n\n      {as_root(command)}\n\n    " if command
+            else "Install your distribution's OpenSSH client package, which provides ssh-keygen, ")
+         + "then run the installer again.")
+
+
+def root_owned(path):
+    if not path:
+        return None
+    real = os.path.realpath(path)
+    try:
+        if any(info.st_uid != 0 or info.st_mode & 0o022 for info in (os.stat(real), os.stat(os.path.dirname(real)))):
+            return None
+    except OSError:
+        return None
+    return real
+
+
+def sandbox_probe():
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    abi = libc.syscall(LANDLOCK_CREATE_RULESET, None, 0, LANDLOCK_CREATE_RULESET_VERSION)
+    landlock = abi if abi >= 1 else -ctypes.get_errno()
+    action = ctypes.c_uint32(SECCOMP_RET_USER_NOTIF)
+    number = SECCOMP_SYSCALLS.get(os.uname().machine)
+    if libc.prctl(PR_GET_SECCOMP, 0, 0, 0, 0) < 0 or number is None:
+        notification = -errno.ENOSYS
+    else:
+        notification = 0 if libc.syscall(number, SECCOMP_GET_ACTION_AVAIL, 0, ctypes.byref(action)) == 0 else -ctypes.get_errno()
+    try:
+        namespaces = subprocess.run([sys.executable, "-I", "-c", USERNS_PROBE], capture_output=True, timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        namespaces = False
+    return {"landlock": landlock, "notification": notification, "namespaces": namespaces}
+
+
+def sysctl(name):
+    try:
+        return (PROC_SYS / name.replace(".", "/")).read_text().strip()
+    except OSError:
+        return None
+
+
+def lsm_line():
+    try:
+        listed = [item for item in LSM_LIST.read_text().strip().split(",") if item not in ("capability", "landlock")]
+    except OSError:
+        listed = []
+    return "lsm=" + ",".join(["landlock", *listed]) if listed else "lsm=landlock,<the modules listed by: cat /sys/kernel/security/lsm>"
+
+
+def landlock_problem(code):
+    release = os.uname().release
+    wsl = "microsoft" in release.lower()
+    if wsl and release.endswith("-Microsoft"):
+        return (f"Landlock is missing: WSL 1 (Linux {release}) has no Linux kernel of its own. Convert this distribution to WSL 2 "
+                "from Windows with wsl --set-version <distro> 2, then run the installer again.")
+    if wsl and code == -errno.ENOSYS:
+        return (f"Landlock is missing: the WSL 2 kernel Linux {release} has none. Update it from Windows with wsl --update, "
+                "then run wsl --shutdown and run the installer again.")
+    if wsl and code == -errno.EOPNOTSUPP:
+        return (f"Landlock is built into Linux {release} but turned off. Enable it in the kernel's lsm list: add "
+                f"kernelCommandLine = {lsm_line()} under [wsl2] in %UserProfile%\\.wslconfig on Windows, then run wsl --shutdown.")
+    if code == -errno.ENOSYS:
+        return (f"Landlock is missing: Linux {release} has none (it needs Linux 5.13 or later built with CONFIG_SECURITY_LANDLOCK). "
+                "Install a newer kernel, then reboot.")
+    if code == -errno.EOPNOTSUPP:
+        ids = distro_ids()
+        fix = (as_root(f'grubby --update-kernel=ALL --args="{lsm_line()}"') if {"fedora", "rhel", "centos"} & set(ids)
+                else f"add {lsm_line()} to GRUB_CMDLINE_LINUX in /etc/default/grub and run {as_root('update-grub')}"
+                if {"debian", "ubuntu"} & set(ids) else f"add {lsm_line()} to your boot loader's kernel command line")
+        return f"Landlock is built into Linux {release} but turned off. Enable it in the kernel's lsm list: {fix}. Then reboot."
+    return (f"Landlock is blocked here ({os.strerror(-code)}). A container's seccomp profile can hide it: run the installer on the host, "
+            "or allow landlock_create_ruleset, landlock_add_rule and landlock_restrict_self in the container's seccomp profile.")
+
+
+def notification_problem(code):
+    return (f"seccomp user notification is unavailable ({os.strerror(-code)}). It needs Linux 5.0 or later, and a container's seccomp "
+            "profile can block it: run the installer on the host, or allow the seccomp system call in the container's seccomp profile.")
+
+
+def namespace_note():
+    if sysctl("kernel.apparmor_restrict_unprivileged_userns") == "1":
+        why = ("kernel.apparmor_restrict_unprivileged_userns=1 (Ubuntu 23.10 and later) lets a program use user namespaces only when an "
+               "AppArmor profile allows it. After the install, run omd-package sandbox enable-namespaces: it asks before it uses sudo to add "
+               "a root-owned copy of the Oh My Diff sandbox helper and a profile that lets only that copy create user namespaces, as Ubuntu allows for bwrap.")
+    elif sysctl("kernel.unprivileged_userns_clone") == "0":
+        why = f"kernel.unprivileged_userns_clone=0 turns them off. Run {as_root('sysctl -w kernel.unprivileged_userns_clone=1')}."
+    elif sysctl("user.max_user_namespaces") == "0":
+        why = f"user.max_user_namespaces=0 turns them off. Run {as_root('sysctl -w user.max_user_namespaces=15000')}."
+    else:
+        why = ("A container's seccomp profile blocks them (Docker's default does). Run the installer on the host, or use a profile that "
+               "allows unshare and clone with CLONE_NEWUSER.")
+    return ("Unprivileged user namespaces don't work here, so the sandbox falls back to a weaker layer: a mod command can't create entries "
+            "directly in the top folder of a workspace that holds .git, and programs that open terminals, such as tmux or script, fail "
+            f"inside it. {why}")
+
+
+def sandbox_preflight():
+    found = sandbox_probe()
+    problems = [problem(found[key]) for key, problem in (("landlock", landlock_problem), ("notification", notification_problem)) if found[key] < 0]
+    if problems:
+        fail("The Linux sandbox can't run here, so Oh My Diff can't run mod commands safely; nothing was installed.\n"
+             + "\n".join(textwrap.fill(problem, 100, initial_indent="    - ", subsequent_indent="      ") for problem in problems))
+    step("Sandbox", f"Landlock {found['landlock']}, seccomp notifications" + (", user namespaces" if found["namespaces"] else ""))
+    if not found["namespaces"]:
+        step("User namespaces", "unavailable", "!")
+        say(textwrap.fill(namespace_note(), 100, initial_indent="      ", subsequent_indent="      "))
+
+
+def xdg(name, fallback):
+    value = os.environ.get(name, "")
+    return Path(value) if Path(value).is_absolute() else Path.home() / fallback
+
+
+def default_root():
+    return (xdg("XDG_DATA_HOME", ".local/share") if on_linux() else Path.home() / ".local/share") / "oh-my-diff"
+
+
+def default_bin_dir():
+    return xdg("XDG_BIN_HOME", ".local/bin") if on_linux() else Path.home() / ".local/bin"
+
+
+def staging(prefix):
+    folder = xdg("XDG_CACHE_HOME", ".cache") / "oh-my-diff" if on_linux() else None
+    try:
+        if folder:
+            folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        folder = None
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=folder)
 
 
 def shell_profiles():
+    if on_linux():
+        return {"zsh": Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc", "bash": Path.home() / ".bashrc",
+                "fish": xdg("XDG_CONFIG_HOME", ".config") / "fish/conf.d/oh-my-diff.fish"}
     bash = next((Path.home() / name for name in BASH_PROFILES if (Path.home() / name).exists()), Path.home() / BASH_PROFILES[0])
     return {"zsh": Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc", "bash": bash,
             "fish": Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "fish/config.fish"}
@@ -501,7 +745,11 @@ def remove_path(bin_dir):
     for profile in sorted(candidates):
         if has_path(bin_dir, profile):
             try:
-                profile.write_text(profile.read_text().replace(path_block(bin_dir, profile), ""))
+                remaining = profile.read_text().replace(path_block(bin_dir, profile), "")
+                if on_linux() and profile.name == "oh-my-diff.fish" and not remaining.strip():
+                    profile.unlink()
+                else:
+                    profile.write_text(remaining)
             except (OSError, ValueError):
                 continue
             changed.append(str(profile))
@@ -546,10 +794,11 @@ def replace_anyway(args, problem, action):
 def install(args, root, current, damage=None):
     if bool(args.asset_url) != bool(args.asset_sha256):
         fail("Pass --asset-url and --asset-sha256 together; nothing was installed.")
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
-        fail("Oh My Diff supports Apple Silicon macOS only.")
+    target = current_target()
     if damage:
         replace_anyway(args, damage, "Replace it")
+    if target != MACOS_TARGET:
+        ssh_keygen()
     url, expected = args.asset_url, args.asset_sha256
     carried = policy(installation(root, current)[2]) if current else {}
     channel = args.channel or (policy(installation(root, current)[2])["channel"] if current else "stable")
@@ -561,10 +810,12 @@ def install(args, root, current, damage=None):
         if not newest:
             fail(f"No Oh My Diff {channel} release is published yet; nothing was installed.")
         manifest = release_manifest(newest)
-        if manifest["target"] != TARGET:
+        if manifest["target"] != target:
             fail(f"release is built for {manifest['target']}")
         url, expected = manifest["url"], manifest["sha256"]
     banner(manifest)
+    if target != MACOS_TARGET:
+        sandbox_preflight()
     stopped, shown = threading.Event(), threading.Event()
 
     def progress(copied, total):
@@ -572,7 +823,7 @@ def install(args, root, current, damage=None):
             fail("download cancelled")
         if shown.is_set():
             download_progress(copied, total)
-    with tempfile.TemporaryDirectory(prefix="omd-https-install-") as temporary, ThreadPoolExecutor(1) as pool:
+    with staging("omd-https-install-") as temporary, ThreadPoolExecutor(1) as pool:
         archive = Path(temporary) / "package.tar.xz"
         downloading = pool.submit(download, url, expected, archive, progress, stopped)
         try:
@@ -622,6 +873,8 @@ def installed(result):
         step("Moved aside", moved, "!")
     if result["store_sync_pending"]:
         step("Mod changes waiting", "they apply when codex starts with no other OMD session open", "!")
+    if result.get("system_helper_stale"):
+        step("Sandbox helper", "the system copy is out of date; run omd-package sandbox enable-namespaces", "!")
     if added := result.get("path_added_to"):
         step("Added to PATH", tilde(added))
     say()
@@ -679,7 +932,7 @@ def transaction(args, root, current, archive, url, expected, profile, upstream, 
         upstream = upstream | {"path": str(retain(root, Path(upstream["path"])))}
     previous = receipt(current) if current else {}
     releases_url = release_source(args.releases_url or previous.get("releases_url") or RELEASES_URL)
-    with tempfile.TemporaryDirectory(prefix="omd-https-install-") as temporary:
+    with staging("omd-https-install-") as temporary:
         pending("Unpacking")
         payload = extract(archive, Path(temporary) / "unpacked")
         step("Unpacked package")
@@ -747,7 +1000,18 @@ def transaction(args, root, current, archive, url, expected, profile, upstream, 
         return {"installed": profile, "profile_label": PROFILE_LABELS[profile], "version": record["version"],
                 "active": str(generation), "previous": str(current) if current else None, "changes": installed.get("changes"),
                 "upstream": upstream["path"], "bin_dir": str(args.bin_dir), "store_sync_pending": deferred,
-                "moved_aside": [f"{path} -> {path}.before-omd" for path in displaced]}
+                "moved_aside": [f"{path} -> {path}.before-omd" for path in displaced],
+                **({"system_helper_stale": True} if stale_system_helper(generation) else {})}
+
+
+def stale_system_helper(generation):
+    helper = generation / "prefix/artifacts/omd-sandbox"
+    if not APPARMOR_PROFILE.is_file() or not helper.is_file():
+        return False
+    try:
+        return digest(SYSTEM_HELPER) != digest(helper)
+    except OSError:
+        return True
 
 
 def prune(root, current, args):
@@ -897,8 +1161,10 @@ def rollback(args, root, bin_dir, current):
     settled(root, receipt(previous)["version"], held={"version": receipt(current)["version"]})
     (root / "update/ready.json").unlink(missing_ok=True)
     restored = {"restored": str(previous), "version": receipt(previous).get("version"), "profile": target["profile"],
-                "profile_label": PROFILE_LABELS[target["profile"]]}
-    report(args, restored, f"Rolled back to Oh My Diff {restored['version']} ({restored['profile_label']}).")
+                "profile_label": PROFILE_LABELS[target["profile"]],
+                **({"system_helper_stale": True} if stale_system_helper(previous) else {})}
+    report(args, restored, f"Rolled back to Oh My Diff {restored['version']} ({restored['profile_label']})."
+           + (f"\n{STALE_HELPER}" if restored.get("system_helper_stale") else ""))
 
 
 def uninstall(args, root, bin_dir, current, damage=None):
@@ -917,7 +1183,7 @@ def uninstall(args, root, bin_dir, current, damage=None):
         replace_anyway(args, damage, "Remove it")
         refuse_sessions(root, args.session)
         restore_links(root, bin_dir)
-        result = uninstalled(root, bin_dir, purge)
+        result = left_profile(uninstalled(root, bin_dir, purge))
         return report(args, result, uninstall_text(result))
     write_json(update_dir(root) / "journal.json", {"uninstall": current.name, "bin_dir": str(bin_dir), "purge": purge})
     try:
@@ -945,8 +1211,14 @@ def uninstall(args, root, bin_dir, current, damage=None):
             (root / "update/journal.json").unlink()
         raise
     restored = bin_dir / "codex" if upstream.parent == root / "upstream" else upstream
-    result = uninstalled(root, bin_dir, purge) | {"restored_upstream": str(restored)}
+    result = left_profile(uninstalled(root, bin_dir, purge) | {"restored_upstream": str(restored)})
     report(args, result, uninstall_text(result))
+
+
+def left_profile(result):
+    if APPARMOR_PROFILE.is_file():
+        result["sandbox_profile_left"] = f"sudo apparmor_parser -R {APPARMOR_PROFILE} && sudo rm -f {APPARMOR_PROFILE} {SYSTEM_HELPER}"
+    return result
 
 
 def uninstalled(root, bin_dir, purge=False):
@@ -1029,13 +1301,22 @@ def text(value, limit):
     return value[:limit] if isinstance(value, str) else ""
 
 
+def process_name(pid):
+    if on_linux():
+        try:
+            return (PROC / str(pid) / "comm").read_text().strip()
+        except OSError:
+            return ""
+    return subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+
 def sessions(root, own):
     live = {}
     for marker in (root / "sessions").iterdir() if (root / "sessions").is_dir() else ():
         pid = int(marker.name) if marker.name.isdigit() else 0
         if not pid or pid == own:
             continue
-        name = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        name = process_name(pid)
         if name and (Path(name).name == "codex" or time.time() - marker.stat().st_mtime < 60):
             try:
                 live[pid] = marker.read_text().strip()
@@ -1106,7 +1387,7 @@ def release_entry(item):
     if not version_key(version) or item.get("draft"):
         return None
     assets = {asset.get("name"): asset for asset in item.get("assets") or [] if isinstance(asset, dict)}
-    if RELEASE_MANIFEST in assets:
+    if release_asset(current_target()) in assets:
         return {"version": version, "prerelease": bool(item.get("prerelease")), "notes": text(item.get("body"), 1500),
                 "page": text(item.get("html_url"), 300), "assets": assets}
 
@@ -1134,7 +1415,7 @@ def signed(body, signature, namespace=SIGNING_NAMESPACE):
         signers, detached = Path(temporary) / "signers", Path(temporary) / "manifest.sig"
         signers.write_text("".join(f'release namespaces="{namespace}" {key}\n' for key in RELEASE_KEYS))
         detached.write_bytes(signature)
-        return subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", signers, "-I", "release",
+        return subprocess.run([ssh_keygen(), "-Y", "verify", "-f", signers, "-I", "release",
                                "-n", namespace, "-s", detached], input=body, capture_output=True).returncode == 0
 
 
@@ -1159,7 +1440,7 @@ def signed_record(label, assets, manifest, namespace, valid):
 
 def release_manifest(release):
     record, located = signed_record(
-        f"release {release['version']}", release["assets"], RELEASE_MANIFEST, SIGNING_NAMESPACE,
+        f"release {release['version']}", release["assets"], release_asset(current_target()), SIGNING_NAMESPACE,
         lambda record: record.get("version") == release["version"] and isinstance(record.get("artifacts"), dict)
         and all(isinstance(record.get(name), str) for name in ("target", "upstream_tag", "mod_api")))
     return {key: record[key] for key in ("version", "target", "upstream_tag", "mod_api", "sha256")} | located
@@ -1292,7 +1573,7 @@ def save(root, **changes):
 
 
 def blockers(args, current, manifest):
-    reasons = [] if manifest["target"] == TARGET else [f"built for {manifest['target']}"]
+    reasons = [] if manifest["target"] == current_target() else [f"built for {manifest['target']}"]
     try:
         upstream_binary(args, current, minor_of(manifest))
     except (OSError, ValueError) as error:
@@ -1461,7 +1742,7 @@ def apply_mods(args, root, current, mods):
                 and manifest.get("sha256") == mods["sha256"] and manifest.get("omd") == installation(root, current)[1]["version"]):
             fail("the mod bundle manifest no longer verifies for this installation; run omd update check")
         upstream = Path(upstream_binary(args, current)["path"])
-        with tempfile.TemporaryDirectory(prefix="omd-mods-") as temporary:
+        with staging("omd-mods-") as temporary:
             if not (archive := staged(root, mods)):
                 archive = Path(temporary) / "bundle.tar.xz"
                 download(mods["url"], mods["sha256"], archive)
@@ -1736,7 +2017,8 @@ def launch(args, root, current):
     except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
         print(f"Oh My Diff update failed; {record['version']} stays installed: {error}", file=sys.stderr)
         return
-    print(f"Oh My Diff {ready} is installed." + (f" {STORE_SYNC_PENDING}" if result["store_sync_pending"] else ""), file=sys.stderr)
+    print(f"Oh My Diff {ready} is installed." + (f" {STORE_SYNC_PENDING}" if result["store_sync_pending"] else "")
+          + (f" {STALE_HELPER}" if result.get("system_helper_stale") else ""), file=sys.stderr)
 
 
 def latest_summary(status):
@@ -1798,7 +2080,8 @@ def update_text(action, result):
         return "\n".join(lines or ["Updated the mod directory."])
     if "active" in result:
         return "\n".join([f"Oh My Diff {result['version']} ({result['profile_label']}) is installed. Restart codex to use it.",
-                          *([STORE_SYNC_PENDING] if result.get("store_sync_pending") else []), *change_lines(result["changes"])])
+                          *([STORE_SYNC_PENDING] if result.get("store_sync_pending") else []),
+                          *([STALE_HELPER] if result.get("system_helper_stale") else []), *change_lines(result["changes"])])
     return f"Oh My Diff {result['installed']}: " + (
         "up to date" if result["up_to_date"] else
         f"the check failed: {result['error']}")
@@ -1814,6 +2097,9 @@ def uninstall_text(result):
         lines.append(f"Removed OMD from PATH in {', '.join(map(tilde, result['path_removed_from']))}.")
     if result.get("restored_upstream"):
         lines.append(f"codex now runs {tilde(result['restored_upstream'])}.")
+    if result.get("sandbox_profile_left"):
+        lines.append(f"The AppArmor profile {APPARMOR_PROFILE} is still installed, shared by every user on this machine, and needs root to remove; "
+                     f"run: {result['sandbox_profile_left']}")
     return "\n".join(lines)
 
 
@@ -1853,7 +2139,7 @@ def main():
         fail("Python 3.12 or newer is required for verified archive extraction")
     parser = Parser(
         prog="install.sh",
-        description="Install, update and roll back Oh My Diff on Apple Silicon macOS",
+        description=f"Install, update and roll back Oh My Diff on {platform_label()}",
         epilog="omd update [now|status|check|enable|disable|rollback], omd update checks on|off, "
                "omd update channel stable|prerelease|nightly, omd update cadence daily|weekly, omd update pin VERSION|none")
     parser.add_argument("command", nargs="?", choices=("install", "status", "rollback", "uninstall", "update", "tick", "launch"),
@@ -1869,12 +2155,12 @@ def main():
     parser.add_argument("--yes", action="store_true", help="answer yes to prompts: update despite incompatible mods, replace or remove a damaged installation")
     parser.add_argument("--json", action="store_true", help="print the result as JSON instead of text")
     parser.add_argument("--upstream", type=Path)
-    parser.add_argument("--root", type=Path, default=Path.home() / ".local/share/oh-my-diff")
+    parser.add_argument("--root", type=Path, default=default_root())
     parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--purge", action="store_true", help="with uninstall, also remove OMD mod data and saved sign-ins; Codex data stays")
     parser.add_argument("--session", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--unattended", action="store_true", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     if args.action and args.command != "update":
         parser.error("only update takes an action")
     if args.purge and args.command != "uninstall":
@@ -1888,7 +2174,7 @@ def main():
     if damage and not (args.bin_dir or recorded) and args.command in ("install", "uninstall"):
         fail(f"The installation is damaged ({damage}) and no receipt names its command folder; pass --bin-dir with the folder "
              "that holds OMD's codex link, such as ~/.local/bin.")
-    args.bin_dir = Path(args.bin_dir or recorded or Path.home() / ".local/bin").expanduser().resolve()
+    args.bin_dir = Path(args.bin_dir or recorded or default_bin_dir()).expanduser().resolve()
     if root == Path(root.anchor) or args.bin_dir == Path(args.bin_dir.anchor):
         fail("installation paths must not be filesystem roots")
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser().resolve()
@@ -1924,6 +2210,7 @@ def main():
         elif args.command == "update" and args.action != "rollback":
             result = manual(args, root, current)
             report(args, result, update_text(args.action or "now", result))
+            refresh_system_helper(args, result)
         elif args.command == "install":
             install(args, root, current, damage)
         elif args.command == "status":
@@ -1960,6 +2247,9 @@ if __name__ == "__main__":
     except (OSError, ValueError, RuntimeError, tarfile.TarError) as error:
         say(f"  {paint('✗', '31')} {error}")
         raise SystemExit(1) from error
+    except KeyboardInterrupt:
+        say("Cancelled.")
+        raise SystemExit(130) from None
 PY
 }
 install_main "$@"

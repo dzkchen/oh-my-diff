@@ -14,7 +14,7 @@ const ACCOUNT = /^[a-z][a-z0-9_-]{0,23}$/;
 const MODELS = 16;
 const SIZES = [128_000, 200_000, 272_000, 400_000, 1_000_000];
 const LOCAL_SIZES = [4096, 8192, 32_768, 131_072];
-const NODE_MISSING = 'Node.js was not found on PATH. Install it (brew install node, or from nodejs.org), restart OMD, then try again.';
+const NODE_MISSING = 'Node.js was not found on PATH. Install it with your package manager or from nodejs.org, restart OMD, then try again.';
 const PANEL = { command: 'omd_profiles:profile', args: 'panel' };
 const utf8 = new TextEncoder();
 const clip = (text: string, max: number) => text.slice(0, utf8.encodeInto(text, new Uint8Array(max)).read);

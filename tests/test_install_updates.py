@@ -1,4 +1,6 @@
+import argparse
 import contextlib
+import errno
 import importlib.util
 import io
 import json
@@ -8,6 +10,8 @@ import pty
 import re
 import select
 import shutil
+import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -19,9 +23,12 @@ import urllib.error
 import unittest
 from unittest.mock import patch
 
-
+from scripts import install_support
 
 ROOT = Path(__file__).resolve().parents[1]
+MACOS = "aarch64-apple-darwin"
+LINUX_X86 = "x86_64-unknown-linux-musl"
+LINUX_ARM = "aarch64-unknown-linux-musl"
 
 
 def signing_key(directory):
@@ -46,15 +53,16 @@ def installer():
     return module
 
 
-def release(version, prerelease=False, **manifest):
-    name = f"oh-my-diff-{version}.tar.xz"
+def release(version, prerelease=False, host=MACOS, **manifest):
+    name = f"oh-my-diff-{version}.tar.xz" if host == MACOS else f"oh-my-diff-{version}-{host}.tar.xz"
+    document = "omd-release.json" if host == MACOS else f"omd-release-{host}.json"
     return {"tag_name": f"v{version}", "draft": False, "prerelease": prerelease, "body": f"notes {version}",
             "html_url": f"https://example.test/{version}", "assets": [
-                {"name": "omd-release.json", "browser_download_url": f"https://example.test/{version}/omd-release.json"},
-                {"name": "omd-release.json.sig", "browser_download_url": f"https://example.test/{version}/omd-release.json.sig"},
+                {"name": document, "browser_download_url": f"https://example.test/{version}/{document}"},
+                {"name": document + ".sig", "browser_download_url": f"https://example.test/{version}/{document}.sig"},
                 {"name": name, "browser_download_url": f"https://example.test/{version}/{name}",
                  "digest": f"sha256:{manifest.get('sha256', 'a' * 64)}"}],
-            "manifest": {"schema": 1, "version": version, "target": "aarch64-apple-darwin", "upstream_tag": "rust-v0.162.0",
+            "manifest": {"schema": 1, "version": version, "target": host, "upstream_tag": "rust-v0.162.0",
                          "mod_api": "1.0.0", "node": "24.18.0", "archive": name, "sha256": "a" * 64,
                          "artifacts": {"codex": "c" * 64}, **manifest}}
 
@@ -84,7 +92,7 @@ class UpdateSelection(unittest.TestCase):
 
     def setUp(self):
         self.module = installer()
-        self.temporary = tempfile.TemporaryDirectory(prefix="omd-update-test-", dir="/private/tmp")
+        self.temporary = tempfile.TemporaryDirectory(prefix="omd-update-test-", dir=install_support.scratch_root())
         self.root = Path(self.temporary.name).resolve()
         self.current = self.root / "releases" / ("0" * 32)
         store = self.root / "stores/platform"
@@ -108,15 +116,19 @@ class UpdateSelection(unittest.TestCase):
         self.module.user_mods = lambda record, store, mod_api: []
         self.module.node_binary = lambda *arguments: Path("/usr/bin/true")
         self.module.upstream_binary = self.upstream
-        self.home = Path(tempfile.mkdtemp(prefix="omd-home-", dir="/private/tmp")).resolve()
+        self.pin(MACOS)
+        self.home = Path(tempfile.mkdtemp(prefix="omd-home-", dir=install_support.scratch_root())).resolve()
         self.addCleanup(shutil.rmtree, self.home, True)
         patch.dict(os.environ, {"HOME": str(self.home)}).start()
         self.addCleanup(patch.stopall)
-        for name in ("SHELL", "ZDOTDIR", "XDG_CONFIG_HOME"):
+        for name in ("SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_BIN_HOME", "XDG_CACHE_HOME"):
             os.environ.pop(name, None)
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def pin(self, target):
+        patch.object(self.module, "host_target", return_value=target).start()
 
     def write_settings(self):
         store = self.root / "stores/platform"
@@ -176,9 +188,7 @@ class UpdateSelection(unittest.TestCase):
             with self.subTest(channel=channel):
                 args = types.SimpleNamespace(asset_url=None, asset_sha256=None, releases_url="https://localhost/releases",
                                              channel=channel, session=None, json=True, bin_dir=self.root / "bin")
-                with patch.object(self.module.platform, "system", return_value="Darwin"), \
-                        patch.object(self.module.platform, "machine", return_value="arm64"), \
-                        patch.object(self.module, "profile_choice", return_value="platform"), \
+                with patch.object(self.module, "profile_choice", return_value="platform"), \
                         patch.object(self.module, "path_plan", return_value={"shadowing": None, "profile": None, "write": False, "present": False}), \
                         patch.object(self.module, "refuse_sessions"), patch.object(self.module, "download", return_value=0) as download, \
                         patch.object(self.module, "transaction", return_value={}), patch.object(self.module, "set_policy") as policy, \
@@ -353,6 +363,7 @@ class UpdateSelection(unittest.TestCase):
             with self.subTest(path=path), patch.dict(os.environ, {"PATH": path}):
                 self.assertEqual(self.module.shadowing_codex(bin_dir), expected)
 
+    @patch("sys.platform", "darwin")
     def test_path_setup_asks_once_edits_one_marked_block_and_uninstall_removes_it(self):
         other, bin_dir, elsewhere = self.root / "other", self.root / "bin", self.root / "elsewhere"
         for directory in (other, bin_dir, elsewhere):
@@ -392,6 +403,7 @@ class UpdateSelection(unittest.TestCase):
         with patch.dict(os.environ, {"PATH": str(other), "SHELL": "/bin/tcsh"}), self.terminal("\n"):
             self.assertEqual(self.module.path_plan(args)["write"], False)
 
+    @patch("sys.platform", "darwin")
     def test_bash_keeps_its_existing_startup_file_and_odd_folders_are_quoted(self):
         (self.home / ".profile").write_text("export LANG=C\n")
         with patch.dict(os.environ, {"SHELL": "/bin/bash"}):
@@ -400,6 +412,51 @@ class UpdateSelection(unittest.TestCase):
         self.assertEqual(self.module.path_line(odd, self.home / ".zshrc"), "export PATH='/opt/it'\"'\"'s $HOME':\"$PATH\"")
         script = f"{self.module.path_line(odd, self.home / '.zshrc')}; printf %s \"${{PATH%%:*}}\""
         self.assertEqual(subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True).stdout, str(odd))
+
+    def test_linux_keeps_omd_folders_under_the_xdg_directories_and_macos_ignores_them(self):
+        data, bin_home, cache, config = (self.root / name for name in ("data", "bin-home", "cache", "config"))
+        xdg = {"XDG_DATA_HOME": str(data), "XDG_BIN_HOME": str(bin_home), "XDG_CACHE_HOME": str(cache), "XDG_CONFIG_HOME": str(config)}
+        with patch.dict(os.environ, xdg), patch("sys.platform", "linux"):
+            self.assertEqual((self.module.default_root(), self.module.default_bin_dir()), (data / "oh-my-diff", bin_home))
+            self.assertEqual(self.module.shell_profiles(), {"zsh": self.home / ".zshrc", "bash": self.home / ".bashrc",
+                                                            "fish": config / "fish/conf.d/oh-my-diff.fish"})
+            with self.module.staging("omd-test-") as staged:
+                self.assertEqual(Path(staged).parent, cache / "oh-my-diff")
+        with patch.dict(os.environ, {name: "relative" for name in xdg}), patch("sys.platform", "linux"):
+            self.assertEqual((self.module.default_root(), self.module.default_bin_dir()),
+                             (self.home / ".local/share/oh-my-diff", self.home / ".local/bin"))
+            self.assertEqual(self.module.shell_profiles()["fish"], self.home / ".config/fish/conf.d/oh-my-diff.fish")
+            with self.module.staging("omd-test-") as staged:
+                self.assertEqual(Path(staged).parent, self.home / ".cache/oh-my-diff")
+        with patch.dict(os.environ, xdg), patch("sys.platform", "darwin"):
+            self.assertEqual((self.module.default_root(), self.module.default_bin_dir()),
+                             (self.home / ".local/share/oh-my-diff", self.home / ".local/bin"))
+            self.assertEqual(self.module.shell_profiles(), {"zsh": self.home / ".zshrc", "bash": self.home / ".bash_profile",
+                                                            "fish": config / "fish/config.fish"})
+            with self.module.staging("omd-test-") as staged:
+                self.assertEqual(Path(staged).parent.resolve(), Path(tempfile.gettempdir()).resolve())
+
+    def test_linux_path_setup_uses_bashrc_and_a_fish_file_that_uninstall_deletes(self):
+        other, bin_dir = self.root / "other", self.root / "bin"
+        for directory in (other, bin_dir):
+            directory.mkdir()
+        (other / "codex").write_text("#!/bin/sh\n")
+        (other / "codex").chmod(0o755)
+        args = types.SimpleNamespace(bin_dir=bin_dir)
+        (self.home / ".bash_profile").write_text("export LANG=C\n")
+        for shell, profile, line in (("bash", self.home / ".bashrc", f'export PATH={bin_dir}:"$PATH"'),
+                                     ("zsh", self.home / ".zshrc", f'export PATH={bin_dir}:"$PATH"'),
+                                     ("fish", self.home / ".config/fish/conf.d/oh-my-diff.fish", f"fish_add_path --global --move --path {bin_dir}")):
+            with self.subTest(shell=shell), patch.dict(os.environ, {"PATH": str(other), "SHELL": f"/bin/{shell}"}), patch("sys.platform", "linux"):
+                with self.terminal("y\n"):
+                    plan = self.module.path_plan(args)
+                self.assertEqual((plan["write"], plan["profile"]), (True, profile))
+                self.assertTrue(self.module.add_path(bin_dir, profile))
+                self.assertEqual(profile.read_text().count(line), 1)
+                self.assertEqual(self.module.remove_path(bin_dir), [str(profile)])
+                self.assertEqual(profile.exists(), shell != "fish")
+                self.assertEqual(profile.read_text() if profile.exists() else "", "")
+        self.assertEqual((self.home / ".bash_profile").read_text(), "export LANG=C\n")
 
     def test_path_setup_does_not_ask_when_omd_comes_first_and_a_missing_profile_is_created(self):
         bin_dir = self.root / "bin"
@@ -546,6 +603,48 @@ class UpdateSelection(unittest.TestCase):
             self.module.manual(args, self.root, self.current)
         summary = self.module.latest_summary(self.module.manual(types.SimpleNamespace(action="status", value=None), self.root, self.current))
         self.assertEqual(summary, "0.2.0 can't be installed: built for x86_64-apple-darwin")
+
+    def test_linux_reads_its_own_targets_manifest_and_archive(self):
+        for target in (LINUX_X86, LINUX_ARM):
+            with self.subTest(target=target):
+                self.pin(target)
+                self.published = [release("0.2.0", host=target), release("0.1.5")]
+                available = self.check()["available"]
+                self.assertEqual(available["version"], "0.2.0")
+                self.assertEqual(available["manifest"]["url"], f"https://example.test/0.2.0/oh-my-diff-0.2.0-{target}.tar.xz")
+
+    def test_a_release_without_this_targets_manifest_is_not_offered(self):
+        for host, published in ((MACOS, LINUX_X86), (LINUX_X86, MACOS), (LINUX_X86, LINUX_ARM)):
+            with self.subTest(host=host, published=published):
+                self.pin(host)
+                self.published = [release("0.2.0", host=published)]
+                self.assertIsNone(self.check()["available"])
+
+    def test_linux_refuses_a_forged_manifest_and_reports_a_release_built_for_another_target(self):
+        self.pin(LINUX_X86)
+        self.published = [release("0.2.0", host=LINUX_X86)]
+        self.signing = self.forger
+        self.assertIn("release 0.2.0 manifest signature does not verify", self.check()["error"])
+        self.signing = self.key
+        self.published = [release("0.2.0", host=LINUX_X86, target=LINUX_ARM)]
+        blocked = self.check()["blocked"]
+        self.assertEqual((blocked["version"], blocked["reasons"][0]), ("0.2.0", f"built for {LINUX_ARM}"))
+
+    def test_install_checks_ssh_keygen_and_the_sandbox_before_downloading_on_linux_only(self):
+        args = types.SimpleNamespace(asset_url="https://example.test/a.tar.xz", asset_sha256="a" * 64, releases_url=None,
+                                     channel=None, session=None, json=True, bin_dir=self.root / "bin")
+        for target, linux in ((LINUX_X86, True), (LINUX_ARM, True), (MACOS, False)):
+            with self.subTest(target=target):
+                self.pin(target)
+                with patch.object(self.module, "ssh_keygen") as keygen, \
+                        patch.object(self.module, "sandbox_preflight", side_effect=ValueError("sandbox refused")) as preflight, \
+                        patch.object(self.module, "profile_choice", side_effect=ValueError("stopped")), \
+                        patch.object(self.module, "download", return_value=0) as download, \
+                        contextlib.redirect_stderr(io.StringIO()), \
+                        self.assertRaisesRegex(ValueError, "sandbox refused" if linux else "stopped"):
+                    self.module.install(args, self.root, self.current)
+                self.assertEqual((keygen.called, preflight.called), (linux, linux))
+                self.assertEqual(download.called, not linux)
 
     def test_the_launcher_notice_fits_an_environment_read(self):
         manifest = {"mod_api": "1.0.0", "body": "b" * 60_000, "signature": "s" * 4000}
@@ -962,6 +1061,25 @@ class UpdateSelection(unittest.TestCase):
         self.assertEqual(self.module.pointer(self.root, "current"), older)
         self.assertFalse((self.root / "update/store-sync").exists())
 
+    def test_rollback_notes_a_system_sandbox_helper_that_differs_from_the_restored_release(self):
+        older = self.root / "releases" / ("1" * 32)
+        (older / "prefix/artifacts").mkdir(parents=True)
+        (older / "prefix/artifacts/omd-sandbox").write_text("older")
+        (older / "receipt.json").write_text(json.dumps({"schema": 1, "generation": older.name, "profile": "platform", "version": "0.0.9"}))
+        (self.current / "receipt.json").write_text(json.dumps(json.loads((self.current / "receipt.json").read_text()) | {"version": "0.1.0"}))
+        (self.root / "previous").symlink_to(older)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        profile, system = Path(scratch.name) / "profile", Path(scratch.name) / "system-helper"
+        profile.write_text("x")
+        system.write_text("newer")
+        printed = []
+        with patch.object(self.module, "APPARMOR_PROFILE", profile), patch.object(self.module, "SYSTEM_HELPER", system), \
+                patch.object(self.module, "status", return_value={"profile": "platform"}), patch.object(self.module, "package"), \
+                patch("builtins.print", side_effect=lambda *line, **keywords: printed.append(line[0])):
+            self.module.rollback(types.SimpleNamespace(json=False, session=None, upstream=None), self.root, self.root / "bin", self.current)
+        self.assertIn(self.module.STALE_HELPER, printed[0])
+
     def test_recovery_removes_only_a_store_the_interrupted_install_created(self):
         for existing in (False, True):
             with self.subTest(existing=existing), tempfile.TemporaryDirectory(dir=self.root) as temporary:
@@ -989,6 +1107,38 @@ class UpdateSelection(unittest.TestCase):
                 self.assertEqual(store.exists(), existing)
                 self.assertFalse((root / "update/journal.json").exists())
 
+    def test_sessions_read_process_names_from_proc_on_linux_without_running_ps(self):
+        (self.root / "sessions").mkdir()
+        proc = self.root / "proc"
+        for pid, name in {"1": "codex\n", "3": "vim\n", "4": "vim\n"}.items():
+            (proc / pid).mkdir(parents=True)
+            (proc / pid / "comm").write_text(name)
+        for pid in ("1", "2", "3", "4"):
+            (self.root / "sessions" / pid).write_text(f"release-{pid}")
+        os.utime(self.root / "sessions/3", (0, 0))
+        with patch("sys.platform", "linux"), patch.object(self.module, "PROC", proc), \
+                patch.object(self.module.subprocess, "run", side_effect=AssertionError("ps must not run")):
+            self.assertEqual(self.module.sessions(self.root, None), {1: "release-1", 4: "release-4"})
+        self.assertEqual(sorted(path.name for path in (self.root / "sessions").iterdir()), ["1", "4"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads the kernel's /proc")
+    def test_sessions_name_a_real_linux_process_from_proc(self):
+        (self.root / "sessions").mkdir()
+        (self.root / "bin").mkdir()
+        (self.root / "bin/codex").symlink_to(shutil.which("sleep"))
+        running = subprocess.Popen([self.root / "bin/codex", "60"])
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        finished = subprocess.Popen(["true"])
+        finished.wait()
+        for pid in (running.pid, finished.pid):
+            marker = self.root / "sessions" / str(pid)
+            marker.write_text(f"release-{pid}")
+            os.utime(marker, (0, 0))
+        self.assertEqual(self.module.sessions(self.root, None), {running.pid: f"release-{running.pid}"})
+        self.assertEqual([path.name for path in (self.root / "sessions").iterdir()], [str(running.pid)])
+
+    @patch("sys.platform", "darwin")
     def test_sessions_count_codex_processes_and_collect_drops_unlinked_objects(self):
         (self.root / "sessions").mkdir()
         listing = {"1": "/x/artifacts/codex", "2": "codex", "3": "vim", "4": "vim", "5": ""}
@@ -1294,8 +1444,6 @@ class UpdateSelection(unittest.TestCase):
                                      channel=None, session=None, json=True, bin_dir=self.root / "bin")
         for profile, carried in (("platform", False), ("full", True)):
             with self.subTest(profile=profile), \
-                    patch.object(self.module.platform, "system", return_value="Darwin"), \
-                    patch.object(self.module.platform, "machine", return_value="arm64"), \
                     patch.object(self.module, "profile_choice", return_value=profile), \
                     patch.object(self.module, "path_plan", return_value={"shadowing": None, "profile": None, "write": False, "present": False}), \
                     patch.object(self.module, "refuse_sessions"), patch.object(self.module, "download", return_value=0), \
@@ -1577,8 +1725,13 @@ class UpdateSelection(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pass --bin-dir"):
             main("uninstall", "--yes")
         self.module.save(self.root, bin_dir=str(bin_dir))
-        printed = main("uninstall", "--yes")
+        with tempfile.TemporaryDirectory() as scratch:
+            profile = Path(scratch) / "left-profile"
+            profile.write_text("x")
+            with patch.object(self.module, "APPARMOR_PROFILE", profile):
+                printed = main("uninstall", "--yes")
         self.assertIn("Oh My Diff is uninstalled", printed[0])
+        self.assertIn(f"The AppArmor profile {profile} is still installed", printed[0])
         self.assertTrue((self.root / "stores").is_dir())
         self.assertFalse((self.root / "current").is_symlink() or (self.root / "releases").exists())
         self.assertEqual((bin_dir / "codex").read_text(), "upstream codex")
@@ -1587,9 +1740,7 @@ class UpdateSelection(unittest.TestCase):
         args = types.SimpleNamespace(asset_url=None, asset_sha256=None, releases_url="https://localhost/releases", channel="stable",
                                      session=None, json=True, bin_dir=self.root / "bin", yes=False)
         self.published = [release("0.1.1")]
-        with patch.object(self.module.platform, "system", return_value="Darwin"), \
-                patch.object(self.module.platform, "machine", return_value="arm64"), \
-                patch.object(self.module, "profile_choice", return_value="platform"), \
+        with patch.object(self.module, "profile_choice", return_value="platform"), \
                 patch.object(self.module, "path_plan", return_value={"shadowing": None, "profile": None, "write": False, "present": False}), \
                 patch.object(self.module, "refuse_sessions"), patch.object(self.module, "download", return_value=0), \
                 patch.object(self.module, "set_policy"), patch("builtins.print"):
@@ -1632,6 +1783,216 @@ class UpdateSelection(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("together", result.stderr)
         self.assertEqual([path.name for path in fresh.iterdir()], [".install.lock"])
+
+
+class Targets(unittest.TestCase):
+    def setUp(self):
+        self.module = installer()
+
+    def test_the_target_follows_the_system_and_machine(self):
+        for system, machine, target, label in (("darwin", "arm64", MACOS, "Apple Silicon macOS"),
+                                               ("linux", "x86_64", LINUX_X86, "Linux x86_64"), ("linux", "amd64", LINUX_X86, "Linux x86_64"),
+                                               ("linux", "aarch64", LINUX_ARM, "Linux aarch64"), ("linux", "arm64", LINUX_ARM, "Linux aarch64")):
+            with self.subTest(system=system, machine=machine), patch("sys.platform", system), \
+                    patch("platform.machine", return_value=machine):
+                self.assertEqual(self.module.current_target(), target)
+                self.assertEqual(install_support.host_target(), target)
+                self.assertEqual(self.module.platform_label(), label)
+
+    def test_other_systems_and_machines_fail_with_the_supported_list(self):
+        for system, machine in (("darwin", "x86_64"), ("linux", "riscv64"), ("linux", "s390x"), ("win32", "AMD64"), ("freebsd14", "amd64")):
+            with self.subTest(system=system, machine=machine), patch("sys.platform", system), \
+                    patch("platform.machine", return_value=machine):
+                self.assertIsNone(install_support.host_target())
+                with self.assertRaisesRegex(ValueError, r"^Oh My Diff supports Apple Silicon macOS and 64-bit Linux \(x86_64 or aarch64\); this is "):
+                    self.module.current_target()
+                with self.assertRaisesRegex(ValueError, "supports Apple Silicon macOS and 64-bit Linux"):
+                    self.module.install(types.SimpleNamespace(asset_url=None, asset_sha256=None), Path("/nonexistent"), None)
+
+    def test_the_installer_and_the_package_manager_agree_on_the_targets(self):
+        self.assertEqual(self.module.TARGETS, install_support.TARGETS)
+
+    def test_macos_keeps_its_manifest_name_and_each_linux_target_has_its_own(self):
+        self.assertEqual(self.module.release_asset(MACOS), "omd-release.json")
+        self.assertEqual(self.module.release_asset(LINUX_X86), "omd-release-x86_64-unknown-linux-musl.json")
+        self.assertEqual(self.module.release_asset(LINUX_ARM), "omd-release-aarch64-unknown-linux-musl.json")
+
+
+class LinuxPreflight(unittest.TestCase):
+    def setUp(self):
+        self.module = installer()
+        self.temporary = tempfile.TemporaryDirectory(prefix="omd-preflight-test-")
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        patch.object(self.module, "host_target", return_value=LINUX_X86).start()
+        patch.object(self.module, "OS_RELEASE", (str(self.base / "missing"),)).start()
+        patch.object(self.module, "LSM_LIST", self.base / "no-lsm").start()
+        patch.object(self.module, "PROC_SYS", self.base / "proc-sys").start()
+        patch.object(self.module.os, "geteuid", return_value=1000).start()
+        self.addCleanup(patch.stopall)
+
+    def sysctls(self, **values):
+        for name, value in values.items():
+            path = self.base / "proc-sys" / name.replace("__", "/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{value}\n")
+
+    def preflight(self, **found):
+        shown = io.StringIO()
+        with patch.object(self.module, "sandbox_probe", return_value={"landlock": 6, "notification": 0, "namespaces": True} | found), \
+                contextlib.redirect_stderr(shown):
+            try:
+                self.module.sandbox_preflight()
+            except ValueError as error:
+                return shown.getvalue(), str(error)
+        return shown.getvalue(), None
+
+    def test_a_working_sandbox_prints_one_line(self):
+        shown, error = self.preflight()
+        self.assertIsNone(error)
+        self.assertRegex(shown, r"Sandbox +Landlock 6, seccomp notifications, user namespaces\n")
+        self.assertNotIn("User namespaces", shown)
+
+    def test_a_kernel_without_landlock_fails_with_the_kernel_requirement(self):
+        shown, error = self.preflight(landlock=-errno.ENOSYS)
+        self.assertRegex(" ".join(error.split()), r"nothing was installed\. - Landlock is missing: Linux \S+ has none \(it needs Linux 5\.13 or later built with CONFIG_SECURITY_LANDLOCK\)")
+        self.assertEqual(shown, "")
+
+    def test_disabled_landlock_names_the_lsm_boot_parameter_for_the_distribution(self):
+        self.base.joinpath("no-lsm").write_text("lockdown,capability,landlock,yama,apparmor\n")
+        for ids, expected in ((["ubuntu", "debian"], "add lsm=landlock,lockdown,yama,apparmor to GRUB_CMDLINE_LINUX in /etc/default/grub and run sudo update-grub. Then reboot."),
+                              (["rocky", "rhel", "centos", "fedora"], 'sudo grubby --update-kernel=ALL --args="lsm=landlock,lockdown,yama,apparmor". Then reboot.'),
+                              (["arch"], "add lsm=landlock,lockdown,yama,apparmor to your boot loader's kernel command line. Then reboot.")):
+            with self.subTest(ids=ids), patch.object(self.module, "distro_ids", return_value=ids):
+                error = self.preflight(landlock=-errno.EOPNOTSUPP)[1]
+                self.assertIn("is built into Linux", " ".join(error.split()))
+                self.assertIn(expected, " ".join(error.split()))
+        self.base.joinpath("no-lsm").unlink()
+        self.assertIn("lsm=landlock,<the modules listed by: cat /sys/kernel/security/lsm>", " ".join(self.preflight(landlock=-errno.EOPNOTSUPP)[1].split()))
+
+    def test_wsl_gets_windows_side_landlock_fixes_instead_of_kernel_or_grub_advice(self):
+        self.base.joinpath("no-lsm").write_text("lockdown,capability,landlock,yama\n")
+        uname = lambda release: patch.object(self.module.os, "uname", return_value=types.SimpleNamespace(release=release, machine="x86_64"))
+        with uname("4.4.0-19041-Microsoft"):
+            self.assertIn("wsl --set-version <distro> 2", " ".join(self.preflight(landlock=-errno.ENOSYS)[1].split()))
+        with uname("5.15.153.1-microsoft-standard-WSL2"), patch.object(self.module, "distro_ids", return_value=["ubuntu", "debian"]):
+            missing = " ".join(self.preflight(landlock=-errno.ENOSYS)[1].split())
+            self.assertIn("wsl --update", missing)
+            self.assertNotIn("newer kernel", missing)
+            disabled = " ".join(self.preflight(landlock=-errno.EOPNOTSUPP)[1].split())
+            self.assertIn("kernelCommandLine = lsm=landlock,lockdown,yama under [wsl2] in %UserProfile%\\.wslconfig", disabled)
+            self.assertIn("wsl --shutdown", disabled)
+            self.assertNotIn("grub", disabled)
+
+    def test_root_gets_commands_without_sudo(self):
+        with patch.object(self.module, "distro_ids", return_value=["debian"]), patch.object(self.module.os, "geteuid", return_value=0):
+            self.assertIn("in /etc/default/grub and run update-grub.", " ".join(self.preflight(landlock=-errno.EOPNOTSUPP)[1].split()))
+
+    def test_blocked_landlock_and_missing_user_notification_are_both_reported(self):
+        error = " ".join(self.preflight(landlock=-errno.EPERM, notification=-errno.ENOSYS)[1].split())
+        self.assertIn("- Landlock is blocked here (Operation not permitted). A container's seccomp profile can hide it", error)
+        self.assertIn("- seccomp user notification is unavailable (Function not implemented). It needs Linux 5.0 or later", error)
+
+    def test_missing_user_namespaces_warn_with_their_effect_and_the_matching_fix(self):
+        cases = (({"kernel__apparmor_restrict_unprivileged_userns": 1}, "Ubuntu 23.10 and later", "omd-package sandbox enable-namespaces: it asks before it uses sudo to add a root-owned copy of the Oh My Diff sandbox helper and a profile that lets only that copy create user namespaces, as Ubuntu allows for bwrap"),
+                 ({"kernel__unprivileged_userns_clone": 0}, "kernel.unprivileged_userns_clone=0", "sudo sysctl -w kernel.unprivileged_userns_clone=1"),
+                 ({"user__max_user_namespaces": 0}, "user.max_user_namespaces=0", "sudo sysctl -w user.max_user_namespaces=15000"),
+                 ({"kernel__apparmor_restrict_unprivileged_userns": 0, "user__max_user_namespaces": 1000}, "Docker's default does", "allows unshare and clone"))
+        for values, cause, fix in cases:
+            with self.subTest(values=values):
+                shutil.rmtree(self.base / "proc-sys", ignore_errors=True)
+                self.sysctls(**values)
+                shown, error = self.preflight(namespaces=False)
+                text = " ".join(shown.split())
+                self.assertIsNone(error)
+                self.assertIn("Landlock 6, seccomp notifications", text)
+                self.assertNotIn("Landlock 6, seccomp notifications, user namespaces", text)
+                self.assertRegex(shown, r"User namespaces +unavailable")
+                for part in ("a mod command can't create entries directly in the top folder of a workspace that holds .git",
+                             "programs that open terminals, such as tmux or script, fail inside it", cause, fix):
+                    self.assertIn(part, text)
+
+    def test_missing_ssh_keygen_names_the_distributions_install_command(self):
+        table = ((["ubuntu", "debian"], "apt install openssh-client"), (["rocky", "rhel", "centos", "fedora"], "dnf install openssh-clients"),
+                 (["fedora"], "dnf install openssh-clients"), (["alpine"], "apk add openssh-keygen"),
+                 (["manjaro", "arch"], "pacman -S openssh"), (["opensuse-leap", "suse", "opensuse"], "zypper install openssh-clients"))
+        for ids, command in table:
+            for user, prefix in ((1000, "sudo "), (0, "")):
+                with self.subTest(ids=ids, user=user), patch.object(self.module, "distro_ids", return_value=ids), \
+                        patch.object(self.module.shutil, "which", return_value=None), patch.object(self.module.os, "geteuid", return_value=user):
+                    with self.assertRaises(ValueError) as caught:
+                        self.module.ssh_keygen()
+                    self.assertEqual(str(caught.exception), "ssh-keygen is missing, and Oh My Diff needs it to verify the release signature. "
+                                     f"Install the OpenSSH client:\n\n      {prefix}{command}\n\n    then run the installer again.")
+        with patch.object(self.module, "distro_ids", return_value=["nixos"]), patch.object(self.module.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Install your distribution's OpenSSH client package, which provides ssh-keygen, then run the installer again"):
+                self.module.ssh_keygen()
+
+    def test_uninstall_text_names_the_apparmor_profile_it_could_not_remove(self):
+        base = {"preserved_stores": "/s", "purge_option": "omd uninstall --purge removes it"}
+        self.assertNotIn("AppArmor", self.module.uninstall_text(base))
+        text = self.module.uninstall_text(base | {"sandbox_profile_left": "sudo apparmor_parser -R P && sudo rm -f P H"})
+        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed, shared by every user on this machine, and needs root "
+                      "to remove; run: sudo apparmor_parser -R P && sudo rm -f P H", text)
+
+    def test_install_and_update_note_a_system_sandbox_helper_that_differs_from_the_release(self):
+        generation = self.base / "generation"
+        (generation / "prefix/artifacts").mkdir(parents=True)
+        (generation / "prefix/artifacts/omd-sandbox").write_text("new")
+        profile, system = self.base / "profile", self.base / "system-helper"
+        with patch.object(self.module, "APPARMOR_PROFILE", profile), patch.object(self.module, "SYSTEM_HELPER", system):
+            self.assertFalse(self.module.stale_system_helper(generation))
+            profile.write_text("x")
+            self.assertTrue(self.module.stale_system_helper(generation))
+            system.write_text("old")
+            self.assertTrue(self.module.stale_system_helper(generation))
+            system.write_text("new")
+            self.assertFalse(self.module.stale_system_helper(generation))
+            self.assertFalse(self.module.stale_system_helper(self.base))
+        text = self.module.update_text("now", {"version": "1", "profile_label": "OMD+", "active": "x", "changes": {}, "system_helper_stale": True})
+        self.assertIn("The system copy of the sandbox helper is out of date; run omd-package sandbox enable-namespaces", text)
+
+    def test_a_user_owned_ssh_keygen_on_path_is_refused(self):
+        planted = self.base / "bin/ssh-keygen"
+        planted.parent.mkdir()
+        planted.write_text("#!/bin/sh\n")
+        planted.chmod(0o755)
+        with patch.object(self.module, "distro_ids", return_value=["nixos"]), \
+                patch.object(self.module.shutil, "which", side_effect=lambda name, path=None: None if path else str(planted)):
+            with self.assertRaisesRegex(ValueError, "ssh-keygen is missing"):
+                self.module.ssh_keygen()
+
+    def test_an_interactive_update_offers_to_refresh_a_stale_system_helper(self):
+        generation = self.base / "generation"
+        result = {"active": str(generation), "upstream": str(self.base / "codex"), "system_helper_stale": True}
+        args = types.SimpleNamespace(json=False, bin_dir=self.base / "bin")
+        for tty, stale, called in ((True, True, True), (False, True, False), (True, False, False)):
+            with self.subTest(tty=tty, stale=stale), patch.object(self.module.sys.stdin, "isatty", return_value=tty), \
+                    patch.object(self.module.subprocess, "run") as ran:
+                self.module.refresh_system_helper(args, result | {"system_helper_stale": stale})
+                self.assertEqual(ran.called, called)
+                if called:
+                    self.assertEqual(ran.call_args.args[0][-6:], ["--prefix", str(generation / "prefix"), "--bin-dir", str(generation / "bin"),
+                                                                  "sandbox", "enable-namespaces"])
+
+    def test_ssh_keygen_is_found_on_linux_and_fixed_on_macos(self):
+        with patch.object(self.module.shutil, "which", side_effect=lambda name, path=None: "/usr/bin/ssh-keygen" if path else None):
+            self.assertEqual(self.module.ssh_keygen(), "/usr/bin/ssh-keygen")
+        with patch.object(self.module, "host_target", return_value=MACOS), patch.object(self.module.shutil, "which", side_effect=AssertionError):
+            self.assertEqual(self.module.ssh_keygen(), "/usr/bin/ssh-keygen")
+
+    def test_distribution_ids_come_from_os_release_id_then_id_like(self):
+        release_file = self.base / "os-release"
+        release_file.write_text('NAME="Rocky Linux"\nID="rocky"\nID_LIKE="rhel centos fedora"\n# ID=ignored\n')
+        with patch.object(self.module, "OS_RELEASE", (str(self.base / "missing"), str(release_file))):
+            self.assertEqual(self.module.distro_ids(), ["rocky", "rhel", "centos", "fedora"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "probes the running Linux kernel")
+    def test_the_real_probe_reports_an_abi_or_an_errno_for_each_check(self):
+        found = installer().sandbox_probe()
+        self.assertEqual(set(found), {"landlock", "notification", "namespaces"})
+        self.assertTrue(all(isinstance(found[key], int) for key in ("landlock", "notification")))
+        self.assertIsInstance(found["namespaces"], bool)
 
 
 class ProfilePrompt(unittest.TestCase):
@@ -1677,6 +2038,36 @@ class ProfilePrompt(unittest.TestCase):
         os.waitpid(pid, 0)
         self.assertEqual(screen.count(b"Profile [1/2]: "), 2)
         self.assertIn(b"error=No profile was chosen", screen)
+
+
+class CommandLine(unittest.TestCase):
+    def test_update_action_may_follow_options_on_every_python(self):
+        module, calls = installer(), []
+        record = lambda args, root, current: calls.append((args.action, args.value)) or {}
+        with tempfile.TemporaryDirectory(prefix="omd-argv-", dir=install_support.scratch_root()) as root, \
+                patch.object(sys, "argv", ["install.sh", "update", "--root", root, "channel", "prerelease"]), \
+                patch.object(argparse.ArgumentParser, "parse_args", side_effect=AssertionError("options before positionals fail on Python 3.12.0-3.12.6")), \
+                patch.object(module, "manual", record), patch.object(module, "report"), patch.object(module, "update_text"), \
+                patch.object(module, "refresh_system_helper"):
+            module.main()
+        self.assertEqual(calls, [("channel", "prerelease")])
+
+    def test_interrupt_exits_quietly(self):
+        with tempfile.TemporaryDirectory(prefix="omd-sigint-", dir=install_support.scratch_root()) as root, \
+                socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen()
+            process = subprocess.Popen([sys.executable, "-I", ROOT / "scripts/omd_installer.py", "install", "--root", Path(root) / "omd",
+                                        "--releases-url", f"https://127.0.0.1:{server.getsockname()[1]}/"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            server.settimeout(20)
+            connection, _ = server.accept()
+            process.send_signal(signal.SIGINT)
+            output = process.communicate(timeout=20)
+            connection.close()
+        self.assertEqual(process.returncode, 130)
+        self.assertNotIn("Traceback", output[1])
+        self.assertEqual(output[1].strip().splitlines()[-1], "Cancelled.")
 
 
 if __name__ == "__main__":

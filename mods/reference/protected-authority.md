@@ -1,6 +1,9 @@
 # Protected authority (macOS)
 
-Use it when you reason about what OMD protects and where that protection ends. For what a user sees, see
+Use it when you reason about what OMD protects and where that protection ends on macOS. On Linux the runner and mod
+commands use Landlock and seccomp instead of Seatbelt; see
+[Runner sandbox on Linux](host-model.md#runner-sandbox-on-linux) and
+[The sandbox on Linux](running-commands.md#the-sandbox-on-linux). For what a user sees, see
 [Trust and permissions](https://github.com/dzkchen/oh-my-diff/blob/main/docs/trust-and-permissions.md).
 
 Host behavior outside the mod API.
@@ -17,7 +20,7 @@ user. It defends against the agent and against accidents.
 | User-only operations and package confirmation | Install, update, trust and credential enrollment need the user in a native confirmation; the agent, a mod's text or a package's scripts can't approve a new capability |
 | Admission budgets | A mod can't flood the host: host-call, runner-time and queue limits ([Limits](limits.md)) |
 | Credential gateway and redaction | Mods and sidecars use credentials only through the host, bound to an origin; tokens and secrets are redacted from output and logs |
-| Seatbelt runner | Each `omd-runner` runs under a deny-by-default macOS sandbox profile, with `eval` and WebAssembly code generation off |
+| Seatbelt runner | On macOS each `omd-runner` runs under a deny-by-default sandbox profile, with `eval` and WebAssembly code generation off. On Linux it locks itself down with Landlock and seccomp ([Runner sandbox on Linux](host-model.md#runner-sandbox-on-linux)) |
 | Source pins | User-scope source edits reload under the existing declared grants. Project-scope mods, and user-scope mods inside a repository an agent session can write, pin the exact source digest: changed source stays unloaded (`source_changed`) until the user trusts it again |
 | Program pins | Programs in the repository, temporary roots or other agent-writable paths are pinned by hash. System and Homebrew programs outside those roots use the mod's allow-list without a hash prompt |
 

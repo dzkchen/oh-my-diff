@@ -27,7 +27,7 @@ The suite:
   1. The path in `OMD_TEST_RUNNER`.
   2. The runner beside `omd-mod`, found through `OMD_MOD_BIN` or `PATH`.
   3. The newest runner in a scratch tree's `artifacts/`, `target/release/` or `target/debug/` under `OMD_WORK_ROOT`
-     (default `/private/tmp`).
+     (default `/private/tmp` on macOS, the system temp directory elsewhere).
 
 `mods:test` passes the selected runner to every test file. If `OMD_MOD_BIN` is unset, it also passes the
 `omd-mod` beside that runner.
