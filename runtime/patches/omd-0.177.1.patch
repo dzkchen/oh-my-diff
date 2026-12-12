@@ -28050,7 +28050,7 @@ index fc355451947901812ee3f42dff34fd71ae0b355a..5c45ac8effd1895a05ce8024f0d099f7
 +    );
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ecac49e2b1 100644
+index cb66dd82d8056b1e1c945b460926f0154eff3d84..94da534df772170d6d3738d6567cdd584d2604a3 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -178,6 +178,7 @@ use codex_protocol::request_permissions::PermissionGrantScope;
@@ -28607,7 +28607,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          self.maybe_mirror_event_text_to_realtime(&legacy_source)
              .await;
          self.maybe_clear_realtime_handoff_for_event(&legacy_source)
-@@ -3000,8 +3331,154 @@ impl Session {
+@@ -3000,8 +3331,159 @@ impl Session {
                  id: turn_context.sub_id.clone(),
                  msg: legacy,
              };
@@ -28721,16 +28721,21 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 +            return;
 +        }
 +        let (pending, question_ids) = {
-+            let active = self.active_turn.lock().await;
-+            let Some(active) = active.as_ref() else {
++            let Some((prompts, turn_state)) = self
++                .active_turn
++                .lock()
++                .await
++                .as_ref()
++                .map(|active| (active.prompts.clone(), Arc::clone(&active.turn_state)))
++            else {
 +                return;
 +            };
-+            let mut turn_state = active.turn_state.lock().await;
++            let mut turn_state = turn_state.lock().await;
 +            loop {
 +                let Some((id, question_ids)) = turn_state.take_oldest_pending_question_ids() else {
 +                    return;
 +                };
-+                if let Some(pending) = active.prompts.questions.take(id) {
++                if let Some(pending) = prompts.questions.take(id) {
 +                    break (pending, question_ids);
 +                }
 +            }
@@ -28763,7 +28768,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
      }
 
      /// Classifies terminal results for native parent delivery and opted-in hosts.
-@@ -3163,6 +3640,7 @@ impl Session {
+@@ -3163,6 +3645,7 @@ impl Session {
      pub(crate) async fn send_event_raw(&self, event: Event) {
          // Keep event persistence out of callers' stack frames.
          Box::pin(self.send_event_raw_with_persistence(
@@ -28771,7 +28776,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              event,
              /*persist*/ true,
              /*metadata*/ None,
-@@ -3181,12 +3659,13 @@ impl Session {
+@@ -3181,12 +3664,13 @@ impl Session {
                  true
              }
          };
@@ -28786,7 +28791,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          event: Event,
          persist: bool,
          metadata: Option<RolloutEventMetadata>,
-@@ -3217,7 +3696,9 @@ impl Session {
+@@ -3217,7 +3701,9 @@ impl Session {
              None => (None, None),
          };
          if let Some(effects) = before_event
@@ -28797,7 +28802,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3227,13 +3708,16 @@ impl Session {
+@@ -3227,13 +3713,16 @@ impl Session {
                  event: event.msg.clone(),
                  metadata,
              }];
@@ -28816,7 +28821,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3845,7 +4329,7 @@ impl Session {
+@@ -3845,7 +4334,7 @@ impl Session {
          let sandbox_context = environment.sandbox_context(/*additional_permissions*/ None);
          let context = sandbox_context.policy_context();
          {
@@ -28825,7 +28830,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                  exec_requirement: None,
                  review_context: crate::guardian::GuardianReviewContext::from(step_context),
                  cancellation_token: Some(cancellation_token.clone()),
-@@ -3856,6 +4340,30 @@ impl Session {
+@@ -3856,6 +4345,30 @@ impl Session {
                  retry_reason: None,
                  network_approval_context: None,
              };
@@ -28856,7 +28861,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              let decision = tokio::select! {
                  biased;
                  _ = cancellation_token.cancelled() => return None,
-@@ -3977,17 +4485,22 @@ impl Session {
+@@ -3977,17 +4490,22 @@ impl Session {
          // Roots that preserve review evidence verify the answer before the tool resumes.
          let mut verify_on_return = verify.then(|| prompt.clone());
          let verify_on_accept = verify_on_return.take_if(|_| self.preserve_review_writes);
@@ -28871,7 +28876,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 -                tx_response,
 -                verify_on_accept,
 -            });
-+        let registration = {
++        let (registration, turn_state) = {
 +            let active = self.active_turn.lock().await;
 +            let active = active.as_ref()?;
 +            let registration = active
@@ -28881,16 +28886,16 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 +                    tx_response,
 +                    verify_on_accept,
 +                });
-+            active.turn_state.lock().await.insert_pending_question_ids(
-+                registration.id,
-+                prompt.questions.iter().map(|q| q.id.clone()).collect(),
-+            );
-+            registration
++            (registration, Arc::clone(&active.turn_state))
 +        };
++        turn_state.lock().await.insert_pending_question_ids(
++            registration.id,
++            prompt.questions.iter().map(|q| q.id.clone()).collect(),
++        );
 
          turn_context
              .turn_metadata_state
-@@ -4014,18 +4527,20 @@ impl Session {
+@@ -4014,18 +4532,20 @@ impl Session {
      pub(crate) async fn answer_question(&self, id: Uuid, response: RequestUserInputResponse) {
          let (pending, acceptance_order) = {
              let active = self.active_turn.lock().await;
@@ -28915,7 +28920,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          };
          // Publish the answer before waking the cancellable tool waiter.
          if let Some(event) = accepted.verified_answer(pending.verify_on_accept) {
-@@ -4379,6 +4894,10 @@ impl Session {
+@@ -4379,6 +4899,10 @@ impl Session {
          let policy: codex_utils_output_truncation::TruncationPolicy =
              model_info.truncation_policy.into();
          for envelope in &mut items {
@@ -28926,7 +28931,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              if matches!(
                  envelope.item,
                  ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
-@@ -4393,6 +4912,26 @@ impl Session {
+@@ -4393,6 +4917,26 @@ impl Session {
          let has_user_turn_boundary = items
              .iter()
              .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
@@ -28953,7 +28958,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          // Prepare settings before publishing review evidence so there is no await
          // between recording the revision and handing the append to the session.
          let prepare_before_recording = realtime.is_some() || self.preserve_review_writes;
-@@ -4469,7 +5008,10 @@ impl Session {
+@@ -4469,7 +5013,10 @@ impl Session {
                          &turn_context.sub_id,
                          envelope,
                          prepared,
@@ -28965,7 +28970,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                          policy,
                      )
                      .await?;
-@@ -4485,7 +5027,10 @@ impl Session {
+@@ -4485,7 +5032,10 @@ impl Session {
                      .record_realtime_chunk_input(
                          &mut state,
                          envelope.clone(),
@@ -28977,7 +28982,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                          policy,
                      )
                      .await?;
-@@ -4547,13 +5092,17 @@ impl Session {
+@@ -4547,13 +5097,17 @@ impl Session {
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
              if let Some(write) = review_write {
@@ -28999,7 +29004,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              }
              drop(settings_guard);
          }
-@@ -4592,13 +5141,14 @@ impl Session {
+@@ -4592,13 +5146,14 @@ impl Session {
                  .await;
          }
 
@@ -29015,7 +29020,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          world_state_snapshot: WorldStateSnapshot,
          world_state_item: Option<WorldStateItem>,
      ) {
-@@ -4609,8 +5159,11 @@ impl Session {
+@@ -4609,8 +5164,11 @@ impl Session {
              .set_world_state_baseline(world_state_snapshot);
          // Record the patch after the context it describes is present in model history.
          if let Some(world_state_item) = world_state_item {
@@ -29029,7 +29034,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          }
      }
 
-@@ -4769,6 +5322,7 @@ impl Session {
+@@ -4769,6 +5327,7 @@ impl Session {
          let inherited_environments = inherited_environments.unwrap_or_else(|| environments.clone());
          // Keep both preparation futures off caller stacks while they are live together.
          let load_agents_md = Box::pin(async {
@@ -29037,7 +29042,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              let (loaded_agents_md, warnings) = self
                  .services
                  .agents_md_manager
-@@ -4776,6 +5330,27 @@ impl Session {
+@@ -4776,6 +5335,27 @@ impl Session {
                  .or_cancel(cancellation_token)
                  .await?;
              self.emit_instruction_warnings(warnings).await;
@@ -29065,7 +29070,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              loaded_agents_md
          });
          let prepare_tools = Box::pin(async {
-@@ -5152,12 +5727,15 @@ impl Session {
+@@ -5152,12 +5732,15 @@ impl Session {
              result_write = delivery.consumed(self.thread_id);
          }
          let saved = self
@@ -29087,7 +29092,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              .await;
          if saved
              && self.live_thread().is_some()
-@@ -5247,6 +5825,7 @@ impl Session {
+@@ -5247,6 +5830,7 @@ impl Session {
 
      pub(crate) async fn replace_compacted_history<'a>(
          &self,
@@ -29095,7 +29100,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          mut items: Vec<ResponseItemEnvelope>,
          reference_context_item: TurnContextItem,
          world_state_baseline: WorldStateSnapshot,
-@@ -5272,10 +5851,19 @@ impl Session {
+@@ -5272,10 +5856,19 @@ impl Session {
                  )
              })
          {
@@ -29119,7 +29124,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          }
          // Wait for accepted updates to finish persisting, then keep later updates from
          // overtaking the current settings snapshot while its checkpoint is written.
-@@ -5438,7 +6026,8 @@ impl Session {
+@@ -5438,7 +6031,8 @@ impl Session {
              // The frozen turn context must not override current settings in persisted metadata.
              RolloutItem::EventMsg(thread_settings::applied_event(self).await),
          ];
@@ -29129,7 +29134,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          {
              let mut state = self.state.lock().await;
              state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-@@ -5520,6 +6109,10 @@ impl Session {
+@@ -5520,6 +6114,10 @@ impl Session {
          let mut developer_sections = Vec::new();
          let context_contributors = self.services.extensions.context_contributors().to_vec();
 
@@ -29140,7 +29145,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5529,6 +6122,7 @@ impl Session {
+@@ -5529,6 +6127,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -29148,7 +29153,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                  })
                  .await
              {
-@@ -5626,6 +6220,10 @@ impl Session {
+@@ -5626,6 +6225,10 @@ impl Session {
                  }
              }
          }
@@ -29159,7 +29164,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5635,6 +6233,7 @@ impl Session {
+@@ -5635,6 +6238,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -29167,7 +29172,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
                  })
                  .await
              {
-@@ -5827,26 +6426,31 @@ impl Session {
+@@ -5827,26 +6431,31 @@ impl Session {
          (updates, snapshot)
      }
 
@@ -29214,7 +29219,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              error!("failed to record rollout items: {e:#}");
              if runtime.suspension_root().is_some() {
                  runtime.record_shutdown_failure(
-@@ -5865,7 +6469,12 @@ impl Session {
+@@ -5865,7 +6474,12 @@ impl Session {
 
      pub(crate) async fn clone_history(&self) -> ContextManager {
          let state = self.state.lock().await;
@@ -29228,7 +29233,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
      }
 
      /// Captures the history lifetime without exposing mutable session state.
-@@ -5959,6 +6568,7 @@ impl Session {
+@@ -5959,6 +6573,7 @@ impl Session {
                  .collect();
          let turn_context_item = step_context.to_turn_context_item();
          self.replace_compacted_history(
@@ -29236,7 +29241,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              context_items,
              turn_context_item,
              world_state_snapshot,
-@@ -6104,8 +6714,11 @@ impl Session {
+@@ -6104,8 +6719,11 @@ impl Session {
          }
          // Persist state only after any model-visible context generated from it.
          if let Some(world_state_item) = world_state_item {
@@ -29250,7 +29255,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
          }
          // A snapshot-only change does not require a duplicate TurnContext record.
          if only_world_state_changed {
-@@ -6131,7 +6744,8 @@ impl Session {
+@@ -6131,7 +6749,8 @@ impl Session {
                  thread_settings::applied_event(self).await,
              ));
          }
@@ -29260,7 +29265,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
 
          // Advance the persisted-settings baseline even when this turn emitted no model-visible
          // context items.
-@@ -6243,7 +6857,7 @@ impl Session {
+@@ -6243,7 +6862,7 @@ impl Session {
              self.forward_guardian_usage(turn_context, model, response_id, usage, incomplete_error)
                  .await;
          }
@@ -29269,7 +29274,7 @@ index cb66dd82d8056b1e1c945b460926f0154eff3d84..68f5d55eaf653aa611072029466cf2ec
              .await;
      }
 
-@@ -6274,9 +6888,14 @@ impl Session {
+@@ -6274,9 +6893,14 @@ impl Session {
              );
              // Let the parent finish the write without delaying the review verdict.
              if let Some(write) = session.track_code_mode_message() {
@@ -65087,6 +65092,17 @@ index aa3664d09746ae4eb8c4e0e643e9b2d9f261f2ec..4029ba9cdc0a833f4c69ac1863791cab
      })
      .await?
  }
+diff --git a/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap b/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
+index 81757d43933b164a770fd6a4a5127e3714d1df46..6085c40caca736acbb20a12fb3ca22f9f488e4c8 100644
+--- a/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
++++ b/codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap
+@@ -3,5 +3,5 @@ source: tui/tests/suite/sixel_geometry_tests.rs
+ assertion_line: 74
+ expression: "terminal.screen_contents().lines().filter(|line|\nline.contains(\"palette-draft\") ||\nline.contains(\"PNG ·\")).map(str::trim_end).collect::<Vec<_>>().join(\"\\n\")"
+ ---
+-  >_ OpenAI Codex (v0.0.0)                                                     │ PNG · 32 × 24
++  >_ OpenAI Codex (v0.177.1)                                                   │ PNG · 32 × 24
+ › palette-draft                                                                │
 diff --git a/codex-rs/utils/pty/src/pipe.rs b/codex-rs/utils/pty/src/pipe.rs
 index 990ebe0a66a301d645422b57300afecf10d90ddc..0f80e92fdd150de8712c97657d4c7e68523fe636 100644
 --- a/codex-rs/utils/pty/src/pipe.rs

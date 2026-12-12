@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.177.1.patch",
-    "sha256": "242c300695000bb38d0a942cb5beca19d900c0ddd0038222e310aed154d42c50"
+    "sha256": "d934737c16c4b9897a2f060834225a1ba0ae4af832e840e471da3ff7b070ff80"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -715,7 +715,7 @@
     },
     "codex-rs/core/src/session/mod.rs": {
       "before": "f30870e6e9783c42b06362165dd08979ee4c30b773e5e1843dd2a258cc125ba0",
-      "after": "115954b750c562cab61eb8e415763fe3b76bc8043c9ca99c1ed00870d129ba86"
+      "after": "68617570fe17fac134c18c20001224d5087ba00eb9fcad07a0009a922e8422e1"
     },
     "codex-rs/core/src/session/model_catalog_settings.rs": {
       "before": "a83f109125c1e04b830222a54460db467ca91a6ce0d73353b5a4f8a13ba3ae8b",
@@ -3556,6 +3556,10 @@
     "codex-rs/tui/src/worktree_browser.rs": {
       "before": "85b6fc2e4b662f5a5ffba5fa5ba6cbc0d6014d9b65658690f9abef25c3505b91",
       "after": "9a731c21ebeed7b264c96720e7c807236007b72fc5f7fc938e3b7cf15c0a2147"
+    },
+    "codex-rs/tui/tests/suite/snapshots/all__suite__focus_palette__sixel_geometry__late_sixel_geometry.snap": {
+      "before": "d79afce24a4a1d2046828e1136f6f910d702de525a4ec99697a98f8aa8ff6bf9",
+      "after": "78420096f02c42adbb62c9683040fa2862ce9b4aad2d7b936ba9dccac5443fb9"
     },
     "codex-rs/utils/pty/src/pipe.rs": {
       "before": "8067f4d5005d9820baa6b7c5f890e842d43b9a726811320770ba1a9754313af4",
