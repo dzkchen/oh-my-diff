@@ -6,9 +6,16 @@ Generated from [`release/changelog.json`](release/changelog.json) by `mise run r
 
 Oh My Diff now builds on Codex 0.177.1.
 
-### New
+### Changed
 
-- Update Codex to 0.177.1 (#606)
+- Codex: Oh My Diff now builds on Codex 0.177.1; keep the upstream Codex on 0.177.x (npm install -g @openai/codex@0.177).
+- Mods: mods can list thread metadata, set the new Codex feature settings, rebind the new keymap actions and control /dot, and see namespaced Codex tools by their full name, such as message_userrequest_user_input.
+- Approvals: a mod's approval doesn't skip the Guardian review that an encrypted MCP tool call needs, and tools.check reports that call as an ask.
+
+### Fixed
+
+- Threads: the error from a message sent to a background thread is marked as new when you switch back to it.
+- LSP sync: the agent's question tool no longer triggers a diagnostics pass.
 
 ## [1.8.1](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.1) — 2026-12-10
 
