@@ -1,6 +1,6 @@
 # Agent instructions
 
-Oh My Diff (OMD) patches Codex `0.175.0` with a host for TypeScript mods.
+Oh My Diff (OMD) patches Codex `0.177.1` with a host for TypeScript mods.
 
 ## Build a mod
 
