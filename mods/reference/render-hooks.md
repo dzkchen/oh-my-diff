@@ -48,7 +48,7 @@ change in the `e` it passes to `next`. Rewrites to other props have no effect.
 | `notice` (experimental) | content digest | `kind` (`info`/`warning`/`error`), `text`, `hint` | `text` |
 | `session_mode` (experimental) | `collaboration` | `mode`, `label`, `cycle_hint` | `label` |
 | `composer_hint` (experimental) | `placeholder` or `footer` | see below | `placeholder` |
-| `question` | item id or content digest | `questions` (`id`, `header`, `question`, `secret`, option labels), then the state props below | none |
+| `question` | request id or content digest | `questions` (`id`, `header`, `question`, `secret`, option labels), then the state props below | none |
 | `list` | view id | `view_id`, `title`, `subtitle`, `items`, `selected` | none |
 
 - `assistant_message` covers streamed chunks and the final message. The streaming tail is `live`. `truncated` is
