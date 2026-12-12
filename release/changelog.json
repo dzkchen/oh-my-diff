@@ -3,12 +3,12 @@
     "version": "1.8.2",
     "date": "2026-12-12",
     "title": "Oh My Diff 1.8.2",
-    "summary": "Oh My Diff now builds on Codex 0.177.1.",
+    "summary": "Oh My Diff now builds on Codex 0.177.3.",
     "sections": [
       {
         "label": "Changed",
         "items": [
-          "Codex: Oh My Diff now builds on Codex 0.177.1; keep the upstream Codex on 0.177.x (npm install -g @openai/codex@0.177).",
+          "Codex: Oh My Diff now builds on Codex 0.177.3, which makes GPT-6.3 Astra the default model; keep the upstream Codex on 0.177.x (npm install -g @openai/codex@0.177).",
           "Mods: mods can list thread metadata, set the new Codex feature settings, rebind the new keymap actions and control /dot, and see namespaced Codex tools by their full name, such as message_userrequest_user_input.",
           "Approvals: a mod's approval doesn't skip the Guardian review that an encrypted MCP tool call needs, and tools.check reports that call as an ask."
         ]
@@ -24,7 +24,9 @@
     "commits": [
       "56f405e",
       "1a5ed76",
-      "c46b99d"
+      "c46b99d",
+      "c4bf714",
+      "4b8860f"
     ]
   },
   {
