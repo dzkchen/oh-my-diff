@@ -21,6 +21,7 @@
     "debug-m-update",
     "delete",
     "diff",
+    "dot",
     "exit",
     "experimental",
     "export",

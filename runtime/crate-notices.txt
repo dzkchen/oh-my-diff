@@ -44,7 +44,7 @@ anstyle-query 1.1.5 | MIT OR Apache-2.0 | texts 11, 2
   Copyright (c) Individual contributors
 anyhow 1.0.103 | MIT OR Apache-2.0 | texts 7, 2
 approx 0.5.1 | Apache-2.0 | texts 1
-arboard 3.6.1 | MIT OR Apache-2.0 | texts 7, 10
+arboard 3.7.0 | MIT OR Apache-2.0 | texts 7, 10
   Copyright (c) 2022 The Arboard contributors
 arc-swap 1.9.0 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2017 arc-swap developers
@@ -507,7 +507,9 @@ embedded-io 0.4.0 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2022 The embedded-io authors
 embedded-io 0.6.1 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2023 The embedded-io authors
-encoding_rs 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause | texts 45, 1, 2, 44
+emojis 0.9.1 | (MIT OR Apache-2.0) AND Unicode-3.0 | texts 1, 2, 45
+  Copyright © 1991-2023 Unicode, Inc.
+encoding_rs 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause | texts 46, 1, 2, 44
   Copyright Mozilla Foundation
   Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
 endi 1.1.1 | MIT | texts 2
@@ -515,13 +517,13 @@ endian-type 0.1.2 | MIT | texts 6
   Copyright (c) 2015
 endian-type 0.2.0 | MIT | texts 6
   Copyright (c) 2015
-enum-as-inner 0.6.1 | MIT/Apache-2.0 | texts 11, 2, 46
+enum-as-inner 0.6.1 | MIT/Apache-2.0 | texts 11, 2, 47
   Copyright (c) 2015 The trust-dns Developers
   Copyright (c) 2017 Google LLC.
-enumflags2 0.7.12 | MIT OR Apache-2.0 | texts 47, 2
+enumflags2 0.7.12 | MIT OR Apache-2.0 | texts 48, 2
   Copyright 2017-2023 Maik Klein, Maja Kądziołka
   Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
-enumflags2_derive 0.7.12 | MIT OR Apache-2.0 | texts 48, 2
+enumflags2_derive 0.7.12 | MIT OR Apache-2.0 | texts 49, 2
   Copyright (c) 2017 Maik Klein
 env_filter 1.0.0 | MIT OR Apache-2.0 | texts 11, 2
   Copyright (c) Individual contributors
@@ -535,7 +537,7 @@ erased-serde 0.4.10 | MIT OR Apache-2.0 | texts 7, 2
 errno 0.3.14 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2014 Chris Wong
 etherparse 0.21.1 | MIT OR Apache-2.0 | no license file in the crate; authors: Julian Schmid <info@julianschmid.name>
-euclid 0.22.14 | MIT OR Apache-2.0 | texts 49, 1, 2
+euclid 0.22.14 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2012-2013 Mozilla Foundation
 event-listener 5.4.1 | Apache-2.0 OR MIT | texts 1, 2
 event-listener-strategy 0.5.4 | Apache-2.0 OR MIT | texts 1, 2
@@ -569,7 +571,7 @@ filedescriptor 0.8.3 | MIT | texts 10
 filetime 0.2.27 | MIT/Apache-2.0 | texts 1, 2
   Copyright (c) 2014 Alex Crichton
 find-crate 0.6.3 | Apache-2.0 OR MIT | texts 7, 2
-finl_unicode 1.4.0 | (MIT OR Apache-2.0) AND Unicode-DFS-2016 | texts 7, 2, 50
+finl_unicode 1.4.0 | (MIT OR Apache-2.0) AND Unicode-DFS-2016 | texts 7, 2, 45
   Copyright © 1991-2023 Unicode, Inc.
 fixed_decimal 0.7.2 | Unicode-3.0 | texts 51
   Copyright © 2020-2024 Unicode, Inc.
@@ -985,7 +987,7 @@ lru-slab 0.1.2 | MIT OR Apache-2.0 OR Zlib | texts 1, 2, 26
   Copyright (c) 2024 The lru-slab Developers
 lsp-types 0.97.0 | MIT | texts 6
   Copyright (c) 2016 Markus Westerlind
-lzma-rust2 0.22.0 | Apache-2.0 | texts 1
+lzma-rust2 0.25.0 | Apache-2.0 | texts 1
 mac_address 1.1.8 | MIT OR Apache-2.0 | texts 21, 73
   Copyright 2018 Wesley Norris
   Copyright © 2018 Wesley Norris
@@ -1190,11 +1192,15 @@ petgraph 0.8.3 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2015
 phf 0.11.3 | MIT | texts 6
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+phf 0.13.1 | MIT | texts 6
+  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 phf_generator 0.11.3 | MIT | texts 6
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 phf_macros 0.11.3 | MIT | texts 6
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 phf_shared 0.11.3 | MIT | texts 6
+  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+phf_shared 0.13.1 | MIT | texts 6
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 phf_shared 0.14.0 | MIT | texts 6
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -1256,6 +1262,7 @@ proptest 1.9.0 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2016 FullContact, Inc
 prost 0.14.3 | Apache-2.0 | texts 1
 prost-derive 0.14.3 | Apache-2.0 | texts 1
+prost-types 0.14.3 | Apache-2.0 | texts 1
 psl 2.1.184 | MIT/Apache-2.0 | texts 10
   Copyright (c) 2016 Rushmore Mushambi
 psl-types 2.0.11 | MIT/Apache-2.0 | texts 10, 1
@@ -1482,7 +1489,7 @@ serde_derive 1.0.228 | MIT OR Apache-2.0 | texts 7, 2
 serde_derive_internals 0.29.1 | MIT OR Apache-2.0 | texts 7, 2
 serde_html_form 0.3.2 | MIT | texts 2
 serde_ignored 0.1.14 | MIT OR Apache-2.0 | texts 7, 2
-serde_json 1.0.149 | MIT OR Apache-2.0 | texts 7, 2
+serde_json 1.0.157 | MIT OR Apache-2.0 | texts 7, 2
 serde_path_to_error 0.1.20 | MIT OR Apache-2.0 | texts 7, 2
 serde_repr 0.1.20 | MIT OR Apache-2.0 | texts 7, 2
 serde_spanned 1.0.4 | MIT OR Apache-2.0 | texts 11, 2
@@ -1830,7 +1837,7 @@ type-map 0.5.1 | MIT/Apache-2.0 | texts 109, 110
   Copyright 2017-NOW Actix Team
   Copyright (c) 2022 Jacob Brown
   Copyright (c) 2017-NOW Actix Team
-typed-path 0.12.3 | MIT OR Apache-2.0 | texts 7, 2
+typed-path 0.13.0 | MIT OR Apache-2.0 | texts 7, 2
 typeid 1.0.3 | MIT OR Apache-2.0 | texts 7, 2
 typenum 1.20.0 | MIT OR Apache-2.0 | texts 21, 6
   Copyright 2014 Paho Lurie-Gregg
@@ -1846,24 +1853,24 @@ unicode-bidi 0.3.18 | MIT OR Apache-2.0 | texts 111, 1, 2
   Copyright (c) 2015 The Rust Project Developers
 unicode-bom 2.0.3 | Apache-2.0 | texts 53
 unicode-general-category 1.1.0 | Apache-2.0 | texts 11
-unicode-id-start 1.5.0 | (MIT OR Apache-2.0) AND Unicode-3.0 | texts 7, 2, 50
+unicode-id-start 1.5.0 | (MIT OR Apache-2.0) AND Unicode-3.0 | texts 7, 2, 45
   Copyright © 1991-2023 Unicode, Inc.
-unicode-ident 1.0.22 | (MIT OR Apache-2.0) AND Unicode-3.0 | texts 7, 2, 50
+unicode-ident 1.0.22 | (MIT OR Apache-2.0) AND Unicode-3.0 | texts 7, 2, 45
   Copyright © 1991-2023 Unicode, Inc.
 unicode-linebreak 0.1.5 | Apache-2.0 | texts 1
-unicode-normalization 0.1.25 | MIT OR Apache-2.0 | texts 49, 1, 2
+unicode-normalization 0.1.25 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2015 The Rust Project Developers
-unicode-properties 0.1.4 | MIT/Apache-2.0 | texts 49, 1, 2
+unicode-properties 0.1.4 | MIT/Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2015 The Rust Project Developers
-unicode-segmentation 1.12.0 | MIT OR Apache-2.0 | texts 49, 1, 2
+unicode-segmentation 1.12.0 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2015 The Rust Project Developers
-unicode-truncate 2.0.1 | MIT OR Apache-2.0 | texts 49, 1, 2
+unicode-truncate 2.0.1 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2019 Aetf <aetf at unlimitedcodeworks dot xyz>
-unicode-width 0.1.14 | MIT OR Apache-2.0 | texts 49, 1, 2
+unicode-width 0.1.14 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2015 The Rust Project Developers
-unicode-width 0.2.1 | MIT OR Apache-2.0 | texts 49, 1, 2
+unicode-width 0.2.1 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2015 The Rust Project Developers
-unicode-xid 0.2.6 | MIT OR Apache-2.0 | texts 49, 1, 2
+unicode-xid 0.2.6 | MIT OR Apache-2.0 | texts 50, 1, 2
   Copyright (c) 2015 The Rust Project Developers
 universal-hash 0.5.1 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2019-2020 RustCrypto Developers
@@ -1998,17 +2005,17 @@ zerofrom 0.1.6 | Unicode-3.0 | texts 51
   Copyright © 2020-2024 Unicode, Inc.
 zerofrom-derive 0.1.6 | Unicode-3.0 | texts 51
   Copyright © 2020-2024 Unicode, Inc.
-zeroize 1.8.2 | Apache-2.0 OR MIT | texts 1, 10
-  Copyright (c) 2018-2021 The RustCrypto Project Developers
-zeroize_derive 1.4.3 | Apache-2.0 OR MIT | texts 1, 10
-  Copyright (c) 2019-2023 The RustCrypto Project Developers
+zeroize 1.9.2 | Apache-2.0 OR MIT | texts 1, 2
+  Copyright (c) 2018-2026 The RustCrypto Project Developers
+zeroize_derive 1.5.0 | Apache-2.0 OR MIT | texts 1, 2
+  Copyright (c) 2019-2026 The RustCrypto Project Developers
 zerotrie 0.2.4 | Unicode-3.0 | texts 51
   Copyright © 2020-2024 Unicode, Inc.
 zerovec 0.11.6 | Unicode-3.0 | texts 51
   Copyright © 2020-2024 Unicode, Inc.
 zerovec-derive 0.11.3 | Unicode-3.0 | texts 51
   Copyright © 2020-2024 Unicode, Inc.
-zip 9.0.5 | MIT | texts 6
+zip 9.9.0 | MIT | texts 6
   Copyright (c) 2014 Mathijs van de Nes
 zlib-rs 0.5.5 | Zlib | texts 26
   (C) 2024 Trifecta Tech Foundation
@@ -2021,20 +2028,21 @@ zopfli 0.8.3 | Apache-2.0 | texts 21
   Copyright 2011 Google Inc.
 zstd 0.13.3 | MIT | texts 6
   Copyright (c) 2016 Alexandre Bury
-zstd 0.14.3 | BSD-3-Clause | texts 118
+zstd 0.14.5 | BSD-3-Clause | texts 118
   Copyright (c) 2026, Alexandre Bury
 zstd-safe 7.2.4 | MIT OR Apache-2.0 | texts 7, 6
   Copyright (c) 2016 Alexandre Bury
-zstd-safe 8.2.0 | BSD-3-Clause | texts 118
+zstd-safe 8.4.0 | BSD-3-Clause | texts 118
   Copyright (c) 2026, Alexandre Bury
-zstd-sys 2.1.2+zstd.1.5.7 | BSD-3-Clause | texts 118, 119
+zstd-sys 2.2.0+zstd.1.6.0 | BSD-3-Clause AND BSD-2-Clause | texts 118, 119, 120
   Copyright (c) 2026, Alexandre Bury
+  Copyright (C) 2013-2016, Yann Collet.
   Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
 zune-core 0.4.12 | MIT OR Apache-2.0 OR Zlib | no license file in the crate; authors: not declared
-zune-core 0.5.1 | MIT OR Apache-2.0 OR Zlib | texts 1, 10, 120
+zune-core 0.5.1 | MIT OR Apache-2.0 OR Zlib | texts 1, 10, 121
   Copyright (c) zune-image developers
 zune-jpeg 0.4.21 | MIT OR Apache-2.0 OR Zlib | no license file in the crate; authors: caleb <etemesicaleb@gmail.com>
-zune-jpeg 0.5.12 | MIT OR Apache-2.0 OR Zlib | texts 1, 10, 120
+zune-jpeg 0.5.12 | MIT OR Apache-2.0 OR Zlib | texts 1, 10, 121
   Copyright (c) zune-image developers
 zvariant 4.2.0 | MIT | texts 2
   Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -6781,6 +6789,47 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 === Text 45
 
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+=== Text 46
+
 encoding_rs is copyright Mozilla Foundation.
 
 Licensed under the Apache License, Version 2.0
@@ -6799,7 +6848,7 @@ source code, are licensed under the BSD 3-Clause License
 Test code within encoding_rs is dedicated to the Public Domain when so
 designated (see the individual files for PD/CC0-dedicated sections).
 
-=== Text 46
+=== Text 47
 
 // Copyright 2015-2018 Benjamin Fry <benjaminfry@me.com>
 //
@@ -6808,7 +6857,7 @@ designated (see the individual files for PD/CC0-dedicated sections).
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
-=== Text 47
+=== Text 48
 
 Apache License
 
@@ -6878,7 +6927,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-=== Text 48
+=== Text 49
 
 Apache License
 
@@ -6949,54 +6998,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-=== Text 49
+=== Text 50
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
 http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
 option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
-
-=== Text 50
-
-UNICODE LICENSE V3
-
-COPYRIGHT AND PERMISSION NOTICE
-
-
-NOTICE TO USER: Carefully read the following legal agreement. BY
-DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
-SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
-TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
-DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of data files and any associated documentation (the "Data Files") or
-software and any associated documentation (the "Software") to deal in the
-Data Files or Software without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, and/or sell
-copies of the Data Files or Software, and to permit persons to whom the
-Data Files or Software are furnished to do so, provided that either (a)
-this copyright and permission notice appear with all copies of the Data
-Files or Software, or (b) this copyright and permission notice appear in
-associated Documentation.
-
-THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
-KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
-THIRD PARTY RIGHTS.
-
-IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
-BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
-OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
-WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
-FILES OR SOFTWARE.
-
-Except as contained in this notice, the name of a copyright holder shall
-not be used in advertising or otherwise to promote the sale, use or other
-dealings in these Data Files or Software without prior written
-authorization of the copyright holder.
 
 === Text 51
 
@@ -12497,6 +12505,37 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 === Text 119
 
+The decoders for legacy formats, in zstd/lib/legacy/, include code under the
+2-clause BSD license:
+
+BSD 2-Clause License
+
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+=== Text 120
+
 The auto-generated bindings are under the 3-clause BSD license:
 
 BSD License
@@ -12529,7 +12568,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-=== Text 120
+=== Text 121
 
 zlib License
 
