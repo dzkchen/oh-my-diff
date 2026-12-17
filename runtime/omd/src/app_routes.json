@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "upstream": {
-  "tag": "rust-v0.177.3",
-  "commit": "58a34cdec07973026e933ce8ee6d436df11d22b9"
+  "tag": "rust-v0.178.0",
+  "commit": "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d"
  },
  "requests": {
   "account/bedrock/checkGovCloudRequirements": {
@@ -952,6 +952,21 @@
     "toolCall"
    ]
   },
+  "thread/images/read": {
+   "class": "sessions",
+   "contexts": [
+    "user",
+    "event"
+   ],
+   "scope": "visible",
+   "fields": [
+    "index",
+    "itemId",
+    "sourceKey",
+    "threadId",
+    "turnId"
+   ]
+  },
   "thread/items/list": {
    "class": "sessions",
    "contexts": [
@@ -961,6 +976,7 @@
    "scope": "visible",
    "fields": [
     "cursor",
+    "deferImages",
     "deferOutput",
     "limit",
     "sortDirection",
@@ -976,6 +992,8 @@
    ],
    "scope": "visible",
    "fields": [
+    "deferImages",
+    "deferOutput",
     "itemIds",
     "threadId",
     "turnId"
@@ -1425,6 +1443,7 @@
    "scope": "visible",
    "fields": [
     "cursor",
+    "deferImages",
     "itemsView",
     "limit",
     "sortDirection",
@@ -1860,6 +1879,7 @@
   "features.browser_use",
   "features.browser_use_external",
   "features.catalog_apps_instructions",
+  "features.chatgpt_account_switching",
   "features.chronicle",
   "features.cli_daybreak",
   "features.code_mode",
@@ -1921,6 +1941,7 @@
   "features.goals",
   "features.hide_model_catalog_in_context",
   "features.hooks",
+  "features.host_skills_read",
   "features.image_detail_original",
   "features.image_generation",
   "features.image_generation_animation",
@@ -1966,6 +1987,7 @@
   "features.omit_skill_descriptions",
   "features.omit_tool_namespace_descriptions",
   "features.output_token_replay",
+  "features.pathless_host_skills",
   "features.per_environment_context",
   "features.personality",
   "features.pets",
@@ -1975,6 +1997,7 @@
   "features.plugins",
   "features.powershell_shell_version",
   "features.prediction_preserve_parent_tools",
+  "features.prefer_search_mcp",
   "features.prevent_idle_sleep",
   "features.psp",
   "features.realtime_conversation",
@@ -1989,6 +2012,7 @@
   "features.restored_history_prewarm",
   "features.retain_client_developer_messages",
   "features.retain_client_tool_outputs",
+  "features.reuse_executor_config_for_mcp",
   "features.rollout_budget",
   "features.runtime_agent_instances",
   "features.runtime_metrics",
@@ -2129,6 +2153,7 @@
   "show_raw_agent_reasoning",
   "skills",
   "skills.bundled",
+  "skills.catalog_layout",
   "skills.config",
   "skills.include_instructions",
   "skills.max_context_tokens",
