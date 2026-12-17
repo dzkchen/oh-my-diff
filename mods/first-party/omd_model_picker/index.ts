@@ -18,7 +18,7 @@ export default function activate(api: ModAPI) {
   };
   api.intercept('render', { match: { component: 'list' } }, (input, next) => {
     const { props: event, viewport } = input as RenderEvent<'list'>;
-    if (!['model', 'reasoning', 'advanced_reasoning'].includes(event.view_id) || event.items.length > 200 || viewport.columns < 20) return next(input);
+    if (!['model', 'persistent_model', 'reasoning', 'advanced_reasoning'].includes(event.view_id) || event.items.length > 200 || viewport.columns < 20) return next(input);
     const narrow = viewport.columns < 72;
     const width = Math.min(256, viewport.columns);
     const title = `${brand ? `${brand} · ` : ''}${clean(event.title)}`;

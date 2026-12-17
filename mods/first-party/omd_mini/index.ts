@@ -4,14 +4,14 @@ type Mode = 'mini' | 'full';
 type Usage = { seq: number; model?: string; context?: number; window?: number | null };
 type Saved = {
   mode: Mode | null; launch: string | null; resumed: boolean; busy: boolean; model: string | null;
-  threads: Record<string, Usage>; seq: number; limit: { used: number; minutes: number | null } | null;
+  threads: Record<string, Usage>; seq: number; limit: { used: number; minutes: number | null } | null; monthly: number | null;
 };
 
 const LAUNCH = /^([0-9a-f]{16})\.(\d{1,4})$/;
 const THREAD = /^[\w-]{1,64}$/;
 
 export default function activate(api: ModAPI) {
-  const saved = (): Saved => ({ mode: null, launch: null, resumed: false, busy: false, model: null, threads: {}, seq: 0, limit: null, ...api.state.get() as unknown as Saved | null });
+  const saved = (): Saved => ({ mode: null, launch: null, resumed: false, busy: false, model: null, threads: {}, seq: 0, limit: null, monthly: null, ...api.state.get() as unknown as Saved | null });
   const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch } as unknown as Json);
   const fit = (text: string, max: number) => [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
   const sessionModel = () => {
@@ -54,11 +54,13 @@ export default function activate(api: ModAPI) {
       threadId?: string;
       threadSettings?: { model?: string };
       tokenUsage?: { last?: { totalTokens?: number }; modelContextWindow?: number | null };
-      rateLimits?: { limitId?: string | null; primary?: { usedPercent?: number; windowDurationMins?: number | null } | null };
+      rateLimits?: { limitId?: string | null; primary?: { usedPercent?: number; windowDurationMins?: number | null } | null; individualLimit?: { limit?: string; remainingPercent?: number } | null };
     };
     if (method === 'account/rateLimits/updated') {
       const primary = (update.rateLimits?.limitId ?? 'codex') === 'codex' ? update.rateLimits?.primary : null;
       if (typeof primary?.usedPercent === 'number') save({ limit: { used: primary.usedPercent, minutes: primary.windowDurationMins ?? null } });
+      const cap = (update.rateLimits?.limitId ?? 'codex') === 'codex' && update.rateLimits && 'individualLimit' in update.rateLimits ? update.rateLimits.individualLimit : undefined;
+      if (cap !== undefined) save({ monthly: cap && cap.limit !== 'unlimited' && typeof cap.remainingPercent === 'number' ? 100 - cap.remainingPercent : null });
       return;
     }
     const thread = thread_id ?? update.threadId;
@@ -79,6 +81,7 @@ export default function activate(api: ModAPI) {
     const percent = usage?.context && usage.window ? Math.round(usage.context / usage.window * 100) : null;
     const paid = (ledger?.cost as { settled_task_charge_microusd?: number } | null)?.settled_task_charge_microusd;
     const spend = typeof paid === 'number' && paid > 0 ? `$${(paid / 1e6).toFixed(2)}`
+      : state.monthly !== null && state.monthly >= (state.limit?.used ?? 0) ? `month ${state.monthly}%`
       : state.limit ? `${!state.limit.minutes ? 'limit' : state.limit.minutes >= 1440 ? `${Math.round(state.limit.minutes / 1440)}d` : `${Math.round(state.limit.minutes / 60)}h`} ${state.limit.used}%` : null;
     return { status: [usage?.model ?? state.model, percent === null ? null : `ctx ${percent}%`, spend].filter((part): part is string => !!part).map(part => fit(part, 40)) };
   });
