@@ -2,13 +2,29 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
-## [1.8.2](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.2) — 2026-12-12
+## [1.8.3](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.3) — 2026-12-17
 
-Oh My Diff now builds on Codex 0.177.1.
+Oh My Diff now builds on Codex 0.178.0.
 
 ### Changed
 
-- Codex: Oh My Diff now builds on Codex 0.177.1; keep the upstream Codex on 0.177.x (npm install -g @openai/codex@0.177).
+- Codex: Oh My Diff now builds on Codex 0.178.0, which adds Persistent mode (/persistent), monthly provider spend in /status and a custom MCP status line; keep the upstream Codex on 0.178.x (npm install -g @openai/codex@0.178).
+- Mods: mods can read saved thread images, defer images and tool output in thread history reads, set the new Codex feature and skills settings, and control /persistent.
+- omd_loop_guard: repeated clock.sleep calls in Persistent mode no longer count as a loop.
+
+### Fixed
+
+- Status line: the Codex MCP status line no longer draws over omd_statusline, omd_mini or omd_awake when a mod replaces the native status line.
+- Routes: a thread started on a mod-selected model route keeps goals and Persistent mode when that provider supports them.
+- /status keeps a provider's monthly spend when you switch models of the same provider.
+
+## [1.8.2](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.2) — 2026-12-12
+
+Oh My Diff now builds on Codex 0.177.3.
+
+### Changed
+
+- Codex: Oh My Diff now builds on Codex 0.177.3, which makes GPT-6.3 Astra the default model; keep the upstream Codex on 0.177.x (npm install -g @openai/codex@0.177).
 - Mods: mods can list thread metadata, set the new Codex feature settings, rebind the new keymap actions and control /dot, and see namespaced Codex tools by their full name, such as message_userrequest_user_input.
 - Approvals: a mod's approval doesn't skip the Guardian review that an encrypted MCP tool call needs, and tools.check reports that call as an ask.
 

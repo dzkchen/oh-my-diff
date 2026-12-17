@@ -193,6 +193,8 @@ test('usage resets are refreshed while idle and empty snapshots clear old limits
   const reset = host({ 'app.request': () => ({ rateLimits: { primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: (NOW + 18_000_000) / 1000 } } }) });
   const after = fire(before, 'limits', { virtual_time_ms: NOW + 60_000 }, reset).state;
   assert.equal(after.limits[0].used, 0);
+  const capped = fire(after, 'limits', { virtual_time_ms: NOW + 60_000 }, host({ 'app.request': () => ({ rateLimits: { individualLimit: { unit: 'usd', used: '92.00', limit: '100.00', remainingPercent: 8, resetsAt: 0 } } }) })).state;
+  assert.match(lines(view(capped, { preset: 'custom', layout: 'limits' }))[0], /\$92\.00\/\$100\.00/);
   const empty = fire(after, 'limits', {}, host({ 'app.request': () => ({ rateLimits: {} }) })).state;
   assert.deepEqual(empty.limits, []);
 });

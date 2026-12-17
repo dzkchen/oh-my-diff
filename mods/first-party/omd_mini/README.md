@@ -30,7 +30,7 @@ Any `codex` arguments pass through, so `omd mini resume THREAD` resumes a thread
 | `/omd_mini:switch` | Inside a session: reopen it in the other interface when you quit |
 
 A mini session shows the transcript, the bare prompt and one status line. The status line shows the model, context use
-and the settled paid cost. When nothing was paid, it shows the primary Codex usage-limit window instead. Mod diagnostics
+and the settled paid cost. When nothing was paid, it shows the primary Codex usage-limit window instead, or the account's monthly spend cap when that is more used. Mod diagnostics
 stay visible, and the host summary comes back to the status line only when a mod failed. One-line tool rows come from
 `omd_tool_lines`, which OMD+ turns on by default.
 
@@ -74,7 +74,7 @@ It has no settings.
   when the mod is off, and in `direct` mode (plain Codex with no mods, see
   [Troubleshooting](../../../docs/troubleshooting.md#a-mod-breaks-codex)).
 - A switched run drops the first run's prompt, images, `--worktree`, `--no-alt-screen` and resume selectors, and any
-  option Codex `0.177.3` doesn't have.
+  option Codex `0.178.0` doesn't have.
 - The status line updates when a notification arrives, not every second. Codex's own working indicator counts time
   during a turn.
 - Earlier scrollback is never repainted, so a theme or template change applies to new output only.

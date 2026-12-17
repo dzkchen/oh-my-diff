@@ -62,6 +62,8 @@ test('a mini session shows one status line of model, context and limits', () => 
   invoke('app_notification', notify('account/rateLimits/updated', { rateLimits: { primary: { usedPercent: 23, windowDurationMins: 300 } } }, null));
   invoke('app_notification', notify('account/rateLimits/updated', { rateLimits: { limitId: 'claude', primary: { usedPercent: 99, windowDurationMins: 300 } } }, null));
   assert.deepEqual(invoke('terminal', { event: 'turn_end', ledger: ledger() }).status, ['gpt-6-astra', 'ctx 34%', '5h 23%']);
+  invoke('app_notification', notify('account/rateLimits/updated', { rateLimits: { individualLimit: { unit: 'usd', used: '92.00', limit: '100.00', remainingPercent: 8, resetsAt: 0 } } }, null));
+  assert.deepEqual(invoke('terminal', { event: 'turn_end', ledger: ledger() }).status, ['gpt-6-astra', 'ctx 34%', 'month 92%']);
   invoke('app_notification', notify('thread/settings/updated', { threadId: thread, threadSettings: { model: 'gpt-6-luna' } }));
   invoke('app_notification', notify('thread/settings/updated', { threadId: 'child', threadSettings: { model: 'gpt-6-sol' } }, 'child'));
   assert.deepEqual(invoke('terminal', { event: 'turn_end', ledger: ledger({ settled_task_charge_microusd: 120000 }) }).status, ['gpt-6-luna', 'ctx 34%', '$0.12']);

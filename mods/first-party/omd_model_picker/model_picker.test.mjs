@@ -40,6 +40,7 @@ test('other views, oversized lists and tiny terminals keep the native picker', (
   assert.deepEqual(draw({ items: Array.from({ length: 201 }, (_, index) => item(index, `m${index}`)) }), [{ type: 'native' }]);
   assert.deepEqual(draw({}, { columns: 19 }), [{ type: 'native' }]);
   assert.ok(draw({ view_id: 'reasoning' }).length > 1);
+  assert.ok(draw({ view_id: 'persistent_model' }).length > 1);
 });
 
 test('long labels are cut to a 256-byte row and the brand is cleaned, capped and optional', () => {

@@ -62,7 +62,7 @@ test('an edit restarts the count, an output capture is not an edit, and polling 
   ({ state } = repeat(2, { cmd: 'pytest' }, 'FAILED', false));
   for (const cmd of ['pytest -x > out.txt', 'git diff > /tmp/d.patch']) ({ state } = run(state, { cmd }, '', false));
   assert.ok(run(state, { cmd: 'pytest' }, 'FAILED', false).note);
-  assert.deepEqual(repeat(5, { session_id: 1, chars: '' }, 'same', true, { tool: 'write_stdin' }).notes.map(Boolean), [false, false, false, false, false]);
+  for (const tool of ['write_stdin', 'clocksleep']) assert.deepEqual(repeat(5, { session_id: 1, chars: '' }, 'same', true, { tool }).notes.map(Boolean), [false, false, false, false, false]);
 });
 
 test('a note from inside a code-mode cell is appended to the next result the model sees', () => {
