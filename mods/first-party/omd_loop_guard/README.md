@@ -26,7 +26,7 @@ headless run can't show the trust dialog, so a mod that isn't trusted yet stays 
 - Counts reset at the start of every turn, so polling the same command in a later turn is not a loop.
 - Each repeated result gets one note, at the third identical error or the fourth identical output. The output note says to wait longer between checks if the
   agent is waiting for a change.
-- `write_stdin`, `wait` and `update_plan` are never counted, since polling the same way is expected, but a held note
+- `write_stdin`, `wait`, `update_plan` and `clock.sleep` are never counted, since polling the same way is expected, but a held note
   is still added to their output.
 
 ## Needs and limits

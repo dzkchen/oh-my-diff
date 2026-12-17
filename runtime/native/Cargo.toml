@@ -1,6 +1,6 @@
 [package]
 name = "codex-omd-extension"
-version = "0.177.3"
+version = "0.178.0"
 edition = "2024"
 license = "Apache-2.0"
 

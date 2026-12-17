@@ -392,11 +392,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "7b1f1f6ed223c28510a46f31c2f214868c17a18887fe7a5771b806295fcf0287",
+        "index.ts": "27c1edd23d67b7080355472bad99d2f2ee73e259e880eda62861b4e137146b3a",
         "mod.json": "d249c313441ec24d085f271f3571f989986ee807af3304657ea6da4631945dd8"
       },
       "id": "omd_loop_guard",
-      "package_sha256": "c1b48f81c61d1456abf7b957caf61cd92cd4f915a8da5d4244d0a8af90d18dba",
+      "package_sha256": "4853c67d69e397ea44654b7d6c377d7f8faf66b1bef9ab3a5735cd288ce4208f",
       "source": "mods/first-party/omd_loop_guard",
       "version": "1.0.0"
     },
