@@ -160,7 +160,7 @@ test('quota windows stay with the account that reported them and only Codex sets
   const update = (state, rateLimits) => call(usageMod, { event: 'app_notification', payload: { method: 'account/rateLimits/updated', params: { rateLimits }, thread_id: null, coalesced: 0, dropped: 0 }, state, settings: hud }).state;
   const window = (used, windowDurationMins) => ({ usedPercent: used, windowDurationMins, resetsAt: NOW / 1000 + 3600 });
   let state = start();
-  state = update(state, { limitId: 'codex', primary: window(20, 300), credits: { hasCredits: true, balance: '5' } });
+  state = update(state, { limitId: 'codex', primary: window(20, 300), credits: { hasCredits: true, balance: '5' }, individualLimit: { unit: 'usd', used: '12.50', limit: '100.00', remainingPercent: 88, resetsAt: NOW / 1000 + 86400 } });
   state = update(state, { limitId: 'claude', primary: window(70, 300), credits: { unlimited: true } });
   state = update(state, { limitId: 'cursor', primary: window(40, 43200) });
   const { text } = dialog(state);
@@ -168,6 +168,7 @@ test('quota windows stay with the account that reported them and only Codex sets
   assert.match(text, /Codex account 5h: 20% used/);
   assert.match(text, /Cursor account 30d: 40% used/);
   assert.match(text, /Codex account Extra-usage credits: balance 5/);
+  assert.match(text, /Codex account monthly spend: \$12\.50 of \$100\.00 \(88% left\) · resets in /);
   assert.doesNotMatch(text, /unlimited/);
   const handled = [...usageMod.source.matchAll(/method === '([^']+)'/g)].map(match => match[1]);
   const { subscriptions } = JSON.parse(readFileSync(new URL('mod.json', import.meta.url), 'utf8'));

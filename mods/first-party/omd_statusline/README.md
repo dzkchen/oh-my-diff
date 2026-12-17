@@ -60,7 +60,7 @@ The line fits the chat column beside a sidebar. Colors follow your theme and `NO
 - `tokens`, `cache`: token use and cache state.
 - `cost`: session cost, never an invoice. `~` or `est.` marks an estimate, `included` marks subscription use, and `+?`
   means some cost is still unsettled or unknown. `omd_usage` (`Alt+a`) breaks it down by request.
-- `limits`: account rate-limit windows with reset countdowns. Refreshes every minute and on `/statusline refresh`, so an account usage reset is picked up even while idle.
+- `limits`: account rate-limit windows with reset countdowns, and the account's monthly spend against its cap when it has one, such as `$92.00/$100.00`. Refreshes every minute and on `/statusline refresh`, so an account usage reset is picked up even while idle.
 - `git`, `changes`: branch and diff summary. Git runs only when a shown segment (`git`, `changes`, `pr`, `ci`) or a
   script needs it, and only the commands those segments need.
 - `pr`, `ci`: GitHub pull request and checks.
