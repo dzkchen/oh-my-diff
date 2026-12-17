@@ -161,5 +161,5 @@
   "target": "aarch64-apple-darwin",
   "upstream_commit": "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d",
   "upstream_tag": "rust-v0.178.0",
-  "version": "1.8.2"
+  "version": "1.8.3"
 }

@@ -2,6 +2,14 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.3](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.3) — 2026-12-17
+
+Oh My Diff now builds on Codex 0.178.0.
+
+### New
+
+- Update Codex to 0.178.0 (#611)
+
 ## [1.8.2](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.2) — 2026-12-12
 
 Oh My Diff now builds on Codex 0.177.3.
