@@ -54260,6 +54260,22 @@ index 5b9ad55d10ad06860496e3b15a06520058a2df57..f81b888fc89f0d939bf1894fb4d3cef4
          }
      }
  }
+diff --git a/codex-rs/tui/src/chatwidget/model_popup_state.rs b/codex-rs/tui/src/chatwidget/model_popup_state.rs
+index 25aba5131302d7eed393fc15590b21c8c27cfb6b..ef04eb0260b764e6e18bcd99a0001c98357157c6 100644
+--- a/codex-rs/tui/src/chatwidget/model_popup_state.rs
++++ b/codex-rs/tui/src/chatwidget/model_popup_state.rs
+@@ -41,6 +41,11 @@ impl ChatWidget {
+                 view_id: Some(PERSISTENT_MODEL_VIEW_ID),
+                 header: self.model_menu_header("Select a Model for Persistent Mode", ""),
+                 items,
++                mod_list: crate::bottom_pane::ModListRequest::new(
++                    "persistent_model",
++                    "Select a Model for Persistent Mode",
++                    None,
++                ),
+                 ..SelectionViewParams::picker()
+             },
+         );
 diff --git a/codex-rs/tui/src/chatwidget/model_popups.rs b/codex-rs/tui/src/chatwidget/model_popups.rs
 index e8b5e3c3ec77987bdfb52c72f4445111665a4809..f6944571d0c1a6f340c7de0cb64d9f1bfdc53863 100644
 --- a/codex-rs/tui/src/chatwidget/model_popups.rs

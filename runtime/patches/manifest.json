@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.178.0.patch",
-    "sha256": "010230b5ceea2a349259f297bdf8d0b652456926b45935eec988b82478916c73"
+    "sha256": "d2922283bc5d0551235c3ccb43a59cc0e8d53bae960d80cb004e5fa6cfda8434"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -2756,6 +2756,10 @@
     "codex-rs/tui/src/chatwidget/mod_commands.rs": {
       "before": null,
       "after": "40264db98a1aca9f3335e7ba08befdeae8b6d25662887681849924131518e3ee"
+    },
+    "codex-rs/tui/src/chatwidget/model_popup_state.rs": {
+      "before": "e5c6834d45178fb668be1bae9d5b0ceda351883e9015dbdbe0349e6ffd750cd3",
+      "after": "c971c82e2858cd62d562ee3eafd47775e353bd5d769a11e14c39c016d479dbf7"
     },
     "codex-rs/tui/src/chatwidget/model_popups.rs": {
       "before": "dab5937225aa7542b7d4f66e560613c1ed63b58b77f377836e86c8c2807012e7",

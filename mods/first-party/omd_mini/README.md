@@ -30,7 +30,7 @@ Any `codex` arguments pass through, so `omd mini resume THREAD` resumes a thread
 | `/omd_mini:switch` | Inside a session: reopen it in the other interface when you quit |
 
 A mini session shows the transcript, the bare prompt and one status line. The status line shows the model, context use
-and the settled paid cost. When nothing was paid, it shows the primary Codex usage-limit window instead. Mod diagnostics
+and the settled paid cost. When nothing was paid, it shows the primary Codex usage-limit window instead, or the account's monthly spend cap when that is more used. Mod diagnostics
 stay visible, and the host summary comes back to the status line only when a mod failed. One-line tool rows come from
 `omd_tool_lines`, which OMD+ turns on by default.
 
