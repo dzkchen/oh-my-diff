@@ -6,9 +6,19 @@
     "summary": "Oh My Diff now builds on Codex 0.178.0.",
     "sections": [
       {
-        "label": "New",
+        "label": "Changed",
         "items": [
-          "Update Codex to 0.178.0 (#611)"
+          "Codex: Oh My Diff now builds on Codex 0.178.0, which adds Persistent mode (/persistent), monthly provider spend in /status and a custom MCP status line; keep the upstream Codex on 0.178.x (npm install -g @openai/codex@0.178).",
+          "Mods: mods can read saved thread images, defer images and tool output in thread history reads, set the new Codex feature and skills settings, and control /persistent.",
+          "omd_loop_guard: repeated clock.sleep calls in Persistent mode no longer count as a loop."
+        ]
+      },
+      {
+        "label": "Fixed",
+        "items": [
+          "Status line: the Codex MCP status line no longer draws over omd_statusline, omd_mini or omd_awake when a mod replaces the native status line.",
+          "Routes: a thread started on a mod-selected model route keeps goals and Persistent mode when that provider supports them.",
+          "/status keeps a provider's monthly spend when you switch models of the same provider."
         ]
       }
     ],
