@@ -15,7 +15,7 @@ type Hud = {
   thread: string | null; entries: Entry[]; dropped: number; shed: number; leadShed: number; counted: [string, number][]; owed: [number, string, boolean][]; alerted: { budget: number; level: number } | null; since: number | null; turn: string | null; detail: boolean;
   current: { model: string | null; provider: string | null; effort: string | null }; tick: number; room: { size: number | null; compact: number | null };
   compaction: { started: number; installed: number; start: number | null; end: number | null; trigger: string | null };
-  reverted: number | null; samples: Sample[]; credits: string | null; native: number | null;
+  reverted: number | null; samples: Sample[]; credits: string | null; spend: string | null; native: number | null;
   agents: Record<string, { role: string; status: string; at: number }>; tools: Record<string, { tool: string; at: number }>;
   plan: { done: number; total: number; step: string | null } | null;
   assembled: { at: number; bytes: number; categories: [string, number][] } | null;
@@ -31,7 +31,7 @@ const MAX_COUNTED = 512;
 const tag = (key: string) => { let hash = 2166136261; for (const char of key) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619) >>> 0; return hash.toString(36); };
 const HUD: Hud = {
   thread: null, entries: [], dropped: 0, shed: 0, leadShed: 0, counted: [], owed: [], alerted: null, since: null, turn: null, detail: false, current: { model: null, provider: null, effort: null }, tick: 0, room: { size: null, compact: null },
-  compaction: { started: 0, installed: 0, start: null, end: null, trigger: null }, reverted: null, samples: [], credits: null, native: null, agents: {}, tools: {}, plan: null, assembled: null,
+  compaction: { started: 0, installed: 0, start: null, end: null, trigger: null }, reverted: null, samples: [], credits: null, spend: null, native: null, agents: {}, tools: {}, plan: null, assembled: null,
 };
 const EMPTY: Snapshot = { open: false, ledger: null, error: null, allowance: null, hud: HUD };
 const SPARK = ' .:-=+*#';
@@ -212,6 +212,12 @@ export default function activate(api: ModAPI) {
       else hud.samples.push({ scope, minutes, used, resets, at: now, seen: now });
     }
     const credits = object(snapshot.credits);
+    if (scope === 'codex' && 'individualLimit' in snapshot) {
+      const cap = object(snapshot.individualLimit);
+      const amount = (value: unknown) => typeof value === 'string' ? `${cap.unit === 'usd' ? '$' : ''}${visible(value, 16)}${cap.unit === 'usd' ? '' : ' credits'}` : null;
+      const [used, limit, at] = [amount(cap.used), cap.limit === 'unlimited' ? 'unlimited' : amount(cap.limit), number(cap.resetsAt)];
+      hud.spend = used && limit ? `${limit === 'unlimited' ? `${used} spent, no cap` : `${used} of ${limit} (${number(cap.remainingPercent) ?? '?'}% left)`}${at === null ? '' : ` · resets in ${span((at < 1e12 ? at * 1000 : at) - now)}`}` : null;
+    }
     if (scope === 'codex' && Object.keys(credits).length) hud.credits = credits.unlimited ? 'unlimited' : credits.hasCredits ? `balance ${visible(String(credits.balance ?? '?'), 24)}` : 'none';
     const kept: Sample[] = [];
     for (const sample of [...hud.samples].reverse()) {
@@ -273,6 +279,7 @@ export default function activate(api: ModAPI) {
       ...(budget !== null ? [`Soft budget ${usd(budget)}: ${usd(outlay(h))} spent${gap(h)} (warning only, not a spending limit)`] : [])];
     const quotaLines = quota(h, now).map(slot => `${slot.name}: ${slot.current.used}% used${slot.current.resets ? slot.passed ? ` · reset passed ${span(now - slot.current.resets)} ago, awaiting a new reading` : ` · resets in ${span(slot.current.resets - now)}` : ' · reset time not reported'} · observed ${span(now - slot.current.seen)} ago${slot.projected !== null ? ` · projection ~${Math.min(slot.projected, 999)}% at reset (${slot.samples} samples over ${span(slot.spanned)})` : ' · insufficient data for a projection'}`);
     if (h.credits) quotaLines.push(`Codex account Extra-usage credits: ${h.credits}`);
+    if (h.spend) quotaLines.push(`Codex account monthly spend: ${h.spend}`);
     const agents = Object.entries(h.agents);
     const activity = [
       ...(h.plan ? [`Task progress ${h.plan.done}/${h.plan.total}${h.plan.step ? ` · now: ${visible(h.plan.step, 80)}` : ''}`] : []),
@@ -370,6 +377,7 @@ export default function activate(api: ModAPI) {
       state.room = { size: number(values.model_context_window), compact: number(values.model_auto_compact_token_limit) };
       state.samples = [];
       state.credits = null;
+      state.spend = null;
       state.native = null;
     });
     const read = api.usage.rateLimits();
@@ -437,7 +445,7 @@ export default function activate(api: ModAPI) {
     const update = object(params);
     const thread = thread_id ?? update.threadId ?? null;
     if (method === 'account/updated') {
-      hud(state => { state.samples = []; state.credits = null; });
+      hud(state => { state.samples = []; state.credits = null; state.spend = null; });
       return;
     }
     if (method === 'account/rateLimits/updated') {

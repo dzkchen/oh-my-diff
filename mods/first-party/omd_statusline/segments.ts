@@ -43,7 +43,7 @@ export type Data = {
   cache: { ratio: number | null; expires: number | null };
   cost: Record<Exclude<Charge, 'none'>, number>;
   seen: Record<string, [number, number, number, number, number, Charge, number]>;
-  limits: { minutes: number | null; used: number; resets: number | null }[]; credits: string | null;
+  limits: { minutes: number | null; used: number; resets: number | null }[]; credits: string | null; spend: { used: string; limit: string; usd: boolean; left: number } | null;
   tools: Record<string, number>; agents: Record<string, string>; plan: { done: number; total: number; step: string | null } | null;
   git: Git | null; github: Github; scripts: Record<string, ScriptResult>; tick: number; beat: number | null; armed: string | null; due: Record<string, number>; timer: number | null; seed: string | null; viewport: { columns: number; rows: number } | null; mods: Mods | null;
   pending: { from: string[]; to: Settings; turns: number } | null;
@@ -52,7 +52,7 @@ export const EMPTY: Data = {
   thread: null, started: null, cwd: null, profile: null, workspace: null, model: { requested: null, served: null, effort: null, provider: null, billing: null, tier: null },
   context: { used: null, window: null, compactions: 0, at: null, compacted: null, reverted: null, switched: false },
   tokens: { input: 0, output: 0, reasoning: 0, cached: 0, write: 0, requests: 0 }, cache: { ratio: null, expires: null },
-  cost: { billed: 0, estimate: 0, included: 0, pending: 0, unknown: 0 }, seen: {}, limits: [], credits: null, tools: {}, agents: {}, plan: null,
+  cost: { billed: 0, estimate: 0, included: 0, pending: 0, unknown: 0 }, seen: {}, limits: [], credits: null, spend: null, tools: {}, agents: {}, plan: null,
   git: null, github: { key: null, status: 'idle', at: null, next: 0, failures: 0, pr: null, ci: null, detail: null }, scripts: {}, tick: 0, beat: null, armed: null, due: {}, timer: null, seed: null, viewport: null, mods: null, pending: null,
 };
 
@@ -207,10 +207,14 @@ const parts: Record<string, (env: Env) => Part> = {
   },
   limits: env => {
     const windows = env.data.limits.filter(item => item.resets === null || item.resets > env.now);
-    if (!windows.length) return null;
-    const shown = env.single ? [windows.reduce((a, b) => b.used > a.used ? b : a)] : windows;
-    return shown.flatMap((item, index) => [...index ? [{ text: ' ' }] : [], { text: `${windowName(item.minutes)} ` }, { text: `${Math.round(item.used)}%`, tone: level(env, 'limits', item.used) },
-      ...item.resets !== null ? [{ text: env.ascii ? ` r${span(item.resets - env.now)}` : ` ↻${span(item.resets - env.now)}`, tone: 'muted' as const }] : []]);
+    const spend = env.data.spend;
+    if (!windows.length && !spend) return null;
+    const shown = env.single && windows.length ? [windows.reduce((a, b) => b.used > a.used ? b : a)] : windows;
+    const money = (value: string) => spend?.usd ? `$${value}` : value;
+    const cap = spend ? [...shown.length ? [{ text: ' ' }] : [], spend.limit === 'unlimited' ? { text: `${money(spend.used)} spent`, tone: 'muted' as const }
+      : { text: `${money(spend.used)}/${money(spend.limit)}`, tone: level(env, 'limits', 100 - spend.left) }] : [];
+    return [...shown.flatMap((item, index) => [...index ? [{ text: ' ' }] : [], { text: `${windowName(item.minutes)} ` }, { text: `${Math.round(item.used)}%`, tone: level(env, 'limits', item.used) },
+      ...item.resets !== null ? [{ text: env.ascii ? ` r${span(item.resets - env.now)}` : ` ↻${span(item.resets - env.now)}`, tone: 'muted' as const }] : []]), ...cap];
   },
   git: ({ data, ascii, cwd }) => {
     const git = data.git;

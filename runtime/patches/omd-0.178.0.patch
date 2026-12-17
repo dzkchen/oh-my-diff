@@ -36899,7 +36899,7 @@ index 3d1a6018196ee20d0fa008dbdab82a2aa78e6591..878a2c923177e45e531b092f9c47519f
      struct PausedToolLifecycle {
          finishes: std::sync::Mutex<Vec<(String, ToolCallOutcome)>>,
 diff --git a/codex-rs/core/src/tools/registry.rs b/codex-rs/core/src/tools/registry.rs
-index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7e8c9ec9b 100644
+index 620c7ddf23363e96c50ba361c9b164af1014f114..b3389d157dac229ac03d452978e8f6d43f469d87 100644
 --- a/codex-rs/core/src/tools/registry.rs
 +++ b/codex-rs/core/src/tools/registry.rs
 @@ -59,17 +59,55 @@ use futures::future::BoxFuture;
@@ -36977,7 +36977,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
      fn matches_kind(&self, payload: &ToolPayload) -> bool {
          matches!(
              payload,
-@@ -714,11 +764,21 @@ impl ToolRegistry {
+@@ -714,11 +764,22 @@ impl ToolRegistry {
      pub(crate) fn deferred_tool_namespaces(&self) -> BTreeMap<String, String> {
          let mut namespaces = BTreeMap::<String, String>::new();
          for (name, tool) in &self.tools {
@@ -36990,8 +36990,9 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
 +            let namespace = match &name.namespace {
 +                Some(namespace) if !name.is_default_namespace() => namespace,
 +                _ => {
-+                    if let Some(source) =
-+                        tool.runtime.search_info().and_then(|info| info.source_info)
++                    if tool.runtime.mcp_server_name().is_none()
++                        && let Some(source) =
++                            tool.runtime.search_info().and_then(|info| info.source_info)
 +                    {
 +                        namespaces
 +                            .entry(source.name)
@@ -37002,7 +37003,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
              };
              let existing_description = namespaces.entry(namespace.clone()).or_default();
              if !existing_description.trim().is_empty() {
-@@ -793,15 +853,118 @@ impl ToolRegistry {
+@@ -793,15 +854,118 @@ impl ToolRegistry {
          Some(tool.exposure != ToolExposure::Hidden && tool.runtime.supports_parallel_tool_calls())
      }
 
@@ -37122,7 +37123,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
          // Standalone dispatch has no outer task to reserve the ID for it.
          let standalone;
          let reservation = if let Some(state) = &call_state {
-@@ -812,7 +975,6 @@ impl ToolRegistry {
+@@ -812,7 +976,6 @@ impl ToolRegistry {
              &standalone
          };
          let cancellation_token = invocation.cancellation_token.clone();
@@ -37130,7 +37131,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
          let call_id_owned = invocation.call_id.clone();
          let otel = invocation
              .step_context
-@@ -822,24 +984,7 @@ impl ToolRegistry {
+@@ -822,24 +985,7 @@ impl ToolRegistry {
          // TODO(anp): Reconcile these tags with TurnEnvironment::sandbox_context
          // instead of reporting the thread-wide backend for environment-scoped tools.
          let sandbox_tags = invocation.turn.turn_metadata_state.sandbox_tags;
@@ -37156,7 +37157,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
          let dispatch_trace = ToolDispatchTrace::start(&invocation);
          let registered_tool = match self.registered_tool(&tool_name) {
              Some(tool) => tool,
-@@ -919,6 +1064,7 @@ impl ToolRegistry {
+@@ -919,6 +1065,7 @@ impl ToolRegistry {
                      ToolCallOutcome::Failed {
                          handler_executed: false,
                      },
@@ -37164,7 +37165,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
                  )
                  .await;
                  err
-@@ -950,6 +1096,7 @@ impl ToolRegistry {
+@@ -950,6 +1097,7 @@ impl ToolRegistry {
                      &invocation,
                      call_state.as_deref(),
                      ToolCallOutcome::Blocked,
@@ -37172,7 +37173,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
                  )
                  .await;
                  return Err(err);
-@@ -1036,6 +1183,7 @@ impl ToolRegistry {
+@@ -1036,6 +1184,7 @@ impl ToolRegistry {
                  &invocation,
                  call_state.as_deref(),
                  ToolCallOutcome::Aborted,
@@ -37180,7 +37181,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
              )
              .await;
              return Ok(result);
-@@ -1104,14 +1252,10 @@ impl ToolRegistry {
+@@ -1104,14 +1253,10 @@ impl ToolRegistry {
                  handler_executed: true,
              },
          };
@@ -37199,7 +37200,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
          };
          let payload = if success && let Ok(output) = &mut result {
              output.post_tool_use_payload.take()
-@@ -1119,11 +1263,21 @@ impl ToolRegistry {
+@@ -1119,11 +1264,21 @@ impl ToolRegistry {
              None
          };
          let post = apply_post_tool_use(&invocation, payload);
@@ -37222,7 +37223,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
              match post.await {
                  Ok(outcome) => outcome,
                  Err(_) => {
-@@ -1136,18 +1290,38 @@ impl ToolRegistry {
+@@ -1136,18 +1291,38 @@ impl ToolRegistry {
              }
          } else {
              let outcome = post.await?;
@@ -37262,7 +37263,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
                          let message = outcome.feedback_message.unwrap_or_else(|| {
                              "PostToolUse hook blocked the tool result".to_string()
                          });
-@@ -1165,6 +1339,37 @@ impl ToolRegistry {
+@@ -1165,6 +1340,37 @@ impl ToolRegistry {
                          });
                      }
                  }
@@ -37300,7 +37301,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
                  tool.on_tool_result_accepted(&invocation, result.result.as_ref());
                  let status = if success {
                      ExecutionStatus::Completed
-@@ -1175,6 +1380,15 @@ impl ToolRegistry {
+@@ -1175,6 +1381,15 @@ impl ToolRegistry {
                  Ok(result)
              }
              Err(err) => {
@@ -37316,7 +37317,7 @@ index 620c7ddf23363e96c50ba361c9b164af1014f114..0e7b1ecf3ba933d952930a2fa277e6e7
                  dispatch_trace.record_failed(&err);
                  Err(err)
              }
-@@ -1182,16 +1396,24 @@ impl ToolRegistry {
+@@ -1182,16 +1397,24 @@ impl ToolRegistry {
      }
  }
 
