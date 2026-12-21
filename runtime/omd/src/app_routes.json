@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "upstream": {
-  "tag": "rust-v0.178.0",
-  "commit": "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d"
+  "tag": "rust-v0.179.0",
+  "commit": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
  },
  "requests": {
   "account/bedrock/checkGovCloudRequirements": {
@@ -2172,6 +2172,7 @@
   "tui.alternate_screen",
   "tui.animations",
   "tui.auto_recap",
+  "tui.close_command_center_on_chat_switch",
   "tui.collapse_turn_details",
   "tui.copy_on_select",
   "tui.copy_on_select_clear_selection",
@@ -2190,6 +2191,7 @@
   "tui.presets",
   "tui.question_esc_back",
   "tui.raw_output_mode",
+  "tui.recap_2026_seen",
   "tui.rendering",
   "tui.resume_cwd",
   "tui.right_click_paste",

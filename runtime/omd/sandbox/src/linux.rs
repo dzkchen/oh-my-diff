@@ -1022,14 +1022,19 @@ fn confine(
     if let Some(ruleset) = ruleset {
         ruleset.restrict_self()?;
     }
-    let listener = seccomp::load(
-        &program,
-        if listen {
-            SECCOMP_FILTER_FLAG_NEW_LISTENER
-        } else {
-            0
-        },
-    )
+    let listener = if listen {
+        // A signal must not restart a call the supervisor already took; kernels before 5.19 lack the flag.
+        let wait = libc::SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV;
+        seccomp::load(&program, SECCOMP_FILTER_FLAG_NEW_LISTENER | wait).or_else(|error| {
+            if error.raw_os_error() == Some(libc::EINVAL) {
+                seccomp::load(&program, SECCOMP_FILTER_FLAG_NEW_LISTENER)
+            } else {
+                Err(error)
+            }
+        })
+    } else {
+        seccomp::load(&program, 0)
+    }
     .map_err(|error| format!("sandbox_unavailable: seccomp: {error}"))?;
     let mut layers = vec!["seccomp".to_owned()];
     if listen {

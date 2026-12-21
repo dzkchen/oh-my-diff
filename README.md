@@ -84,8 +84,8 @@ Experimental mods add other providers, a workspace dock, `/undo` and language-se
 >
 > - An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64); see [Linux](docs/install.md#linux) for its
 >   requirements.
-> - Stock Codex 0.178 (any 0.178.x): `npm install -g @openai/codex@0.178`, which needs Node, or Homebrew's Codex
->   while it's on 0.178.x.
+> - Stock Codex 0.179 (any 0.179.x): `npm install -g @openai/codex@0.179`, which needs Node, or Homebrew's Codex
+>   while it's on 0.179.x.
 > - Python 3.12 or later.
 > - Kitty, Ghostty, WezTerm or Orca's terminal. Other terminals aren't tested.
 
