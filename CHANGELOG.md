@@ -2,6 +2,19 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.4](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.4) — 2026-12-21
+
+Oh My Diff now builds on Codex 0.179.0.
+
+### New
+
+- /persistent picker list hook and monthly spend in omd_mini (#614)
+- Update Codex to 0.179.0 (#615)
+
+### Fixed
+
+- Deferred MCP namespaces and monthly spend in usage mods (#613)
+
 ## [1.8.3](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.3) — 2026-12-17
 
 Oh My Diff now builds on Codex 0.178.0.

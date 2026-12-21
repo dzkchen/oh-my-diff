@@ -1,5 +1,32 @@
 [
   {
+    "version": "1.8.4",
+    "date": "2026-12-21",
+    "title": "Oh My Diff 1.8.4",
+    "summary": "Oh My Diff now builds on Codex 0.179.0.",
+    "sections": [
+      {
+        "label": "New",
+        "items": [
+          "/persistent picker list hook and monthly spend in omd_mini (#614)",
+          "Update Codex to 0.179.0 (#615)"
+        ]
+      },
+      {
+        "label": "Fixed",
+        "items": [
+          "Deferred MCP namespaces and monthly spend in usage mods (#613)"
+        ]
+      }
+    ],
+    "commits": [
+      "bb01fc9",
+      "f523cda",
+      "1466669",
+      "6788322"
+    ]
+  },
+  {
     "version": "1.8.3",
     "date": "2026-12-17",
     "title": "Oh My Diff 1.8.3",
