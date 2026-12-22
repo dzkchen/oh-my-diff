@@ -41777,7 +41777,7 @@ index 32ab01787d62e3401de20330eb0aafa6b83a3e37..256fcc455032524f92b398b62fbd4636
 
  pub use catalog::CatalogModel;
 diff --git a/codex-rs/models-manager/src/manager.rs b/codex-rs/models-manager/src/manager.rs
-index 36d5bc26d68d2251defb6632b42e0d8949450497..44b9d857377b6704c6760d29b9bb41fbdd98b9c9 100644
+index 36d5bc26d68d2251defb6632b42e0d8949450497..1ecd74932f5b8750be0ca7fa55991b714e8aefa3 100644
 --- a/codex-rs/models-manager/src/manager.rs
 +++ b/codex-rs/models-manager/src/manager.rs
 @@ -297,7 +297,15 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
@@ -41828,42 +41828,38 @@ index 36d5bc26d68d2251defb6632b42e0d8949450497..44b9d857377b6704c6760d29b9bb41fb
      /// Refresh models if the provided ETag differs from the cached ETag.
      ///
      /// Uses `Online` strategy to fetch latest models when ETags differ.
-@@ -773,6 +805,34 @@ impl ModelsManager for OpenAiModelsManager {
-         })
+@@ -738,11 +770,20 @@ impl ModelsManager for OpenAiModelsManager {
+         self.auth_manager.as_deref()
      }
 
+-    #[tracing::instrument(skip_all, fields(model = model))]
+     fn get_model_info<'a>(
+         &'a self,
+         model: &'a str,
+         config: &'a ModelsManagerConfig,
++    ) -> ModelsManagerFuture<'a, CatalogModel> {
++        self.get_model_info_for_owner(model, config, /*owner*/ None)
++    }
++
 +    #[tracing::instrument(skip_all, fields(model = model))]
 +    fn get_model_info_for_owner<'a>(
 +        &'a self,
 +        model: &'a str,
 +        config: &'a ModelsManagerConfig,
 +        owner: Option<&'a str>,
-+    ) -> ModelsManagerFuture<'a, CatalogModel> {
-+        Box::pin(async move {
-+            let remote = {
-+                let entry = self.remote_models.read().await;
-+                let selected = self.models_for_entry(&entry.entry);
-+                let models = &selected.models;
-+                let model = match &self.catalog_source {
-+                    CatalogSource::Default => find_model_from_candidates(model, models),
-+                    CatalogSource::ExplicitProvider(_) => models
-+                        .iter()
-+                        .find(|candidate| candidate.slug == model)
-+                        .cloned(),
-+                };
-+                model.map(|model| CatalogModel {
-+                    origin: entry.model_origin(&selected, &model.slug),
-+                    model: model.into(),
-+                })
-+            };
-+            construct_model_info_for_owner(model, remote, config, owner)
-+        })
-+    }
-+
-     fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
-         builtin_collaboration_mode_presets()
-     }
-@@ -1376,13 +1436,38 @@ fn construct_model_info(
+     ) -> ModelsManagerFuture<'a, CatalogModel> {
+         Box::pin(async move {
+             let remote = {
+@@ -761,7 +802,7 @@ impl ModelsManager for OpenAiModelsManager {
+                     model: model.into(),
+                 })
+             };
+-            let mut resolved = construct_model_info(model, remote, config);
++            let mut resolved = construct_model_info_for_owner(model, remote, config, owner);
+             // Sending every tool schema can exhaust the context even after compaction.
+             if resolved.origin == ModelOrigin::Synthetic
+                 && config.model_catalog.is_none()
+@@ -1376,13 +1417,38 @@ fn construct_model_info(
      remote: Option<CatalogModel>,
      config: &ModelsManagerConfig,
  ) -> CatalogModel {
