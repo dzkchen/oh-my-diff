@@ -31,5 +31,20 @@
     "codex-aarch64-apple-darwin.tar.gz": "fa0640e9c260af6d9165c773e521c1644d62b9a922eed4c3d4604ba97b9dbc7c",
     "codex-aarch64-unknown-linux-musl.tar.gz": "e62e2d1610d6d98aed7885e88f7042f9d77f94dcd4dbf44f6fde35b9ebd58186",
     "codex-x86_64-unknown-linux-musl.tar.gz": "0304e5c3ff83b47a2aa6ba64799b9c5fcbb94ade19c6129afa10b64900e154d5"
+  },
+  "rust-v0.177.3": {
+    "codex-aarch64-apple-darwin.tar.gz": "f6b0aa9a547a3e51c160103e7bc75d5070842e8986d9b134b52d25ee4b70ba34",
+    "codex-aarch64-unknown-linux-musl.tar.gz": "88db59695c8cf9637ae9ac9978e037d969d11c1d862f7e26847af44803746080",
+    "codex-x86_64-unknown-linux-musl.tar.gz": "bd983f2a0525cef736287e86eccc741b51867252eea891ecc2967ad6c83e191a"
+  },
+  "rust-v0.178.0": {
+    "codex-aarch64-apple-darwin.tar.gz": "a28d9ea62b56fd3a14769f045f433020f654ebc72255cb998d82b59ae0bcbbf7",
+    "codex-aarch64-unknown-linux-musl.tar.gz": "bb12c2b70cfbdddf9a3026799980a02657e91bf295a94a1490b54f760b869dea",
+    "codex-x86_64-unknown-linux-musl.tar.gz": "0509630fd2a65c6dd96b3bb6fdd7e3922c78899b324be86748f6fc3535b8705f"
+  },
+  "rust-v0.179.0": {
+    "codex-aarch64-apple-darwin.tar.gz": "284f2bc9c57035c21502ccbec64ffee0f3b10f869f84c639b2cfaf636c9bfb60",
+    "codex-aarch64-unknown-linux-musl.tar.gz": "822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04",
+    "codex-x86_64-unknown-linux-musl.tar.gz": "8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74"
   }
 }
