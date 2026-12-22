@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.179.0.patch",
-    "sha256": "d7569dbc0be0894bfa749435010e2bc7472d80686c4ac1be2464cbdb3cb5f304"
+    "sha256": "85fd1c7029f0ed829c21e6a99469595ea15e75ac93d3842002739a4193652aa6"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -2168,6 +2168,10 @@
     "codex-rs/tui/src/app.rs": {
       "before": "1fec8de3ce4d1ceea28ad2c523583a7b717f7f6f2fd2b27040dac52c93119296",
       "after": "5b78266b8968f2f1795835adabf123d4a28046bda92a017756d3ae9e344a408c"
+    },
+    "codex-rs/tui/src/app/agent_center_tests.rs": {
+      "before": "c7160b47a74c5724446c8f5f3c25f2e96cd92161e85ab021b81ad96804af8905",
+      "after": "3923ba9859e3a092e0f45dfcc6a6fff7f75baad967b22c84a160f2196dadc9b2"
     },
     "codex-rs/tui/src/app/agent_status_feed.rs": {
       "before": "19ba52752e391399296b69d36ca4bebcf05005cc3515c58fb0a7bdc8a5c46e18",

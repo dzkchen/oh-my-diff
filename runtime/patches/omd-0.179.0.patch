@@ -42980,6 +42980,18 @@ index 1087acf0a16bd57ef03e7bf5c4db6e78494336a6..15b6482bba52b1b3d75fcd3ab8732d71
          let footer = self.scrollback_cycle_footer(width);
          let hint_width = usize::from(self.chat_widget.history_wrap_width(width));
          let offer = self
+diff --git a/codex-rs/tui/src/app/agent_center_tests.rs b/codex-rs/tui/src/app/agent_center_tests.rs
+index b31f3b0916efe566b898acac408f69dc3c14ee6e..1543f091b025248cd7978a2aeb3056b9482c3aa0 100644
+--- a/codex-rs/tui/src/app/agent_center_tests.rs
++++ b/codex-rs/tui/src/app/agent_center_tests.rs
+@@ -2073,6 +2073,7 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
+         crate::app::sidebar::PaneFocus::Sidebar,
+     );
+     let three_panes = Size::new(185, 18);
++    tui.terminal.set_screen_size_for_test(three_panes);
+     let combined = crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+     let center = app.conversation_frame.command_center.unwrap();
+     let side = app.conversation_frame.panel_area().unwrap();
 diff --git a/codex-rs/tui/src/app/agent_status_feed.rs b/codex-rs/tui/src/app/agent_status_feed.rs
 index 3410943ecf0e82d5d5d9f5e84dca600c13b8f61f..9b926d28e91dac789777a641c5178c1174df10a4 100644
 --- a/codex-rs/tui/src/app/agent_status_feed.rs
