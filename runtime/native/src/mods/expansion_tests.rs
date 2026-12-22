@@ -6164,21 +6164,26 @@ async fn terminal_owner_selects_attached_side_chat_and_returns_to_parent() {
         );
     };
     for (source, feature, forked, admitted) in [
-        (SessionSource::Cli, ATTACHED_SIDE_CHAT_SOURCE, false, false),
+        (
+            SessionSource::Cli,
+            ThreadSource::TUI_SIDE_CHAT,
+            false,
+            false,
+        ),
         (SessionSource::Cli, "other_feature", true, false),
         (
             SessionSource::SubAgent(SubAgentSource::Review),
-            ATTACHED_SIDE_CHAT_SOURCE,
+            ThreadSource::TUI_SIDE_CHAT,
             true,
             false,
         ),
         (
             SessionSource::Internal(codex_protocol::protocol::InternalSessionSource::Guardian),
-            ATTACHED_SIDE_CHAT_SOURCE,
+            ThreadSource::TUI_SIDE_CHAT,
             true,
             false,
         ),
-        (SessionSource::Cli, ATTACHED_SIDE_CHAT_SOURCE, true, true),
+        (SessionSource::Cli, ThreadSource::TUI_SIDE_CHAT, true, true),
     ] {
         let thread = ThreadId::new();
         let store = ExtensionData::new(thread.to_string());

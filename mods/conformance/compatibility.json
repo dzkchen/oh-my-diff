@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "as_of": "2026-12-17",
+  "as_of": "2026-12-21",
   "host": {
-    "codex": "0.178.0",
-    "omd": "1.8.3",
+    "codex": "0.179.0",
+    "omd": "1.8.4",
     "release_status": "stable",
-    "latest_stable": "1.8.3",
+    "latest_stable": "1.8.4",
     "stability": "stable",
     "current_api": "1.0.0",
     "package_schemas": [

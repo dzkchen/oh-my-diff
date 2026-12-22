@@ -49,7 +49,6 @@ use codex_omd::fsio::Durability;
 use codex_omd::fsio::write_bytes;
 use codex_protocol::ThreadId;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::ATTACHED_SIDE_CHAT_SOURCE;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSource;
@@ -736,7 +735,7 @@ fn thread_owner(
             let user_chat = match source.as_deref() {
                 None | Some(ThreadSource::User) => true,
                 Some(ThreadSource::Feature(feature)) => {
-                    feature == ATTACHED_SIDE_CHAT_SOURCE
+                    feature == ThreadSource::TUI_SIDE_CHAT
                         && matches!(input.session_source, SessionSource::Cli)
                         && input
                             .thread_store
