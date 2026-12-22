@@ -2,6 +2,24 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.4](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.4) — 2026-12-21
+
+Oh My Diff now builds on Codex 0.179.0.
+
+### Changed
+
+- Codex: Oh My Diff now builds on Codex 0.179.0, which can hide both sidebars (Ctrl+X then o), expand single commands in grouped entries, copy transcript text with Vim motions and complete server names in /mcp login; keep the upstream Codex on 0.179.x (npm install -g @openai/codex@0.179).
+- Approvals: retrying a sandboxed command without the sandbox now needs its own approval, even when a mod approved the first run.
+- omd_mini: the status line shows your account's monthly spend cap when it is more used than the main usage window.
+- omd_usage and omd_statusline: both show your Codex account's monthly spend against its cap.
+- omd_model_picker: the /persistent model picker gets the same layout as /model.
+
+### Fixed
+
+- Linux: a sandboxed program that stops itself no longer stays stopped after it is resumed on systems without user namespaces.
+- MCP: deferred tools in the default namespace no longer list their server as a namespace.
+- omd_lsp_sync: Codex's renamed MCP resource tools count as read-only again.
+
 ## [1.8.3](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.3) — 2026-12-17
 
 Oh My Diff now builds on Codex 0.178.0.

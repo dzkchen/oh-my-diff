@@ -1,5 +1,37 @@
 [
   {
+    "version": "1.8.4",
+    "date": "2026-12-21",
+    "title": "Oh My Diff 1.8.4",
+    "summary": "Oh My Diff now builds on Codex 0.179.0.",
+    "sections": [
+      {
+        "label": "Changed",
+        "items": [
+          "Codex: Oh My Diff now builds on Codex 0.179.0, which can hide both sidebars (Ctrl+X then o), expand single commands in grouped entries, copy transcript text with Vim motions and complete server names in /mcp login; keep the upstream Codex on 0.179.x (npm install -g @openai/codex@0.179).",
+          "Approvals: retrying a sandboxed command without the sandbox now needs its own approval, even when a mod approved the first run.",
+          "omd_mini: the status line shows your account's monthly spend cap when it is more used than the main usage window.",
+          "omd_usage and omd_statusline: both show your Codex account's monthly spend against its cap.",
+          "omd_model_picker: the /persistent model picker gets the same layout as /model."
+        ]
+      },
+      {
+        "label": "Fixed",
+        "items": [
+          "Linux: a sandboxed program that stops itself no longer stays stopped after it is resumed on systems without user namespaces.",
+          "MCP: deferred tools in the default namespace no longer list their server as a namespace.",
+          "omd_lsp_sync: Codex's renamed MCP resource tools count as read-only again."
+        ]
+      }
+    ],
+    "commits": [
+      "bb01fc9",
+      "f523cda",
+      "1466669",
+      "6788322"
+    ]
+  },
+  {
     "version": "1.8.3",
     "date": "2026-12-17",
     "title": "Oh My Diff 1.8.3",
