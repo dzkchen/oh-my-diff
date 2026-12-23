@@ -86,6 +86,17 @@ test('ordinary test values and well-known documentation samples are not redacted
   redacted.forEach((text, index) => assert.match(out[`/s${kept.length + index}`], /\[REDACTED:/, text));
 });
 
+const hex = length => 'a3f9c2d8e1b74f60'.repeat(4).slice(0, length);
+
+test('AI keys are redacted, branch and package names that start with sk- are kept', () => {
+  const kept = ['sk-feature-branch-for-issue-1234', 'sk-learn-pipeline-classifier-model-v2', 'sk-PROJ-1234-fix-login-redirect',
+    'sk-i18n-support-for-settings-page', 'sk-internationalization-part-2'];
+  const keys = [['sk', '-proj-', body(40)], ['sk', '-ant-api03-', body(60), '-', body(20)], ['sk', '-', hex(32)], ['sk', '-or-v1-', hex(64)],
+    ['sk', '-lf-e6a2b75a-bbb8-42e4-a241-f8de7a5e189a']].map(parts => parts.join(''));
+  const segments = [...kept, ...keys].map((text, index) => segment(`/s${index}`, text));
+  assert.deepEqual(Object.values(applied(segments, send(segments).result.edits)).map(text => text.replace(PLACEHOLDER, '<$1>')), [...kept, ...keys.map(() => '<ai_api_key>')]);
+});
+
 test('tool calls carrying a redaction placeholder are refused by name, others pass', () => {
   const placeholder = '[REDACTED:assigned_secret:q7xk2m6fhd4w]';
   const call = (tool, args) => {
