@@ -1,5 +1,35 @@
 [
   {
+    "version": "1.8.5",
+    "date": "2026-12-23",
+    "title": "Oh My Diff 1.8.5",
+    "summary": "Oh My Diff now builds on Codex 0.180.0 and keeps tool search available when a model is missing from the catalog.",
+    "sections": [
+      {
+        "label": "Changed",
+        "items": [
+          "Codex: OMD now builds on Codex 0.180.0. Use stock Codex 0.180.x. You can follow long-running MCP tasks and set reasoning effort with --effort in codex exec and codex review.",
+          "Approvals: eligible workspace-write sessions now default to automatic review. Explicit reviewer choices and managed policies still apply.",
+          "Usage: task cost records now store totals only, reducing disk usage."
+        ]
+      },
+      {
+        "label": "Fixed",
+        "items": [
+          "Tool search: with a ChatGPT sign-in, models missing from the catalog can find MCP tools without loading every tool definition into context.",
+          "Mods: separate code caches and workspace leases keep concurrent sessions from interfering with each other.",
+          "Usage: new ledgers are created atomically so other sessions cannot read a partially written file."
+        ]
+      }
+    ],
+    "commits": [
+      "39977e1",
+      "eb2b77a",
+      "2852633",
+      "76ae29f"
+    ]
+  },
+  {
     "version": "1.8.4",
     "date": "2026-12-21",
     "title": "Oh My Diff 1.8.4",
