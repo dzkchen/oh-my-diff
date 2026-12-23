@@ -465,9 +465,9 @@ impl WorkspaceIndex {
             .require_git(false)
             .follow_links(false)
             .filter_entry(|entry| {
-                !(entry.depth() > 0
-                    && entry.file_type().is_some_and(|kind| kind.is_dir())
-                    && matches!(entry.file_name().to_str(), Some(".git" | ".omd")))
+                entry.depth() == 0
+                    || !entry.file_name().eq_ignore_ascii_case(".git")
+                        && entry.file_name() != ".omd"
             })
             .build();
         let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
@@ -484,17 +484,17 @@ impl WorkspaceIndex {
                 Err(error) => return Err(error),
             };
             if metadata.is_file() {
+                let name = path
+                    .strip_prefix(repository)
+                    .map_err(|_| invalid("workspace path escaped repository"))?;
+                let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
+                    continue;
+                };
                 bytes = bytes.saturating_add(metadata.len() as usize);
                 if found.len() >= max_files || bytes > max_bytes {
                     return Err(invalid("workspace index exceeds bounds"));
                 }
-                let name = path
-                    .strip_prefix(repository)
-                    .map_err(|_| invalid("workspace path escaped repository"))?
-                    .to_str()
-                    .ok_or_else(|| invalid("non-UTF8 workspace path"))?
-                    .to_owned();
-                found.push((name, metadata));
+                found.push((name.to_owned(), metadata));
             }
         }
         let mut stamped = BTreeMap::new();
@@ -510,9 +510,10 @@ impl WorkspaceIndex {
                 Some((seen, hash)) if *seen == stamp => hash.clone(),
                 // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
                 _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
-                _ => match read_version(repository, &name, max_bytes)? {
-                    Some((content, _)) => crate::sha256_hex(&content),
-                    None => continue,
+                _ => match read_version(repository, &name, max_bytes) {
+                    Ok(Some((content, _))) => crate::sha256_hex(&content),
+                    Ok(None) => continue,
+                    Err(_) => crate::sha256_hex(identity(&metadata)),
                 },
             };
             if stamp.1 < settled {
@@ -1387,6 +1388,44 @@ mod transaction_tests {
             .map(|change| change.path)
             .collect();
         assert_eq!(changed, [".cache/note.md", "build/x.rs"]);
+    }
+
+    #[test]
+    fn workspace_index_skips_git_files_and_names_it_cannot_address() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        fs::create_dir(root.join("sub")).unwrap();
+        for name in [
+            ".git",
+            "sub/.git",
+            "sub/.GIT",
+            "sub/.omd",
+            "sub/a\\b.txt",
+            "sub/a.txt",
+        ] {
+            fs::write(root.join(name), "gitdir: elsewhere\n").unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        fs::write(
+            root.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt")),
+            "one\n",
+        )
+        .unwrap();
+        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
+    }
+
+    #[test]
+    fn workspace_index_tracks_an_unreadable_file_by_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let path = root.join("locked.txt");
+        fs::write(&path, "one\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
+        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        fs::write(&path, "longer\n").unwrap();
+        let after = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        assert_eq!(before.changed(&after).len(), 1);
     }
 
     #[test]

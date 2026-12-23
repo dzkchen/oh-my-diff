@@ -120,8 +120,11 @@ Each change contains the path's before and after hashes.
   arrives as `unavailable` with `reason` `workspace_change_batch_limit` or `workspace_change_scope_unavailable`.
 - A change outside the thread's effective read scope reports `unavailable` without exposing its path or hash.
 - The host scans the workspace only while a selected mod subscribes. The scan follows the repository's `.gitignore`,
-  `.ignore` and `.git/info/exclude` rules and always skips `.git` and `.omd`. It is bounded to 20,000 files and
-  128 MiB, and reports `unavailable` instead of partial coverage.
+  `.ignore` and `.git/info/exclude` rules and always skips `.git` and `.omd`, including the `.git` file of a linked
+  worktree or submodule, and paths that contain a backslash or aren't UTF-8. It is bounded to 20,000 files and 128 MiB,
+  and reports `unavailable` instead of partial coverage.
+- A hardlinked file, or one that can't be read or changes while it is read, is compared by its size, ctime and inode.
+  Its `before` or `after` is then not a hash of its contents.
 
 ### `workspace.watch`
 
@@ -131,6 +134,7 @@ Each change contains the path's before and after hashes.
 - At most 16 watches per mod by default (`watches_per_mod` in [Host limits](limits.md#host-limits)).
 - Protected paths are always excluded.
 - Git-ignored paths are excluded unless `include_ignored` is true.
+- The batch limits above apply to each delivery. Excluded and unreadable paths don't count toward them.
 - If the host cannot register the paths with the file watcher, the call fails with `watch_registration_failed`.
 
 Watches end and deliver as described in [Callback delivery](events-and-lifecycle.md#callback-delivery).

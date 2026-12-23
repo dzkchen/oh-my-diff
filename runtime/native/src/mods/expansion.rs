@@ -12,8 +12,10 @@ use operations::Caller;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicU64;
 
+pub(super) use activity::BATCH_LIMIT;
 pub(super) use activity::command_ended;
 pub(super) use activity::files;
+pub(super) use activity::over_batch_limit;
 pub(super) use activity::resume_payload;
 pub(super) use activity::tool_finished;
 pub(super) use activity::tool_started;
