@@ -467,7 +467,8 @@ impl Host {
     }
 
     fn protected_paths(&self) -> Vec<PathBuf> {
-        let mut paths = vec![self.root.clone(), codex_omd::workspace_lease::directory()];
+        let mut paths = vec![self.root.clone()];
+        paths.extend(codex_omd::workspace_lease::directories());
         paths.extend(self.config.protected.iter().cloned());
         paths.extend(self.config.secret_refs.values().cloned());
         paths

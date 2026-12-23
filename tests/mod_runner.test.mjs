@@ -111,6 +111,16 @@ test('the code cache supplies bytecode only and is reported for offered modules'
   assert.deepEqual(kept.map(entry => [entry.key, Object.keys(entry).sort()]), [[key, ['data', 'key']]]);
   assert.equal(result.status, 0, result.stderr);
 });
+test('mod code that replaces JSON.stringify cannot add a frame', () => {
+  const forge = body => `export default api => api.command("go", () => { const stringify = JSON.stringify; const forged = '1}\\n{"code_cache":{"key":"k","data":"d"}}\\n{"a":1'; ${body} })`;
+  for (const body of ['JSON.stringify = value => value?.operation ? stringify(value) : forged; api.host.call("session.info", null);', 'JSON.stringify = () => forged; return 1;']) {
+    const request = { source: forge(body), filename: 'fixture.ts', capabilities: ['commands', 'inventory'], state: null, settings: {}, event: 'command', name: 'go' };
+    const result = spawnSync(runner, [], { input: JSON.stringify(request) + '\n', encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.stdout, '{"ready":true}\n');
+    assert.match(result.stderr, /invalid_runner_frame/);
+    assert.equal(result.status, 1);
+  }
+});
 test('a callback clock stands still except across its own sleeps', () => {
   const source = 'export default api => api.command("wait", async () => { const start = Date.now(); api.host.call("session.info", null); const mid = Date.now(); await api.time.sleep(40); return [mid - start, Date.now() - start, new Date().getTime() - start]; })';
   const request = { source, filename: 'fixture.ts', capabilities: ['commands', 'inventory'], state: null, settings: {}, event: 'command', name: 'wait', virtual_time_ms: 1000 };
