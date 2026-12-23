@@ -235,7 +235,6 @@ class ProfileModeTests(unittest.TestCase):
                     (managed, ["update"], "installer update --root /omd/root"),
                     (record, ["uninstall", "--purge"], "control uninstall --purge"),
                     (record, ["update"], "tool update /omd/store"),
-                    (record, ["help", "--all"], "tool --help"),
                     (record, ["doctor", "--json"], "control doctor --json")):
                 with self.subTest(managed="update" in current, argv=argv):
                     launcher = base / "omd"
@@ -256,6 +255,29 @@ class ProfileModeTests(unittest.TestCase):
             (store / "mods.json").write_text(json.dumps({"mods": [{"path": str(store / "sources/omd_mini")}]}))
             self.assertIn("omd mini", text())
             self.assertTrue(text().rstrip().endswith("Docs: https://github.com/dzkchen/oh-my-diff"))
+
+    def test_omd_help_all_lists_every_command_the_short_help_lists(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = Path(temporary)
+            tool = store / "tool"
+            tool.write_text("echo native \"$@\"\n")
+            tool.chmod(0o755)
+            record = {"store": str(store), "profile": "full",
+                      "update": {"python": "python3", "installer": "installer", "root": "/omd/root"}}
+            launcher = store / "omd"
+            launcher.write_text(profiles.omd_text(record, str(tool), store / "control"))
+            (store / "mods.json").write_text(json.dumps({"mods": [{"path": str(store / "sources/omd_mini")}]}))
+            run = lambda *argv: subprocess.run(["sh", launcher, *argv], capture_output=True, text=True, check=True,
+                                               env={**os.environ, "OMD_MOD_STORE": ""}).stdout
+            full = run("help", "--all")
+            short = run("help")
+            for command in ("omd doctor [--json]", "omd update status", "omd update rollback", "omd update check",
+                            "omd update pin VERSION|none", "omd mini"):
+                self.assertIn(command, full)
+            for line in short.splitlines():
+                if line.startswith("  omd "):
+                    self.assertIn(line.split("  ")[1].strip(), full)
+            self.assertTrue(full.rstrip().endswith("native --help"))
 
     def test_reconcile_restores_a_reset_store_from_the_saved_choices_or_the_profile_defaults(self):
         for saved in (True, False):
