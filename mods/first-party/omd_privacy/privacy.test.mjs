@@ -97,6 +97,31 @@ test('AI keys are redacted, branch and package names that start with sk- are kep
   assert.deepEqual(Object.values(applied(segments, send(segments).result.edits)).map(text => text.replace(PLACEHOLDER, '<$1>')), [...kept, ...keys.map(() => '<ai_api_key>')]);
 });
 
+test('bare service tokens and suffixed secret names are redacted, token settings stay', () => {
+  const tokens = {
+    huggingface_token: [['h', 'f_', body(34)]],
+    sendgrid_key: [['S', 'G.', body(22), '.', body(43, 5)]],
+    google_oauth_token: [['ya', '29.', body(120)], ['ya', '29.c.', body(300, 4)]],
+    pypi_token: [['py', 'pi-AgEIcHlwaS5vcmc', body(120)]],
+    shopify_token: [['shp', 'at_', hex(32)], ['shp', 'ss_', hex(32)]],
+    digitalocean_token: [['do', 'p_v1_', hex(64)], ['do', 'o_v1_', hex(64)]],
+    slack_token: [['xa', 'pp-1-A0', body(9), '-1234567890123-', hex(64)]],
+    webhook_secret: [['wh', 'sec_', body(32)], ['wh', 'sec_', body(30), '+/==']],
+    twilio_key: [['S', 'K', hex(32)]],
+  };
+  const bare = Object.entries(tokens).flatMap(([rule, values]) => values.map(value => [rule, value.join('')]));
+  const named = [['DB_PASSWORD_PROD=', 'MyS3cretPass123!'], ['api_key_old: ', hex(16)], ['dbPasswordStaging=', 'MyS3cretPass123!'], ['secret_key_base: ', hex(64)],
+    ['API_TOKEN_PRODUCTION=', hex(16)], ['API_TOKEN_DEV=', hex(16)], ['API_TOKEN_NEW=', hex(16)],
+    ['credentials_prod:\n  password: ', 'Zq7mP2xL9v'], ['DB_PASSWORD_OLD=\nDB_PASSWORD=', 'Zq7mP2xL9v'], ['password_old:\n  ', 'Zq7mP2xL9v'],
+    ['AccountName=acme;AccountKey=', `${body(64)}${body(22)}==`, ';EndpointSuffix=core.windows.net']];
+  const kept = ['TOKEN_TTL_SECONDS=864000', 'token_base: https://auth.acme.io/v1', 'DB_PASSWORD_OLD=\nDB_HOST=db1.acme.io'];
+  const segments = [...bare.map(([, value]) => `- ${value}, https://acme.io/?t=${value}`), ...named.map(parts => parts.join('')), ...kept].map((text, index) => segment(`/s${index}`, text));
+  const out = Object.values(applied(segments, send(segments).result.edits));
+  bare.forEach(([rule], index) => assert.equal(out[index].replace(PLACEHOLDER, '<$1>'), `- <${rule}>, https://acme.io/?t=<${rule}>`));
+  named.forEach(([name, , rest = ''], index) => assert.equal(out[bare.length + index].replace(PLACEHOLDER, '<$1>'), `${name}<assigned_secret>${rest}`));
+  assert.deepEqual(out.slice(bare.length + named.length), kept);
+});
+
 test('tool calls carrying a redaction placeholder are refused by name, others pass', () => {
   const placeholder = '[REDACTED:assigned_secret:q7xk2m6fhd4w]';
   const call = (tool, args) => {

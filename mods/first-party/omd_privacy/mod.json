@@ -32,7 +32,8 @@
         "description": "Which secret patterns to catch, such as private keys, cloud and API keys, tokens and passwords in URLs",
         "type": "array",
         "default": ["private_key", "aws_access_key", "github_token", "gitlab_token", "slack_token", "stripe_key", "ai_api_key",
-          "google_api_key", "npm_token", "jwt", "bearer_token", "url_credentials", "assigned_secret"]
+          "google_api_key", "npm_token", "huggingface_token", "sendgrid_key", "google_oauth_token", "pypi_token", "shopify_token",
+          "digitalocean_token", "webhook_secret", "twilio_key", "jwt", "bearer_token", "url_credentials", "assigned_secret"]
       },
       "pii": {"type": "array", "default": [], "title": "Personal data checks", "description": "Personal data to catch: email, phone, ipv4, ipv6, card, us_ssn; none by default"},
       "scopes": {"type": "array", "default": ["prompt", "context", "tools", "replies"], "title": "Text to scan", "description": "Where to look: your prompts, instructions and context, tool calls and output, earlier replies"},
