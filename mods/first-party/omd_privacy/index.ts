@@ -26,6 +26,7 @@ const plain = (value: string) => value.replace(PLAIN, '') !== value && !/\d.*\d/
 const varied = (value: string, distinct = 8) => new Set(value).size >= distinct && !plain(value);
 const mixed = (value: string) => /\d/.test(value) && /[A-Za-z]/.test(value) && varied(value);
 const opaque = (value: string) => /[A-Z]/.test(value) || /^[0-9a-f._~+/-]+$/.test(value) || value.split(/[._~+/-]/).some(part => part.length >= 16);
+const named = (value: string) => value.split(/[_-]/).every(part => part.length <= 20 && /^(?:[A-Z]?[a-z]+|[A-Z]+)?\d{0,6}$/.test(part));
 
 function regex(pattern: RegExp, check?: Check, groups: string[] = []): Rule {
   return (text, { exempt }) => [...text.matchAll(pattern)].flatMap(match => {
@@ -137,7 +138,8 @@ const SECRETS: Record<string, Rule> = {
   gitlab_token: regex(/(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,64}(?![A-Za-z0-9_-])/g, value => varied(value)),
   slack_token: regex(/(?<![A-Za-z0-9-])(?:xox[abposr]-[A-Za-z0-9-]{10,250}|https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,120})(?![A-Za-z0-9-])/g, value => varied(value)),
   stripe_key: regex(/(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,247}(?![A-Za-z0-9])/g, value => varied(value)),
-  ai_api_key: regex(/(?<![A-Za-z0-9_-])sk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,250}(?![A-Za-z0-9_-])/g, mixed),
+  ai_api_key: regex(/(?<![A-Za-z0-9_-])sk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,250}(?![A-Za-z0-9_-])/g,
+    value => mixed(value) && !named(value) && (opaque(value.slice(3)) || /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}/.test(value))),
   google_api_key: regex(/(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, value => varied(value)),
   npm_token: regex(/(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g, value => varied(value)),
   jwt,
