@@ -6,3 +6,8 @@ max-threads = 4
 filter = 'package(codex-tui) & (test(/^app::tests::session_lifecycle_requests::/) | test(/^app::tests::background_task_defaults_tests::/) | test(/^app::tests::fresh_sparkle_tests::/) | test(/^app::agents_overview::tests::actions::/))'
 test-group = '@tool:omd:embedded-app-server'
 slow-timeout = { period = "1m", terminate-after = 3 }
+
+[[profile.default.overrides]]
+# Escape must arrive while the startup palette probe is still pending.
+filter = 'package(codex-tui) & test(/^suite::focus_palette::startup_idle_escape::/)'
+threads-required = "num-test-threads"
