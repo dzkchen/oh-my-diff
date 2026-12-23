@@ -3716,6 +3716,19 @@ async fn mod_workers_may_run_on_a_registered_providers_lead_route() {
             None,
         )
         .unwrap();
+    let (host, thread) = (&fixture.lead.host, fixture.lead.thread);
+    let duplicate = host.open_session(ThreadId::new(), false).unwrap();
+    assert!(
+        host.enroll(thread, &duplicate, "lead", Some(&granted), None)
+            .is_err()
+    );
+    assert!(
+        Arc::ptr_eq(
+            &host.accounts.by_thread.lock().unwrap()[&thread.to_string()].task,
+            &fixture.lead.session.task
+        ),
+        "a refused duplicate leaves the running thread's account in place"
+    );
     assert_eq!(
         refused(spawn_model("lead", Some("provider-worker-other")).await),
         "agent_model_requires_provider_lead_route",
