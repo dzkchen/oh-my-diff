@@ -1,3 +1,4 @@
+use crate::fsio::Durability;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -95,6 +96,7 @@ pub struct TaskCostCapture {
     pub attempts: Vec<Attempt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observed: Vec<Attempt>,
+    pub observed_requests: usize,
     pub settled_task_charge_microusd: u64,
     #[serde(default)]
     pub subscription_list_equivalent_microusd: u64,
@@ -206,6 +208,20 @@ fn denied(message: &str) -> io::Error {
     io::Error::other(message)
 }
 
+/// Attribution has one entry per context item, so keeping it would grow every record with the conversation.
+fn without_attribution(mut usage: Value) -> Value {
+    if let Some(usage) = usage.as_object_mut() {
+        usage.remove("attribution");
+    }
+    usage
+}
+
+fn recorded_attempt(record: &Value) -> io::Result<Attempt> {
+    let mut attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
+    attempt.raw_usage = attempt.raw_usage.map(without_attribution);
+    Ok(attempt)
+}
+
 fn check_depth(depth: u32, max_depth: u32) -> io::Result<()> {
     if depth > max_depth {
         return Err(io::Error::other(format!(
@@ -257,11 +273,41 @@ impl Task {
     }
 
     pub fn create(limits: Limits, evidence: PathBuf) -> io::Result<Self> {
+        Self::create_with(limits, evidence, |_| Ok(()))
+    }
+
+    /// Stages the ledger beside `evidence` with whatever `prepare` writes, then renames it into place, so a crash never leaves a partial ledger.
+    pub fn create_with(
+        limits: Limits,
+        evidence: PathBuf,
+        prepare: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
         Self::validate_limits(&limits)?;
-        fs::create_dir(&evidence)?;
-        Self::create_in(limits, &evidence).inspect_err(|_| {
-            let _ = fs::remove_dir(&evidence);
-        })
+        let parent = evidence
+            .parent()
+            .ok_or_else(|| denied("task evidence parent missing"))?;
+        let staging = tempfile::Builder::new()
+            .prefix(crate::fsio::STAGING_PREFIX)
+            .tempdir_in(parent)?;
+        prepare(staging.path())?;
+        let mut task = Self::create_in(limits, staging.path())?;
+        crate::workspace::rename_exclusive(
+            rustix::fs::CWD,
+            staging.path(),
+            rustix::fs::CWD,
+            evidence.as_path(),
+        )?;
+        let _ = staging.keep();
+        fs::File::open(parent)
+            .and_then(|parent| parent.sync_all())
+            .and_then(|()| evidence.canonicalize())
+            .map(|evidence| {
+                task.evidence = evidence;
+                task
+            })
+            .inspect_err(|_| {
+                let _ = fs::remove_dir_all(&evidence);
+            })
     }
 
     fn create_in(limits: Limits, evidence: &Path) -> io::Result<Self> {
@@ -474,7 +520,7 @@ impl Task {
                 | Some("request_provider_reported")
                 | Some("request_provider_settled")
                 | Some("raw_usage_observed") => {
-                    let attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
+                    let attempt = recorded_attempt(record)?;
                     let prior = state.attempts.insert(attempt.request, attempt.clone());
                     if let Some(worker) = state.workers.get_mut(&attempt.owner) {
                         if prior.is_none() {
@@ -522,7 +568,7 @@ impl Task {
                 }
                 Some("task_resumed") => state.status = TaskStatus::Active,
                 Some("reservation_violation") => {
-                    let attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
+                    let attempt = recorded_attempt(record)?;
                     state.attempts.insert(attempt.request, attempt);
                     state.status = TaskStatus::Stopped;
                 }
@@ -530,7 +576,7 @@ impl Task {
                     state.status = TaskStatus::Stopped;
                 }
                 Some("request_observed") => {
-                    let attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
+                    let attempt = recorded_attempt(record)?;
                     if state.observed.len() >= MAX_OBSERVED_REQUESTS
                         || attempt.request as usize != state.observed.len() + 1
                         || !attempt.status.starts_with("observed_")
@@ -634,6 +680,16 @@ impl Task {
     }
 
     fn record(&self, state: &mut State, event: &Value) -> io::Result<()> {
+        self.record_with(state, event, Durability::Durable)
+    }
+
+    /// An `Ordered` record can be lost to a power cut only together with everything after it: the next `Durable` one syncs their shared directory.
+    fn record_with(
+        &self,
+        state: &mut State,
+        event: &Value,
+        durability: Durability,
+    ) -> io::Result<()> {
         state.sequence = state
             .sequence
             .checked_add(1)
@@ -649,7 +705,7 @@ impl Task {
                 return Err(denied("evidence event exceeds size limit"));
             }
             let path = self.evidence.join(format!("{:08}.json", state.sequence));
-            crate::fsio::create_new(&path, &bytes)
+            crate::fsio::create_new_with(&path, &bytes, durability)
         })();
         if result.is_err() {
             state.status = TaskStatus::Stopped;
@@ -1180,6 +1236,7 @@ impl Task {
         {
             return Err(denied("request settled or invalid raw usage"));
         }
+        let raw_usage = without_attribution(raw_usage);
         if upper_microusd > attempt.reserved_microusd {
             state.status = TaskStatus::Stopped;
             state.exposure = state
@@ -1251,7 +1308,7 @@ impl Task {
             return Err(denied("request settled or invalid raw usage"));
         }
         attempt.provider_billed = true;
-        attempt.raw_usage = raw_usage;
+        attempt.raw_usage = raw_usage.map(without_attribution);
         attempt.settled_microusd = microusd;
         attempt.status = if attempt.failure_reason.is_some() {
             "failed"
@@ -1339,10 +1396,11 @@ impl Task {
         if attempt.raw_usage.is_some() || attempt.settled_microusd.is_some() {
             return Err(denied("raw usage already retained"));
         }
-        attempt.raw_usage = Some(raw_usage);
-        self.record(
+        attempt.raw_usage = Some(without_attribution(raw_usage));
+        self.record_with(
             &mut state,
             &serde_json::json!({"event": "raw_usage_observed", "attempt": attempt}),
+            Durability::Ordered,
         )?;
         state.attempts.insert(admission.request, attempt);
         Ok(())
@@ -1452,14 +1510,15 @@ impl Task {
             reserved_microusd: 0,
             status: format!("observed_{}", status.chars().take(32).collect::<String>()),
             failure_reason: None,
-            raw_usage,
+            raw_usage: raw_usage.map(without_attribution),
             settled_microusd: None,
             external_subscription: false,
             provider_billed: false,
         };
-        self.record(
+        self.record_with(
             &mut state,
             &serde_json::json!({"event": "request_observed", "attempt": attempt}),
+            Durability::Ordered,
         )?;
         state.observed.push(attempt);
         Ok(())
@@ -1510,15 +1569,12 @@ impl Task {
     }
 
     /// Totals over every attempt, but only the newest `attempts` cloned and observed requests counted, not copied.
-    pub fn cost_summary(&self, attempts: usize) -> io::Result<(TaskCostCapture, usize)> {
+    pub fn cost_summary(&self, attempts: usize) -> io::Result<TaskCostCapture> {
         let state = self
             .state
             .lock()
             .map_err(|_| denied("task lock poisoned"))?;
-        Ok((
-            Self::capture(&state, attempts, Vec::new())?,
-            state.observed.len(),
-        ))
+        Self::capture(&state, attempts, Vec::new())
     }
 
     fn capture(
@@ -1553,6 +1609,7 @@ impl Task {
             schema: 1,
             attempts,
             observed,
+            observed_requests: state.observed.len(),
             settled_task_charge_microusd,
             subscription_list_equivalent_microusd,
             retained_exposure_upper_bound_microusd,

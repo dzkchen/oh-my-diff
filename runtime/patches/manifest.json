@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.179.0.patch",
-    "sha256": "7d2cd64d4179fa2893b698cf9e25a7ad5498d7a94ebcca840f9a1726003b5202"
+    "sha256": "5a03e122119bdf3647e9595a1ef89596b69c4548cdb9a5c7029590c8e213c13e"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1311,11 +1311,11 @@
     },
     "codex-rs/ext/omd/src/accounting.rs": {
       "before": null,
-      "after": "be75108654f765565b2b9a49ea92450bc61fd9ee1e2fd9d85507fec33a7d2f23"
+      "after": "b467d2ccf9545322a7d5bcaf6207885405e95d3bc16a8f3c8ea8a78e28eb81a9"
     },
     "codex-rs/ext/omd/src/accounting_tests.rs": {
       "before": null,
-      "after": "5f753eff6272407b299e1e821c26c8af34063fbc6a6efcd38a6f11dfb08faa8a"
+      "after": "7ea4c18070746980189c6c544d1f2ab6b7e491f9fbc8886f1565607825947231"
     },
     "codex-rs/ext/omd/src/bin/omd-mod.rs": {
       "before": null,
@@ -1359,11 +1359,11 @@
     },
     "codex-rs/ext/omd/src/ledger.rs": {
       "before": null,
-      "after": "a4f445969a19cd90f2654d365cd0405ff56f82013b9e3efe2e8081f52e85b381"
+      "after": "ff9095d233f3d307bb1722d7fd2c9b6dc39893148f4feb016f2244c4dbd05023"
     },
     "codex-rs/ext/omd/src/lib.rs": {
       "before": null,
-      "after": "8bcc4954a6b6e43519c8285fd9eebb57bd2389f7af2d1694d8807bde95b2f9bf"
+      "after": "7e75d288be931249520505ad733e1ea3d546d48c65252706f5eeb4dcfa380a45"
     },
     "codex-rs/ext/omd/src/managed_process.rs": {
       "before": null,
@@ -1695,7 +1695,7 @@
     },
     "codex-rs/omd/src/admission.rs": {
       "before": null,
-      "after": "836ad1a06f12014372f8f26018fea204fed5e0e9da900778eb300faece6b374c"
+      "after": "d231a24f737eb4dd6183c7e3fa5da8b50e7bff9db0c21f619ed33cd39ba9197a"
     },
     "codex-rs/omd/src/app_routes.json": {
       "before": null,
@@ -1787,7 +1787,7 @@
     },
     "codex-rs/omd/src/fsio.rs": {
       "before": null,
-      "after": "460018ee7a449943533c504e5026183f25c07c0e3ee1cee0ee5cea127f390727"
+      "after": "503ff74a85fda08f0b6fdc62461c945395c324ec274fade79ba661895eac9421"
     },
     "codex-rs/omd/src/history.rs": {
       "before": null,
@@ -2011,7 +2011,7 @@
     },
     "codex-rs/omd/tests/admission.rs": {
       "before": null,
-      "after": "51dc7888a3fa67336ce49f3fe09dad028d7750788d1db47294516840a66b9012"
+      "after": "925af5406ef71d74c421a070d0b547c05f6a607c80555a1ebc5e84838a6081ba"
     },
     "codex-rs/omd/tests/examples.rs": {
       "before": null,
