@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.179.0.patch",
-    "sha256": "5a03e122119bdf3647e9595a1ef89596b69c4548cdb9a5c7029590c8e213c13e"
+    "sha256": "ee30734204ed4826f3b56f1a2d54a5422352668ba8b35a73303706442052cd97"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -747,7 +747,7 @@
     },
     "codex-rs/core/src/session/rollout_reconstruction.rs": {
       "before": "daf5c506807e50c3f92fb843a3debd8afcef537e0eff2d244e90cc3474538b7d",
-      "after": "982e89f92bfa4c3595d1df9f131c8045180d6e51a167564700623ddac1fe3ffe"
+      "after": "b77573ea6ad23ebf2c33e4d7ec028e3a3c83f05f0776a7a6b7e64073a7365eae"
     },
     "codex-rs/core/src/session/rollout_reconstruction_tests.rs": {
       "before": "95b16cb53a7cd2779d18d4ac6a64a7f96a4bb1e44bab5e888fbf792a569e2c2d",
@@ -791,7 +791,7 @@
     },
     "codex-rs/core/src/session/turn.rs": {
       "before": "b992bf22860f3c6beb56b5f52507b03513f8e40576f251d84722a6a4738f9116",
-      "after": "e22ebb8cc875c76a81c997695766213172ad329950c58c075f3f67351a6c399b"
+      "after": "41f3536a9c8cb7ab017c566e994e4c756ce325ae1256aec18b9ce3b57eb9c7d8"
     },
     "codex-rs/core/src/session/turn_context.rs": {
       "before": "13f9230521756c5109fdf8995b264b38686c22212b2466304331993a5b63f0f1",
@@ -1139,7 +1139,7 @@
     },
     "codex-rs/core/tests/suite/provider_switch.rs": {
       "before": null,
-      "after": "a417096fae64183bcaec6476cc85e854c8d8c2fa390c307e32bbd7a4e2c66f71"
+      "after": "011910504f49cba55e9c0df2bc8c62eeb6444075733954bca104fdbf7d03cbd5"
     },
     "codex-rs/core/tests/suite/realtime_conversation.rs": {
       "before": "3524909eea47e28185101ee7b64dfa0855d2e937357a83b9b1ed85fe507aa78e",

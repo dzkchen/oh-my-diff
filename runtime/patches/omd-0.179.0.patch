@@ -30288,17 +30288,40 @@ index 8795a048cf49227a95a8e2e30c5aefc26ac1c87a..7912d555223623040dd5a00de7dca871
      flushed?;
      assert!(appended);
 diff --git a/codex-rs/core/src/session/rollout_reconstruction.rs b/codex-rs/core/src/session/rollout_reconstruction.rs
-index 97a97449e1372525afb8a2d2c3df68d25177b80e..7474ffb6c2669efe6c17f4b32d29136409df30bb 100644
+index 97a97449e1372525afb8a2d2c3df68d25177b80e..cca95bffbe95b23017fbb519fd20a490090cee7a 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction.rs
-@@ -435,6 +435,7 @@ impl ContextManager {
+@@ -435,6 +435,13 @@ impl ContextManager {
                          ctx.turn_id.as_deref(),
                      ) {
                          active_segment.previous_turn_settings = Some(PreviousTurnSettings {
-+                            model_provider: None,
++                            model_provider: previous_turn_settings
++                                .is_none()
++                                .then(|| {
++                                    let position = rollout_items.len() - replay_items.len() + index;
++                                    last_applied_provider(&rollout_items[..position])
++                                })
++                                .flatten(),
                              model: ctx.model.clone(),
                              cyber_access_program: ctx.cyber_access_program,
                              comp_hash: ctx.comp_hash.clone(),
+@@ -724,6 +731,16 @@ impl ContextManager {
+     }
+ }
+
++fn last_applied_provider(items: &[RolloutItem]) -> Option<String> {
++    items.iter().rev().find_map(|item| match item {
++        RolloutItem::EventMsg {
++            event: EventMsg::ThreadSettingsApplied(applied),
++            ..
++        } => Some(applied.thread_settings.model_provider_id.clone()),
++        _ => None,
++    })
++}
++
+ fn reconstructed_window_from_compaction(compacted: &CompactedItem) -> Option<ReconstructedWindow> {
+     Some(ReconstructedWindow {
+         number: compacted.window_number?,
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 index 39b4e3dd5c3cf58154a6abaa887e53c1a450d487..8f02db9e9e55ebc92b99beb758f2ddee4fe23719 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
@@ -31565,7 +31588,7 @@ index ecfe80087eede8e66f9ee04c8c7135ddad547388..a3800254fe8de70b3510dfe2c53f0490
              request_country,
              model,
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd86ba5e85 100644
+index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..43b3b497134e8722ef1848a00fe0640abdea56d7 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
 @@ -3,6 +3,7 @@ use std::collections::HashMap;
@@ -31709,7 +31732,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
  #[instrument(level = "trace", skip_all)]
  async fn turn_diff_display_roots(step_context: &StepContext) -> Vec<(String, PathUri)> {
      // Guardian must not wait for remote Git discovery just to display diff paths.
-@@ -1951,6 +2032,26 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -1951,6 +2032,31 @@ async fn maybe_run_previous_model_inline_compact(
          turn_context.model_info().comp_hash.as_deref(),
      );
      let previous_model = previous_turn_settings.model;
@@ -31720,6 +31743,11 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
 +        Some(provider) => *provider != turn_context.config.model_provider_id,
 +        None => {
 +            runtime_provider(&previous_model) != runtime_provider(&turn_context.model_info().slug)
++                || sess
++                    .clone_history()
++                    .await
++                    .foreign_compaction_provider(&turn_context.config.model_provider_id)
++                    .is_some()
 +        }
 +    };
 +    if provider_changed {
@@ -31736,7 +31764,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
      if !should_compact_for_comp_hash_change && previous_model == turn_context.model_info().slug {
          return Ok(());
      }
-@@ -1970,30 +2071,8 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -1970,30 +2076,8 @@ async fn maybe_run_previous_model_inline_compact(
      let reason = if should_compact_for_comp_hash_change {
          CompactionReason::CompHashChanged
      } else {
@@ -31769,7 +31797,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
          {
              return Ok(());
          }
-@@ -2021,6 +2100,138 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -2021,6 +2105,146 @@ async fn maybe_run_previous_model_inline_compact(
      Ok(())
  }
 
@@ -31858,10 +31886,13 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
 +        Some(Arc::clone(&sess.services.auth_manager)),
 +    );
 +    if matches!(reason, CompactionReason::ModelDownshift)
-+        && (!downshift_needed(sess, turn_context, &compactor).await
-+            || !sess.inline_compaction_allowed(&compactor)?
-+            || crate::guardian::is_basic_session_source(&compactor.session_source)
-+                && !crate::guardian::should_compact_guardian_input(sess)?)
++        && !downshift_needed(sess, turn_context, &compactor).await
++    {
++        return Ok(());
++    }
++    if !sess.inline_compaction_allowed(&compactor)?
++        || crate::guardian::is_basic_session_source(&compactor.session_source)
++            && !crate::guardian::should_compact_guardian_input(sess)?
 +    {
 +        return Ok(());
 +    }
@@ -31885,7 +31916,12 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
 +    )
 +    .await
 +    {
-+        Err(err) if !matches!(err.details(), CodexErrorDetails::TurnAborted) => {
++        Err(err)
++            if !matches!(
++                err.details(),
++                CodexErrorDetails::TurnAborted | CodexErrorDetails::SessionBudgetExceeded
++            ) =>
++        {
 +            let message = match reason {
 +                CompactionReason::ModelDownshift => format!(
 +                    "Could not compact the conversation on {producer} before switching models; the new model will compact it: {err}"
@@ -31908,7 +31944,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
  /// The replacement context may use a different model than the compactor.
  #[allow(clippy::too_many_arguments)]
  #[instrument(
-@@ -2069,6 +2280,8 @@ async fn run_auto_compact(
+@@ -2069,6 +2293,8 @@ async fn run_auto_compact(
              Arc::clone(sess),
              replacement_step_context,
              world_state,
@@ -31917,7 +31953,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
          )
          .await?;
          return Ok(true);
-@@ -2248,6 +2461,8 @@ impl SamplingInput {
+@@ -2248,6 +2474,8 @@ impl SamplingInput {
      }
  }
 
@@ -31926,7 +31962,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
  #[allow(clippy::too_many_arguments)]
  #[allow(deprecated)]
  #[instrument(level = "trace",
-@@ -2284,6 +2499,19 @@ async fn run_sampling_request(
+@@ -2284,6 +2512,19 @@ async fn run_sampling_request(
          Arc::clone(&step_context),
          Arc::clone(&turn_diff_tracker),
      );
@@ -31946,7 +31982,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
      let _code_mode_worker = sess.services.code_mode_service.start_turn_worker(
          &sess,
          Arc::clone(&step_context),
-@@ -2303,6 +2531,7 @@ async fn run_sampling_request(
+@@ -2303,6 +2544,7 @@ async fn run_sampling_request(
      let mut notify_messages = Vec::new();
      let mut executed_tool_calls_by_output = HashMap::new();
      let mut sampling_request = SamplingRequest::new(SamplingKind::Sampling);
@@ -31954,7 +31990,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
      loop {
          // Running code-mode cells can request review while this response is in flight.
          // Keep the latest received ID until response.created replaces it.
-@@ -2318,6 +2547,7 @@ async fn run_sampling_request(
+@@ -2318,6 +2560,7 @@ async fn run_sampling_request(
              let prompt = input
                  .history
                  .clone()
@@ -31962,7 +31998,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
                  .for_prompt_annotated(modalities, sess.services.image_store.as_ref())
                  .await;
              if !crate::compact_audio::applies(&turn_context, modalities)
-@@ -2446,6 +2676,63 @@ async fn run_sampling_request(
+@@ -2446,6 +2689,63 @@ async fn run_sampling_request(
              Ok(output) => {
                  return Ok(Some((output, notify_messages)));
              }
@@ -32026,7 +32062,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
              Err(err) => match err.details() {
                  CodexErrorDetails::ContextWindowExceeded => {
                      sess.set_total_tokens_full(&turn_context).await;
-@@ -3326,9 +3613,22 @@ async fn drain_in_flight(
+@@ -3326,9 +3626,22 @@ async fn drain_in_flight(
      tool_cancellation: &CancellationToken,
  ) {
      let turn_context = &step_context.turn;
@@ -32049,7 +32085,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
                  mark_thread_memory_mode_polluted_if_external_context(
                      sess.as_ref(),
                      turn_context.as_ref(),
-@@ -3343,6 +3643,19 @@ async fn drain_in_flight(
+@@ -3343,6 +3656,19 @@ async fn drain_in_flight(
              }
          }
      }
@@ -32069,7 +32105,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
  }
 
  #[allow(clippy::too_many_arguments)]
-@@ -3484,7 +3797,11 @@ async fn try_run_sampling_request(
+@@ -3484,7 +3810,11 @@ async fn try_run_sampling_request(
      let streaming = turn_context.config.response_process_mode
          == codex_config::config_toml::ResponseProcessMode::Streaming;
      let mut wait_for_bill_only = false;
@@ -32082,7 +32118,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
      let mut response_work = ResponseWork::default();
      let mut needs_follow_up = false;
      let mut last_agent_message = AssistantMessages::default();
-@@ -3751,6 +4068,15 @@ async fn try_run_sampling_request(
+@@ -3751,6 +4081,15 @@ async fn try_run_sampling_request(
                      continue;
                  }
 
@@ -32098,7 +32134,7 @@ index 3ed8609bb6f252b2b3b6ea183e2342a00bbea763..0397906a79cd6fd3f23af60b27562bfd
                  let mut tool_runtime = tool_runtime.clone();
                  if guardian_probe.is_some() {
                      let tool_step = Arc::make_mut(&mut tool_runtime.step_context);
-@@ -4265,6 +4591,31 @@ async fn try_run_sampling_request(
+@@ -4265,6 +4604,31 @@ async fn try_run_sampling_request(
      drop(stream);
      drop(sampling_span);
      drop(sampling_timing_guard);
@@ -76586,20 +76622,25 @@ index 0000000000000000000000000000000000000000..f6f77a995f3a06e516b465f0efc01d11
 +}
 diff --git a/codex-rs/core/tests/suite/provider_switch.rs b/codex-rs/core/tests/suite/provider_switch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a169fac6730
+index 0000000000000000000000000000000000000000..2030c0d741841bb677e781f2417d55eee7de606a
 --- /dev/null
 +++ b/codex-rs/core/tests/suite/provider_switch.rs
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,736 @@
 +use anyhow::Result;
 +use codex_core::TurnInputRequest;
++use codex_core::config::Config;
 +use codex_features::Feature;
 +use codex_history::RolloutItem;
 +use codex_login::CodexAuth;
 +use codex_model_provider_info::ModelProviderInfo;
++use codex_protocol::protocol::CodexErrorInfo;
 +use codex_protocol::protocol::EventMsg;
++use codex_protocol::protocol::InternalSessionSource;
 +use codex_protocol::protocol::Op;
++use codex_protocol::protocol::SessionSource;
 +use codex_protocol::protocol::ThreadSettingsOverrides;
 +use codex_protocol::user_input::UserInput;
++use core_test_support::hooks::trust_discovered_hooks;
 +use core_test_support::responses::ev_assistant_message;
 +use core_test_support::responses::ev_completed;
 +use core_test_support::responses::ev_completed_with_tokens;
@@ -76608,6 +76649,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +use core_test_support::responses::ev_reasoning_item;
 +use core_test_support::responses::mount_response_sequence;
 +use core_test_support::responses::mount_sse_sequence;
++use core_test_support::responses::received_responses_requests;
 +use core_test_support::responses::sse;
 +use core_test_support::responses::sse_response;
 +use core_test_support::responses::start_mock_server;
@@ -76669,18 +76711,64 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    ])
 +}
 +
-+async fn turn(test: &TestCodex, text: &str) -> Result<()> {
++fn opaque_compaction(id: &str) -> String {
++    sse(vec![
++        json!({
++            "type": "response.output_item.done",
++            "item": {"type": "compaction", "encrypted_content": "OPENAI_ONLY_SUMMARY"},
++        }),
++        ev_completed(id),
++    ])
++}
++
++async fn turn(test: &TestCodex, text: &str) -> Result<Vec<EventMsg>> {
 +    test.codex
 +        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
 +            text: text.to_string(),
 +            text_elements: Vec::new(),
 +        }]))
 +        .await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
-+    Ok(())
++    events_until_turn_complete(test).await
++}
++
++fn gateway(server: &MockServer) -> impl FnOnce(&mut Config) + Send + 'static {
++    let base_url = format!("{}/v1", server.uri());
++    move |config| {
++        config.model_providers.insert(
++            config.model_provider_id.clone(),
++            config.model_provider.clone(),
++        );
++        config.model_provider_id = "gateway".to_string();
++        config.model_provider = ModelProviderInfo {
++            name: "gateway".to_string(),
++            base_url: Some(base_url),
++            request_max_retries: Some(0),
++            stream_max_retries: Some(0),
++            ..Default::default()
++        };
++        config
++            .model_providers
++            .insert("gateway".to_string(), config.model_provider.clone());
++        config.model = Some("gateway-model".to_string());
++    }
++}
++
++async fn compact(test: &TestCodex) -> Result<Vec<EventMsg>> {
++    test.codex.submit(Op::Compact).await?;
++    events_until_turn_complete(test).await
++}
++
++async fn events_until_turn_complete(test: &TestCodex) -> Result<Vec<EventMsg>> {
++    let mut events = Vec::new();
++    loop {
++        let event =
++            tokio::time::timeout(Duration::from_secs(20), test.codex.next_event()).await??;
++        let done = matches!(event.msg, EventMsg::TurnComplete(_));
++        events.push(event.msg);
++        if done {
++            return Ok(events);
++        }
++    }
 +}
 +
 +async fn switch(test: &TestCodex, provider: &str, model: &str) -> Result<()> {
@@ -76781,11 +76869,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    turn(&test, "turn one").await?;
 +    switch(&test, "switch_compact", "switch-compact-model").await?;
 +    turn(&test, "turn two").await?;
-+    test.codex.submit(Op::Compact).await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
++    compact(&test).await?;
 +
 +    let requests = other_log.requests();
 +    assert_eq!(requests.len(), 2);
@@ -76847,13 +76931,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    skip_if_no_network!(Ok(()));
 +    let startup = start_mock_server().await;
 +    let other = start_mock_server().await;
-+    let compaction = sse(vec![
-+        json!({
-+            "type": "response.output_item.done",
-+            "item": {"type": "compaction", "encrypted_content": "OPENAI_ONLY_SUMMARY"},
-+        }),
-+        ev_completed("a2"),
-+    ]);
++    let compaction = opaque_compaction("a2");
 +    let startup_log = mount_sse_sequence(
 +        &startup,
 +        vec![
@@ -76871,11 +76949,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +        .await?;
 +
 +    turn(&test, "turn one").await?;
-+    test.codex.submit(Op::Compact).await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
++    compact(&test).await?;
 +    switch(&test, "switch_summary", "switch-summary-model").await?;
 +    turn(&test, "turn two").await?;
 +
@@ -76890,6 +76964,180 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    let switched = other_requests[0].input();
 +    assert!(mentions(&switched, "PLAINTEXT_SUMMARY") && mentions(&switched, "turn two"));
 +    assert!(!mentions(&switched, "OPENAI_ONLY_SUMMARY"));
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn resume_on_another_provider_rewrites_the_compaction_as_plaintext() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![
++            reply("a1", "FIRST"),
++            opaque_compaction("a2"),
++            reply("a3", "PLAINTEXT_SUMMARY"),
++        ],
++    )
++    .await;
++    let other_log = mount_sse_sequence(&other, vec![reply("b1", "SECOND")]).await;
++    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing;
++    let test = test_codex().with_auth(auth()).build(&startup).await?;
++    let startup_model = test.session_configured.model.clone();
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &test)
++        .await?;
++    turn(&resumed, "turn two").await?;
++
++    let startup_requests = startup_log.requests();
++    assert_eq!(startup_requests.len(), 3);
++    assert_eq!(
++        startup_requests[2].body_json()["model"],
++        startup_model.as_str()
++    );
++    let other_requests = other_log.requests();
++    assert_eq!(other_requests.len(), 1);
++    assert_eq!(other_requests[0].body_json()["model"], "gateway-model");
++    let switched = other_requests[0].input();
++    assert!(mentions(&switched, "PLAINTEXT_SUMMARY") && mentions(&switched, "turn two"));
++    assert!(!mentions(&switched, "OPENAI_ONLY_SUMMARY"));
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn resume_after_a_failed_compaction_carry_stays_on_the_current_provider() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_response_sequence(
++        &startup,
++        vec![
++            sse_response(reply("a1", "FIRST")),
++            sse_response(opaque_compaction("a2")),
++            wiremock::ResponseTemplate::new(400),
++        ],
++    )
++    .await;
++    let other_log =
++        mount_sse_sequence(&other, vec![reply("b1", "SECOND"), reply("b2", "THIRD")]).await;
++    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing;
++    let test = test_codex().with_auth(auth()).build(&startup).await?;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &test)
++        .await?;
++    turn(&resumed, "turn two").await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &resumed)
++        .await?;
++    turn(&resumed, "turn three").await?;
++
++    assert_eq!(startup_log.requests().len(), 3);
++    assert_eq!(other_log.requests().len(), 2);
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn an_exhausted_budget_stops_the_turn_before_a_compaction_carry() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![
++            reply("a1", "FIRST"),
++            opaque_compaction("a2"),
++            sse(vec![
++                ev_assistant_message("a3-message", "OVERSPENT"),
++                ev_completed_with_tokens("a3", 1_000),
++            ]),
++        ],
++    )
++    .await;
++    let _provider = runtime_provider("carry_budget", "carry-budget-model", &other);
++    let test = test_codex()
++        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
++        .with_pre_build_hook(|home| {
++            let hooks = json!({"hooks": {"PreCompact": [{
++                "matcher": "auto",
++                "hooks": [{"type": "command", "command": "cat"}],
++            }]}});
++            std::fs::write(home.join("hooks.json"), hooks.to_string()).expect("write hooks.json");
++        })
++        .with_config(|config| {
++            trust_discovered_hooks(config);
++            config.rollout_budget = Some(super::rollout_budget::rollout_budget());
++        })
++        .build(&startup)
++        .await?;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    turn(&test, "turn two").await?;
++    switch(&test, "carry_budget", "carry-budget-model").await?;
++    let events = turn(&test, "turn three").await?;
++
++    assert!(events.iter().any(|event| matches!(
++        event,
++        EventMsg::Error(error)
++            if error.codex_error_info == Some(CodexErrorInfo::SessionBudgetExceeded)
++    )));
++    assert!(
++        !events
++            .iter()
++            .any(|event| matches!(event, EventMsg::HookStarted(_)))
++    );
++    assert_eq!(startup_log.requests().len(), 3);
++    assert_eq!(received_responses_requests(&other).await.len(), 0);
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn a_reviewer_with_a_fresh_parent_checkpoint_skips_the_compaction_carry() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![reply("a1", "FIRST"), opaque_compaction("a2")],
++    )
++    .await;
++    let other_log = mount_sse_sequence(&other, vec![reply("b1", "SECOND")]).await;
++    let _provider = runtime_provider("carry_reviewer", "carry-reviewer-model", &other);
++    let mut test = test_codex()
++        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
++        .build(&startup)
++        .await?;
++    let mut options = test.start_thread_options().await;
++    options.session_source = Some(SessionSource::Internal(InternalSessionSource::Guardian));
++    test.codex = test.thread_manager.start_thread(options).await?.thread;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    test.codex
++        .thread_extension_data()
++        .insert(codex_guardian_reviewer::CheckpointRecovery {
++            requested: Default::default(),
++            history_version: 0,
++            fresh_parent_checkpoint: true,
++        });
++    switch(&test, "carry_reviewer", "carry-reviewer-model").await?;
++    turn(&test, "turn two").await?;
++
++    assert_eq!(startup_log.requests().len(), 2);
++    assert_eq!(other_log.requests().len(), 1);
 +    Ok(())
 +}
 +
@@ -76933,13 +77181,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    skip_if_no_network!(Ok(()));
 +    let startup = start_mock_server().await;
 +    let other = start_mock_server().await;
-+    let compaction = sse(vec![
-+        json!({
-+            "type": "response.output_item.done",
-+            "item": {"type": "compaction", "encrypted_content": "OPENAI_ONLY_SUMMARY"},
-+        }),
-+        ev_completed("a2"),
-+    ]);
++    let compaction = opaque_compaction("a2");
 +    let startup_log = mount_response_sequence(
 +        &startup,
 +        vec![
@@ -76958,11 +77200,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +        .await?;
 +
 +    turn(&test, "turn one").await?;
-+    test.codex.submit(Op::Compact).await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
++    compact(&test).await?;
 +    switch(&test, "carry_failure", "carry-failure-model").await?;
 +    turn(&test, "turn two").await?;
 +    turn(&test, "turn three").await?;
