@@ -40,14 +40,14 @@ pub(crate) fn open(
             Task::open(limits, directory, Some(&thread.to_string())).map_err(|e| e.to_string())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let task = Task::create(limits, directory.clone()).map_err(|e| e.to_string())?;
-            write_bytes(
-                &directory.join("identity.json"),
-                &serde_json::to_vec(&identity).map_err(|e| e.to_string())?,
-                Durability::Volatile,
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(task)
+            Task::create_with(limits, directory, |staging| {
+                write_bytes(
+                    &staging.join("identity.json"),
+                    &serde_json::to_vec(&identity)?,
+                    Durability::Ordered,
+                )
+            })
+            .map_err(|e| e.to_string())
         }
         Err(error) => Err(error.to_string()),
     }

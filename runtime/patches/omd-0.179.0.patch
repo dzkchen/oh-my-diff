@@ -77445,7 +77445,7 @@ index 0000000000000000000000000000000000000000..04bc379448ccd30af402514a82bc137f
 +workspace = true
 diff --git a/codex-rs/ext/omd/src/accounting.rs b/codex-rs/ext/omd/src/accounting.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..494ead02f662091086aa288c54babb0c157206be
+index 0000000000000000000000000000000000000000..422a6bbe60d474b3256a7df66f7b7bbf4695923d
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/accounting.rs
 @@ -0,0 +1,2656 @@
@@ -77561,7 +77561,7 @@ index 0000000000000000000000000000000000000000..494ead02f662091086aa288c54babb0c
 +
 +fn write_cost_snapshot(account: &Account, durability: Durability) -> Result<(), TransportError> {
 +    let bytes =
-+        serde_json::to_vec(&account.task.cost_capture().map_err(denied)?).map_err(denied)?;
++        serde_json::to_vec(&account.task.cost_summary(0).map_err(denied)?).map_err(denied)?;
 +    codex_omd::fsio::write_bytes_before(&account.cost_capture, &bytes, durability, || {
 +        #[cfg(test)]
 +        if let Some((_, hook)) = BEFORE_COST_REPLACE
@@ -80107,10 +80107,10 @@ index 0000000000000000000000000000000000000000..494ead02f662091086aa288c54babb0c
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/accounting_tests.rs b/codex-rs/ext/omd/src/accounting_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..13db4ab697f40591996979d88f0a8c7dbe9fa42e
+index 0000000000000000000000000000000000000000..c4a1b7dfb9ddfd36196d823c47631b4e21518dde
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/accounting_tests.rs
-@@ -0,0 +1,1544 @@
+@@ -0,0 +1,1551 @@
 +use super::*;
 +use codex_omd::Limits;
 +use codex_omd::MOD_API_VERSION;
@@ -80947,10 +80947,7 @@ index 0000000000000000000000000000000000000000..13db4ab697f40591996979d88f0a8c7d
 +    stale.join().unwrap();
 +    assert!(!COST_WRITES.lock().unwrap().contains_key(&path));
 +    let persisted: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-+    assert_eq!(
-+        persisted["attempts"].as_array().map(Vec::len),
-+        Some(task.cost_capture().unwrap().attempts.len())
-+    );
++    assert_eq!(persisted["uncertain_requests"], json!([1]));
 +    assert_eq!(task.cost_capture().unwrap().attempts.len(), 1);
 +}
 +
@@ -80988,6 +80985,12 @@ index 0000000000000000000000000000000000000000..13db4ab697f40591996979d88f0a8c7d
 +    assert_eq!(capture.observed.len(), 1);
 +    assert_eq!(capture.observed[0].model, "any-model");
 +    assert_eq!(capture.observed[0].raw_usage, Some(usage));
++    let persisted: Value = serde_json::from_slice(
++        &std::fs::read(root.path().join("evidence/task-cost.json")).unwrap(),
++    )
++    .unwrap();
++    assert_eq!(persisted["observed_requests"], 1);
++    assert!(persisted.get("observed").is_none());
 +}
 +
 +#[test]
@@ -80999,7 +81002,10 @@ index 0000000000000000000000000000000000000000..13db4ab697f40591996979d88f0a8c7d
 +        .unwrap();
 +    let usage = json!({"input_tokens": 100, "input_tokens_details": {"cached_tokens": 50}, "output_tokens": 10, "future_field": "preserved"});
 +    let mut event = json!({"type": "response.completed", "response": {"usage": usage}});
++    event["response"]["usage"]["attribution"] = json!([{"item": "one"}]);
++    let sent = event.clone();
 +    attempt.observe(&mut event, true).unwrap();
++    assert_eq!(event, sent);
 +    drop(attempt);
 +    let record = task.attempts().unwrap().remove(0);
 +    assert_eq!(record.raw_usage, Some(usage));
@@ -81020,6 +81026,7 @@ index 0000000000000000000000000000000000000000..13db4ab697f40591996979d88f0a8c7d
 +    assert_eq!(capture.settled_task_charge_microusd, 8);
 +    assert_eq!(capture.retained_exposure_upper_bound_microusd, 8);
 +    assert_eq!(capture.raw_usage_attempts, 1);
++    assert!(capture.attempts.is_empty());
 +}
 +
 +#[test]
@@ -87163,7 +87170,7 @@ index 0000000000000000000000000000000000000000..6ea5b28d09ae68ac5b4d9175d8e51ead
 +}
 diff --git a/codex-rs/ext/omd/src/ledger.rs b/codex-rs/ext/omd/src/ledger.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b7512def089c3293fc986e13a6f36b2c8f882395
+index 0000000000000000000000000000000000000000..a9d6295b61dc55158f47ba02fc414b64eb81526d
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/ledger.rs
 @@ -0,0 +1,120 @@
@@ -87209,14 +87216,14 @@ index 0000000000000000000000000000000000000000..b7512def089c3293fc986e13a6f36b2c
 +            Task::open(limits, directory, Some(&thread.to_string())).map_err(|e| e.to_string())
 +        }
 +        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-+            let task = Task::create(limits, directory.clone()).map_err(|e| e.to_string())?;
-+            write_bytes(
-+                &directory.join("identity.json"),
-+                &serde_json::to_vec(&identity).map_err(|e| e.to_string())?,
-+                Durability::Volatile,
-+            )
-+            .map_err(|e| e.to_string())?;
-+            Ok(task)
++            Task::create_with(limits, directory, |staging| {
++                write_bytes(
++                    &staging.join("identity.json"),
++                    &serde_json::to_vec(&identity)?,
++                    Durability::Ordered,
++                )
++            })
++            .map_err(|e| e.to_string())
 +        }
 +        Err(error) => Err(error.to_string()),
 +    }
@@ -87289,10 +87296,10 @@ index 0000000000000000000000000000000000000000..b7512def089c3293fc986e13a6f36b2c
 +}
 diff --git a/codex-rs/ext/omd/src/lib.rs b/codex-rs/ext/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..50d2e09022b3ec1580ebda63b450264c4230c8c9
+index 0000000000000000000000000000000000000000..909b621ad3bd393d22c2ecd615cd453bd3170125
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/lib.rs
-@@ -0,0 +1,875 @@
+@@ -0,0 +1,870 @@
 +mod accounting;
 +mod config;
 +mod contract;
@@ -87980,7 +87987,7 @@ index 0000000000000000000000000000000000000000..50d2e09022b3ec1580ebda63b450264c
 +    fn persist_cost_capture(&self) -> Result<(), String> {
 +        let capture = self
 +            .task
-+            .cost_capture()
++            .cost_summary(0)
 +            .map_err(|error| error.to_string())?;
 +        let bytes = serde_json::to_vec_pretty(&capture).map_err(|error| error.to_string())?;
 +        write_bytes(
@@ -87995,12 +88002,7 @@ index 0000000000000000000000000000000000000000..50d2e09022b3ec1580ebda63b450264c
 +impl Lead {
 +    /// Every callback receives this, so it carries the totals, the newest attempts and only a count of observed requests.
 +    fn ledger(&self) -> Value {
-+        let summary = self.session.task.cost_summary(LEDGER_ATTEMPTS).ok();
-+        let observed = summary.as_ref().map_or(0, |(_, observed)| *observed);
-+        let mut cost = json!(summary.map(|(capture, _)| capture));
-+        if let Some(cost) = cost.as_object_mut() {
-+            cost.insert("observed_requests".into(), observed.into());
-+        }
++        let cost = self.session.task.cost_summary(LEDGER_ATTEMPTS).ok();
 +        json!({"thread_id": self.thread.to_string(), "cwd": self.host.repository, "cost": cost})
 +    }
 +
@@ -127077,10 +127079,11 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/src/admission.rs b/codex-rs/omd/src/admission.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74e4887102
+index 0000000000000000000000000000000000000000..97684c2c3fea566f43e1fdde99ea2796f24e36f4
 --- /dev/null
 +++ b/codex-rs/omd/src/admission.rs
-@@ -0,0 +1,1563 @@
+@@ -0,0 +1,1620 @@
++use crate::fsio::Durability;
 +use serde::Deserialize;
 +use serde::Serialize;
 +use serde_json::Value;
@@ -127178,6 +127181,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +    pub attempts: Vec<Attempt>,
 +    #[serde(default, skip_serializing_if = "Vec::is_empty")]
 +    pub observed: Vec<Attempt>,
++    pub observed_requests: usize,
 +    pub settled_task_charge_microusd: u64,
 +    #[serde(default)]
 +    pub subscription_list_equivalent_microusd: u64,
@@ -127289,6 +127293,20 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +    io::Error::other(message)
 +}
 +
++/// Attribution has one entry per context item, so keeping it would grow every record with the conversation.
++fn without_attribution(mut usage: Value) -> Value {
++    if let Some(usage) = usage.as_object_mut() {
++        usage.remove("attribution");
++    }
++    usage
++}
++
++fn recorded_attempt(record: &Value) -> io::Result<Attempt> {
++    let mut attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
++    attempt.raw_usage = attempt.raw_usage.map(without_attribution);
++    Ok(attempt)
++}
++
 +fn check_depth(depth: u32, max_depth: u32) -> io::Result<()> {
 +    if depth > max_depth {
 +        return Err(io::Error::other(format!(
@@ -127340,11 +127358,41 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +    }
 +
 +    pub fn create(limits: Limits, evidence: PathBuf) -> io::Result<Self> {
++        Self::create_with(limits, evidence, |_| Ok(()))
++    }
++
++    /// Stages the ledger beside `evidence` with whatever `prepare` writes, then renames it into place, so a crash never leaves a partial ledger.
++    pub fn create_with(
++        limits: Limits,
++        evidence: PathBuf,
++        prepare: impl FnOnce(&Path) -> io::Result<()>,
++    ) -> io::Result<Self> {
 +        Self::validate_limits(&limits)?;
-+        fs::create_dir(&evidence)?;
-+        Self::create_in(limits, &evidence).inspect_err(|_| {
-+            let _ = fs::remove_dir(&evidence);
-+        })
++        let parent = evidence
++            .parent()
++            .ok_or_else(|| denied("task evidence parent missing"))?;
++        let staging = tempfile::Builder::new()
++            .prefix(crate::fsio::STAGING_PREFIX)
++            .tempdir_in(parent)?;
++        prepare(staging.path())?;
++        let mut task = Self::create_in(limits, staging.path())?;
++        crate::workspace::rename_exclusive(
++            rustix::fs::CWD,
++            staging.path(),
++            rustix::fs::CWD,
++            evidence.as_path(),
++        )?;
++        let _ = staging.keep();
++        fs::File::open(parent)
++            .and_then(|parent| parent.sync_all())
++            .and_then(|()| evidence.canonicalize())
++            .map(|evidence| {
++                task.evidence = evidence;
++                task
++            })
++            .inspect_err(|_| {
++                let _ = fs::remove_dir_all(&evidence);
++            })
 +    }
 +
 +    fn create_in(limits: Limits, evidence: &Path) -> io::Result<Self> {
@@ -127557,7 +127605,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +                | Some("request_provider_reported")
 +                | Some("request_provider_settled")
 +                | Some("raw_usage_observed") => {
-+                    let attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
++                    let attempt = recorded_attempt(record)?;
 +                    let prior = state.attempts.insert(attempt.request, attempt.clone());
 +                    if let Some(worker) = state.workers.get_mut(&attempt.owner) {
 +                        if prior.is_none() {
@@ -127605,7 +127653,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +                }
 +                Some("task_resumed") => state.status = TaskStatus::Active,
 +                Some("reservation_violation") => {
-+                    let attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
++                    let attempt = recorded_attempt(record)?;
 +                    state.attempts.insert(attempt.request, attempt);
 +                    state.status = TaskStatus::Stopped;
 +                }
@@ -127613,7 +127661,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +                    state.status = TaskStatus::Stopped;
 +                }
 +                Some("request_observed") => {
-+                    let attempt: Attempt = serde_json::from_value(record["attempt"].clone())?;
++                    let attempt = recorded_attempt(record)?;
 +                    if state.observed.len() >= MAX_OBSERVED_REQUESTS
 +                        || attempt.request as usize != state.observed.len() + 1
 +                        || !attempt.status.starts_with("observed_")
@@ -127717,6 +127765,16 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +    }
 +
 +    fn record(&self, state: &mut State, event: &Value) -> io::Result<()> {
++        self.record_with(state, event, Durability::Durable)
++    }
++
++    /// An `Ordered` record can be lost to a power cut only together with everything after it: the next `Durable` one syncs their shared directory.
++    fn record_with(
++        &self,
++        state: &mut State,
++        event: &Value,
++        durability: Durability,
++    ) -> io::Result<()> {
 +        state.sequence = state
 +            .sequence
 +            .checked_add(1)
@@ -127732,7 +127790,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +                return Err(denied("evidence event exceeds size limit"));
 +            }
 +            let path = self.evidence.join(format!("{:08}.json", state.sequence));
-+            crate::fsio::create_new(&path, &bytes)
++            crate::fsio::create_new_with(&path, &bytes, durability)
 +        })();
 +        if result.is_err() {
 +            state.status = TaskStatus::Stopped;
@@ -128263,6 +128321,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +        {
 +            return Err(denied("request settled or invalid raw usage"));
 +        }
++        let raw_usage = without_attribution(raw_usage);
 +        if upper_microusd > attempt.reserved_microusd {
 +            state.status = TaskStatus::Stopped;
 +            state.exposure = state
@@ -128334,7 +128393,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +            return Err(denied("request settled or invalid raw usage"));
 +        }
 +        attempt.provider_billed = true;
-+        attempt.raw_usage = raw_usage;
++        attempt.raw_usage = raw_usage.map(without_attribution);
 +        attempt.settled_microusd = microusd;
 +        attempt.status = if attempt.failure_reason.is_some() {
 +            "failed"
@@ -128422,10 +128481,11 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +        if attempt.raw_usage.is_some() || attempt.settled_microusd.is_some() {
 +            return Err(denied("raw usage already retained"));
 +        }
-+        attempt.raw_usage = Some(raw_usage);
-+        self.record(
++        attempt.raw_usage = Some(without_attribution(raw_usage));
++        self.record_with(
 +            &mut state,
 +            &serde_json::json!({"event": "raw_usage_observed", "attempt": attempt}),
++            Durability::Ordered,
 +        )?;
 +        state.attempts.insert(admission.request, attempt);
 +        Ok(())
@@ -128535,14 +128595,15 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +            reserved_microusd: 0,
 +            status: format!("observed_{}", status.chars().take(32).collect::<String>()),
 +            failure_reason: None,
-+            raw_usage,
++            raw_usage: raw_usage.map(without_attribution),
 +            settled_microusd: None,
 +            external_subscription: false,
 +            provider_billed: false,
 +        };
-+        self.record(
++        self.record_with(
 +            &mut state,
 +            &serde_json::json!({"event": "request_observed", "attempt": attempt}),
++            Durability::Ordered,
 +        )?;
 +        state.observed.push(attempt);
 +        Ok(())
@@ -128593,15 +128654,12 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +    }
 +
 +    /// Totals over every attempt, but only the newest `attempts` cloned and observed requests counted, not copied.
-+    pub fn cost_summary(&self, attempts: usize) -> io::Result<(TaskCostCapture, usize)> {
++    pub fn cost_summary(&self, attempts: usize) -> io::Result<TaskCostCapture> {
 +        let state = self
 +            .state
 +            .lock()
 +            .map_err(|_| denied("task lock poisoned"))?;
-+        Ok((
-+            Self::capture(&state, attempts, Vec::new())?,
-+            state.observed.len(),
-+        ))
++        Self::capture(&state, attempts, Vec::new())
 +    }
 +
 +    fn capture(
@@ -128636,6 +128694,7 @@ index 0000000000000000000000000000000000000000..f488a145e173d06bb416b771eeed9a74
 +            schema: 1,
 +            attempts,
 +            observed,
++            observed_requests: state.observed.len(),
 +            settled_task_charge_microusd,
 +            subscription_list_equivalent_microusd,
 +            retained_exposure_upper_bound_microusd,
@@ -140018,10 +140077,10 @@ index 0000000000000000000000000000000000000000..3f70b527d1c7a8790dcfda4e497b0a49
 +}
 diff --git a/codex-rs/omd/src/fsio.rs b/codex-rs/omd/src/fsio.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f08500cadea6fc511d7d581bcde993890135bcfa
+index 0000000000000000000000000000000000000000..461f11e4ab32280bfac3691dc76f23ac9d6a853c
 --- /dev/null
 +++ b/codex-rs/omd/src/fsio.rs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,109 @@
 +//! The host's one file writer: every write stages a 0600 temporary beside the target and renames it over, so a crash
 +//! leaves the old or the new file, never a torn one.
 +
@@ -140068,10 +140127,18 @@ index 0000000000000000000000000000000000000000..f08500cadea6fc511d7d581bcde99389
 +    Ok(())
 +}
 +
-+/// Creates `path` durably, failing if it exists; the file is removed again if its directory can't be synced.
++/// Creates `path` durably, failing if it exists.
 +pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-+    let (parent, file) = staged(path, bytes, Durability::Durable)?;
++    create_new_with(path, bytes, Durability::Durable)
++}
++
++/// Creates `path`, failing if it exists; a `Durable` file is removed again if its directory can't be synced.
++pub fn create_new_with(path: &Path, bytes: &[u8], durability: Durability) -> io::Result<()> {
++    let (parent, file) = staged(path, bytes, durability)?;
 +    file.persist_noclobber(path).map_err(|error| error.error)?;
++    if durability != Durability::Durable {
++        return Ok(());
++    }
 +    fs::File::open(parent)
 +        .and_then(|parent| parent.sync_all())
 +        .inspect_err(|_| {
@@ -178344,10 +178411,10 @@ index 0000000000000000000000000000000000000000..853d0c23b6ed46f32d443c1d9ae87e90
 +}
 diff --git a/codex-rs/omd/tests/admission.rs b/codex-rs/omd/tests/admission.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d7e78fc22307401cf6ce63e92441299ebfecdec2
+index 0000000000000000000000000000000000000000..7b7f4bacbad929c6884795b4923b85f7d901d8b5
 --- /dev/null
 +++ b/codex-rs/omd/tests/admission.rs
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,391 @@
 +use codex_omd::Limits;
 +use codex_omd::Task;
 +use codex_omd::WorkerLimits;
@@ -178632,6 +178699,112 @@ index 0000000000000000000000000000000000000000..d7e78fc22307401cf6ce63e92441299e
 +    drop(task);
 +    let resumed = Task::open(short, evidence, Some("user")).unwrap();
 +    resumed.check_active().unwrap();
++}
++
++fn records(evidence: &std::path::Path) -> Vec<std::path::PathBuf> {
++    let mut paths = std::fs::read_dir(evidence)
++        .unwrap()
++        .map(|entry| entry.unwrap().path())
++        .collect::<Vec<_>>();
++    paths.sort();
++    paths
++}
++
++#[test]
++fn usage_attribution_is_never_recorded_or_loaded() {
++    let dir = tempfile::tempdir().unwrap();
++    let evidence = dir.path().join("task");
++    let task = Task::create(limits(), evidence.clone()).unwrap();
++    task.authorize_route("openai", "gpt-5.6-sol").unwrap();
++    let kept = json!({"input_tokens": 5, "future_field": "preserved"});
++    let mut usage = kept.clone();
++    usage["attribution"] = json!([{"item": "one", "tokens": 5}]);
++    task.observe("lead", "openai", "main", Some(usage.clone()), "completed")
++        .unwrap();
++    let admit = || {
++        let request = task.admit("lead", "openai", "gpt-5.6-sol", 20).unwrap();
++        task.dispatch(&request, || Ok(())).unwrap();
++        request
++    };
++    let settled = admit();
++    task.retain_usage(&settled, usage.clone()).unwrap();
++    task.settle(&settled, usage.clone(), 10).unwrap();
++    task.settle_reported(&admit(), Some(usage.clone()), Some(10))
++        .unwrap();
++    drop(task);
++    for path in records(&evidence) {
++        let text = std::fs::read_to_string(&path).unwrap();
++        assert!(!text.contains("attribution"), "{text}");
++        let mut record: serde_json::Value = serde_json::from_str(&text).unwrap();
++        if record["record"]["attempt"]["raw_usage"].is_object() {
++            record["record"]["attempt"]["raw_usage"] = usage.clone();
++            std::fs::write(&path, record.to_string()).unwrap();
++        }
++    }
++    let capture = Task::open(limits(), evidence, Some("user"))
++        .unwrap()
++        .cost_capture()
++        .unwrap();
++    assert_eq!(capture.observed_requests, 1);
++    assert_eq!(capture.settled_task_charge_microusd, 20);
++    let attempts = capture.observed.iter().chain(&capture.attempts);
++    assert_eq!(
++        attempts
++            .map(|attempt| attempt.raw_usage.clone())
++            .collect::<Vec<_>>(),
++        vec![Some(kept); 3]
++    );
++}
++
++#[test]
++fn a_ledger_that_lost_its_newest_informational_record_resumes() {
++    let dir = tempfile::tempdir().unwrap();
++    let evidence = dir.path().join("task");
++    let task = Task::create(limits(), evidence.clone()).unwrap();
++    task.authorize_route("openai", "gpt-5.6-sol").unwrap();
++    let request = task.admit("lead", "openai", "gpt-5.6-sol", 20).unwrap();
++    task.dispatch(&request, || Ok(())).unwrap();
++    task.retain_usage(&request, json!({"input_tokens": 5}))
++        .unwrap();
++    drop(task);
++    std::fs::remove_file(records(&evidence).pop().unwrap()).unwrap();
++    let task = Task::open(limits(), evidence.clone(), Some("user")).unwrap();
++    assert_eq!(task.remaining().unwrap().2, 80);
++    assert_eq!(task.uncertain_requests().unwrap(), vec![1]);
++    task.observe("lead", "openai", "main", None, "completed")
++        .unwrap();
++    drop(task);
++    std::fs::remove_file(records(&evidence).pop().unwrap()).unwrap();
++    let task = Task::open(limits(), evidence, Some("user")).unwrap();
++    assert_eq!(task.cost_capture().unwrap().observed_requests, 0);
++    assert_eq!(task.remaining().unwrap().2, 80);
++}
++
++#[test]
++fn a_ledger_appears_only_once_it_is_complete() {
++    let dir = tempfile::tempdir().unwrap();
++    let evidence = dir.path().join("task");
++    let interrupted = Task::create_with(limits(), evidence.clone(), |staging| {
++        assert!(!evidence.exists());
++        std::fs::write(staging.join("identity.json"), "{}")?;
++        Err(std::io::Error::other("interrupted"))
++    });
++    assert!(interrupted.is_err());
++    assert!(records(dir.path()).is_empty());
++    drop(
++        Task::create_with(limits(), evidence.clone(), |staging| {
++            std::fs::write(staging.join("identity.json"), "{}")
++        })
++        .unwrap(),
++    );
++    assert_eq!(records(dir.path()), vec![evidence.clone()]);
++    assert_eq!(
++        records(&evidence),
++        vec![
++            evidence.join("00000001.json"),
++            evidence.join("identity.json")
++        ]
++    );
 +}
 diff --git a/codex-rs/omd/tests/examples.rs b/codex-rs/omd/tests/examples.rs
 new file mode 100644

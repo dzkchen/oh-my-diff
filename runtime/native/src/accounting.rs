@@ -110,7 +110,7 @@ fn write_cost_capture(account: &Account, durability: Durability) -> Result<(), T
 
 fn write_cost_snapshot(account: &Account, durability: Durability) -> Result<(), TransportError> {
     let bytes =
-        serde_json::to_vec(&account.task.cost_capture().map_err(denied)?).map_err(denied)?;
+        serde_json::to_vec(&account.task.cost_summary(0).map_err(denied)?).map_err(denied)?;
     codex_omd::fsio::write_bytes_before(&account.cost_capture, &bytes, durability, || {
         #[cfg(test)]
         if let Some((_, hook)) = BEFORE_COST_REPLACE

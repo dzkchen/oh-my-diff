@@ -834,10 +834,7 @@ fn a_paused_cost_snapshot_never_replaces_a_newer_one() {
     stale.join().unwrap();
     assert!(!COST_WRITES.lock().unwrap().contains_key(&path));
     let persisted: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(
-        persisted["attempts"].as_array().map(Vec::len),
-        Some(task.cost_capture().unwrap().attempts.len())
-    );
+    assert_eq!(persisted["uncertain_requests"], json!([1]));
     assert_eq!(task.cost_capture().unwrap().attempts.len(), 1);
 }
 
@@ -875,6 +872,12 @@ fn observe_only_accounts_record_usage_without_admission() {
     assert_eq!(capture.observed.len(), 1);
     assert_eq!(capture.observed[0].model, "any-model");
     assert_eq!(capture.observed[0].raw_usage, Some(usage));
+    let persisted: Value = serde_json::from_slice(
+        &std::fs::read(root.path().join("evidence/task-cost.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(persisted["observed_requests"], 1);
+    assert!(persisted.get("observed").is_none());
 }
 
 #[test]
@@ -886,7 +889,10 @@ fn raw_usage_keeps_unknown_fields_and_prices_cached_input_once() {
         .unwrap();
     let usage = json!({"input_tokens": 100, "input_tokens_details": {"cached_tokens": 50}, "output_tokens": 10, "future_field": "preserved"});
     let mut event = json!({"type": "response.completed", "response": {"usage": usage}});
+    event["response"]["usage"]["attribution"] = json!([{"item": "one"}]);
+    let sent = event.clone();
     attempt.observe(&mut event, true).unwrap();
+    assert_eq!(event, sent);
     drop(attempt);
     let record = task.attempts().unwrap().remove(0);
     assert_eq!(record.raw_usage, Some(usage));
@@ -907,6 +913,7 @@ fn raw_usage_keeps_unknown_fields_and_prices_cached_input_once() {
     assert_eq!(capture.settled_task_charge_microusd, 8);
     assert_eq!(capture.retained_exposure_upper_bound_microusd, 8);
     assert_eq!(capture.raw_usage_attempts, 1);
+    assert!(capture.attempts.is_empty());
 }
 
 #[test]
