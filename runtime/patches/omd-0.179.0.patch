@@ -87296,10 +87296,10 @@ index 0000000000000000000000000000000000000000..a9d6295b61dc55158f47ba02fc414b64
 +}
 diff --git a/codex-rs/ext/omd/src/lib.rs b/codex-rs/ext/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..909b621ad3bd393d22c2ecd615cd453bd3170125
+index 0000000000000000000000000000000000000000..2e4a14b23a5afaac67c93700b3f97f7758151ea3
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/lib.rs
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,875 @@
 +mod accounting;
 +mod config;
 +mod contract;
@@ -87912,10 +87912,15 @@ index 0000000000000000000000000000000000000000..909b621ad3bd393d22c2ecd615cd453b
 +            .by_thread
 +            .lock()
 +            .map_err(|_| "account lock poisoned")?;
-+        if accounts.insert(thread.to_string(), account).is_some() {
-+            return Err("duplicate native thread enrollment".into());
++        match accounts.entry(thread.to_string()) {
++            std::collections::btree_map::Entry::Occupied(_) => {
++                Err("duplicate native thread enrollment".into())
++            }
++            std::collections::btree_map::Entry::Vacant(entry) => {
++                entry.insert(account);
++                Ok(())
++            }
 +        }
-+        Ok(())
 +    }
 +}
 +
@@ -102596,10 +102601,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0c7140c7f79b5f744bd7e41dde78a87372eae8c
+index 0000000000000000000000000000000000000000..b9cde15486c1b8904129bf16435d318de6166638
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,8046 @@
+@@ -0,0 +1,8059 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
@@ -106318,6 +106323,19 @@ index 0000000000000000000000000000000000000000..f0c7140c7f79b5f744bd7e41dde78a87
 +            None,
 +        )
 +        .unwrap();
++    let (host, thread) = (&fixture.lead.host, fixture.lead.thread);
++    let duplicate = host.open_session(ThreadId::new(), false).unwrap();
++    assert!(
++        host.enroll(thread, &duplicate, "lead", Some(&granted), None)
++            .is_err()
++    );
++    assert!(
++        Arc::ptr_eq(
++            &host.accounts.by_thread.lock().unwrap()[&thread.to_string()].task,
++            &fixture.lead.session.task
++        ),
++        "a refused duplicate leaves the running thread's account in place"
++    );
 +    assert_eq!(
 +        refused(spawn_model("lead", Some("provider-worker-other")).await),
 +        "agent_model_requires_provider_lead_route",
@@ -176622,10 +176640,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fab84288f1
+index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573e4cd5f3b
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1727 @@
+@@ -0,0 +1,1787 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -176741,6 +176759,7 @@ index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fa
 +#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 +pub struct WorkspaceIndex {
 +    pub files: BTreeMap<String, String>,
++    unreadable: BTreeSet<String>,
 +}
 +
 +#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -177072,6 +177091,14 @@ index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fa
 +    }
 +}
 +
++fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
++    match error {
++        ignore::Error::WithPath { path, .. } => Some(path),
++        ignore::Error::WithDepth { err, .. } => walk_error_path(err),
++        _ => None,
++    }
++}
++
 +impl WorkspaceIndex {
 +    pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
 +        if !repository.is_absolute() || repository.canonicalize()? != repository {
@@ -177099,16 +177126,35 @@ index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fa
 +            })
 +            .build();
 +        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
++        let mut unreadable = BTreeSet::new();
++        let mut denied = |path: &Path, error: &io::Error| {
++            let inside = path
++                .strip_prefix(repository)
++                .ok()
++                .filter(|name| !name.as_os_str().is_empty());
++            let skipped = error.kind() == io::ErrorKind::PermissionDenied && inside.is_some();
++            if skipped {
++                unreadable.extend(inside.and_then(Path::to_str).map(str::to_owned));
++            }
++            skipped
++        };
 +        for entry in walker {
 +            let entry = match entry {
 +                Ok(entry) => entry,
 +                Err(error) if error.io_error().is_some_and(gone) => continue,
++                Err(error)
++                    if walk_error_path(&error)
++                        .zip(error.io_error())
++                        .is_some_and(|(path, error)| denied(path, error)) =>
++                {
++                    continue;
++                }
 +                Err(error) => return Err(io::Error::other(error)),
 +            };
 +            let path = entry.path();
 +            let metadata = match fs::symlink_metadata(path) {
 +                Ok(metadata) => metadata,
-+                Err(error) if gone(&error) => continue,
++                Err(error) if gone(&error) || denied(path, &error) => continue,
 +                Err(error) => return Err(error),
 +            };
 +            if metadata.is_file() {
@@ -177152,10 +177198,16 @@ index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fa
 +        if let Ok(mut hashes) = HASHES.lock() {
 +            hashes.insert(repository.to_path_buf(), std::sync::Arc::new(stamped));
 +        }
-+        Ok(Self { files })
++        Ok(Self { files, unreadable })
 +    }
 +
 +    pub fn changed(&self, after: &Self) -> Vec<WorkspaceChange> {
++        let unseen = |path: &str| {
++            self.unreadable
++                .iter()
++                .chain(&after.unreadable)
++                .any(|hidden| Path::new(path).starts_with(hidden))
++        };
 +        self.files
 +            .keys()
 +            .chain(after.files.keys())
@@ -177164,7 +177216,7 @@ index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fa
 +            .filter_map(|path| {
 +                let before_hash = self.files.get(path).cloned();
 +                let after_hash = after.files.get(path).cloned();
-+                (before_hash != after_hash).then(|| WorkspaceChange {
++                (before_hash != after_hash && !unseen(path)).then(|| WorkspaceChange {
 +                    path: path.clone(),
 +                    before: before_hash,
 +                    after: after_hash,
@@ -178041,6 +178093,32 @@ index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fa
 +        .unwrap();
 +        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
 +        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
++    }
++
++    #[test]
++    fn workspace_index_skips_unreadable_directories_without_reporting_deletions() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        for name in ["listed", "locked"] {
++            fs::create_dir(root.join(name)).unwrap();
++            fs::write(root.join(name).join("a.txt"), "one\n").unwrap();
++        }
++        fs::write(root.join("b.txt"), "one\n").unwrap();
++        let mode = |name: &str, mode| {
++            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap()
++        };
++        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        fs::write(root.join("b.txt"), "two\n").unwrap();
++        mode("listed", 0o400);
++        mode("locked", 0);
++        let after = WorkspaceIndex::capture(&root, 16, 1024);
++        mode("listed", 0o700);
++        mode("locked", 0o700);
++        let after = after.unwrap();
++        for changes in [before.changed(&after), after.changed(&before)] {
++            let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
++            assert_eq!(paths, ["b.txt"]);
++        }
 +    }
 +
 +    #[test]

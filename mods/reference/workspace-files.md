@@ -123,6 +123,8 @@ Each change contains the path's before and after hashes.
   `.ignore` and `.git/info/exclude` rules and always skips `.git` and `.omd`, including the `.git` file of a linked
   worktree or submodule, and paths that contain a backslash or aren't UTF-8. It is bounded to 20,000 files and 128 MiB,
   and reports `unavailable` instead of partial coverage.
+- A folder the host has no permission to read is skipped, and nothing inside it is reported while either scan can't read
+  it.
 - A hardlinked file, or one that can't be read or changes while it is read, is compared by its size, ctime and inode.
   Its `before` or `after` is then not a hash of its contents.
 

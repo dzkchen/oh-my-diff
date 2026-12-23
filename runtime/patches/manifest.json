@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.179.0.patch",
-    "sha256": "392c22f93e2a27350a43d27f4727c2a9c9df09e29d58354ba8f5fd8bec32d127"
+    "sha256": "d102eca6f82af2d10af4aa831fee39c8566ce1517e8442af7fb9b0c8529d26ac"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1363,7 +1363,7 @@
     },
     "codex-rs/ext/omd/src/lib.rs": {
       "before": null,
-      "after": "7e75d288be931249520505ad733e1ea3d546d48c65252706f5eeb4dcfa380a45"
+      "after": "058c259f061d3c2dd3838a0367e841dbb6ac7c623925ca44eba08a8edf97a4a6"
     },
     "codex-rs/ext/omd/src/managed_process.rs": {
       "before": null,
@@ -1431,7 +1431,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion_tests.rs": {
       "before": null,
-      "after": "612b47bda0a5d31c3b839ae2c19852a6ba4e5169faad8b8a65d25a8e7e4743ec"
+      "after": "73c73545173745a88fc6dc0d7ca564a7f7d5b13a354638b46610532e5def559c"
     },
     "codex-rs/ext/omd/src/mods/intercept.rs": {
       "before": null,
@@ -2003,7 +2003,7 @@
     },
     "codex-rs/omd/src/workspace.rs": {
       "before": null,
-      "after": "18c94476e85b070b4a76cdbf180cb03b013a755d43b589e74aa014c7c3ef3958"
+      "after": "a80f8538aa4e2f4e90bc0d93bce8f816f167826f3c7bd1f09267bce1870fb980"
     },
     "codex-rs/omd/src/workspace_lease.rs": {
       "before": null,

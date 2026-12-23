@@ -113,6 +113,7 @@ fn stat_fingerprint(root: &Path, name: &str) -> io::Result<Option<(u64, u64)>> {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WorkspaceIndex {
     pub files: BTreeMap<String, String>,
+    unreadable: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -444,6 +445,14 @@ impl WorkspaceTransaction {
     }
 }
 
+fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithDepth { err, .. } => walk_error_path(err),
+        _ => None,
+    }
+}
+
 impl WorkspaceIndex {
     pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
         if !repository.is_absolute() || repository.canonicalize()? != repository {
@@ -471,16 +480,35 @@ impl WorkspaceIndex {
             })
             .build();
         let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+        let mut unreadable = BTreeSet::new();
+        let mut denied = |path: &Path, error: &io::Error| {
+            let inside = path
+                .strip_prefix(repository)
+                .ok()
+                .filter(|name| !name.as_os_str().is_empty());
+            let skipped = error.kind() == io::ErrorKind::PermissionDenied && inside.is_some();
+            if skipped {
+                unreadable.extend(inside.and_then(Path::to_str).map(str::to_owned));
+            }
+            skipped
+        };
         for entry in walker {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) if error.io_error().is_some_and(gone) => continue,
+                Err(error)
+                    if walk_error_path(&error)
+                        .zip(error.io_error())
+                        .is_some_and(|(path, error)| denied(path, error)) =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(io::Error::other(error)),
             };
             let path = entry.path();
             let metadata = match fs::symlink_metadata(path) {
                 Ok(metadata) => metadata,
-                Err(error) if gone(&error) => continue,
+                Err(error) if gone(&error) || denied(path, &error) => continue,
                 Err(error) => return Err(error),
             };
             if metadata.is_file() {
@@ -524,10 +552,16 @@ impl WorkspaceIndex {
         if let Ok(mut hashes) = HASHES.lock() {
             hashes.insert(repository.to_path_buf(), std::sync::Arc::new(stamped));
         }
-        Ok(Self { files })
+        Ok(Self { files, unreadable })
     }
 
     pub fn changed(&self, after: &Self) -> Vec<WorkspaceChange> {
+        let unseen = |path: &str| {
+            self.unreadable
+                .iter()
+                .chain(&after.unreadable)
+                .any(|hidden| Path::new(path).starts_with(hidden))
+        };
         self.files
             .keys()
             .chain(after.files.keys())
@@ -536,7 +570,7 @@ impl WorkspaceIndex {
             .filter_map(|path| {
                 let before_hash = self.files.get(path).cloned();
                 let after_hash = after.files.get(path).cloned();
-                (before_hash != after_hash).then(|| WorkspaceChange {
+                (before_hash != after_hash && !unseen(path)).then(|| WorkspaceChange {
                     path: path.clone(),
                     before: before_hash,
                     after: after_hash,
@@ -1413,6 +1447,32 @@ mod transaction_tests {
         .unwrap();
         let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
         assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
+    }
+
+    #[test]
+    fn workspace_index_skips_unreadable_directories_without_reporting_deletions() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        for name in ["listed", "locked"] {
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("a.txt"), "one\n").unwrap();
+        }
+        fs::write(root.join("b.txt"), "one\n").unwrap();
+        let mode = |name: &str, mode| {
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        fs::write(root.join("b.txt"), "two\n").unwrap();
+        mode("listed", 0o400);
+        mode("locked", 0);
+        let after = WorkspaceIndex::capture(&root, 16, 1024);
+        mode("listed", 0o700);
+        mode("locked", 0o700);
+        let after = after.unwrap();
+        for changes in [before.changed(&after), after.changed(&before)] {
+            let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
+            assert_eq!(paths, ["b.txt"]);
+        }
     }
 
     #[test]
