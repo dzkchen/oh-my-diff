@@ -4124,8 +4124,11 @@ Each change contains the path's before and after hashes.
   arrives as `unavailable` with `reason` `workspace_change_batch_limit` or `workspace_change_scope_unavailable`.
 - A change outside the thread's effective read scope reports `unavailable` without exposing its path or hash.
 - The host scans the workspace only while a selected mod subscribes. The scan follows the repository's `.gitignore`,
-  `.ignore` and `.git/info/exclude` rules and always skips `.git` and `.omd`. It is bounded to 20,000 files and
-  128 MiB, and reports `unavailable` instead of partial coverage.
+  `.ignore` and `.git/info/exclude` rules and always skips `.git` and `.omd`, including the `.git` file of a linked
+  worktree or submodule, and paths that contain a backslash or aren't UTF-8. It is bounded to 20,000 files and 128 MiB,
+  and reports `unavailable` instead of partial coverage.
+- A hardlinked file, or one that can't be read or changes while it is read, is compared by its size, ctime and inode.
+  Its `before` or `after` is then not a hash of its contents.
 
 #### `workspace.watch`
 
@@ -4135,6 +4138,7 @@ Each change contains the path's before and after hashes.
 - At most 16 watches per mod by default (`watches_per_mod` in [Host limits](reference/limits.md#host-limits)).
 - Protected paths are always excluded.
 - Git-ignored paths are excluded unless `include_ignored` is true.
+- The batch limits above apply to each delivery. Excluded and unreadable paths don't count toward them.
 - If the host cannot register the paths with the file watcher, the call fails with `watch_registration_failed`.
 
 Watches end and deliver as described in [Callback delivery](reference/events-and-lifecycle.md#callback-delivery).
@@ -4837,8 +4841,10 @@ limit fails with `channel_sequence_limit`, while existing channels remain publis
 
 #### Callback delivery
 
-- [Watches](reference/workspace-files.md#workspacewatch) and timers end when their mod is disabled or its source changes, and each
-  delivery runs in the thread that registered it.
+- [Watches](reference/workspace-files.md#workspacewatch) and timers end when their thread ends, their mod is disabled or its source
+  changes, and each delivery runs in the thread that registered it.
+- A thread that is resumed in the same process gets `resume`, not another `start`, so register watches on both. A
+  keyed watch that another thread has replaced belongs to that thread.
 - A `channel`, `timer`, [`process_event`](reference/managed-processes.md#process-notifications) or watched `workspace_change`
   callback that changes its mod's state republishes the terminal view, so background results appear without waiting for
   the next turn.
@@ -5867,7 +5873,8 @@ turn has:
 | `truncated` | The turn's lists were cut |
 
 - File changes come from the same workspace observer as `workspace_change`, which rereads only files whose size,
-  ctime or inode changed.
+  ctime or inode changed. A batch over the [`workspace_change` limits](reference/workspace-files.md#workspace_change-delivery)
+  is not listed.
 - Commands record their exit code when they finish, including commands that outlive their tool call.
 - The log is removed when the thread is deleted.
 

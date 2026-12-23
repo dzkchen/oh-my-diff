@@ -90989,10 +90989,10 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..68fd13a58ec1830890ed0a3c7cd758edb10087fb
+index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c4d2fe676
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
-@@ -0,0 +1,3122 @@
+@@ -0,0 +1,3119 @@
 +pub(crate) mod access;
 +mod agents;
 +mod autonomy;
@@ -91959,17 +91959,14 @@ index 0000000000000000000000000000000000000000..68fd13a58ec1830890ed0a3c7cd758ed
 +        Box::pin(async move {
 +            let (status, changes, reason) = match changes {
 +                Ok(changes)
-+                    if changes.len() > 128
-+                        || changes
-+                            .iter()
-+                            .map(|change| change.path.len())
-+                            .sum::<usize>()
-+                            > 16_000 =>
++                    if expansion::over_batch_limit(
++                        changes.iter().map(|change| change.path.as_str()),
++                    ) =>
 +                {
 +                    (
 +                        "unavailable",
 +                        Vec::new(),
-+                        Some("workspace_change_batch_limit".to_owned()),
++                        Some(expansion::BATCH_LIMIT.to_owned()),
 +                    )
 +                }
 +                Ok(changes) if changes.is_empty() => return,
@@ -99241,10 +99238,10 @@ index 0000000000000000000000000000000000000000..508769308ff445e5868bbc76aed7e69a
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion.rs b/codex-rs/ext/omd/src/mods/expansion.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cdb67842b7623846806327cceba02980234d8ddc
+index 0000000000000000000000000000000000000000..d8cf578216d54c92f5410a23d7da3977b006b147
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion.rs
-@@ -0,0 +1,1078 @@
+@@ -0,0 +1,1080 @@
 +mod activity;
 +mod approvals;
 +mod delivery;
@@ -99259,8 +99256,10 @@ index 0000000000000000000000000000000000000000..cdb67842b7623846806327cceba02980
 +use std::collections::BTreeSet;
 +use std::sync::atomic::AtomicU64;
 +
++pub(super) use activity::BATCH_LIMIT;
 +pub(super) use activity::command_ended;
 +pub(super) use activity::files;
++pub(super) use activity::over_batch_limit;
 +pub(super) use activity::resume_payload;
 +pub(super) use activity::tool_finished;
 +pub(super) use activity::tool_started;
@@ -100325,10 +100324,10 @@ index 0000000000000000000000000000000000000000..cdb67842b7623846806327cceba02980
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/mods/expansion/activity.rs b/codex-rs/ext/omd/src/mods/expansion/activity.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4128b518b
+index 0000000000000000000000000000000000000000..f243ce8b9b797ced941332cdb6cdb85370fc48eb
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/activity.rs
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,400 @@
 +use super::*;
 +use codex_omd::turn_activity::ActivityRecord;
 +use codex_omd::turn_activity::TurnActivityLog;
@@ -100557,7 +100556,16 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +    });
 +}
 +
-+pub(in crate::mods) const MAX_CHANGES: usize = 128;
++const MAX_CHANGES: usize = 128;
++const MAX_CHANGE_BYTES: usize = 16_000;
++pub(in crate::mods) const BATCH_LIMIT: &str = "workspace_change_batch_limit";
++
++pub(in crate::mods) fn over_batch_limit<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
++    let (count, bytes) = paths.into_iter().fold((0, 0), |(count, bytes), path| {
++        (count + 1, bytes + path.len())
++    });
++    count > MAX_CHANGES || bytes > MAX_CHANGE_BYTES
++}
 +
 +pub(in crate::mods) fn visible_paths(
 +    root: &std::path::Path,
@@ -100570,7 +100578,7 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +        .into_iter()
 +        .filter(|path| include_ignored || !filter.ignored(root, path))
 +        .filter(|path| readable(&root.join(path)))
-+        .take(MAX_CHANGES)
++        .take(MAX_CHANGES + 1)
 +        .collect()
 +}
 +
@@ -100588,30 +100596,45 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +pub(in crate::mods) async fn external_changes(
 +    core: &Core,
 +    lead: &Lead,
-+    paths: &[String],
++    git: Vec<String>,
++    paths: Vec<String>,
 +    include_ignored: bool,
-+) -> Vec<Value> {
-+    let Ok(authority) = crate::workspace_operations::WorkspaceAuthority::for_lead(lead).await
-+    else {
-+        return Vec::new();
++) -> Result<Vec<Value>, &'static str> {
++    let authority = if paths.is_empty() {
++        None
++    } else {
++        crate::workspace_operations::WorkspaceAuthority::for_lead(lead)
++            .await
++            .ok()
 +    };
 +    let root = lead.host.repository.clone();
-+    let paths = paths.to_vec();
-+    let changes = tokio::task::spawn_blocking(move || {
-+        visible_paths(&root, paths, include_ignored, |path| {
-+            authority.readable(path)
-+        })
-+        .into_iter()
-+        .map(|path| {
-+            let after = file_hash(&root, &path);
++    let (mut changes, external) = tokio::task::spawn_blocking(move || {
++        let visible = authority.map_or_else(Vec::new, |authority| {
++            visible_paths(&root, paths, include_ignored, |path| {
++                authority.readable(path)
++            })
++        });
++        if over_batch_limit(git.iter().chain(&visible).map(String::as_str)) {
++            return Err(BATCH_LIMIT);
++        }
++        let change = |path: String, after: Option<String>| {
 +            json!({"path": path, "before": null, "after": after})
-+        })
-+        .collect::<Vec<_>>()
++        };
++        let external = visible
++            .into_iter()
++            .map(|path| {
++                let after = file_hash(&root, &path);
++                change(path, after)
++            })
++            .collect::<Vec<_>>();
++        let git = git.into_iter().map(|path| change(path, None));
++        Ok((git.collect::<Vec<_>>(), external))
 +    })
 +    .await
-+    .unwrap_or_default();
-+    files(core, lead, &changes, "external");
-+    changes
++    .unwrap_or_else(|_| Ok(Default::default()))?;
++    files(core, lead, &external, "external");
++    changes.extend(external);
++    Ok(changes)
 +}
 +
 +pub(in crate::mods) async fn read(
@@ -101049,10 +101072,10 @@ index 0000000000000000000000000000000000000000..16148de055bbafdf7580c37fbe5e6589
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/delivery.rs b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284bb253cd4
+index 0000000000000000000000000000000000000000..80fc59db5d26a6349505311101ca7d681b41693c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,797 @@
 +use super::*;
 +use crate::managed_process::ProcessNotice;
 +
@@ -101142,12 +101165,12 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +            && include_ignored == last_include_ignored
 +            && owner == last_owner
 +            && watch == last_watch
-+            && last_paths.len()
-+                + paths
++            && !super::activity::over_batch_limit(
++                last_paths
 +                    .iter()
-+                    .filter(|path| !last_paths.contains(path))
-+                    .count()
-+                <= super::activity::MAX_CHANGES
++                    .chain(paths.iter().filter(|path| !last_paths.contains(path)))
++                    .map(String::as_str),
++            )
 +        {
 +            for path in paths {
 +                if !last_paths.contains(path) {
@@ -101422,25 +101445,16 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +            let (git, paths): (Vec<String>, Vec<String>) = paths
 +                .into_iter()
 +                .partition(|path| path.starts_with(".git/"));
-+            let mut changes: Vec<Value> = git
-+                .into_iter()
-+                .take(super::activity::MAX_CHANGES)
-+                .map(|path| json!({"path": path, "before": null, "after": null}))
-+                .collect();
-+            if !paths.is_empty() {
-+                let room = super::activity::MAX_CHANGES - changes.len();
-+                changes.extend(
-+                    super::activity::external_changes(core, &lead, &paths, include_ignored)
-+                        .await
-+                        .into_iter()
-+                        .take(room),
-+                );
-+            }
-+            if changes.is_empty() {
-+                return;
-+            }
++            let (status, changes, reason) =
++                match super::activity::external_changes(core, &lead, git, paths, include_ignored)
++                    .await
++                {
++                    Ok(changes) if changes.is_empty() => return,
++                    Ok(changes) => ("observed", changes, None),
++                    Err(reason) => ("unavailable", Vec::new(), Some(reason)),
++                };
 +            let payload = json!({"repository": lead.host.repository, "source": "external",
-+                "call_id": null, "watch_id": watch, "changes": changes, "status": "observed", "reason": null});
++                "call_id": null, "watch_id": watch, "changes": changes, "status": status, "reason": reason});
 +            invoke_one(core, &lead, owner, "workspace_change", payload).await;
 +        }
 +        Pending::Broadcast { event, payload } => {
@@ -101638,6 +101652,7 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +        .watch(
 +            caller.id,
 +            caller.source,
++            &lead.thread.to_string(),
 +            &input.paths,
 +            input.recursive,
 +            input.git,
@@ -101810,6 +101825,11 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +
 +pub(in crate::mods) fn release_thread(core: &Core, thread: ThreadId) {
 +    clear_timers(core, Some(thread), None);
++    if let Ok(watches) = core.expansion.watches.lock()
++        && let Some(watches) = watches.as_ref()
++    {
++        watches.release_thread(&thread.to_string());
++    }
 +    if let Ok(runtime) = core.runtime.lock() {
 +        runtime.release_thread_activations(&thread.to_string());
 +    }
@@ -102576,10 +102596,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d56a942de01dad2c8ae14e8baf5c51a9ad6570a5
+index 0000000000000000000000000000000000000000..f0c7140c7f79b5f744bd7e41dde78a87372eae8c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,7956 @@
+@@ -0,0 +1,8046 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
@@ -105164,6 +105184,96 @@ index 0000000000000000000000000000000000000000..d56a942de01dad2c8ae14e8baf5c51a9
 +    let pending = state.pending.lock().unwrap();
 +    assert_eq!(pending.len(), 2);
 +    assert!(matches!(&pending[0], delivery::Pending::Watch { paths, .. } if paths.len() == 100));
++    drop(pending);
++    for batch in ["a", "b"] {
++        delivery::push(
++            &state,
++            delivery::Pending::Watch {
++                thread,
++                owner: "a".into(),
++                watch: "w".into(),
++                paths: (0..60)
++                    .map(|index| format!("{batch}{index:0>140}"))
++                    .collect(),
++                include_ignored: false,
++            },
++        );
++    }
++    assert_eq!(state.pending.lock().unwrap().len(), 4);
++}
++
++#[tokio::test(flavor = "multi_thread")]
++async fn watch_batches_past_the_limit_arrive_as_unavailable() {
++    let Some(mut fixture) = fixture(&[Package {
++        id: "observer",
++        capabilities: &["events", "store", "commands", "fs.read"],
++        manifest: Value::Null,
++        source: "export default api => { api.on('workspace_change', e => api.state.set([e.status, e.reason, e.changes.length])); api.command('seen', () => api.state.get()); }",
++    }]) else {
++        return;
++    };
++    let _manager = attach_thread(&mut fixture).await;
++    let (core, lead) = (&fixture.core, &fixture.lead);
++    core.expansion.thread_started(lead);
++    std::fs::write(lead.host.repository.join(".gitignore"), "ignored/\n").unwrap();
++    let files = |count: usize| (0..count).map(|index| format!("{index}.txt"));
++    let git = || std::iter::once(".git/HEAD".to_owned());
++    let ignored = (0..9).map(|index| format!("ignored/{index}.txt"));
++    let long = (0..100).map(|index| format!("{index:0>200}"));
++    let observed = json!(["observed", null, 128]);
++    let unavailable = json!(["unavailable", "workspace_change_batch_limit", 0]);
++    for (paths, expected) in [
++        (files(128).chain(ignored).collect::<Vec<_>>(), &observed),
++        (files(129).collect(), &unavailable),
++        (git().chain(files(127)).collect(), &observed),
++        (git().chain(files(128)).collect(), &unavailable),
++        (long.collect(), &unavailable),
++    ] {
++        delivery::push(
++            &core.expansion,
++            delivery::Pending::Watch {
++                thread: lead.thread,
++                owner: "observer".into(),
++                watch: "w".into(),
++                paths,
++                include_ignored: false,
++            },
++        );
++        delivery::deliver(core).await;
++        let _thread = codex_omd::StateThread::enter(Some(lead.thread.to_string()));
++        assert_eq!(command(core, "observer", "seen"), *expected);
++    }
++}
++
++#[tokio::test(flavor = "multi_thread")]
++async fn a_threads_watches_end_with_it_unless_another_thread_took_them_over() {
++    let Some(fixture) = fixture(&[]) else {
++        return;
++    };
++    let (core, caller) = (&fixture.core, caller(&fixture.core, "m"));
++    core.expansion.core.set(Arc::downgrade(core)).unwrap();
++    let watch = |thread: ThreadId, arguments: Value| {
++        let lead = Lead {
++            thread,
++            ..fixture.lead.clone()
++        };
++        delivery::watch(core, &lead, &caller, arguments).unwrap()["watch_id"].clone()
++    };
++    let stopped = |id: &Value| {
++        delivery::unwatch(core, "m", &json!({"watch_id": id})).unwrap()["stopped"] == true
++    };
++    let (first, second) = (ThreadId::new(), ThreadId::new());
++    let unkeyed = watch(first, json!({"paths": ["."]}));
++    watch(first, json!({"paths": ["."], "key": "k"}));
++    let taken = watch(second, json!({"paths": ["."], "key": "k"}));
++    delivery::release_thread(core, first);
++    assert!(!stopped(&unkeyed));
++    assert!(stopped(&taken));
++    for _ in 0..=codex_omd::mod_limits::ModLimits::default().watches_per_mod {
++        let thread = ThreadId::new();
++        watch(thread, json!({"paths": ["."]}));
++        delivery::release_thread(core, thread);
++    }
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -117376,10 +117486,10 @@ index 0000000000000000000000000000000000000000..ebcfe621c33df54eb86fd08250e2759a
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_watch.rs b/codex-rs/ext/omd/src/workspace_watch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d9171956f329
+index 0000000000000000000000000000000000000000..2fe97ff5e4e32f89956b7335674e95b440f50625
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_watch.rs
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,308 @@
 +use codex_file_watcher::DebouncedWatchReceiver;
 +use codex_file_watcher::FileWatcher;
 +use codex_file_watcher::WatchPath;
@@ -117399,6 +117509,7 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +
 +struct Watch {
 +    source: String,
++    thread: String,
 +    key: Option<(String, String)>,
 +    _registration: WatchRegistration,
 +    task: tokio::task::JoinHandle<()>,
@@ -117537,6 +117648,7 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +        &self,
 +        owner: &str,
 +        source: &str,
++        thread: &str,
 +        paths: &[String],
 +        recursive: bool,
 +        git: bool,
@@ -117640,6 +117752,7 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +            (owner.to_owned(), id.clone()),
 +            Watch {
 +                source: source.to_owned(),
++                thread: thread.to_owned(),
 +                key: key.map(|(key, shape)| (key.to_owned(), shape.to_owned())),
 +                _registration: registration,
 +                task,
@@ -117667,6 +117780,12 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +        }
 +    }
 +
++    pub(crate) fn release_thread(&self, thread: &str) {
++        if let Ok(mut watches) = self.watches.lock() {
++            watches.retain(|_, watch| watch.thread != thread);
++        }
++    }
++
 +    pub(crate) fn unwatch_all(&self, owner: &str) -> usize {
 +        self.watches.lock().map_or(0, |mut watches| {
 +            let before = watches.len();
@@ -117681,10 +117800,10 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/workspace_watch_tests.rs b/codex-rs/ext/omd/src/workspace_watch_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90a33406c8
+index 0000000000000000000000000000000000000000..b1a784ce8ac061bc68bb86a8706b8b5501e6246b
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_watch_tests.rs
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,580 @@
 +use super::*;
 +use std::collections::BTreeMap;
 +use std::sync::mpsc;
@@ -117737,6 +117856,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &[".".to_owned()],
 +                false,
 +                false,
@@ -117759,6 +117879,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &["src".to_owned()],
 +            true,
 +            false,
@@ -117800,6 +117921,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +                .watch(
 +                    "m",
 +                    "sha",
++                    "t",
 +                    &[path.to_owned()],
 +                    false,
 +                    false,
@@ -117817,6 +117939,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -117829,7 +117952,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    let (sink, _rx) = channel_sink();
 +    assert!(
 +        watches
-+            .watch("m", "sha", &[], false, false, None, None, sink)
++            .watch("m", "sha", "t", &[], false, false, None, None, sink)
 +            .is_err()
 +    );
 +}
@@ -117843,6 +117966,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -117858,6 +117982,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -117872,6 +117997,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "other",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -117896,6 +118022,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        watches.watch(
 +            "m",
 +            "sha",
++            "t",
 +            &["src".to_owned()],
 +            false,
 +            false,
@@ -117930,6 +118057,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &["src".to_owned()],
 +            true,
 +            true,
@@ -117980,7 +118108,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    .unwrap();
 +    let (sink, _rx) = channel_sink();
 +    let error = watches
-+        .watch("m", "sha", &[".".to_owned()], true, true, None, None, sink)
++        .watch(
++            "m",
++            "sha",
++            "t",
++            &[".".to_owned()],
++            true,
++            true,
++            None,
++            None,
++            sink,
++        )
 +        .unwrap_err();
 +    assert_eq!(error.to_string(), "watch_git_unavailable");
 +}
@@ -118013,6 +118151,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &[".".to_owned()],
 +            true,
 +            true,
@@ -118049,7 +118188,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    let (sink, _rx) = channel_sink();
 +    assert_eq!(
 +        watches
-+            .watch("n", "sha", &[".".to_owned()], true, true, None, None, sink)
++            .watch(
++                "n",
++                "sha",
++                "t",
++                &[".".to_owned()],
++                true,
++                true,
++                None,
++                None,
++                sink
++            )
 +            .unwrap_err()
 +            .to_string(),
 +        "watch_git_unavailable"
@@ -118115,6 +118264,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &[".".to_owned()],
 +            true,
 +            true,
@@ -118141,7 +118291,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    let (sink, _rx) = channel_sink();
 +    assert_eq!(
 +        watches
-+            .watch("n", "sha", &[".".to_owned()], true, true, None, None, sink)
++            .watch(
++                "n",
++                "sha",
++                "t",
++                &[".".to_owned()],
++                true,
++                true,
++                None,
++                None,
++                sink
++            )
 +            .unwrap_err()
 +            .to_string(),
 +        "watch_git_unavailable"
@@ -118159,7 +118319,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        let (sink, _rx) = channel_sink();
 +        assert_eq!(
 +            watches
-+                .watch("o", "sha", &[".".to_owned()], true, true, None, None, sink)
++                .watch(
++                    "o",
++                    "sha",
++                    "t",
++                    &[".".to_owned()],
++                    true,
++                    true,
++                    None,
++                    None,
++                    sink
++                )
 +                .unwrap_err()
 +                .to_string(),
 +            "watch_git_unavailable",
@@ -118192,6 +118362,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &[".".to_owned()],
 +            true,
 +            true,
@@ -176451,10 +176622,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edebb06ea477
+index 0000000000000000000000000000000000000000..cb11ea3e9312d2658d8327927d0a71fab84288f1
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1688 @@
+@@ -0,0 +1,1727 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -176922,9 +177093,9 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +            .require_git(false)
 +            .follow_links(false)
 +            .filter_entry(|entry| {
-+                !(entry.depth() > 0
-+                    && entry.file_type().is_some_and(|kind| kind.is_dir())
-+                    && matches!(entry.file_name().to_str(), Some(".git" | ".omd")))
++                entry.depth() == 0
++                    || !entry.file_name().eq_ignore_ascii_case(".git")
++                        && entry.file_name() != ".omd"
 +            })
 +            .build();
 +        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
@@ -176941,17 +177112,17 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +                Err(error) => return Err(error),
 +            };
 +            if metadata.is_file() {
++                let name = path
++                    .strip_prefix(repository)
++                    .map_err(|_| invalid("workspace path escaped repository"))?;
++                let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
++                    continue;
++                };
 +                bytes = bytes.saturating_add(metadata.len() as usize);
 +                if found.len() >= max_files || bytes > max_bytes {
 +                    return Err(invalid("workspace index exceeds bounds"));
 +                }
-+                let name = path
-+                    .strip_prefix(repository)
-+                    .map_err(|_| invalid("workspace path escaped repository"))?
-+                    .to_str()
-+                    .ok_or_else(|| invalid("non-UTF8 workspace path"))?
-+                    .to_owned();
-+                found.push((name, metadata));
++                found.push((name.to_owned(), metadata));
 +            }
 +        }
 +        let mut stamped = BTreeMap::new();
@@ -176967,9 +177138,10 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +                Some((seen, hash)) if *seen == stamp => hash.clone(),
 +                // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
 +                _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
-+                _ => match read_version(repository, &name, max_bytes)? {
-+                    Some((content, _)) => crate::sha256_hex(&content),
-+                    None => continue,
++                _ => match read_version(repository, &name, max_bytes) {
++                    Ok(Some((content, _))) => crate::sha256_hex(&content),
++                    Ok(None) => continue,
++                    Err(_) => crate::sha256_hex(identity(&metadata)),
 +                },
 +            };
 +            if stamp.1 < settled {
@@ -177844,6 +178016,44 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +            .map(|change| change.path)
 +            .collect();
 +        assert_eq!(changed, [".cache/note.md", "build/x.rs"]);
++    }
++
++    #[test]
++    fn workspace_index_skips_git_files_and_names_it_cannot_address() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        fs::create_dir(root.join("sub")).unwrap();
++        for name in [
++            ".git",
++            "sub/.git",
++            "sub/.GIT",
++            "sub/.omd",
++            "sub/a\\b.txt",
++            "sub/a.txt",
++        ] {
++            fs::write(root.join(name), "gitdir: elsewhere\n").unwrap();
++        }
++        #[cfg(target_os = "linux")]
++        fs::write(
++            root.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt")),
++            "one\n",
++        )
++        .unwrap();
++        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
++    }
++
++    #[test]
++    fn workspace_index_tracks_an_unreadable_file_by_identity() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        let path = root.join("locked.txt");
++        fs::write(&path, "one\n").unwrap();
++        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
++        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        fs::write(&path, "longer\n").unwrap();
++        let after = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        assert_eq!(before.changed(&after).len(), 1);
 +    }
 +
 +    #[test]

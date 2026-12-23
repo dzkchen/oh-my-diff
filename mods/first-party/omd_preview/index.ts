@@ -186,7 +186,7 @@ export default function activate(api: ModAPI) {
   api.on('workspace_change', event => {
     const stored = api.host.tryCall('store.get', { key: 'watch' });
     const { watch } = watches(stored.ok ? stored.value : null);
-    if (event.changes.some(change => watch.includes(change.path))) poll(false, false);
+    if (event.status === 'unavailable' ? watch.length : event.changes.some(change => watch.includes(change.path))) poll(false, false);
   });
   for (const event of ['start', 'resume'] as const) api.on(event, () => {
     if (event === 'resume' && load().inline) save({ inline: null });
