@@ -106,6 +106,15 @@ fn write_out(text: &str) -> bool {
         .is_ok()
 }
 
+/// The host reads one frame per line, so text mod code can influence must not start another.
+fn single_line(frame: String) -> String {
+    if frame.contains('\n') {
+        eprintln!("Error: invalid_runner_frame");
+        std::process::exit(1);
+    }
+    frame
+}
+
 struct Watchdog {
     deadline: Mutex<Option<Instant>>,
     wake: Condvar,
@@ -295,7 +304,7 @@ fn exchange(
     if generation <= 0 || LIVE.get() != generation {
         std::process::exit(1);
     }
-    let frame = args.get(0).to_rust_string_lossy(scope);
+    let frame = single_line(args.get(0).to_rust_string_lossy(scope));
     if !write_out(&(frame + "\n")) {
         std::process::exit(1);
     }
@@ -908,7 +917,7 @@ fn callback<'s>(
     if result.length() > OUTPUT_LIMIT {
         return Err(Some(error(scope, "output_limit")));
     }
-    let result = result.to_rust_string_lossy(scope);
+    let result = single_line(result.to_rust_string_lossy(scope));
     report_compiled();
     let reuse = request["reuse"] == true;
     if request["serve"] != true {
@@ -940,7 +949,7 @@ fn callback<'s>(
         if value.length() > OUTPUT_LIMIT {
             return Err(Some(error(scope, "output_limit")));
         }
-        result = value.to_rust_string_lossy(scope);
+        result = single_line(value.to_rust_string_lossy(scope));
     }
 }
 

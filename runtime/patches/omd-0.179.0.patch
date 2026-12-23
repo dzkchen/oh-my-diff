@@ -28734,7 +28734,7 @@ index fc355451947901812ee3f42dff34fd71ae0b355a..5c45ac8effd1895a05ce8024f0d099f7
 +    );
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3dcdbb3d23 100644
+index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..73cbd119c3001f353dd34c21548a7e533f5b90ce 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -180,6 +180,7 @@ use codex_protocol::request_permissions::PermissionGrantScope;
@@ -28769,7 +28769,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
  const CYBER_VERIFY_URL: &str = "https://chatgpt.com/cyber";
  const CYBER_SAFETY_URL: &str = "https://developers.openai.com/codex/concepts/cyber-safety";
 
-@@ -705,6 +709,111 @@ pub(crate) fn assign_missing_item_id(
+@@ -705,6 +709,134 @@ pub(crate) fn assign_missing_item_id(
      }
  }
 
@@ -28802,6 +28802,29 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
 +            error.kind(),
 +            format!("Cannot initialize workspace {}: {error}", path.display()),
 +        )),
++    }
++}
++
++/// A session runs without its lease when leases are unavailable, but not in a workspace another process holds exclusively.
++fn shared_workspace_lease(
++    path: std::path::PathBuf,
++) -> std::io::Result<Option<(std::path::PathBuf, codex_omd::workspace_lease::Lease)>> {
++    match codex_omd::workspace_lease::shared(&path) {
++        Ok(lease) => Ok(Some((path, lease))),
++        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Err(std::io::Error::new(
++            error.kind(),
++            format!(
++                "Cannot acquire workspace lease for {}: {error}",
++                path.display()
++            ),
++        )),
++        Err(error) => {
++            warn!(
++                "Continuing without a workspace lease for {}: {error}",
++                path.display()
++            );
++            Ok(None)
++        }
 +    }
 +}
 +
@@ -28881,7 +28904,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
  impl Session {
      fn compaction_resume_metadata(&self, state: &SessionState) -> CompactionResumeMetadata {
          CompactionResumeMetadata {
-@@ -768,6 +877,22 @@ impl Session {
+@@ -768,6 +900,22 @@ impl Session {
          Ok((model, model_info))
      }
 
@@ -28896,7 +28919,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
 +        let acquired = paths
 +            .into_iter()
 +            .filter(|path| !held.contains_key(path))
-+            .map(|path| codex_omd::workspace_lease::shared(&path).map(|lease| (path, lease)))
++            .filter_map(|path| shared_workspace_lease(path).transpose())
 +            .collect::<std::io::Result<Vec<_>>>()?;
 +        held.extend(acquired);
 +        Ok(())
@@ -28904,7 +28927,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      /// Spawn and initialize a new session.
      /// Hide the concrete startup future from callers while keeping initialization lazy.
      #[inline(never)]
-@@ -1058,6 +1183,21 @@ impl Session {
+@@ -1058,6 +1206,21 @@ impl Session {
              );
          }
 
@@ -28926,7 +28949,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          let auth = auth_manager.auth_cached();
          // Forked subagents keep their parent's activation with the copied history.
          // Fresh children restore configured preferences before applying startup defaults.
-@@ -1486,6 +1626,22 @@ impl SessionIo {
+@@ -1486,6 +1649,22 @@ impl SessionIo {
          Ok(())
      }
 
@@ -28949,7 +28972,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      pub(crate) async fn next_event(&self) -> CodexResult<Event> {
          let event = self
              .rx_event
-@@ -1892,6 +2048,55 @@ impl Session {
+@@ -1892,6 +2071,55 @@ impl Session {
          format!("auto-compact-{id}")
      }
 
@@ -29005,7 +29028,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      pub(crate) async fn get_total_token_usage(&self) -> i64 {
          let state = self.state.lock().await;
          state.get_total_token_usage()
-@@ -2073,12 +2278,15 @@ impl Session {
+@@ -2073,12 +2301,15 @@ impl Session {
                  });
                  // Persist changed effective settings even when no turn follows the resume.
                  if persisted_settings != Some(&current_settings) {
@@ -29027,7 +29050,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                      .await;
                  }
 
-@@ -2138,7 +2346,7 @@ impl Session {
+@@ -2138,7 +2369,7 @@ impl Session {
                          rollout_items.push(thread_settings_applied);
                      }
                  }
@@ -29036,7 +29059,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  if self.preserve_parent_tool_declarations() {
                      let notice = DeveloperInstructions::new(
                          "<mcp_tools>\nMCP tools are unavailable for this request.\n</mcp_tools>",
-@@ -2377,7 +2585,7 @@ impl Session {
+@@ -2377,7 +2608,7 @@ impl Session {
          &self,
          updates: SessionSettingsUpdate,
      ) -> ConstraintResult<SessionSettingsCommit> {
@@ -29045,7 +29068,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              unreachable!("unconditional settings updates must commit");
          };
          Ok(commit)
-@@ -2395,6 +2603,7 @@ impl Session {
+@@ -2395,6 +2626,7 @@ impl Session {
      async fn update_settings_if(
          &self,
          updates: SessionSettingsUpdate,
@@ -29053,7 +29076,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          should_commit: impl FnOnce(&SessionConfiguration, &SessionConfiguration) -> bool + Send,
      ) -> ConstraintResult<Option<SessionSettingsCommit>> {
          let notify_config_contributors = !self.services.extensions.config_contributors().is_empty();
-@@ -2406,6 +2615,7 @@ impl Session {
+@@ -2406,6 +2638,7 @@ impl Session {
              refresh_network_proxy,
              mcp_inputs_changed,
              credential_masking_warning,
@@ -29061,7 +29084,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          ) = {
              let mut state = self.state.lock().await;
              let mut updated =
-@@ -2420,10 +2630,28 @@ impl Session {
+@@ -2420,10 +2653,28 @@ impl Session {
              if let Some(catalog) = self.services.models_manager.refreshed_model_catalog() {
                  model_catalog_settings::normalize(&mut updated.step_settings, &catalog);
              }
@@ -29090,7 +29113,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
 
              let credential_masking_warning = updated
                  .original_config_do_not_use
-@@ -2447,6 +2675,11 @@ impl Session {
+@@ -2447,6 +2698,11 @@ impl Session {
              let root_service_tier_changed = updated.parent_thread_id.is_none()
                  && state.session_configuration.step_settings.service_tier
                      != updated.step_settings.service_tier;
@@ -29102,7 +29125,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              let mcp_inputs_changed = self.mcp_inputs_differ(&state.session_configuration, &updated);
              if mcp_inputs_changed {
                  self.mark_mcp_runtime_dirty(McpRefreshReason::SessionMcpInputsChanged);
-@@ -2506,6 +2739,7 @@ impl Session {
+@@ -2506,6 +2762,7 @@ impl Session {
                  refresh_network_proxy,
                  mcp_inputs_changed,
                  credential_masking_warning,
@@ -29110,7 +29133,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              )
          };
          if windows_sandbox_changed {
-@@ -2515,7 +2749,11 @@ impl Session {
+@@ -2515,7 +2772,11 @@ impl Session {
                  commit.configuration.windows_sandbox_level,
              );
          }
@@ -29123,7 +29146,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          if refresh_network_proxy {
              self.refresh_managed_network_proxy_for_current_permission_profile()
                  .await;
-@@ -2530,6 +2768,17 @@ impl Session {
+@@ -2530,6 +2791,17 @@ impl Session {
              })
              .await;
          }
@@ -29141,7 +29164,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          if mcp_inputs_changed {
              self.schedule_mcp_prewarm();
          }
-@@ -2550,16 +2799,24 @@ impl Session {
+@@ -2550,16 +2822,24 @@ impl Session {
      }
 
      pub(crate) async fn selected_model_info(&self) -> Arc<ModelInfo> {
@@ -29168,7 +29191,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              .await
              .model
      }
-@@ -2586,6 +2843,69 @@ impl Session {
+@@ -2586,6 +2866,69 @@ impl Session {
          self.resume_config_snapshot().await.0
      }
 
@@ -29238,7 +29261,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      pub(crate) async fn resume_config_snapshot(&self) -> (ThreadConfigSnapshot, Option<String>) {
          let configuration = self.state.lock().await.session_configuration.clone();
          let selected_service_tier = configuration.step_settings.service_tier.clone();
-@@ -2709,6 +3029,11 @@ impl Session {
+@@ -2709,6 +3052,11 @@ impl Session {
                  .resolve_model_info(
                      self.services.models_manager.as_ref(),
                      &configuration.model_info_overrides,
@@ -29250,7 +29273,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  )
                  .await;
              if let Some(effort) = config
-@@ -2812,6 +3137,7 @@ impl Session {
+@@ -2812,6 +3160,7 @@ impl Session {
          &self,
          previous_config: Option<&Config>,
          new_config: Option<&Config>,
@@ -29258,7 +29281,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      ) {
          let (Some(previous_config), Some(new_config)) = (previous_config, new_config) else {
              return;
-@@ -2825,6 +3151,7 @@ impl Session {
+@@ -2825,6 +3174,7 @@ impl Session {
                  &self.services.thread_extension_data,
                  previous_config,
                  new_config,
@@ -29266,7 +29289,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              );
          }
      }
-@@ -3048,6 +3375,7 @@ impl Session {
+@@ -3048,6 +3398,7 @@ impl Session {
              timing.match_published_assistant_text(&turn_context.sub_id, &legacy_source)
          {
              let observation = Box::pin(self.send_event_raw_with_persistence(
@@ -29274,7 +29297,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  event,
                  /*persist*/ true,
                  metadata,
-@@ -3059,6 +3387,7 @@ impl Session {
+@@ -3059,6 +3410,7 @@ impl Session {
              }
          } else {
              Box::pin(self.send_event_raw_with_persistence(
@@ -29282,7 +29305,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  event,
                  /*persist*/ true,
                  metadata,
-@@ -3068,6 +3397,8 @@ impl Session {
+@@ -3068,6 +3420,8 @@ impl Session {
          }
          self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
              .await;
@@ -29291,7 +29314,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          self.maybe_mirror_event_text_to_realtime(&legacy_source)
              .await;
          self.maybe_clear_realtime_handoff_for_event(&legacy_source)
-@@ -3082,10 +3413,161 @@ impl Session {
+@@ -3082,10 +3436,161 @@ impl Session {
                  id: turn_context.sub_id.clone(),
                  msg: legacy,
              };
@@ -29454,7 +29477,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      /// Classifies terminal results for native parent delivery and opted-in hosts.
      async fn maybe_publish_terminal_agent_result(
          &self,
-@@ -3254,6 +3736,7 @@ impl Session {
+@@ -3254,6 +3759,7 @@ impl Session {
      pub(crate) async fn send_event_raw(&self, event: Event) {
          // Keep event persistence out of callers' stack frames.
          Box::pin(self.send_event_raw_with_persistence(
@@ -29462,7 +29485,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              event,
              /*persist*/ true,
              /*metadata*/ None,
-@@ -3272,12 +3755,13 @@ impl Session {
+@@ -3272,12 +3778,13 @@ impl Session {
                  true
              }
          };
@@ -29477,7 +29500,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          event: Event,
          persist: bool,
          metadata: Option<RolloutEventMetadata>,
-@@ -3313,23 +3797,30 @@ impl Session {
+@@ -3313,23 +3820,30 @@ impl Session {
              None => (None, None),
          };
          if let Some(effects) = before_event
@@ -29514,7 +29537,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          {
              warn!("failed to persist realtime history: {error}");
          }
-@@ -3978,7 +4469,7 @@ impl Session {
+@@ -3978,7 +4492,7 @@ impl Session {
          let sandbox_context = environment.sandbox_context(/*additional_permissions*/ None);
          let context = sandbox_context.policy_context();
          {
@@ -29523,7 +29546,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  exec_requirement: None,
                  review_context: crate::guardian::GuardianReviewContext::from(step_context),
                  cancellation_token: Some(cancellation_token.clone()),
-@@ -3989,6 +4480,30 @@ impl Session {
+@@ -3989,6 +4503,30 @@ impl Session {
                  retry_reason: None,
                  network_approval_context: None,
              };
@@ -29554,7 +29577,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              let decision = tokio::select! {
                  biased;
                  _ = cancellation_token.cancelled() => return None,
-@@ -4110,17 +4625,22 @@ impl Session {
+@@ -4110,17 +4648,22 @@ impl Session {
          // Roots that preserve review evidence verify the answer before the tool resumes.
          let mut verify_on_return = verify.then(|| prompt.clone());
          let verify_on_accept = verify_on_return.take_if(|_| self.preserve_review_writes);
@@ -29588,7 +29611,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
 
          turn_context
              .turn_metadata_state
-@@ -4147,18 +4667,20 @@ impl Session {
+@@ -4147,18 +4690,20 @@ impl Session {
      pub(crate) async fn answer_question(&self, id: Uuid, response: RequestUserInputResponse) {
          let (pending, acceptance_order) = {
              let active = self.active_turn.lock().await;
@@ -29597,11 +29620,11 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
 -                .and_then(|turn| turn.prompts.questions.take(id))
 -            else {
 +            let Some(turn) = active.as_ref() else {
-+                return;
-+            };
-+            let Some(pending) = turn.prompts.questions.take(id) else {
                  return;
              };
++            let Some(pending) = turn.prompts.questions.take(id) else {
++                return;
++            };
 +            turn.turn_state.lock().await.remove_pending_question_ids(id);
              (pending, self.reserve_user_input_order().await)
          };
@@ -29613,7 +29636,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          };
          // Publish the answer before waking the cancellable tool waiter.
          if let Some(event) = accepted.verified_answer(pending.verify_on_accept) {
-@@ -4512,6 +5034,10 @@ impl Session {
+@@ -4512,6 +5057,10 @@ impl Session {
          let policy: codex_utils_output_truncation::TruncationPolicy =
              model_info.truncation_policy.into();
          for envelope in &mut items {
@@ -29624,7 +29647,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              if matches!(
                  envelope.item,
                  ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
-@@ -4526,6 +5052,26 @@ impl Session {
+@@ -4526,6 +5075,26 @@ impl Session {
          let has_user_turn_boundary = items
              .iter()
              .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
@@ -29651,7 +29674,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          // Prepare settings before publishing review evidence so there is no await
          // between recording the revision and handing the append to the session.
          let prepare_before_recording = realtime.is_some() || self.preserve_review_writes;
-@@ -4603,7 +5149,10 @@ impl Session {
+@@ -4603,7 +5172,10 @@ impl Session {
                          &turn_context.sub_id,
                          envelope,
                          prepared,
@@ -29663,7 +29686,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                          policy,
                      )
                      .await?;
-@@ -4620,7 +5169,10 @@ impl Session {
+@@ -4620,7 +5192,10 @@ impl Session {
                      .record_realtime_chunk_input(
                          &mut state,
                          envelope.clone(),
@@ -29675,7 +29698,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                          policy,
                      )
                      .await?;
-@@ -4683,13 +5235,17 @@ impl Session {
+@@ -4683,13 +5258,17 @@ impl Session {
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
              if let Some(write) = review_write {
@@ -29697,7 +29720,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              }
              drop(settings_guard);
          }
-@@ -4728,13 +5284,14 @@ impl Session {
+@@ -4728,13 +5307,14 @@ impl Session {
                  .await;
          }
 
@@ -29713,7 +29736,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          world_state_snapshot: WorldStateSnapshot,
          world_state_item: Option<WorldStateItem>,
      ) {
-@@ -4745,8 +5302,11 @@ impl Session {
+@@ -4745,8 +5325,11 @@ impl Session {
              .set_world_state_baseline(world_state_snapshot);
          // Record the patch after the context it describes is present in model history.
          if let Some(world_state_item) = world_state_item {
@@ -29727,7 +29750,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          }
      }
 
-@@ -4994,6 +5554,7 @@ impl Session {
+@@ -4994,6 +5577,7 @@ impl Session {
          // Keep both preparation futures off caller stacks while they are live together.
          let started = Instant::now();
          let load_agents_md = Box::pin(async {
@@ -29735,7 +29758,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              let (loaded_agents_md, warnings) = self
                  .services
                  .agents_md_manager
-@@ -5001,7 +5562,29 @@ impl Session {
+@@ -5001,7 +5585,29 @@ impl Session {
                  .or_cancel(cancellation_token)
                  .await?;
              self.emit_instruction_warnings(warnings).await;
@@ -29766,7 +29789,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          });
          let prepare_tools = Box::pin(async {
              let selected_capability_roots = self
-@@ -5414,12 +5997,15 @@ impl Session {
+@@ -5414,12 +6020,15 @@ impl Session {
              result_write = delivery.consumed(self.thread_id);
          }
          let saved = self
@@ -29788,7 +29811,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              .await;
          if saved
              && self.live_thread().is_some()
-@@ -5509,6 +6095,7 @@ impl Session {
+@@ -5509,6 +6118,7 @@ impl Session {
 
      pub(crate) async fn replace_compacted_history<'a>(
          &self,
@@ -29796,7 +29819,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          mut items: Vec<ResponseItemEnvelope>,
          reference_context_item: TurnContextItem,
          world_state_baseline: WorldStateSnapshot,
-@@ -5534,10 +6121,19 @@ impl Session {
+@@ -5534,10 +6144,19 @@ impl Session {
                  )
              })
          {
@@ -29820,7 +29843,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          }
          // Wait for accepted updates to finish persisting, then keep later updates from
          // overtaking the current settings snapshot while its checkpoint is written.
-@@ -5700,7 +6296,8 @@ impl Session {
+@@ -5700,7 +6319,8 @@ impl Session {
              // The frozen turn context must not override current settings in persisted metadata.
              RolloutItem::EventMsg(thread_settings::applied_event(self).await),
          ];
@@ -29830,7 +29853,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          {
              let mut state = self.state.lock().await;
              state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-@@ -5782,6 +6379,10 @@ impl Session {
+@@ -5782,6 +6402,10 @@ impl Session {
          let mut developer_sections = Vec::new();
          let context_contributors = self.services.extensions.context_contributors().to_vec();
 
@@ -29841,7 +29864,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5791,6 +6392,7 @@ impl Session {
+@@ -5791,6 +6415,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -29849,7 +29872,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  })
                  .await
              {
-@@ -5891,6 +6493,10 @@ impl Session {
+@@ -5891,6 +6516,10 @@ impl Session {
                  }
              }
          }
@@ -29860,7 +29883,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          for contributor in &context_contributors {
              for fragment in contributor
                  .contribute_turn_context(TurnContextContributionInput {
-@@ -5900,6 +6506,7 @@ impl Session {
+@@ -5900,6 +6529,7 @@ impl Session {
                      thread_store: &self.services.thread_extension_data,
                      turn_store: turn_context.extension_data.as_ref(),
                      model_context_window: step_context.settings.model_info.usable_context_window(),
@@ -29868,7 +29891,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
                  })
                  .await
              {
-@@ -6092,26 +6699,31 @@ impl Session {
+@@ -6092,26 +6722,31 @@ impl Session {
          (updates, snapshot)
      }
 
@@ -29915,7 +29938,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              error!("failed to record rollout items: {e:#}");
              if runtime.suspension_root().is_some() {
                  runtime.record_shutdown_failure(
-@@ -6130,7 +6742,12 @@ impl Session {
+@@ -6130,7 +6765,12 @@ impl Session {
 
      pub(crate) async fn clone_history(&self) -> ContextManager {
          let state = self.state.lock().await;
@@ -29929,7 +29952,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
      }
 
      /// Captures the history lifetime without exposing mutable session state.
-@@ -6224,6 +6841,7 @@ impl Session {
+@@ -6224,6 +6864,7 @@ impl Session {
                  .collect();
          let turn_context_item = step_context.to_turn_context_item();
          self.replace_compacted_history(
@@ -29937,7 +29960,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              context_items,
              turn_context_item,
              world_state_snapshot,
-@@ -6392,8 +7010,11 @@ impl Session {
+@@ -6392,8 +7033,11 @@ impl Session {
          }
          // Persist state only after any model-visible context generated from it.
          if let Some(world_state_item) = world_state_item {
@@ -29951,7 +29974,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
          }
          // A snapshot-only change does not require a duplicate TurnContext record.
          if only_world_state_changed {
-@@ -6419,7 +7040,8 @@ impl Session {
+@@ -6419,7 +7063,8 @@ impl Session {
                  thread_settings::applied_event(self).await,
              ));
          }
@@ -29961,7 +29984,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
 
          // Advance the persisted-settings baseline even when this turn emitted no model-visible
          // context items.
-@@ -6531,7 +7153,7 @@ impl Session {
+@@ -6531,7 +7176,7 @@ impl Session {
              self.forward_guardian_usage(turn_context, model, response_id, usage, incomplete_error)
                  .await;
          }
@@ -29970,7 +29993,7 @@ index d1ff1ab2a1d1a7690673def86b53394dc9a7be3e..b8fdf35fee6cb88a655f2da9077e6a3d
              .await;
      }
 
-@@ -6562,9 +7184,14 @@ impl Session {
+@@ -6562,9 +7207,14 @@ impl Session {
              );
              // Let the parent finish the write without delaying the review verdict.
              if let Some(write) = session.track_code_mode_message() {
@@ -30385,7 +30408,7 @@ index 39b4e3dd5c3cf58154a6abaa887e53c1a450d487..8f02db9e9e55ebc92b99beb758f2ddee
              comp_hash: None,
              cyber_access_program: None,
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9dfcc1f45d 100644
+index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..4c0cfae8413eee94015a7836720b7edb83b13cc8 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -77,6 +77,9 @@ pub(crate) struct AgentOutcomeReporting {
@@ -30445,7 +30468,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
          .await;
          snapshot.service_tier = get_service_tier(
              snapshot.service_tier.take(),
-@@ -915,6 +929,31 @@ impl Session {
+@@ -915,6 +929,22 @@ impl Session {
          git_enrichment_policy: GitEnrichmentPolicy,
          windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
      ) -> anyhow::Result<Arc<Self>> {
@@ -30463,21 +30486,12 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
 +        }
 +        let workspace_leases = workspace_paths
 +            .into_iter()
-+            .map(|path| {
-+                codex_omd::workspace_lease::shared(&path)
-+                    .map_err(|error| {
-+                        anyhow::anyhow!(
-+                            "Cannot acquire workspace lease for {}: {error}",
-+                            path.display()
-+                        )
-+                    })
-+                    .map(|lease| (path, lease))
-+            })
-+            .collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()?;
++            .filter_map(|path| shared_workspace_lease(path).transpose())
++            .collect::<std::io::Result<std::collections::BTreeMap<_, _>>>()?;
          debug!(
              "Configuring session: model={}; provider={:?}",
              session_configuration
-@@ -1134,7 +1173,11 @@ impl Session {
+@@ -1134,7 +1164,11 @@ impl Session {
          };
          let inherited_items = agent_control
              .runtime()
@@ -30490,7 +30504,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
              .await;
          let has_provided_agent_control =
              matches!(&agent_control, AgentControlInit::Provided { .. });
-@@ -1233,6 +1276,12 @@ impl Session {
+@@ -1233,6 +1267,12 @@ impl Session {
              config.guardian_async_context_budgeting(),
          ));
          thread_extension_data.insert_arc(Arc::clone(&guardian_evidence));
@@ -30503,7 +30517,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
          // Kick off independent async setup tasks in parallel to reduce startup latency.
          //
          // - initialize thread persistence with new or resumed session info
-@@ -1488,6 +1537,7 @@ impl Session {
+@@ -1488,6 +1528,7 @@ impl Session {
                      resumed.conversation_id,
                      &mut resumed.history,
                      version,
@@ -30511,7 +30525,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
                  )?;
              }
              let codex_history::InitialContextIds {
-@@ -1727,7 +1777,8 @@ impl Session {
+@@ -1727,7 +1768,8 @@ impl Session {
                  ThreadEnvironmentDefaults::new(
                      session_configuration.inferred_environment_config(),
                      session_configuration.windows_sandbox_type,
@@ -30521,7 +30535,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
                  shell_snapshot,
                  inherited_environments.clone(),
                  config.features.enabled(Feature::DeferredExecutor),
-@@ -1998,6 +2049,9 @@ impl Session {
+@@ -1998,6 +2040,9 @@ impl Session {
                  extension_metrics::from_session_telemetry(session_telemetry.clone());
              let workspace_routing =
                  thread_extension_data.get_or_init(|| config.workspace_routing_context());
@@ -30531,7 +30545,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
              for contributor in extensions.thread_lifecycle_contributors() {
                  contributor
                      .on_thread_start(codex_extension_api::ThreadStartInput {
-@@ -2033,11 +2087,12 @@ impl Session {
+@@ -2033,11 +2078,12 @@ impl Session {
              let mut account = crate::rollout_budget::ThreadBudgetAccount::Shared(Arc::clone(
                  &local_agent_runtime.rollout_budget,
              ));
@@ -30549,7 +30563,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
              }
              let budget_policy = crate::rollout_budget::ThreadBudgetPolicy::new(
                  account,
-@@ -2191,7 +2246,7 @@ impl Session {
+@@ -2191,7 +2237,7 @@ impl Session {
                  extensions: Arc::clone(&extensions),
                  // TODO(jif): extract session to share between sub-agents
                  session_extension_data,
@@ -30558,7 +30572,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
                  selected_capability_roots,
                  mcp_thread_init,
                  client_mcp_extensions,
-@@ -2224,6 +2279,7 @@ impl Session {
+@@ -2224,6 +2270,7 @@ impl Session {
              };
              let (mcp_prewarm_tx, mcp_prewarm_rx) = async_channel::bounded(1);
              let sess = Arc::new(Session {
@@ -30566,7 +30580,7 @@ index 5796b6a397651d3113c63fe0ab1f11c4df6758b4..dcede6c440bbfd013e241dfa734b7f9d
                  thread_id,
                  is_resumed: matches!(initial_history, InitialHistory::Resumed(_)),
                  context_ids,
-@@ -2274,6 +2330,7 @@ impl Session {
+@@ -2274,6 +2321,7 @@ impl Session {
                  history_initialization,
                  forked_from_ordinal_exclusive,
                  next_internal_sub_id: AtomicU64::new(0),
@@ -87275,10 +87289,10 @@ index 0000000000000000000000000000000000000000..b7512def089c3293fc986e13a6f36b2c
 +}
 diff --git a/codex-rs/ext/omd/src/lib.rs b/codex-rs/ext/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea952f00dc2f68a8b2f77c28a3100ed273fd4dbc
+index 0000000000000000000000000000000000000000..50d2e09022b3ec1580ebda63b450264c4230c8c9
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/lib.rs
-@@ -0,0 +1,874 @@
+@@ -0,0 +1,875 @@
 +mod accounting;
 +mod config;
 +mod contract;
@@ -87748,7 +87762,8 @@ index 0000000000000000000000000000000000000000..ea952f00dc2f68a8b2f77c28a3100ed2
 +    }
 +
 +    fn protected_paths(&self) -> Vec<PathBuf> {
-+        let mut paths = vec![self.root.clone(), codex_omd::workspace_lease::directory()];
++        let mut paths = vec![self.root.clone()];
++        paths.extend(codex_omd::workspace_lease::directories());
 +        paths.extend(self.config.protected.iter().cloned());
 +        paths.extend(self.config.secret_refs.values().cloned());
 +        paths
@@ -121861,10 +121876,10 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dde07262b96dbef9e1c143b72e9a37064e4fa830
+index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb3b610af1
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1261 @@
+@@ -0,0 +1,1270 @@
 +mod crypto;
 +
 +use serde_json::Map;
@@ -121971,6 +121986,15 @@ index 0000000000000000000000000000000000000000..dde07262b96dbef9e1c143b72e9a3706
 +        .write_all(text.as_bytes())
 +        .and_then(|()| stdout.flush())
 +        .is_ok()
++}
++
++/// The host reads one frame per line, so text mod code can influence must not start another.
++fn single_line(frame: String) -> String {
++    if frame.contains('\n') {
++        eprintln!("Error: invalid_runner_frame");
++        std::process::exit(1);
++    }
++    frame
 +}
 +
 +struct Watchdog {
@@ -122162,7 +122186,7 @@ index 0000000000000000000000000000000000000000..dde07262b96dbef9e1c143b72e9a3706
 +    if generation <= 0 || LIVE.get() != generation {
 +        std::process::exit(1);
 +    }
-+    let frame = args.get(0).to_rust_string_lossy(scope);
++    let frame = single_line(args.get(0).to_rust_string_lossy(scope));
 +    if !write_out(&(frame + "\n")) {
 +        std::process::exit(1);
 +    }
@@ -122775,7 +122799,7 @@ index 0000000000000000000000000000000000000000..dde07262b96dbef9e1c143b72e9a3706
 +    if result.length() > OUTPUT_LIMIT {
 +        return Err(Some(error(scope, "output_limit")));
 +    }
-+    let result = result.to_rust_string_lossy(scope);
++    let result = single_line(result.to_rust_string_lossy(scope));
 +    report_compiled();
 +    let reuse = request["reuse"] == true;
 +    if request["serve"] != true {
@@ -122807,7 +122831,7 @@ index 0000000000000000000000000000000000000000..dde07262b96dbef9e1c143b72e9a3706
 +        if value.length() > OUTPUT_LIMIT {
 +            return Err(Some(error(scope, "output_limit")));
 +        }
-+        result = value.to_rust_string_lossy(scope);
++        result = single_line(value.to_rust_string_lossy(scope));
 +    }
 +}
 +
@@ -145108,10 +145132,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2da092c42f08cd474edee4b1b151ce1b045cde74
+index 0000000000000000000000000000000000000000..dd469acc95ab3be926b81cd57098f70cfb0e66f5
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7536 @@
+@@ -0,0 +1,7544 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -149973,9 +149997,11 @@ index 0000000000000000000000000000000000000000..2da092c42f08cd474edee4b1b151ce1b
 +        })?;
 +        let adapters = Self::adapters(&selected);
 +        let seeded = std::mem::take(&mut self.seeded);
-+        let cache_root = || {
++        let cache_root = |sha256: &str, adapter: Option<&Arc<Adapter>>| {
 +            Arc::new(code_cache::CacheRoot::new(
 +                self.store.root.join("cache").join("code"),
++                sha256,
++                adapter.map_or("", |adapter| &adapter.sha256),
 +            ))
 +        };
 +        let mut next = BTreeMap::new();
@@ -150023,7 +150049,12 @@ index 0000000000000000000000000000000000000000..2da092c42f08cd474edee4b1b151ce1b
 +            });
 +            if let Some(previous) = reused {
 +                let mut reused = previous.clone();
-+                reused.code_cache = reused.code_cache.take().or_else(|| Some(cache_root()));
++                reused.code_cache = reused.code_cache.take().or_else(|| {
++                    Some(cache_root(
++                        &reused.selection.sha256,
++                        reused.adapter.as_ref(),
++                    ))
++                });
 +                next.insert(id, reused);
 +                continue;
 +            }
@@ -150059,16 +150090,17 @@ index 0000000000000000000000000000000000000000..2da092c42f08cd474edee4b1b151ce1b
 +                    .cloned()
 +                    .ok_or_else(|| failure(format!("adapter_unavailable: {name}")))
 +            });
++            let resolved = adapter
++                .as_ref()
++                .and_then(|value| value.as_ref().ok().cloned());
 +            let mut loaded = Loaded {
-+                adapter: adapter
-+                    .as_ref()
-+                    .and_then(|value| value.as_ref().ok().cloned()),
++                code_cache: Some(cache_root(&selection.sha256, resolved.as_ref())),
++                adapter: resolved,
 +                package: Arc::new(package),
 +                source: source.into(),
 +                assets: Arc::new(assets),
 +                request_metadata: Arc::new(OnceLock::new()),
 +                session_key: None,
-+                code_cache: Some(cache_root()),
 +                selection: Arc::new(selection),
 +                state: Value::Null,
 +                state_revision: 0,
@@ -156545,13 +156577,14 @@ index 0000000000000000000000000000000000000000..e678031e1874c57f91585c622d23d7bb
 +}
 diff --git a/codex-rs/omd/src/mods/code_cache.rs b/codex-rs/omd/src/mods/code_cache.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2cf529e2bce84093fb43f937c30b4699ce00022e
+index 0000000000000000000000000000000000000000..f7e53027c01edbc6c83269258cdb8f53b6266926
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/code_cache.rs
-@@ -0,0 +1,248 @@
-+//! V8 bytecode of package modules kept across runner processes, by module source and runner build.
+@@ -0,0 +1,270 @@
++//! V8 bytecode of package modules kept across runner processes, by package, module source and runner build.
 +//!
-+//! Entries hold bytecode only: the runner always compiles the request's trusted source, so the cache can't supply code.
++//! V8 runs an accepted entry without comparing it to the source, so an entry is as trusted as the package whose runner
++//! reported it. Packages never share entries, nor does one package under different adapters.
 +
 +use super::Result;
 +use serde_json::Value;
@@ -156604,18 +156637,26 @@ index 0000000000000000000000000000000000000000..2cf529e2bce84093fb43f937c30b4699
 +        .collect()
 +}
 +
-+/// A mod's cache root and, once computed, the modules its requests may compile.
++/// The cache root, the package it is opened for and, once computed, the modules its requests may compile.
 +pub(super) struct CacheRoot {
 +    root: PathBuf,
++    package: String,
 +    expected: OnceLock<BTreeSet<String>>,
 +}
 +
 +impl CacheRoot {
-+    pub(super) fn new(root: PathBuf) -> Self {
++    /// Takes the SHA-256 of the package and of its adapter, whose code shares the package's runner (empty without one).
++    pub(super) fn new(root: PathBuf, package: &str, adapter: &str) -> Self {
 +        Self {
 +            root,
++            package: format!("{package}:{adapter}"),
 +            expected: OnceLock::new(),
 +        }
++    }
++
++    fn directory(&self, stamp: &str) -> PathBuf {
++        self.root
++            .join(crate::sha256_hex(format!("{}:{stamp}", self.package)))
 +    }
 +}
 +
@@ -156625,16 +156666,15 @@ index 0000000000000000000000000000000000000000..2cf529e2bce84093fb43f937c30b4699
 +}
 +
 +impl CodeCache {
-+    /// The cache for `request` under `cache`, keyed by the runner's file stamp; `None` without a runner.
++    /// The cache for `request` under `cache`, keyed by the package and the runner's file stamp; `None` without a runner.
 +    pub(super) fn open<R>(cache: &CacheRoot, request: &R) -> Option<Self>
 +    where
 +        R: for<'a> std::ops::Index<&'a str, Output = Value>,
 +    {
 +        let runner = super::process::runner_path().ok()?;
 +        let stamp = super::file_stamp(&std::fs::metadata(runner).ok()?);
-+        let name = crate::sha256_hex(format!("{stamp:?}"));
 +        Some(Self {
-+            directory: cache.root.join(&name[..16]),
++            directory: cache.directory(&format!("{stamp:?}")),
 +            expected: cache.expected.get_or_init(|| keys(request)).clone(),
 +        })
 +    }
@@ -156731,7 +156771,7 @@ index 0000000000000000000000000000000000000000..2cf529e2bce84093fb43f937c30b4699
 +        Ok(())
 +    }
 +
-+    /// Drops the oldest entries of every runner build beyond `LIMIT`, then emptied directories.
++    /// Drops the oldest entries of every package and runner build beyond `LIMIT`, then emptied directories.
 +    fn prune(&self) {
 +        let Some(root) = self.directory.parent() else {
 +            return;
@@ -156771,6 +156811,20 @@ index 0000000000000000000000000000000000000000..2cf529e2bce84093fb43f937c30b4699
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn packages_and_adapters_with_the_same_module_do_not_share_entries() {
++        let temp = tempfile::tempdir().unwrap();
++        let open = |package, adapter| CodeCache {
++            directory: CacheRoot::new(temp.path().to_path_buf(), package, adapter)
++                .directory("runner"),
++            expected: ["module".to_owned()].into(),
++        };
++        open("a", "x").keep(&json!({"key": "module", "data": "d"}));
++        assert!(open("a", "x").read("module").is_some());
++        assert!(open("b", "x").read("module").is_none());
++        assert!(open("a", "y").read("module").is_none());
++    }
 +
 +    #[test]
 +    fn a_corrupt_entry_is_not_offered() {
@@ -178024,23 +178078,64 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +}
 diff --git a/codex-rs/omd/src/workspace_lease.rs b/codex-rs/omd/src/workspace_lease.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a76b2c38fa6a9b0d8b4137e936b0aa7cad10633
+index 0000000000000000000000000000000000000000..853d0c23b6ed46f32d443c1d9ae87e903513647e
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace_lease.rs
-@@ -0,0 +1,146 @@
-+use std::fs::{self, File};
+@@ -0,0 +1,260 @@
++use std::fs::{self, File, TryLockError};
 +use std::io;
 +use std::os::unix::fs::{MetadataExt, PermissionsExt};
 +use std::path::{Path, PathBuf};
 +
 +pub struct Lease {
-+    _file: File,
++    _files: Vec<File>,
 +}
 +
-+fn temporary() -> PathBuf {
-+    PathBuf::from("/tmp")
-+        .canonicalize()
-+        .unwrap_or_else(|_| PathBuf::from("/tmp"))
++fn unavailable() -> io::Error {
++    io::Error::other("workspace_ownership_unavailable")
++}
++
++fn owned(metadata: &fs::Metadata) -> bool {
++    metadata.uid() == rustix::process::geteuid().as_raw()
++        && metadata.permissions().mode() & 0o077 == 0
++}
++
++#[cfg(target_os = "macos")]
++fn user_directory() -> Option<PathBuf> {
++    use std::os::unix::ffi::OsStringExt;
++    let mut buffer = vec![0_u8; libc::PATH_MAX as usize];
++    // SAFETY: the pointer covers `buffer.len()` writable bytes.
++    let length = unsafe {
++        libc::confstr(
++            libc::_CS_DARWIN_USER_TEMP_DIR,
++            buffer.as_mut_ptr().cast(),
++            buffer.len(),
++        )
++    };
++    if length == 0 || length > buffer.len() {
++        return None;
++    }
++    buffer.truncate(length - 1);
++    Some(PathBuf::from(std::ffi::OsString::from_vec(buffer)))
++}
++
++#[cfg(not(target_os = "macos"))]
++fn user_directory() -> Option<PathBuf> {
++    let uid = rustix::process::geteuid().as_raw();
++    Some(PathBuf::from(format!("/run/user/{uid}")))
++}
++
++/// Where leases live; the first must work, the rest are best effort. Never read from the environment: every session of a
++/// user must agree on them. `/tmp` serves systems without a per-user directory and outlives one removed at logout.
++fn roots() -> Vec<PathBuf> {
++    user_directory()
++        .and_then(|path| path.canonicalize().ok())
++        .filter(|path| fs::metadata(path).is_ok_and(|metadata| owned(&metadata)))
++        .into_iter()
++        .chain([PathBuf::from("/tmp")
++            .canonicalize()
++            .unwrap_or_else(|_| PathBuf::from("/tmp"))])
++        .collect()
 +}
 +
 +fn name() -> String {
@@ -178050,9 +178145,19 @@ index 0000000000000000000000000000000000000000..1a76b2c38fa6a9b0d8b4137e936b0aa7
 +    )
 +}
 +
-+pub fn directory() -> PathBuf {
-+    crate::workspace::private_path(&temporary(), &[&name()], "workspace_ownership_unavailable")
-+        .unwrap_or_else(|_| temporary().join(name()))
++/// The lease directories to protect. One this user can't own holds no leases and is left out.
++pub fn directories() -> Vec<PathBuf> {
++    usable(&roots())
++}
++
++fn usable(roots: &[PathBuf]) -> Vec<PathBuf> {
++    roots
++        .iter()
++        .filter_map(|root| {
++            crate::workspace::private_path(root, &[&name()], "workspace_ownership_unavailable").ok()
++        })
++        .filter(|path| fs::symlink_metadata(path).is_ok_and(|metadata| owned(&metadata)))
++        .collect()
 +}
 +
 +fn identity(path: &Path, exclusive: bool) -> io::Result<(PathBuf, String)> {
@@ -178065,32 +178170,32 @@ index 0000000000000000000000000000000000000000..1a76b2c38fa6a9b0d8b4137e936b0aa7
 +        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
 +        .map(|time| time.as_nanos());
 +    if exclusive && created.is_none() {
-+        return Err(io::Error::other("workspace_ownership_unavailable"));
++        return Err(unavailable());
 +    }
 +    let key =
 +        crate::sha256_hex(format!("{}:{}:{created:?}", metadata.dev(), metadata.ino()).as_bytes());
 +    Ok((root, key))
 +}
 +
-+fn acquire(path: &Path, exclusive: bool) -> io::Result<Lease> {
-+    let (_, key) = identity(path, exclusive)?;
-+    let uid = rustix::process::geteuid().as_raw();
-+    let directory = crate::workspace::private_path(
-+        &temporary(),
-+        &[&name()],
-+        "workspace_ownership_unavailable",
-+    )?;
-+    let directory_file = File::from(rustix::fs::open(
-+        &directory,
-+        rustix::fs::OFlags::RDONLY
-+            | rustix::fs::OFlags::DIRECTORY
-+            | rustix::fs::OFlags::NOFOLLOW
-+            | rustix::fs::OFlags::CLOEXEC,
-+        rustix::fs::Mode::empty(),
-+    )?);
-+    let metadata = directory_file.metadata()?;
-+    if !metadata.is_dir() || metadata.uid() != uid || metadata.permissions().mode() & 0o077 != 0 {
-+        return Err(io::Error::other("workspace_ownership_unavailable"));
++fn lock(root: &Path, key: &str, exclusive: bool) -> io::Result<File> {
++    let directory = if exclusive {
++        root.join(name())
++    } else {
++        crate::workspace::private_path(root, &[&name()], "workspace_ownership_unavailable")?
++    };
++    let directory = File::from(
++        rustix::fs::open(
++            &directory,
++            rustix::fs::OFlags::RDONLY
++                | rustix::fs::OFlags::DIRECTORY
++                | rustix::fs::OFlags::NOFOLLOW
++                | rustix::fs::OFlags::CLOEXEC,
++            rustix::fs::Mode::empty(),
++        )
++        .map_err(|_| unavailable())?,
++    );
++    if !owned(&directory.metadata()?) {
++        return Err(unavailable());
 +    }
 +    let mut flags =
 +        rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC;
@@ -178099,35 +178204,49 @@ index 0000000000000000000000000000000000000000..1a76b2c38fa6a9b0d8b4137e936b0aa7
 +    }
 +    let file = File::from(
 +        rustix::fs::openat(
-+            &directory_file,
++            &directory,
 +            key,
 +            flags,
 +            rustix::fs::Mode::from_raw_mode(0o600),
 +        )
-+        .map_err(|_| io::Error::other("workspace_ownership_unavailable"))?,
++        .map_err(|_| unavailable())?,
 +    );
 +    let metadata = file.metadata()?;
-+    if !metadata.is_file()
-+        || metadata.uid() != uid
-+        || metadata.nlink() != 1
-+        || metadata.permissions().mode() & 0o077 != 0
-+    {
-+        return Err(io::Error::other("workspace_ownership_unavailable"));
++    if !metadata.is_file() || !owned(&metadata) || metadata.nlink() != 1 {
++        return Err(unavailable());
 +    }
 +    if exclusive {
 +        file.try_lock()
 +    } else {
 +        file.try_lock_shared()
 +    }
-+    .map_err(|_| io::Error::other("workspace_in_use"))?;
-+    Ok(Lease { _file: file })
++    .map_err(|error| match error {
++        TryLockError::WouldBlock => io::Error::new(io::ErrorKind::WouldBlock, "workspace_in_use"),
++        TryLockError::Error(_) => unavailable(),
++    })?;
++    Ok(file)
 +}
 +
++fn acquire(roots: &[PathBuf], path: &Path, exclusive: bool) -> io::Result<Lease> {
++    let (_, key) = identity(path, exclusive)?;
++    let (root, others) = roots.split_first().ok_or_else(unavailable)?;
++    let mut files = vec![lock(root, &key, exclusive)?];
++    for other in others {
++        match lock(other, &key, exclusive) {
++            Ok(file) => files.push(file),
++            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Err(error),
++            Err(_) => (),
++        }
++    }
++    Ok(Lease { _files: files })
++}
++
++/// Fails with `WouldBlock` while another process holds the workspace exclusively; any other error means leases are unavailable.
 +pub fn shared(path: &Path) -> io::Result<Lease> {
-+    acquire(path, false)
++    acquire(&roots(), path, false)
 +}
 +pub fn exclusive(path: &Path) -> io::Result<Lease> {
-+    acquire(path, true)
++    acquire(&roots(), path, true)
 +}
 +
 +#[cfg(test)]
@@ -178172,6 +178291,55 @@ index 0000000000000000000000000000000000000000..1a76b2c38fa6a9b0d8b4137e936b0aa7
 +        assert!(shared(root.path()).is_err());
 +        drop(exclusive);
 +        assert!(shared(root.path()).is_ok());
++    }
++
++    #[test]
++    fn an_unusable_directory_is_not_reported_as_in_use() {
++        let (root, workspace) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
++        let roots = [root.path().to_path_buf()];
++        let directory = root.path().join(name());
++        fs::create_dir(&directory).unwrap();
++        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
++        assert!(usable(&roots).is_empty());
++        for exclusive in [false, true] {
++            let error = acquire(&roots, workspace.path(), exclusive).err().unwrap();
++            assert_eq!(error.to_string(), "workspace_ownership_unavailable");
++            assert_ne!(error.kind(), io::ErrorKind::WouldBlock);
++        }
++        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
++        let _shared = acquire(&roots, workspace.path(), false).unwrap();
++        let error = acquire(&roots, workspace.path(), true).err().unwrap();
++        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
++    }
++
++    #[test]
++    fn a_planted_symlink_is_not_protected() {
++        let (root, target) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
++        std::os::unix::fs::symlink(target.path(), root.path().join(name())).unwrap();
++        assert!(usable(&[root.path().to_path_buf()]).is_empty());
++        assert!(usable(&[target.path().join("missing")]).is_empty());
++    }
++
++    #[test]
++    fn an_exclusive_lease_honors_leases_in_the_fallback_directory() {
++        let (user, fallback, workspace) = (
++            tempfile::tempdir().unwrap(),
++            tempfile::tempdir().unwrap(),
++            tempfile::tempdir().unwrap(),
++        );
++        let roots = [user.path().to_path_buf(), fallback.path().to_path_buf()];
++        drop(acquire(&roots, workspace.path(), false).unwrap());
++        let earlier = acquire(&roots[1..], workspace.path(), false).unwrap();
++        assert!(acquire(&roots, workspace.path(), true).is_err());
++        drop(earlier);
++        assert!(acquire(&roots, workspace.path(), true).is_ok());
++    }
++
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn leases_live_in_the_users_own_directory() {
++        assert_eq!(roots().len(), 2);
++        assert!(!directories()[0].starts_with("/private/tmp"));
 +    }
 +}
 diff --git a/codex-rs/omd/tests/admission.rs b/codex-rs/omd/tests/admission.rs
@@ -214076,7 +214244,7 @@ index 0000000000000000000000000000000000000000..e37cc9865cfa4f89cf7e618c9c1fff90
 +}
 diff --git a/codex-rs/tui/src/mod_runtime.rs b/codex-rs/tui/src/mod_runtime.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..80e8c39b50b8dda35f66ac031a4d9bc60603fa7a
+index 0000000000000000000000000000000000000000..4fb1e6c7aeff4f328636b31fcb1f6934c5ef048b
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime.rs
 @@ -0,0 +1,2785 @@
@@ -214733,7 +214901,7 @@ index 0000000000000000000000000000000000000000..80e8c39b50b8dda35f66ac031a4d9bc6
 +    loopback: bool,
 +) -> Result<std::process::Command, String> {
 +    let mut protected = paths.protected.clone();
-+    protected.push(codex_omd::workspace_lease::directory());
++    protected.extend(codex_omd::workspace_lease::directories());
 +    CommandAuthority {
 +        repository: &paths.repository,
 +        protected: &protected,
@@ -214810,7 +214978,7 @@ index 0000000000000000000000000000000000000000..80e8c39b50b8dda35f66ac031a4d9bc6
 +        }
 +    }
 +    let mut protected = paths.protected.clone();
-+    protected.push(codex_omd::workspace_lease::directory());
++    protected.extend(codex_omd::workspace_lease::directories());
 +    let data_root = paths.store.clone();
 +    let authority = CommandAuthority {
 +        repository: &paths.repository,

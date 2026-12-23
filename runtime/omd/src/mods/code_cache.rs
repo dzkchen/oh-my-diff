@@ -1,6 +1,7 @@
-//! V8 bytecode of package modules kept across runner processes, by module source and runner build.
+//! V8 bytecode of package modules kept across runner processes, by package, module source and runner build.
 //!
-//! Entries hold bytecode only: the runner always compiles the request's trusted source, so the cache can't supply code.
+//! V8 runs an accepted entry without comparing it to the source, so an entry is as trusted as the package whose runner
+//! reported it. Packages never share entries, nor does one package under different adapters.
 
 use super::Result;
 use serde_json::Value;
@@ -53,18 +54,26 @@ where
         .collect()
 }
 
-/// A mod's cache root and, once computed, the modules its requests may compile.
+/// The cache root, the package it is opened for and, once computed, the modules its requests may compile.
 pub(super) struct CacheRoot {
     root: PathBuf,
+    package: String,
     expected: OnceLock<BTreeSet<String>>,
 }
 
 impl CacheRoot {
-    pub(super) fn new(root: PathBuf) -> Self {
+    /// Takes the SHA-256 of the package and of its adapter, whose code shares the package's runner (empty without one).
+    pub(super) fn new(root: PathBuf, package: &str, adapter: &str) -> Self {
         Self {
             root,
+            package: format!("{package}:{adapter}"),
             expected: OnceLock::new(),
         }
+    }
+
+    fn directory(&self, stamp: &str) -> PathBuf {
+        self.root
+            .join(crate::sha256_hex(format!("{}:{stamp}", self.package)))
     }
 }
 
@@ -74,16 +83,15 @@ pub(super) struct CodeCache {
 }
 
 impl CodeCache {
-    /// The cache for `request` under `cache`, keyed by the runner's file stamp; `None` without a runner.
+    /// The cache for `request` under `cache`, keyed by the package and the runner's file stamp; `None` without a runner.
     pub(super) fn open<R>(cache: &CacheRoot, request: &R) -> Option<Self>
     where
         R: for<'a> std::ops::Index<&'a str, Output = Value>,
     {
         let runner = super::process::runner_path().ok()?;
         let stamp = super::file_stamp(&std::fs::metadata(runner).ok()?);
-        let name = crate::sha256_hex(format!("{stamp:?}"));
         Some(Self {
-            directory: cache.root.join(&name[..16]),
+            directory: cache.directory(&format!("{stamp:?}")),
             expected: cache.expected.get_or_init(|| keys(request)).clone(),
         })
     }
@@ -180,7 +188,7 @@ impl CodeCache {
         Ok(())
     }
 
-    /// Drops the oldest entries of every runner build beyond `LIMIT`, then emptied directories.
+    /// Drops the oldest entries of every package and runner build beyond `LIMIT`, then emptied directories.
     fn prune(&self) {
         let Some(root) = self.directory.parent() else {
             return;
@@ -220,6 +228,20 @@ impl CodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packages_and_adapters_with_the_same_module_do_not_share_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let open = |package, adapter| CodeCache {
+            directory: CacheRoot::new(temp.path().to_path_buf(), package, adapter)
+                .directory("runner"),
+            expected: ["module".to_owned()].into(),
+        };
+        open("a", "x").keep(&json!({"key": "module", "data": "d"}));
+        assert!(open("a", "x").read("module").is_some());
+        assert!(open("b", "x").read("module").is_none());
+        assert!(open("a", "y").read("module").is_none());
+    }
 
     #[test]
     fn a_corrupt_entry_is_not_offered() {
