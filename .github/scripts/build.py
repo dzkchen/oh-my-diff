@@ -35,6 +35,7 @@ SUMMARY = re.compile(r"^test result|^\s+(Summary \[|Finished |Timing report|(?:F
 MIRRORS = (("codex-rs/omd", "runtime/omd"), ("codex-rs/ext/omd", "runtime/native"))
 ZIG = "0.14.0"
 GENERATORS = ("plugin_lock", "mods_lock")
+EXE = ".exe" if sys.platform == "win32" else ""
 
 
 def pin():
@@ -94,6 +95,19 @@ def prepare(tree, commit):
     run(sys.executable, ROOT / "scripts/normalize_upstream_lock.py", tree)
 
 
+def link_directory(link, target):
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
+
+
+def v8_archive(target):
+    prefix, suffix = ("", "lib") if target.endswith("-windows-msvc") else ("lib", "a")
+    return f"{prefix}rusty_v8_ptrcomp_sandbox_release_{target}.{suffix}.gz"
+
+
 def setup(args):
     work = work_dir(args.name)
     tree = work / "codex"
@@ -110,7 +124,7 @@ def setup(args):
         print(run(sys.executable, ROOT / "scripts/apply_runtime_patch.py", tree).decode().strip())
         record_patch(work)
     if not (tree / "mods").exists():
-        (tree / "mods").symlink_to(ROOT / "mods")
+        link_directory(tree / "mods", ROOT / "mods")
     print(tree)
 
 
@@ -155,7 +169,7 @@ def cargo_env(work, cargo_args=()):
     target = cargo_target(cargo_args) or host_target(work)
     if target in release_artifacts.LINUX:
         env.update(musl_environment(work, target))
-    env.setdefault("RUSTY_V8_ARCHIVE", str(V8 / f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz"))
+    env.setdefault("RUSTY_V8_ARCHIVE", str(V8 / v8_archive(target)))
     env.setdefault("RUSTY_V8_SRC_BINDING_PATH", str(V8 / f"src_binding_ptrcomp_sandbox_release_{target}.rs"))
     return env
 
@@ -226,8 +240,11 @@ def test_runner(work, cargo_args, env, output):
         bins += ["--bin", "omd-sandbox"]
     status = subprocess.run(["cargo", "build", *flags, *scope, *bins], cwd=work / "codex/codex-rs", env=env,
                             stdout=output, stderr=subprocess.STDOUT).returncode
-    link = work / "target" / profile / "deps/omd-runner"
-    if status == 0 and not link.exists():
+    link = work / "target" / profile / f"deps/omd-runner{EXE}"
+    if status == 0 and sys.platform == "win32":
+        link.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work / "target" / profile / link.name, link)
+    elif status == 0 and not link.exists():
         link.parent.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to("../omd-runner")
@@ -262,7 +279,7 @@ def v8(args):
     target = getattr(args, "target", None) or host_target(work_dir(args.name))
     url = f"https://github.com/openai/codex/releases/download/rusty-v8-v{version}"
     manifest = f"rusty_v8_ptrcomp_sandbox_release_{target}.sha256"
-    names = (f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz", f"src_binding_ptrcomp_sandbox_release_{target}.rs")
+    names = (v8_archive(target), f"src_binding_ptrcomp_sandbox_release_{target}.rs")
     V8.mkdir(parents=True, exist_ok=True)
 
     def checksums(path):
@@ -310,7 +327,7 @@ def dev_build(args):
     work = work_dir(args.name)
     status = cargo_run(work, work / "logs/dev-build.log", DEV_BUILD)
     if status == 0:
-        print(work / "target/debug/codex")
+        print(work / f"target/debug/codex{EXE}")
     raise SystemExit(status)
 
 
@@ -399,8 +416,14 @@ def dev_mods(args):
         "build", "--locked", "--timings", "-p", "codex-omd-extension", "--bin", "omd-mod",
         "-p", "codex-omd-runner", "--bin", "omd-runner"])
     if status == 0:
-        print(work / "target/debug/omd-mod")
+        print(work / f"target/debug/omd-mod{EXE}")
     raise SystemExit(status)
+
+
+def disk_usage(path):
+    if sys.platform == "win32":
+        return sum(file.stat().st_size for file in path.rglob("*") if file.is_file()) / 1024
+    return int(run("du", "-sk", path).split()[0])
 
 
 def storage(args):
@@ -409,7 +432,7 @@ def storage(args):
         if not (work / "codex").is_dir():
             continue
         target = work / "target"
-        size = int(run("du", "-sk", target).split()[0]) / 1024 if target.exists() else 0
+        size = disk_usage(target) / 1024 if target.exists() else 0
         print(f"{size:.1f}\t{work.name.removeprefix('omd-b')}\t{target}")
 
 

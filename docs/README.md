@@ -61,6 +61,7 @@ These docs describe the `main` branch, which can be ahead of the current release
 | Attach a desktop window or editor webview to a running OMD session | [Build an external client](mod-authors/build-a-client.md) |
 | Check which OMD release supports my mod | [Mod compatibility](../mods/conformance/COMPATIBILITY.md) |
 | Change the patched Codex code | [Change the patched Codex code](contributing/runtime.md) |
+| Develop on Windows | [Develop on Windows](contributing/windows.md) |
 | See what's in the patch and the Rust crates it adds | [Runtime](../runtime/README.md) |
 | Understand what CI runs | [How CI checks a change](contributing/ci.md) |
 | Change how CI caches downloads and builds | [CI caching](contributing/ci-caching.md) |

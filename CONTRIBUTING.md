@@ -72,6 +72,10 @@ python3 .github/scripts/build.py cargo NAME LOG test -p codex-omd -p codex-omd-e
 [Build on Linux](docs/contributing/runtime.md#build-on-linux) lists the packages, the test commands, the
 `OMD_SANDBOX_BIN` and `OMD_SANDBOX_ABI` test settings and the Docker image.
 
+### Windows
+
+OMD doesn't run on Windows yet. To work on the port, see [Develop on Windows](docs/contributing/windows.md).
+
 ## Check your change
 
 Start with the checks selected from your diff:
