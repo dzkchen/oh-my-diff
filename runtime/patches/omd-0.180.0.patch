@@ -31846,7 +31846,7 @@ index ecfe80087eede8e66f9ee04c8c7135ddad547388..a3800254fe8de70b3510dfe2c53f0490
              request_country,
              model,
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27add539ac 100644
+index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..7449ee24fc75d29bc444511b64012aaefc65bc4a 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
 @@ -2,6 +2,7 @@ use std::collections::HashMap;
@@ -32057,7 +32057,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
          {
              return Ok(false);
          }
-@@ -1865,6 +1951,146 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -1865,6 +1951,156 @@ async fn maybe_run_previous_model_inline_compact(
      .await
  }
 
@@ -32130,6 +32130,16 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
 +        .cloned()
 +        .or_else(|| codex_model_provider_info::runtime_provider(&producer))
 +    else {
++        if matches!(reason, CompactionReason::CompHashChanged) {
++            let message = format!(
++                "Could not summarize the context compacted on {producer}; continuing without it: that provider is no longer available"
++            );
++            sess.send_event(
++                turn_context.as_ref(),
++                EventMsg::Warning(WarningEvent { message }),
++            )
++            .await;
++        }
 +        return Ok(false);
 +    };
 +    let mut compactor = turn_context
@@ -32204,7 +32214,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
  /// The replacement context may use a different model than the compactor.
  #[allow(clippy::too_many_arguments)]
  #[instrument(
-@@ -1914,6 +2140,8 @@ async fn run_auto_compact(
+@@ -1914,6 +2150,8 @@ async fn run_auto_compact(
              Arc::clone(sess),
              replacement_step_context,
              world_state,
@@ -32213,7 +32223,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
          )
          .await?;
          return Ok(true);
-@@ -2074,6 +2302,8 @@ impl SamplingInput {
+@@ -2074,6 +2312,8 @@ impl SamplingInput {
      }
  }
 
@@ -32222,7 +32232,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
  #[allow(clippy::too_many_arguments)]
  #[allow(deprecated)]
  #[instrument(level = "trace",
-@@ -2109,6 +2339,19 @@ async fn run_sampling_request(
+@@ -2109,6 +2349,19 @@ async fn run_sampling_request(
          Arc::clone(&step_context),
          Arc::clone(&turn_diff_tracker),
      );
@@ -32242,7 +32252,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
      let _code_mode_worker = sess.services.code_mode_service.start_turn_worker(
          &sess,
          Arc::clone(&step_context),
-@@ -2128,6 +2371,7 @@ async fn run_sampling_request(
+@@ -2128,6 +2381,7 @@ async fn run_sampling_request(
      let mut sampling_request = SamplingRequest::new(SamplingKind::Sampling);
      let lineage = &turn_context.turn_metadata_state.sampling;
      let mut previous = None;
@@ -32250,7 +32260,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
      loop {
          // Running code-mode cells can request review while this response is in flight.
          // Keep the latest received ID until response.created replaces it.
-@@ -2143,6 +2387,7 @@ async fn run_sampling_request(
+@@ -2143,6 +2397,7 @@ async fn run_sampling_request(
              let prompt = input
                  .history
                  .clone()
@@ -32258,7 +32268,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
                  .for_prompt_annotated(modalities, sess.services.image_store.as_ref())
                  .await;
              if !crate::compact_audio::applies(&turn_context, modalities)
-@@ -2290,6 +2535,63 @@ async fn run_sampling_request(
+@@ -2290,6 +2545,63 @@ async fn run_sampling_request(
              Ok(output) => {
                  return Ok(Some((output, notify_messages)));
              }
@@ -32322,7 +32332,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
              Err(err) => match err.details() {
                  CodexErrorDetails::ContextWindowExceeded => {
                      sess.set_total_tokens_full(&turn_context).await;
-@@ -3175,9 +3477,22 @@ async fn drain_in_flight(
+@@ -3175,9 +3487,22 @@ async fn drain_in_flight(
      tool_cancellation: &CancellationToken,
  ) {
      let turn_context = &step_context.turn;
@@ -32345,7 +32355,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
                  mark_thread_memory_mode_polluted_if_external_context(
                      sess.as_ref(),
                      turn_context.as_ref(),
-@@ -3192,6 +3507,19 @@ async fn drain_in_flight(
+@@ -3192,6 +3517,19 @@ async fn drain_in_flight(
              }
          }
      }
@@ -32365,7 +32375,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
  }
 
  #[allow(clippy::too_many_arguments)]
-@@ -3337,7 +3665,11 @@ async fn try_run_sampling_request(
+@@ -3337,7 +3675,11 @@ async fn try_run_sampling_request(
      let streaming = turn_context.config.response_process_mode
          == codex_config::config_toml::ResponseProcessMode::Streaming;
      let mut wait_for_bill_only = false;
@@ -32378,7 +32388,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
      let mut response_work = ResponseWork::default();
      let mut needs_follow_up = false;
      let mut last_agent_message = AssistantMessages::default();
-@@ -3627,6 +3959,15 @@ async fn try_run_sampling_request(
+@@ -3627,6 +3969,15 @@ async fn try_run_sampling_request(
                      let source = &tool_runtime.step_context.source_response_id;
                      source.get_or_init(|| id.clone());
                  }
@@ -32394,7 +32404,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..8616d4d6eb4685aebed97d100e5f2e27
                  let mut tool_runtime = tool_runtime.clone();
                  if guardian_probe.is_some() {
                      let tool_step = Arc::make_mut(&mut tool_runtime.step_context);
-@@ -4149,6 +4490,31 @@ async fn try_run_sampling_request(
+@@ -4149,6 +4500,31 @@ async fn try_run_sampling_request(
      drop(stream);
      drop(sampling_span);
      drop(sampling_timing_guard);
@@ -76973,10 +76983,10 @@ index 0000000000000000000000000000000000000000..f6f77a995f3a06e516b465f0efc01d11
 +}
 diff --git a/codex-rs/core/tests/suite/provider_switch.rs b/codex-rs/core/tests/suite/provider_switch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2030c0d741841bb677e781f2417d55eee7de606a
+index 0000000000000000000000000000000000000000..56d9c9365896a2f1be581fb623cc8f756aa7a8d3
 --- /dev/null
 +++ b/codex-rs/core/tests/suite/provider_switch.rs
-@@ -0,0 +1,736 @@
+@@ -0,0 +1,786 @@
 +use anyhow::Result;
 +use codex_core::TurnInputRequest;
 +use codex_core::config::Config;
@@ -77358,6 +77368,56 @@ index 0000000000000000000000000000000000000000..2030c0d741841bb677e781f2417d55ee
 +    let switched = other_requests[0].input();
 +    assert!(mentions(&switched, "PLAINTEXT_SUMMARY") && mentions(&switched, "turn two"));
 +    assert!(!mentions(&switched, "OPENAI_ONLY_SUMMARY"));
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn resume_without_the_compacting_provider_warns_that_the_summary_is_lost() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![reply("a1", "FIRST"), opaque_compaction("a2")],
++    )
++    .await;
++    let other_log =
++        mount_sse_sequence(&other, vec![reply("b1", "SECOND"), reply("b2", "THIRD")]).await;
++    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing;
++    let test = test_codex()
++        .with_auth(auth())
++        .with_config(|config| {
++            config.model_provider_id = "retired".to_string();
++            config
++                .model_providers
++                .insert("retired".to_string(), config.model_provider.clone());
++        })
++        .build(&startup)
++        .await?;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &test)
++        .await?;
++    let lost_summary = |events: Vec<EventMsg>| {
++        events
++            .iter()
++            .filter(|event| {
++                matches!(event, EventMsg::Warning(warning)
++                    if warning.message.contains("context compacted on retired"))
++            })
++            .count()
++    };
++    assert_eq!(lost_summary(turn(&resumed, "turn two").await?), 1);
++    assert_eq!(lost_summary(turn(&resumed, "turn three").await?), 0);
++
++    assert_eq!(startup_log.requests().len(), 2);
++    let other_requests = other_log.requests();
++    assert_eq!(other_requests.len(), 2);
++    assert!(!mentions(&other_requests[0].input(), "OPENAI_ONLY_SUMMARY"));
 +    Ok(())
 +}
 +

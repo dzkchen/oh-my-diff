@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "eeccc822b8b0584bd2954efb516ca760bb1f625a2b1a25fd38329771338c5977"
+    "sha256": "091539a7a8255693d967b7a81fca76b18047d6d7a544bf68eb9e54ab1b4abb9c"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -799,7 +799,7 @@
     },
     "codex-rs/core/src/session/turn.rs": {
       "before": "a9e38316acef4cc72f221bf1068795dc01e7291404058526571c53e1294bab54",
-      "after": "9096afa771070d309719e90f64641f586b63f4bf1c83badc9a0d65179c92eb02"
+      "after": "864f8b806747621c017b3f055703fe94fd6d3d2183f435a06275ee7ace844e99"
     },
     "codex-rs/core/src/session/turn_context.rs": {
       "before": "d97171ea5b4214b3e0928f70f5cb30d7e2f6e0ad61d509142afe05500bc5a8d6",
@@ -1147,7 +1147,7 @@
     },
     "codex-rs/core/tests/suite/provider_switch.rs": {
       "before": null,
-      "after": "011910504f49cba55e9c0df2bc8c62eeb6444075733954bca104fdbf7d03cbd5"
+      "after": "52940a253eb09a28bf42f43cd34c87285c4cb9e0d8949b5adf4094bc10b6cce2"
     },
     "codex-rs/core/tests/suite/realtime_conversation.rs": {
       "before": "3524909eea47e28185101ee7b64dfa0855d2e937357a83b9b1ed85fe507aa78e",
