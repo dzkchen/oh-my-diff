@@ -2,6 +2,22 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.5](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.5) — 2026-12-23
+
+Oh My Diff now builds on Codex 0.180.0 and keeps tool search available when a model is missing from the catalog.
+
+### Changed
+
+- Codex: OMD now builds on Codex 0.180.0. Use stock Codex 0.180.x. You can follow long-running MCP tasks and set reasoning effort with --effort in codex exec and codex review.
+- Approvals: eligible workspace-write sessions now default to automatic review. Explicit reviewer choices and managed policies still apply.
+- Usage: task cost records now store totals only, reducing disk usage.
+
+### Fixed
+
+- Tool search: with a ChatGPT sign-in, models missing from the catalog can find MCP tools without loading every tool definition into context.
+- Mods: separate code caches and workspace leases keep concurrent sessions from interfering with each other.
+- Usage: new ledgers are created atomically so other sessions cannot read a partially written file.
+
 ## [1.8.4](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.4) — 2026-12-21
 
 Oh My Diff now builds on Codex 0.179.0.
