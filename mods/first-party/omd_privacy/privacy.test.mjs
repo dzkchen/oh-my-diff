@@ -187,9 +187,11 @@ test('secrets split across request pieces are fully redacted with one placeholde
   const token = fake.github(4);
   const key = fake.pem();
   const long = fake.jwt(3000);
-  const text = `${filler(5000)} ${token} ${filler(5000)}\n${key}\n${filler(5000)} ${long} ${filler(3000)}`;
+  const google = ['ya', '29.c.', body(3000, 4)].join('');
+  const digest = hex(64).repeat(47);
+  const text = `${filler(5000)} ${token} ${filler(5000)}\n${key}\n${filler(5000)} ${long} ${filler(3000)} ${google} ${filler(3000)} ${digest} ${filler(3000)}`;
   const at = value => text.indexOf(value);
-  const cuts = [at(token) + 20, at(key) + 900, at(long) + 1800];
+  const cuts = [at(token) + 20, at(key) + 900, at(long) + 1800, at(google) + 1800, at(digest) + 1800];
   let state = null;
   const edits = [];
   for (const piece of pieces(text, cuts)) {
@@ -198,8 +200,8 @@ test('secrets split across request pieces are fully redacted with one placeholde
     edits.push(...sent.result.edits.map(edit => ({ ...edit, start: edit.start + piece.offset, end: edit.end + piece.offset })));
   }
   const out = applied([segment('/input/0/output', text)], edits)['/input/0/output'];
-  assert.deepEqual([...out.matchAll(PLACEHOLDER)].map(match => match[1]), ['github_token', 'private_key', 'jwt']);
-  assert.equal(out.replace(PLACEHOLDER, 'X'), `${filler(5000)} X ${filler(5000)}\nX\n${filler(5000)} X ${filler(3000)}`);
+  assert.deepEqual([...out.matchAll(PLACEHOLDER)].map(match => match[1]), ['github_token', 'private_key', 'jwt', 'google_oauth_token']);
+  assert.equal(out.replace(PLACEHOLDER, 'X'), `${filler(5000)} X ${filler(5000)}\nX\n${filler(5000)} X ${filler(3000)} X ${filler(3000)} ${digest} ${filler(3000)}`);
 });
 
 test('refuses what it cannot redact: protected kinds, requested unscanned content, malformed pages and broken JSON', () => {

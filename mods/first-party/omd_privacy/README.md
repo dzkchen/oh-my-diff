@@ -78,6 +78,8 @@ The default `sensitive_paths`: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.p
   `staging`, `dev`, `development`, `old`, `new` and Rails' `secret_key_base`, so `DB_PASSWORD_PROD=` is redacted and
   settings such as `TOKEN_TTL_SECONDS=864000` are kept. Values that are file paths, such as `GOOGLE_APPLICATION_CREDENTIALS=/path/key.json`,
   are kept so the model can use the path. It can also redact harmless text, such as `1.2.3.4` with `ipv4` on.
+  In very long text sent in pieces, the rest of an unbroken URL-safe base64 run of more than 1,000 characters can be
+  removed as the tail of a Google token.
 - Images, audio and files are never scanned. With `unscanned` set to `deny`, requests carrying them are refused.
   The mod can't inspect provider-side tools, other mods' network calls or processes you already allowed.
 - The path check reads command text only. It misses paths built at run time. Globs and brace lists that could name a
