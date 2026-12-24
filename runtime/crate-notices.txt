@@ -1060,7 +1060,7 @@ moxcms 0.7.11 | BSD-3-Clause OR Apache-2.0 | texts 21, 44
   Copyright (c) Radzivon Bartoshyk. All rights reserved.
 multimap 0.10.1 | MIT OR Apache-2.0 | texts 1, 2
   Copyright (c) 2016 multimap developers
-mxc-sdk 1.1.0 | MIT | no license file in the crate; authors: not declared
+mxc-sdk 1.2.0 | MIT | no license file in the crate; authors: not declared
 native-tls 0.2.14 | MIT OR Apache-2.0 | texts 11, 2
   Copyright (c) 2016 The rust-native-tls Developers
 new_debug_unreachable 1.0.6 | MIT | texts 2
@@ -1133,6 +1133,7 @@ objc2-foundation 0.3.2 | MIT | no license file in the crate; authors: not declar
 objc2-io-surface 0.3.2 | Zlib OR Apache-2.0 OR MIT | no license file in the crate; authors: not declared
 objc2-local-authentication 0.3.2 | Zlib OR Apache-2.0 OR MIT | no license file in the crate; authors: not declared
 objc2-security 0.3.2 | Zlib OR Apache-2.0 OR MIT | no license file in the crate; authors: not declared
+objc2-system-configuration 0.3.2 | Zlib OR Apache-2.0 OR MIT | no license file in the crate; authors: not declared
 object 0.37.3 | Apache-2.0 OR MIT | texts 1, 2
   Copyright (c) 2015 The Gimli Developers
 oid-registry 0.8.1 | MIT OR Apache-2.0 | texts 1, 2
@@ -1601,15 +1602,19 @@ spin 0.9.8 | MIT | texts 6
   Copyright (c) 2014 Mathijs van de Nes
 spki 0.7.3 | Apache-2.0 OR MIT | texts 1, 2
   Copyright (c) 2021-2023 The RustCrypto Project Developers
-sqlx 0.9.0 | MIT OR Apache-2.0 | texts 104, 105
+sqlx 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
   Copyright (C) SQLx Contributors
-sqlx-core 0.9.0 | MIT OR Apache-2.0 | texts 104, 105
+sqlx-core 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
   Copyright (C) SQLx Contributors
-sqlx-macros 0.9.0 | MIT OR Apache-2.0 | no license file in the crate; authors: Ryan Leckey <leckey.ryan@gmail.com>; Austin Bonander <austin.bonander@gmail.com>; Chloe Ross <orangesnowfox@gmail.com>; Daniel Akhterov <akhterovd@gmail.com>
-sqlx-macros-core 0.9.0 | MIT OR Apache-2.0 | no license file in the crate; authors: Ryan Leckey <leckey.ryan@gmail.com>; Austin Bonander <austin.bonander@gmail.com>; Chloe Ross <orangesnowfox@gmail.com>; Daniel Akhterov <akhterovd@gmail.com>
-sqlx-mysql 0.9.0 | MIT OR Apache-2.0 | no license file in the crate; authors: Ryan Leckey <leckey.ryan@gmail.com>; Austin Bonander <austin.bonander@gmail.com>; Chloe Ross <orangesnowfox@gmail.com>; Daniel Akhterov <akhterovd@gmail.com>
-sqlx-postgres 0.9.0 | MIT OR Apache-2.0 | no license file in the crate; authors: Ryan Leckey <leckey.ryan@gmail.com>; Austin Bonander <austin.bonander@gmail.com>; Chloe Ross <orangesnowfox@gmail.com>; Daniel Akhterov <akhterovd@gmail.com>
-sqlx-sqlite 0.9.0 | MIT OR Apache-2.0 | texts 104, 105
+sqlx-macros 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
+  Copyright (C) SQLx Contributors
+sqlx-macros-core 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
+  Copyright (C) SQLx Contributors
+sqlx-mysql 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
+  Copyright (C) SQLx Contributors
+sqlx-postgres 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
+  Copyright (C) SQLx Contributors
+sqlx-sqlite 0.9.1 | MIT OR Apache-2.0 | texts 104, 105
   Copyright (C) SQLx Contributors
 sse-stream 0.2.5 | MIT OR Apache-2.0 | texts 1, 8
   Copyright (c) 2024 4t145
