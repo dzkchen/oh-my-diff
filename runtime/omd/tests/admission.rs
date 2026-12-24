@@ -286,8 +286,12 @@ fn explicit_resume_restarts_the_wall_clock() {
 
 fn records(evidence: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut paths = std::fs::read_dir(evidence)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
+        .unwrap_or_else(|err| panic!("read {}: {err}", evidence.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|err| panic!("read ledger entry: {err}"))
+                .path()
+        })
         .collect::<Vec<_>>();
     paths.sort();
     paths

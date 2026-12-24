@@ -9,6 +9,15 @@ use codex_omd::ModStore;
 use std::path::Path;
 use std::time::Duration;
 
+fn sampling_model() -> Arc<codex_protocol::openai_models::CatalogModel> {
+    Arc::new(codex_protocol::openai_models::CatalogModel {
+        origin: codex_protocol::openai_models::ModelOrigin::ExplicitConfig,
+        model: Arc::new(codex_models_manager::model_info::model_info_from_slug(
+            "test-model",
+        )),
+    })
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     core: Arc<Core>,
@@ -945,7 +954,7 @@ async fn tool_interceptors_wrap_execution_answer_synthetically_and_keep_the_orig
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -1202,7 +1211,7 @@ async fn tool_retries_and_mod_calls_redispatch_through_the_turn_invoker() {
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -1435,7 +1444,7 @@ async fn tools_original_keeps_the_complete_output_past_the_interceptor_cap() {
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -1744,7 +1753,7 @@ async fn replacement_over_the_core_limit_is_dropped_with_a_diagnostic() {
     };
     static BIG: std::sync::LazyLock<ToolName> = std::sync::LazyLock::new(|| ToolName::plain("big"));
     mods.intercept_tool(ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -4342,7 +4351,7 @@ async fn agent_definitions_are_offered_wrapped_and_observed_without_control() {
             arguments: arguments.to_owned(),
         }));
         ToolStartInput {
-            sampling_model: "test-model",
+            sampling_model: sampling_model(),
             serving_assessment: None,
             guardian_probe: None,
             session_store: &session_store,
@@ -5000,7 +5009,7 @@ async fn model_spawns_are_refused_past_the_depth_and_concurrency_limits() {
                 arguments: r#"{"message":"go"}"#.to_owned(),
             };
             mods.intercept_tool(ToolStartInput {
-                sampling_model: "test-model",
+                sampling_model: sampling_model(),
                 serving_assessment: None,
                 guardian_probe: None,
                 session_store,
