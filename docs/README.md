@@ -42,8 +42,6 @@ These docs describe the `main` branch, which can be ahead of the current release
 | --- | --- |
 | Change OMD, its mods or its docs | [Contributing](../CONTRIBUTING.md) |
 | Choose checks for my diff | [Check your change](../CONTRIBUTING.md#check-your-change) |
-| Follow code conventions and update generated files | [Code conventions](contributing/code-style.md) |
-| Design a terminal view or review a visible change | [Terminal UI style guide](STYLEGUIDE.md) |
 | Run or add tests | [Tests](../tests/README.md) |
 | Give a coding agent the repository rules | [Agent instructions](../AGENTS.md) |
 | Report a security problem | [Security](../SECURITY.md) |
