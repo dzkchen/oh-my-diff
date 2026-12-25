@@ -430,6 +430,40 @@ impl WorkspaceTransaction {
     }
 }
 
+type Walked = (
+    Result<ignore::DirEntry, ignore::Error>,
+    Option<io::Result<FileStatus>>,
+);
+
+fn indexed_name(repository: &Path, path: &Path) -> Option<String> {
+    portable(path.strip_prefix(repository).ok()?).filter(|name| !name.contains('\\'))
+}
+
+fn walk(repository: &Path, builder: &mut ignore::WalkBuilder, max_files: usize) -> Vec<Walked> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let files = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    builder.threads(threads).build_parallel().run(|| {
+        let sender = sender.clone();
+        let files = &files;
+        Box::new(move |entry| {
+            let status = entry
+                .as_ref()
+                .ok()
+                .map(|entry| FileStatus::at(entry.path()));
+            let file = matches!((&entry, &status), (Ok(entry), Some(Ok(status)))
+                if status.is_file() && indexed_name(repository, entry.path()).is_some());
+            let _ = sender.send((entry, status));
+            if file && files.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= max_files {
+                return ignore::WalkState::Quit;
+            }
+            ignore::WalkState::Continue
+        })
+    });
+    drop(sender);
+    receiver.into_iter().collect()
+}
+
 fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
     match error {
         ignore::Error::WithPath { path, .. } => Some(path),
@@ -439,6 +473,33 @@ fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
 }
 
 impl WorkspaceIndex {
+    /// Callers waiting on one repository share a capture, but only one that started after they asked.
+    pub fn shared(repository: &Path) -> SharedIndex {
+        let asked = std::time::Instant::now();
+        let slot = CAPTURES
+            .lock()
+            .map_err(|_| "workspace_capture_poisoned")?
+            .entry(repository.to_path_buf())
+            .or_default()
+            .clone();
+        let mut latest = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (started, index) = match latest.take() {
+            Some((started, index)) if started > asked => (started, index),
+            _ => (
+                std::time::Instant::now(),
+                Self::capture(repository, INDEX_FILES, INDEX_BYTES)
+                    .map(std::sync::Arc::new)
+                    .map_err(|error| error.to_string()),
+            ),
+        };
+        if std::sync::Arc::strong_count(&slot) > 2 {
+            *latest = Some((started, index.clone()));
+        }
+        index
+    }
+
     pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
         if !repository.is_absolute() || crate::canonical(repository)? != repository {
             return Err(invalid("repository must be canonical"));
@@ -453,7 +514,8 @@ impl WorkspaceIndex {
             .map_or(0, |now| now.as_secs() as i64 - 2);
         let mut found = Vec::new();
         let mut bytes = 0_usize;
-        let walker = ignore::WalkBuilder::new(repository)
+        let mut builder = ignore::WalkBuilder::new(repository);
+        builder
             .hidden(false)
             .git_global(false)
             .require_git(false)
@@ -462,8 +524,7 @@ impl WorkspaceIndex {
                 entry.depth() == 0
                     || !entry.file_name().eq_ignore_ascii_case(".git")
                         && entry.file_name() != ".omd"
-            })
-            .build();
+            });
         let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
         let mut unreadable = BTreeSet::new();
         let mut denied = |path: &Path, error: &io::Error| {
@@ -477,7 +538,7 @@ impl WorkspaceIndex {
             }
             skipped
         };
-        for entry in walker {
+        for (entry, status) in walk(repository, &mut builder, max_files) {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) if error.io_error().is_some_and(gone) => continue,
@@ -491,16 +552,14 @@ impl WorkspaceIndex {
                 Err(error) => return Err(io::Error::other(error)),
             };
             let path = entry.path();
-            let status = match FileStatus::at(path) {
-                Ok(status) => status,
-                Err(error) if gone(&error) || denied(path, &error) => continue,
-                Err(error) => return Err(error),
+            let status = match status {
+                Some(Ok(status)) => status,
+                Some(Err(error)) if gone(&error) || denied(path, &error) => continue,
+                Some(Err(error)) => return Err(error),
+                None => continue,
             };
             if status.is_file() {
-                let name = path
-                    .strip_prefix(repository)
-                    .map_err(|_| invalid("workspace path escaped repository"))?;
-                let Some(name) = portable(name).filter(|name| !name.contains('\\')) else {
+                let Some(name) = indexed_name(repository, path) else {
                     continue;
                 };
                 bytes = bytes.saturating_add(status.size() as usize);
@@ -574,6 +633,10 @@ type Stamped = BTreeMap<String, (Changed, String)>;
 /// Content hashes keyed by size, ctime and inode, so unchanged files are not reread.
 static HASHES: std::sync::Mutex<BTreeMap<PathBuf, std::sync::Arc<Stamped>>> =
     std::sync::Mutex::new(BTreeMap::new());
+pub type SharedIndex = Result<std::sync::Arc<WorkspaceIndex>, String>;
+type Capture = std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, SharedIndex)>>>;
+static CAPTURES: std::sync::Mutex<BTreeMap<PathBuf, Capture>> =
+    std::sync::Mutex::new(BTreeMap::new());
 static RECORDED: std::sync::Mutex<BTreeMap<PathBuf, Vec<RecordedChange>>> =
     std::sync::Mutex::new(BTreeMap::new());
 
@@ -621,25 +684,17 @@ pub fn inside_repository(path: &Path, launch: &Path) -> bool {
     path.starts_with(launch) && git_work_tree(launch).is_some()
 }
 
-pub fn change_baseline(repository: &Path) -> Option<io::Result<WorkspaceIndex>> {
+pub fn change_baseline(repository: &Path) -> Option<SharedIndex> {
     (OBSERVED
         .lock()
         .is_ok_and(|repositories| repositories.contains(repository))
         && workspace_scoped(repository))
-    .then(|| WorkspaceIndex::capture(repository, INDEX_FILES, INDEX_BYTES))
+    .then(|| WorkspaceIndex::shared(repository))
 }
 
-pub fn record_workspace_change(
-    repository: &Path,
-    source: &'static str,
-    before: io::Result<WorkspaceIndex>,
-) {
+pub fn record_workspace_change(repository: &Path, source: &'static str, before: SharedIndex) {
     let changes = before
-        .and_then(|before| {
-            WorkspaceIndex::capture(repository, INDEX_FILES, INDEX_BYTES)
-                .map(|after| before.changed(&after))
-        })
-        .map_err(|error| error.to_string());
+        .and_then(|before| WorkspaceIndex::shared(repository).map(|after| before.changed(&after)));
     if changes.as_ref().is_ok_and(Vec::is_empty) {
         return;
     }
@@ -1228,14 +1283,39 @@ mod transaction_tests {
     }
 
     #[test]
-    fn workspace_index_keeps_its_hash_cache_when_a_capture_fails() {
+    fn waiting_callers_share_one_capture_and_a_later_caller_gets_a_new_one() {
         let directory = tempfile::tempdir().unwrap();
         let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("a.txt"), "one\n").unwrap();
-        WorkspaceIndex::capture(&root, 1, 1024).unwrap();
+        let slot = CAPTURES
+            .lock()
+            .unwrap()
+            .entry(root.clone())
+            .or_default()
+            .clone();
+        let running = slot.lock().unwrap();
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                let root = root.clone();
+                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
+            })
+            .collect();
+        while std::sync::Arc::strong_count(&slot) < 5 {
+            std::thread::yield_now();
+        }
+        drop(running);
+        let shared: Vec<_> = waiting
+            .into_iter()
+            .map(|caller| caller.join().unwrap())
+            .collect();
+        assert!(
+            shared
+                .iter()
+                .all(|index| std::sync::Arc::ptr_eq(index, &shared[0]))
+        );
         fs::write(root.join("b.txt"), "two\n").unwrap();
-        assert!(WorkspaceIndex::capture(&root, 1, 1024).is_err());
-        assert!(HASHES.lock().unwrap().contains_key(&root));
+        let later = WorkspaceIndex::shared(&root).unwrap();
+        assert_eq!(shared[0].changed(&later).len(), 1);
     }
 
     #[test]
@@ -1319,6 +1399,7 @@ mod transaction_tests {
         .unwrap();
         let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
         assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
+        assert!(WorkspaceIndex::capture(&root, 0, 1024).is_err());
     }
 
     #[test]

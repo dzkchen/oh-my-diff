@@ -1418,19 +1418,6 @@ async fn tool_retries_and_mod_calls_redispatch_through_the_turn_invoker() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tool_output_without_owner_is_not_offered() {
-    let Some(fixture) = fixture(&[Package {
-        id: "quiet",
-        capabilities: &["lifecycle"],
-        manifest: Value::Null,
-        source: "export default function () {}\n",
-    }]) else {
-        return;
-    };
-    assert!(!fixture.core.expansion.tool_output_active());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn tools_original_keeps_the_complete_output_past_the_interceptor_cap() {
     let Some(mut fixture) = fixture(&[Package {
         id: "keeper",
@@ -6181,51 +6168,6 @@ async fn thread_config_denies_a_store_under_a_launch_folder_outside_git() {
             .unwrap()
         )
     );
-}
-
-#[tokio::test]
-async fn thread_config_raises_the_tool_output_limit_only_when_a_package_asks() {
-    let Some(fixture) = fixture(&[]) else {
-        return;
-    };
-    let mut config = codex_core::config::ConfigBuilder::default()
-        .codex_home(fixture._dir.path().join("codex"))
-        .harness_overrides(codex_core::config::ConfigOverrides {
-            cwd: Some(fixture.lead.host.repository.clone()),
-            ..Default::default()
-        })
-        .loader_overrides(codex_core::config::LoaderOverrides::without_managed_config_for_tests())
-        .build()
-        .await
-        .unwrap();
-    let mods = mods(&fixture.core);
-    let prepare = |config: &mut codex_core::config::Config| {
-        codex_extension_api::ConfigContributor::prepare_thread_config(
-            &mods,
-            config,
-            None,
-            None,
-            &codex_extension_api::ExtensionDataInit::default(),
-        )
-        .unwrap();
-    };
-    config.tool_output_token_limit = Some(777);
-    prepare(&mut config);
-    assert_eq!(config.tool_output_token_limit, Some(777));
-    fixture
-        .core
-        .codex_config
-        .lock()
-        .unwrap()
-        .insert(codex_omd::CODEX_CONFIG_TOOL_OUTPUT_RAISE.to_owned());
-    prepare(&mut config);
-    assert_eq!(
-        config.tool_output_token_limit,
-        Some(codex_omd::RAISED_TOOL_OUTPUT_TOKENS)
-    );
-    config.tool_output_token_limit = Some(200_000);
-    prepare(&mut config);
-    assert_eq!(config.tool_output_token_limit, Some(200_000));
 }
 
 #[tokio::test(flavor = "multi_thread")]

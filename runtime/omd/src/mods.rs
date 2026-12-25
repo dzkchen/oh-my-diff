@@ -3413,6 +3413,20 @@ type CallbackVerdict = (
 mod reload_tests;
 
 impl Loaded {
+    fn session_activated(&self) -> bool {
+        self.package
+            .compatibility
+            .required_features
+            .iter()
+            .any(|feature| feature == "session_activation_v1")
+    }
+
+    fn observes_in_order(&self) -> bool {
+        self.session_activated()
+            || !self.package.requires.is_empty()
+            || !self.package.services.imports.is_empty()
+    }
+
     fn inspected(&self) -> Self {
         Self {
             state: self.state.clone(),
@@ -3894,6 +3908,7 @@ fn request_path(event: &str, payload: &Value) -> Option<&'static str> {
 /// `time.sleep` waits outside the runtime lock and wakes early when the callback is cancelled.
 fn sleep(
     access: &mut Access<'_>,
+    event: &str,
     arguments: &Value,
     virtual_time_ms: Option<u64>,
     active: &dyn Fn() -> bool,
@@ -3907,9 +3922,9 @@ fn sleep(
     if virtual_time_ms.is_some() {
         return Ok(json!({"slept_ms": ms, "cancelled": false}));
     }
-    if matches!(access, Access::Held(_)) {
+    if matches!(access, Access::Held(_)) || matches!(event, "tool_call" | "agent" | "contract") {
         return Err(failure(
-            "time_sleep_unavailable: this callback holds the mod runtime",
+            "time_sleep_unavailable: other work waits for this callback",
         ));
     }
     let started = Instant::now();
@@ -4039,7 +4054,7 @@ fn invoke(
                             "time_sleep_unavailable: {surface} runs on the request path"
                         )));
                     }
-                    return sleep(&mut *access, &call.arguments, invocation.virtual_time_ms, active);
+                    return sleep(&mut *access, event, &call.arguments, invocation.virtual_time_ms, active);
                 }
                 if matches!(event, "terminal" | "component") {
                     return host(id, call);
@@ -4259,6 +4274,36 @@ pub fn invoke_shared(
         payload,
         options,
     )
+}
+
+/// Runs observers without host access side by side, holding the runtime lock only to start and finish each one.
+pub fn observe_shared(runtime: &Mutex<ModHost>, event: &str, payload: &Value) {
+    let Ok(mut host) = runtime.lock() else {
+        return;
+    };
+    let ids = host.event_ids(event);
+    if ids.iter().any(|id| host.loaded[id].observes_in_order()) {
+        let _ = host.event(event, payload.clone(), ModInvokeOptions::default());
+        return;
+    }
+    let generation = host.generation;
+    drop(host);
+    let thread = bound_thread();
+    concurrently(ids, &|| true, |id, active| {
+        let _thread = StateThread::enter(thread.clone());
+        let _ = invoke_shared(
+            runtime,
+            &id,
+            generation,
+            event,
+            "",
+            payload.clone(),
+            ModInvokeOptions {
+                active,
+                ..ModInvokeOptions::default()
+            },
+        );
+    });
 }
 
 pub fn event_shared(
@@ -4612,13 +4657,7 @@ impl ModHost {
         let Some(loaded) = self.loaded.get(id) else {
             return Ok(None);
         };
-        if !loaded
-            .package
-            .compatibility
-            .required_features
-            .iter()
-            .any(|feature| feature == "session_activation_v1")
-        {
+        if !loaded.session_activated() {
             return Ok(None);
         }
         let Some(thread) = thread else {

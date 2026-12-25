@@ -250,6 +250,10 @@ fn independent_component_uses_scoped_data_context_and_cli_dispatch() {
         )
         .unwrap();
     assert!(context["text"].as_str().unwrap().contains("fixture-fact"));
+    if cfg!(windows) {
+        // The rest lists sessions, which Windows refuses.
+        return;
+    }
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_omd"))
             .args([

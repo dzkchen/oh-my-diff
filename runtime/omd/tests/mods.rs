@@ -4077,6 +4077,74 @@ fn timer_data_cannot_schedule_work_during_rendering() {
 }
 
 #[test]
+fn unrelated_tool_call_observers_overlap_and_dependent_ones_keep_their_order() {
+    let source = "export default api => { api.on('tool_call', () => { \
+        const nap = api.host.tryCall('time.sleep', {ms: 1}); \
+        api.state.set({at: Date.now(), nap: nap.error}); \
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); }); \
+        api.command('seen', () => api.state.get()); }";
+    let capabilities = ["middleware", "events", "commands", "store"];
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    for requires in [&[][..], &["fixture"]] {
+        let (temp, store, _) = fixture(source, &capabilities);
+        let root = codex_omd::canonical(temp.path()).unwrap();
+        let other = packaged(&root, "other", "other", source, &capabilities, requires);
+        trust(&store, &other, &capabilities);
+        let runtime = std::sync::Mutex::new(host(&temp));
+        let payload = json!({"call_id":"c","agent_id":null,"tool":"shell","arguments":{}});
+        codex_omd::observe_shared(&runtime, "tool_call", &payload);
+        let mut runtime = runtime.into_inner().unwrap();
+        let generation = runtime.generation();
+        let started = ["fixture", "other"].map(|id| {
+            let seen = runtime
+                .invoke(
+                    id,
+                    generation,
+                    "command",
+                    "seen",
+                    Value::Null,
+                    ModInvokeOptions::default(),
+                )
+                .unwrap();
+            assert!(
+                seen["nap"]
+                    .as_str()
+                    .is_some_and(|error| error.contains("time_sleep_unavailable")),
+                "{seen}"
+            );
+            seen["at"].as_i64().unwrap()
+        });
+        let overlapped = started[1] - started[0] < 600;
+        assert_eq!(
+            overlapped,
+            requires.is_empty() && cores > 1,
+            "{requires:?} {started:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reply_cut_inside_an_emoji_reaches_the_host_with_a_replacement_character() {
+    let (temp, _, _) = fixture(
+        "export default api => api.command('cut', () => ({display: 'a' + '😀'.slice(0, 1) + '\\\\ud83d 😀'}));",
+        &["commands"],
+    );
+    let mut runtime = host(&temp);
+    let generation = runtime.generation();
+    let reply = runtime
+        .invoke(
+            "fixture",
+            generation,
+            "command",
+            "cut",
+            Value::Null,
+            ModInvokeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(reply["display"], "a\u{fffd}\\ud83d 😀");
+}
+
+#[test]
 fn time_sleep_releases_the_runtime_and_wakes_on_cancellation() {
     let (temp, _, _) = fixture(
         "export default api => { api.command('nap', () => api.time.sleep(300)); api.command('doze', () => api.time.sleep(5000)); api.intercept('command_list', async (e, next) => { await api.time.sleep(10); return next(e); }); api.intercept('composer_edit', async (e, next) => { await api.time.sleep(10); return next(e); }); }",

@@ -374,7 +374,12 @@ fn access_list(path: &Path) -> String {
         LocalFree(text.cast());
         copy
     };
-    text.replace(super::access::user_sid().unwrap(), "USER")
+    let user = super::access::user_sid().unwrap();
+    if user.ends_with("-500") {
+        // The built-in administrator has an alias.
+        return text.replace(";LA)", ";USER)");
+    }
+    text.replace(user, "USER")
 }
 
 /// A folder everyone may use, whose files and folders inherit that.

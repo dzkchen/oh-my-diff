@@ -221,7 +221,7 @@ mod tests {
             ));
         }
         assert!(!trusted("/Users/me/work/repo/bin/tool"));
-        let temporary = std::env::temp_dir().join("tool");
+        let temporary = crate::canonical(&std::env::temp_dir()).unwrap().join("tool");
         assert!(!trusted(temporary.to_str().unwrap()));
         assert!(!trusted("/Users/me/tools/tool"));
         assert!(trusted("/Users/me/read-only/tool"));
@@ -254,8 +254,11 @@ mod tests {
             let program = crate::canonical(program).unwrap_or_else(|_| program.to_owned());
             agent_writable(&program, &program, Path::new(r"C:\repo"), &|_| true)
         };
-        assert!(!needs_pin(Path::new(r"C:\WINDOWS\system32\where.exe")));
-        assert!(!needs_pin(Path::new(r"c:\windows\SysWOW64\where.exe")));
+        // In a terminal run as administrator, the agent could change these too.
+        let administrator = std::fs::read_dir(r"C:\Windows\System32\config").is_ok();
+        for program in [r"C:\WINDOWS\system32\where.exe", r"c:\windows\SysWOW64\where.exe"] {
+            assert_eq!(needs_pin(Path::new(program)), administrator, "{program}");
+        }
         for program in [
             r"C:\Windows\System32\spool\drivers\color\tool.exe",
             r"C:\Tools\tool.exe",

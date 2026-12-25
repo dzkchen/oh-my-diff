@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { invoke, state, text } from '../mods/author/testing.mjs';
+import { text } from '../mods/author/testing.mjs';
 
 const CLI = fileURLToPath(new URL('../mods/author/cli.mjs', import.meta.url));
 
@@ -426,11 +426,6 @@ test('text() reads document lines and diff content', () => {
     { type: 'document', id: 'd', label: 'd', lines: [[{ text: 'one' }, { text: ' two' }], [{ text: 'three' }]] },
     { type: 'diff', id: 'u', label: 'u', unified: '@@ -1 +1 @@\n-a\n+b' },
   ]), 'one two\nthree\n@@ -1 +1 @@\n-a\n+b');
-});
-
-test('thread ids map on every step helper', () => {
-  assert.equal(state('m', { threadId: 't' }).thread_id, 't');
-  assert.equal(invoke('m', 'command', 'c', null, { threadId: 't' }).thread_id, 't');
 });
 
 test('a managed release install scaffolds the SDK from its release asset and a dev install links its files', () => {

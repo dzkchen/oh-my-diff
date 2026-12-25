@@ -2240,7 +2240,7 @@ mod windows_tests {
             &Caller {
                 id: "fixture",
                 source_sha256: &"a".repeat(64),
-                capabilities: &["exec".to_owned()],
+                capabilities: &["exec".to_owned(), "fs.read".to_owned(), "fs.write".to_owned()],
                 exec_environment: &[],
                 os_access: None,
                 fs_access: None,

@@ -31,6 +31,6 @@ export const wrap = (text: string, max: number) => text.split('\n').flatMap(raw 
 export const pick = (table: Record<string, string>, key = '') => Object.hasOwn(table, key) ? table[key] : undefined;
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 export const decode = (raw: string) => fit(raw.trim().replace(/^"([\s\S]*)"$/, '$1').replace(/^\x60([\s\S]*)\x60$/, '$1').replace(/<br\s*\/?>/gi, '\n')
-  .replace(/[&#]#?(\w{1,8});/g, (all, name: string) => /^\d+$/.test(name) ? Number(name) <= 0x10ffff ? String.fromCodePoint(Number(name)) : all : pick(ENTITIES, name) ?? all)
+  .replace(/[&#]#?(\w{1,8});/g, (all, name: string) => /^\d+$/.test(name) ? Number(name) <= 0x10ffff && !(Number(name) >= 0xd800 && Number(name) <= 0xdfff) ? String.fromCodePoint(Number(name)) : all : pick(ENTITIES, name) ?? all)
   .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ''), 240);
 export const label = (raw: string) => wrap(decode(raw), 28);

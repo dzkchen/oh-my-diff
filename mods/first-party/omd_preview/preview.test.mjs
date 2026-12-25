@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callback } from '../../../tests/mod_runner.mjs';
+import { decode } from './text.ts';
 
 const mod = new URL('./', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('mod.json', mod), 'utf8'));
@@ -337,4 +338,8 @@ test('failed watched renders retry unchanged source, including the initial rende
     renderFails = false;
     if (repository) rmSync(repository, { recursive: true, force: true });
   }
+});
+
+test('a numeric entity for half a character stays as written', () => {
+  assert.equal(decode('&#55357; &#128512;'), '&#55357; 😀');
 });

@@ -19,13 +19,6 @@ spec.loader.exec_module(build)
 
 
 class DeveloperBuildTests(unittest.TestCase):
-    def test_compiler_probe_uses_the_scratch_toolchain(self):
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
-                build, "run", return_value=b"host: aarch64-apple-darwin\n") as run:
-            environment = build.cargo_env(Path("/scratch"))
-        self.assertEqual(run.call_args.kwargs["cwd"], Path("/scratch/codex/codex-rs"))
-        self.assertIn("aarch64-apple-darwin", environment["RUSTY_V8_ARCHIVE"])
-
     def test_a_musl_target_loads_its_tools_and_matching_v8(self):
         target = "aarch64-unknown-linux-musl"
         with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(

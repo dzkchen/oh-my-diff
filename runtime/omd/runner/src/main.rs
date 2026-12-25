@@ -124,7 +124,30 @@ fn single_line(frame: String) -> String {
         eprintln!("Error: invalid_runner_frame");
         std::process::exit(1);
     }
-    frame
+    well_formed(frame)
+}
+
+/// `JSON.stringify` escapes only a string's unpaired surrogates, which the host's parser refuses; each becomes U+FFFD.
+fn well_formed(frame: String) -> String {
+    if !frame.contains("\\ud") {
+        return frame;
+    }
+    let mut bytes = frame.into_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        if matches!(
+            bytes.get(at + 1..at + 6),
+            Some([b'u', b'd', b'8'..=b'9' | b'a'..=b'f', _, _])
+        ) {
+            bytes[at + 2..at + 6].copy_from_slice(b"fffd");
+        }
+        at += 2;
+    }
+    String::from_utf8(bytes).unwrap_or_default()
 }
 
 struct Watchdog {

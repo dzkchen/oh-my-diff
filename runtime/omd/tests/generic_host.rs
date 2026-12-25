@@ -2315,25 +2315,29 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         os_access: Some(&offline),
         ..caller(&capabilities, &[], Origin::Tool)
     };
-    let read = json!({"program": "cat", "argv": [outside.join("dummy-secret")], "sandbox": "none"});
-    if cfg!(windows) {
-        assert_eq!(refused(&offline, read), "exec_sandbox_unavailable");
-        return;
-    }
-    let fetched = host
-        .call(
-            &offline,
-            "exec.run",
+    let secret = outside.join("dummy-secret");
+    let (read, fetch) = if cfg!(windows) {
+        (
+            json!({"program": "findstr", "argv": [".", secret], "sandbox": "none"}),
+            json!({"program": "curl", "argv": ["-sm", "2", "http://1.1.1.1"], "sandbox": "none"}),
+        )
+    } else {
+        (
+            json!({"program": "cat", "argv": [secret], "sandbox": "none"}),
             json!({"program": "/usr/bin/nc", "argv": ["-z", "-w", "2", "1.1.1.1", "443"], "sandbox": "none"}),
         )
-        .unwrap();
+    };
+    let fetched = host.call(&offline, "exec.run", fetch).unwrap();
     assert_ne!(
         fetched["exit_code"], 0,
         "os_access.network false denies IP networking"
     );
     assert_eq!(
-        host.call(&offline, "exec.run", read).unwrap()["stdout"],
-        "isolated dummy secret\n",
+        host.call(&offline, "exec.run", read).unwrap()["stdout"]
+            .as_str()
+            .unwrap()
+            .trim_end(),
+        "isolated dummy secret",
         "denying the network still leaves user-readable files exposed"
     );
     assert!(repository.exists());

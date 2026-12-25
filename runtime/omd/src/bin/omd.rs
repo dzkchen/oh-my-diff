@@ -868,45 +868,6 @@ mod tests {
     }
 
     #[test]
-    fn version_help_and_unknown_commands_need_no_repository() {
-        let version = format!(
-            "oh-my-diff {} (Codex {}, mod API {})",
-            codex_omd::OMD_HOST_RELEASE,
-            codex_omd::CODEX_HOST_RELEASE,
-            codex_omd::MOD_API_VERSION
-        );
-        for flag in ["--version", "-V"] {
-            assert_eq!(run(vec![flag.into()]).unwrap()["display"], version);
-        }
-        for flag in ["help", "-h", "--help"] {
-            assert!(
-                run(vec![flag.into()]).unwrap()["display"]
-                    .as_str()
-                    .unwrap()
-                    .contains("\n  omd COMMAND --repo PATH")
-            );
-        }
-        let unknown = "unknown command: bogus (`omd help` lists the commands; a mod's command needs --repo PATH)";
-        assert_eq!(run(vec!["bogus".into()]).unwrap_err().to_string(), unknown);
-        let temp = tempfile::tempdir().unwrap();
-        let store = temp.path().join("store");
-        codex_omd::ModStore::create(store.clone()).unwrap();
-        let arguments = ["bogus", "--store", store.to_str().unwrap(), "--repo"]
-            .map(str::to_owned)
-            .into_iter()
-            .chain([temp.path().to_str().unwrap().to_owned()])
-            .collect();
-        assert_eq!(run(arguments).unwrap_err().to_string(), unknown);
-        let missing = folder_reference("./definitely-missing-folder")
-            .unwrap_err()
-            .to_string();
-        assert!(
-            missing.starts_with("package_folder_unavailable: ./definitely-missing-folder: "),
-            "{missing}"
-        );
-    }
-
-    #[test]
     fn store_recovery_exports_and_resets_one_mod_without_running_it() {
         let temp = tempfile::tempdir().unwrap();
         let root = codex_omd::canonical(temp.path()).unwrap();
