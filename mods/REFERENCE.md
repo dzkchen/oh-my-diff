@@ -317,7 +317,8 @@ host-operation provenance.
 ### Composition order
 
 Dependencies run before consumers, and remaining mods use lexical id order. Project scope shadows user scope. A selection doesn't inherit state or grants from the selection it shadows. Observers compose in
-that order. Interceptors follow the [interceptor order](reference/interceptors.md#interceptor-order).
+that order, except that `tool_call`, `agent` and `contract` observers run side by side when none of the mods observing
+the event has `requires`, imports a service or uses `session_activation_v1`. Interceptors follow the [interceptor order](reference/interceptors.md#interceptor-order).
 
 Exclusive replacements, contract ids, service providers and namespaced tools fail closed when contested. Native
 permissions, credentials, accounting, cancellation, evidence, workflow enforcement and provider authorization stay
@@ -4955,7 +4956,7 @@ Where `time.sleep` is unavailable:
 
 | Callbacks | Result |
 | --- | --- |
-| Callbacks that run with the runtime lock, except in offline test steps | `time_sleep_unavailable` |
+| `tool_call`, `agent` and `contract` observers and callbacks that run with the runtime lock, except in offline test steps | `time_sleep_unavailable` |
 | Render, `terminal`, `command_list`, `config_list`, `tool_specs`, `agent_offers`, `admission`, `composer_edit`, `composer_key`, `component_change` and `history_persist` callbacks, which run without host operations | `host_operation_unavailable` |
 | `model_request`, `model_send` and `response_stream` interceptors, which run on the request path | `time_sleep_unavailable` |
 

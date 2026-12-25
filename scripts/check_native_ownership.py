@@ -241,9 +241,11 @@ def identifier_pattern(identifiers):
     for identifier in identifiers:
         parts = tuple(re.split(r"[^A-Za-z0-9]+", identifier))
         for form in {parts} | ({parts[1:]} if parts[0] == "omd" and len(parts) > 2 else set()):
-            forms.add(rf"(?<![A-Za-z0-9]){'[_-]'.join(map(re.escape, form))}(?![A-Za-z0-9])")
-            forms.add(rf"(?<![A-Za-z0-9]){''.join(part.capitalize() for part in form)}(?![A-Za-z0-9])")
-    return re.compile("|".join(sorted(forms, key=lambda form: (-len(form), form))))
+            forms.add("[_-]".join(map(re.escape, form)))
+            forms.add("".join(part.capitalize() for part in form))
+    first = "".join(sorted({form[0] for form in forms}))
+    body = "|".join(sorted(forms, key=lambda form: (-len(form), form)))
+    return re.compile(rf"(?<![A-Za-z0-9])(?=[{first}])(?:{body})(?![A-Za-z0-9])")
 
 
 def patched(root, identifiers):

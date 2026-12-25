@@ -106,10 +106,8 @@ function secret(value: string): boolean {
   });
 }
 
-function bytes(value: string): Uint8Array {
-  const encoded = encodeURIComponent(value).replace(/%([0-9A-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-  return Uint8Array.from(encoded, character => character.charCodeAt(0));
-}
+const utf8 = new TextEncoder();
+const bytes = (value: string) => utf8.encode(value);
 
 async function digest(value: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', bytes(value) as BufferSource);

@@ -11,7 +11,7 @@ const LABEL = 120;
 const SKIP = /^(write_stdin|wait|update_plan|clocksleep)$/;
 const HEAD = 1024;
 const TAIL = 512;
-const VOLATILE = /^\[omd_output_budget:.*$|\bout_[0-9a-f]{12}\b|^(Chunk ID|Wall time):.*$|"(chunk_id|wall_time_seconds)":\s*("[^"]*"|[\d.e-]+)|\d+(\.\d+)?\s*(ms|s|sec|seconds)\b/gm;
+const VOLATILE = /^\[omd_output_budget:.*$|\bout_[0-9a-f]{12}\b|^(Chunk ID|Wall time):.*$|"(chunk_id|wall_time_seconds)":\s*("[^"]*"|[\d.e-]+)|(?<!\d)\d+(\.\d+)?\s*(ms|s|sec|seconds)\b/gm;
 
 const EDIT_TOOL = /^apply_patch$|(^|_)(edit|write|create|replace)(_file|_editor)?$/;
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;

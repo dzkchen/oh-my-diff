@@ -362,7 +362,7 @@ export default function activate(api: ModAPI) {
     if (!NAME.test(name)) return 'Profile names use lowercase letters, digits, _ or - (at most 32).';
     if (accounts.some(account => account.name === name)) return `Profile ${name} already exists.`;
     if (profiles.length >= MODELS) return `At most ${MODELS} profiles fit in /model; remove one first.`;
-    if (kindName === 'provider' && !origin(url)) return 'The endpoint must be an https URL.';
+    if (kindName === 'provider' && !origin(url)) return 'The endpoint must be an https URL without a user name or password.';
     const local = kindName === 'ollama';
     const address = (url || 'http://localhost:11434').trim().replace(/\/+$/, '');
     const served = /^[a-z]+:\/\//i.test(address) ? address : `http://${address}`;

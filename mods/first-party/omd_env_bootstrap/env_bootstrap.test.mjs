@@ -61,4 +61,5 @@ test('the file listing keeps names with spaces or glob characters whole', () => 
   const { stdout } = spawnSync('sh', ['-s'], { input: SNAPSHOT, cwd: dir, encoding: 'utf8' });
   rmSync(dir, { recursive: true });
   assert.match(stdout, /^files \(2\): \* my notes\.txt$/m);
+  assert.match(stdout, /^toolchains: (.*; )?node \d+\.\d+/m);
 });

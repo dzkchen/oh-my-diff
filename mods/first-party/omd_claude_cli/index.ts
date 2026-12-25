@@ -35,12 +35,12 @@ const NODE_MISSING = 'Node.js was not found on PATH. Install it with your packag
 const nodeError = (error: string) => error.startsWith('exec_program_unavailable') ? NODE_MISSING : error;
 const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const cliEnvSource = `const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !${CLI_ENV_OVERRIDE}.test(name)));`;
-const probe = `const { spawnSync } = await import('node:child_process');
-const run = (argv, dir, timeout = 10000) => { ${cliEnvSource} if (dir) env.CLAUDE_CONFIG_DIR = dir;
-  return spawnSync('claude', argv, { encoding: 'utf8', timeout, env }); };
-const version = run(['--version'], '');
-const auth = JSON.parse(process.argv[2]).map(dir => version.status === 0 ? run(['auth', 'status'], dir) : null);
-console.log(JSON.stringify({ version: version.status === 0 ? version.stdout.trim() : null, auth: auth.map(run => run?.status === 0 ? run.stdout : null) }));`;
+const probe = `const { execFile } = await import('node:child_process');
+const run = (argv, dir) => new Promise(done => { ${cliEnvSource} if (dir) env.CLAUDE_CONFIG_DIR = dir;
+  execFile('claude', argv, { encoding: 'utf8', timeout: 10000, env }, (error, stdout) => done(error ? null : stdout)).stdin?.end(); }).catch(() => null);
+const version = await run(['--version'], '');
+const auth = await Promise.all(JSON.parse(process.argv[2]).map(dir => version === null ? null : run(['auth', 'status'], dir)));
+console.log(JSON.stringify({ version: version === null ? null : version.trim(), auth }));`;
 const loginScript = `const { spawn } = await import('node:child_process');
 ${cliEnvSource}
 if (process.argv[2]) env.CLAUDE_CONFIG_DIR = process.argv[2];
