@@ -228,3 +228,7 @@ test('a cancelled merged step fails instead of returning partial results', { ski
   assert.deepEqual(runScenario(directory, hostOperations({ 'tools.invoke': [reply, reply] }), { steps: [step()] }).steps[0].value, { c0: { output: 'ok', success: true }, c1: { output: 'ok', success: true } });
   assert.throws(() => runScenario(directory, hostOperations({ 'tools.invoke': [reply, reply] }), { steps: [step({ cancelled: true })] }), /callback_cancelled/);
 });
+
+test('batch skips malformed calls, which the host passes through unchecked', () => {
+  for (const calls of [null, [null], ['cat a']]) assert.deepEqual(run('tool', 'batch', { calls }).value, {});
+});

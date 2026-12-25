@@ -21,9 +21,10 @@ mk=$(grep -oE '^(test|tests|check|unittest|test-[A-Za-z0-9_-]+)[[:space:]]*:' Ma
 [ -n "$mk" ] && t="$t; make: $mk"
 echo "test:$t" | sed 's/^test:; /test: /'
 if has git && b=$(git rev-parse --abbrev-ref HEAD 2>/dev/null); then echo "git: $b, $(git status --porcelain 2>/dev/null | wc -l | tr -d ' ') changed, last: $(git log -1 --format='%h %s' 2>/dev/null | cut -c1-80)"; else echo "git: none"; fi
-v=; for c in python3 node go cargo rustc java ruby php dotnet gcc; do has $c || continue
-  case $c in go) o=$(go version);; java) o=$(java -version 2>&1);; *) o=$($c --version 2>&1);; esac
-  n=$(echo "$o" | head -1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -1); [ -n "$n" ] || n='?'; v="$v; $c $n"; done
+v=$({ i=10; for c in python3 node go cargo rustc java ruby php dotnet gcc; do i=$((i + 1)); has $c || continue
+  { case $c in (go) o=$(go version);; (java) o=$(java -version 2>&1);; (*) o=$($c --version 2>&1);; esac
+  n=$(echo "$o" | head -1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -1); [ -n "$n" ] || n='?'; echo "$i; $c $n"; } &
+done; wait; } | sort | cut -c3- | tr -d '\n')
 echo "toolchains:$v" | sed 's/^toolchains:; /toolchains: /'
 u=; for c in pip uv poetry pnpm npm yarn bun make cmake mvn gradle bundle rg fd jq git curl docker; do has $c && u="$u $c"; done
 echo "tools:$u"

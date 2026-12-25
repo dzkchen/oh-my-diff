@@ -14,7 +14,7 @@ export type Profile = { name: string; protocol: string; url: string; model: stri
 export const NAME = /^[a-z0-9_-]{1,32}$/;
 export const loopback = (url: string) => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?\//i.test(url);
 export const origin = (url: string) => {
-  const authority = /^https:\/\/([^/?#]+)/i.exec(url)?.[1].toLowerCase();
+  const authority = /^https:\/\/([^/?#@]+)(?:[/?#]|$)/i.exec(url)?.[1].toLowerCase();
   return authority ? `https://${authority.replace(/:443$/, '')}` : null;
 };
 
@@ -46,7 +46,7 @@ export function routeFor(profile: Profile): HostRoute {
   const [input, output] = (profile.paid ?? [0, 0]).map(usd => Math.round(usd * 1_000_000));
   const reservation = profile.paid ? Math.ceil((window * input + profile.max_output * output) / 1_000_000) : 0;
   return { name: profile.name, roles: ['lead'], provider: PROVIDER, model: profile.name, reasoning_effort: profile.effort ?? 'medium',
-    responses_url: `${profile.router}/responses`, data: profile as unknown as Json,
+    responses_url: `${profile.router}/responses`, data: profile,
     rates: { input_microusd_per_million: input, cached_microusd_per_million: input, output_microusd_per_million: output,
       reservation_microusd: reservation, max_output_tokens: profile.max_output, input_token_ceiling: window, included_subscription: !profile.paid } };
 }
@@ -58,4 +58,4 @@ export const serviceFor = (profiles: Profile[]): ServiceGrantUpdate[] => profile
   ? [{ id: PROVIDER, credentials: [...new Set(profiles.map(profile => profile.credential).filter(Boolean))], route: { ...routeFor(profiles[0]), data: undefined } }] : [];
 
 export const profilesOf = (routes: { provider: string; data?: Json }[]): Profile[] =>
-  routes.filter(route => route.provider === PROVIDER && route.data && typeof route.data === 'object').map(route => route.data as unknown as Profile);
+  routes.filter(route => route.provider === PROVIDER && route.data && typeof route.data === 'object').map(route => route.data as Profile);

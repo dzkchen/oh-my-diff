@@ -58,14 +58,15 @@ export const GITHUB_QUERY = `query($owner:String!,$name:String!,$branch:String!,
   + `pullRequests(headRefName:$branch,first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title url state isDraft isCrossRepository reviewDecision mergeStateStatus commits(last:1){nodes{commit{${ROLLUP}}}}}}`
   + `ref(qualifiedName:$ref){target{... on Commit{${ROLLUP}}}}}}`;
 
-const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+export const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const PASSED = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
 
 function checks(rollup: unknown, url: string | null): Checks | null {
   const value = record(rollup);
   if (typeof value.state !== 'string') return null;
   const result: Checks = { state: value.state, passed: 0, failed: 0, pending: 0, url };
-  for (const node of Array.isArray(record(value.contexts).nodes) ? record(value.contexts).nodes.map(record) : []) {
+  const nodes = record(value.contexts).nodes;
+  for (const node of Array.isArray(nodes) ? nodes.map(record) : []) {
     const outcome = node.__typename === 'CheckRun' ? node.status === 'COMPLETED' ? String(node.conclusion) : 'PENDING' : String(node.state);
     if (PASSED.includes(outcome)) result.passed += 1;
     else if (['PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED'].includes(outcome)) result.pending += 1;
@@ -76,7 +77,7 @@ function checks(rollup: unknown, url: string | null): Checks | null {
 }
 
 export function parseGithub(body: string, owner: string, repo: string, branch: string): { pr: Pull | null; ci: Checks | null } | { error: string; rate_limited: boolean } {
-  let parsed: Record<string, any>;
+  let parsed: Record<string, unknown>;
   try { parsed = record(JSON.parse(body)); } catch { return { error: 'invalid response', rate_limited: false }; }
   const errors = Array.isArray(parsed.errors) ? parsed.errors.map(record) : [];
   if (errors.length) return { error: visible(String(errors[0].message ?? errors[0].type ?? 'query failed'), 80), rate_limited: errors.some(error => error.type === 'RATE_LIMITED') };
@@ -89,11 +90,14 @@ export function parseGithub(body: string, owner: string, repo: string, branch: s
     state: String(node.state ?? 'OPEN'), draft: node.isDraft === true, review: typeof node.reviewDecision === 'string' ? node.reviewDecision : null,
     merge: typeof node.mergeStateStatus === 'string' ? node.mergeStateStatus : null,
   } : null;
-  const rollup = pr ? record(record(node.commits).nodes?.[0]).commit?.statusCheckRollup : record(record(repository.ref).target).statusCheckRollup;
+  const commits = record(node.commits).nodes;
+  const rollup = pr ? record(record(Array.isArray(commits) ? commits[0] : null).commit).statusCheckRollup : record(record(repository.ref).target).statusCheckRollup;
   return { pr, ci: checks(rollup, pr ? `${pr.url}/checks` : `https://github.com/${owner}/${repo}/commits/${encodeURIComponent(branch)}`) };
 }
 
 const TONE: Record<number, TerminalTone> = { 30: 'muted', 31: 'failure', 32: 'success', 33: 'attention', 34: 'accent', 35: 'accent', 36: 'accent', 37: 'normal', 90: 'muted', 91: 'failure', 92: 'success', 93: 'attention', 94: 'accent', 95: 'accent', 96: 'accent', 97: 'normal' };
+
+const STYLE: Record<number, Omit<TerminalSpan, 'text'>> = { 1: { bold: true }, 3: { italic: true }, 4: { underline: true }, 22: { bold: undefined }, 23: { italic: undefined }, 24: { underline: undefined }, 39: { tone: undefined } };
 
 export function ansi(output: string): TerminalSpan[] {
   const line = (output.replace(/\r\n?/g, '\n').split('\n').find(part => part.replace(/\x1b\[[0-9;]*m/g, '').trim()) ?? '').slice(0, 4096);
@@ -109,22 +113,15 @@ export function ansi(output: string): TerminalSpan[] {
   let last = 0;
   for (const match of line.matchAll(pattern)) {
     text += line.slice(last, match.index);
-    last = match.index! + match[0].length;
+    last = match.index + match[0].length;
     if (match[1] !== undefined) {
       flush();
       const codes = match[1] === '' ? [0] : match[1].split(';').map(Number);
       for (let index = 0; index < codes.length; index += 1) {
         const code = codes[index];
         if (code === 0) current = current.link ? { link: current.link } : {};
-        else if (code === 1) current = { ...current, bold: true };
-        else if (code === 3) current = { ...current, italic: true };
-        else if (code === 4) current = { ...current, underline: true };
-        else if (code === 22) current = { ...current, bold: undefined };
-        else if (code === 23) current = { ...current, italic: undefined };
-        else if (code === 24) current = { ...current, underline: undefined };
-        else if (code === 39) current = { ...current, tone: undefined };
         else if (code === 38 || code === 48) index += codes[index + 1] === 5 ? 2 : codes[index + 1] === 2 ? 4 : 0;
-        else if (TONE[code]) current = { ...current, tone: TONE[code] };
+        else if (STYLE[code] || TONE[code]) current = { ...current, ...STYLE[code] ?? { tone: TONE[code] } };
       }
     } else if (match[2] !== undefined) {
       flush();

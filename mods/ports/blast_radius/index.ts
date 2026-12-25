@@ -1,8 +1,9 @@
 import type { ExecResult, ModAPI } from '@oh-my-diff/mod-api';
 
-type Kind = 'rm' | 'reset' | 'clean' | 'push' | 'checkout' | 'migrate';
-type Risk = { kind: Kind; label: string; args: string[]; dir: string | null; tool?: string; via?: string[]; forward?: boolean };
-type Report = { summary: string; lines: string[]; more: number; note: string; idle?: boolean };
+type Migration = { label: string; test: RegExp; argv: string[]; pending: (line: string) => boolean; forward: (joined: string, words: string[]) => boolean };
+type Risk = { kind: 'rm' | 'reset' | 'clean' | 'push' | 'checkout'; label: string; args: string[]; dir: string | null }
+  | { kind: 'migrate'; label: string; dir: string | null; tool: Migration | null; via: string[]; forward: boolean };
+type Report = { summary: string; lines: string[]; more: number; note: string; idle: boolean };
 
 const LIST_MAX = 10;
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -25,15 +26,17 @@ const RM_SCRIPT = [
   `find "\${p[@]}" \\( -type f -o -type l \\) 2>/dev/null | head -n ${LIST_MAX}`,
 ].join('\n');
 
-const MIGRATIONS: Record<string, { argv: string[]; pending: (line: string) => boolean }> = {
-  django: { argv: ['python3', 'manage.py', 'showmigrations', '--plan'], pending: line => line.startsWith('[ ]') },
-  alembic: { argv: ['alembic', 'history', '-r', 'current:head'], pending: line => line.includes('->') },
-  rails: { argv: ['bundle', 'exec', 'rails', 'db:migrate:status'], pending: line => /^\s*down\b/.test(line) },
-  prisma: { argv: ['prisma', 'migrate', 'status'], pending: line => /^\s{2}\S/.test(line) },
-};
+const MIGRATIONS: Migration[] = [
+  { label: 'alembic upgrade', test: /\balembic\s+upgrade\b/, argv: ['alembic', 'history', '-r', 'current:head'], pending: line => line.includes('->'), forward: () => true },
+  { label: 'db:migrate', test: /\bdb:migrate(?!:status\b)/, argv: ['bundle', 'exec', 'rails', 'db:migrate:status'], pending: line => /^\s*down\b/.test(line),
+    forward: joined => !/db:migrate:|VERSION=/.test(joined) },
+  { label: 'prisma migrate', test: /\bprisma\s+migrate\b/, argv: ['prisma', 'migrate', 'status'], pending: line => /^\s{2}\S/.test(line),
+    forward: joined => /\bmigrate\s+deploy\b/.test(joined) },
+  { label: 'manage.py migrate', test: /\bmanage\.py\s+migrate\b/, argv: ['python3', 'manage.py', 'showmigrations', '--plan'], pending: line => line.startsWith('[ ]'),
+    forward: (_, words) => words.slice(words.indexOf('migrate') + 1).every(a => a.startsWith('-')) },
+];
+const PRISMA = MIGRATIONS[2];
 const RUNNERS = new Set(['', 'npx', 'pnpm', 'pnpm exec', 'yarn', 'bunx']);
-
-const MIGRATE_LABELS: Record<string, string> = { alembic: 'alembic upgrade', rails: 'db:migrate', prisma: 'prisma migrate', django: 'manage.py migrate', unknown: 'migrate' };
 
 const tokenize = (text: string) => Array.from(text.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g), m => m[1] ?? m[2] ?? m[3]);
 
@@ -107,15 +110,12 @@ function segment(text: string, dir: string | null, pushed: (string | null)[]): R
     }
   }
   const joined = words.join(' ');
-  const tool = /\balembic\s+upgrade\b/.test(joined) ? 'alembic'
-    : /\bdb:migrate(?!:status\b)/.test(joined) ? 'rails'
-    : /\bprisma\s+migrate\b/.test(joined) ? 'prisma'
-    : /\bmanage\.py\s+migrate\b/.test(joined) ? 'django'
-    : !READ_ONLY.has(cmd) && args.includes('migrate') ? 'unknown' : null;
-  const at = words.indexOf('prisma');
-  const forward = tool === 'alembic' || (tool === 'rails' && !/db:migrate:|VERSION=/.test(joined)) || (tool === 'prisma' && /\bmigrate\s+deploy\b/.test(joined))
-    || (tool === 'django' && words.slice(words.indexOf('migrate') + 1).every(a => a.startsWith('-')));
-  return tool ? { kind: 'migrate', label: MIGRATE_LABELS[tool], args: [], dir, tool, via: tool === 'prisma' && at >= 0 ? words.slice(0, at) : [], forward } : null;
+  const tool = MIGRATIONS.find(m => m.test.test(joined));
+  if (tool) {
+    const via = tool === PRISMA ? words.slice(0, Math.max(0, words.indexOf('prisma'))) : [];
+    return { kind: 'migrate', label: tool.label, dir, tool, via, forward: tool.forward(joined, words) };
+  }
+  return !READ_ONLY.has(cmd) && args.includes('migrate') ? { kind: 'migrate', label: 'migrate', dir, tool: null, via: [], forward: false } : null;
 }
 
 function classify(command: string): Risk | null {
@@ -135,15 +135,13 @@ function classify(command: string): Risk | null {
 }
 
 const size = (bytes: number) => {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
   let n = bytes;
   let i = -1;
-  while (n >= 1024 && i < units.length - 1) {
+  while (n >= 1024 && i < 3) {
     n /= 1024;
     i += 1;
   }
-  return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
+  return i < 0 ? `${bytes} B` : `${n.toFixed(n < 10 ? 1 : 0)} ${['KB', 'MB', 'GB', 'TB'][i]}`;
 };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -170,17 +168,17 @@ export default function activate(api: ModAPI) {
   };
 
   const measureRm = (targets: string[], cwd: string | undefined): Report => {
-    if (!targets.length) return { summary: 'rm with no paths', lines: [], more: 0, note: 'No paths to expand.', idle: true };
+    if (!targets.length) return listed([], 'rm with no paths', 'No paths to expand.', true);
     if (targets.some(t => /^~|[$`]/.test(t))) throw new Error('a path uses ~ or a shell expansion');
     const [head, ...rest] = out(run(cwd, 'bash', ['-c', RM_SCRIPT, 'blast-radius', ...targets]), 'bash').split('\n').filter(Boolean);
     const [files, kb, found] = head.trim().split(/\s+/).map(Number);
     const note = `Paths: ${targets.join(' ')}`;
-    if (!found) return { summary: `delete nothing: no file matches ${targets.join(' ')}`, lines: [], more: 0, note: "The paths don't exist, so rm has nothing to remove.", idle: true };
-    if (!files) return { summary: `delete ${plural(found, 'path')} with no files in ${found === 1 ? 'it' : 'them'}`, lines: [], more: 0, note };
-    return { summary: `delete ${plural(files, 'file')} (about ${size((kb || 0) * 1024)})`, lines: rest.map(l => l.replace(/^\.\//, '')), more: Math.max(0, files - rest.length), note };
+    if (!found) return listed([], `delete nothing: no file matches ${targets.join(' ')}`, "The paths don't exist, so rm has nothing to remove.", true);
+    if (!files) return listed([], `delete ${plural(found, 'path')} with no files in ${found === 1 ? 'it' : 'them'}`, note);
+    return { summary: `delete ${plural(files, 'file')} (about ${size((kb || 0) * 1024)})`, lines: rest.map(l => l.replace(/^\.\//, '')), more: Math.max(0, files - rest.length), note, idle: false };
   };
 
-  const measureDiscard = (risk: Risk, cwd: string | undefined): Report => {
+  const measureDiscard = (risk: Extract<Risk, { args: string[] }>, cwd: string | undefined): Report => {
     const scope = risk.kind === 'reset' ? [] : ['--', '.'];
     const rows = git(cwd, 'status', '--porcelain', ...scope).split('\n').filter(l => l.length > 3 && !l.startsWith('??'));
     const lost = risk.kind === 'reset' ? rows : rows.filter(l => l[1] !== ' ');
@@ -238,7 +236,7 @@ export default function activate(api: ModAPI) {
     if (source.startsWith('-')) throw new Error(`${source} is not a revision`);
     const ref = `${remote}/${branch}`;
     if (gitRun(cwd, ['rev-parse', '--verify', '--quiet', ref]).exit_code !== 0) {
-      return { summary: `force-push to ${ref}`, lines: [], more: 0, note: `No local copy of ${ref}, so I can't tell which commits the push would drop. Run git fetch first.` };
+      return listed([], `force-push to ${ref}`, `No local copy of ${ref}, so I can't tell which commits the push would drop. Run git fetch first.`);
     }
     const dropped = git(cwd, 'log', '--oneline', '--no-decorate', '--end-of-options', `${source}..${ref}`).split('\n').filter(Boolean);
     return listed(
@@ -248,16 +246,16 @@ export default function activate(api: ModAPI) {
     );
   };
 
-  const measureMigrations = (risk: Risk, cwd: string | undefined): Report => {
-    const lister = MIGRATIONS[risk.tool ?? ''];
-    if (!lister || !RUNNERS.has((risk.via ?? []).join(' '))) return { summary: 'run migrations', lines: [], more: 0, note: "I can't list the pending migrations for this tool, so the list is not shown." };
-    const [program, ...argv] = [...risk.via ?? [], ...lister.argv];
+  const measureMigrations = (risk: Extract<Risk, { kind: 'migrate' }>, cwd: string | undefined): Report => {
+    const lister = risk.tool;
+    if (!lister || !RUNNERS.has(risk.via.join(' '))) return listed([], 'run migrations', "I can't list the pending migrations for this tool, so the list is not shown.");
+    const [program, ...argv] = [...risk.via, ...lister.argv];
     const pending = out(run(cwd, program, argv, 20_000), program).split('\n').filter(lister.pending).map(l => l.replace(/^\[ \]\s*/, '').trim());
     return listed(
       pending,
       pending.length ? `apply ${plural(pending.length, 'pending migration')}` : `run ${risk.label}: nothing pending`,
       `From ${[program, ...argv].join(' ')}.`,
-      !!risk.forward,
+      risk.forward,
     );
   };
 
@@ -270,7 +268,7 @@ export default function activate(api: ModAPI) {
       if (risk.kind === 'push') return measurePush(risk.args, cwd);
       return measureDiscard(risk, cwd);
     } catch (error) {
-      return { summary: `${risk.label} (could not measure it)`, lines: [], more: 0, note: `Could not measure: ${String((error as Error)?.message ?? error).slice(0, 200)}` };
+      return listed([], `${risk.label} (could not measure it)`, `Could not measure: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
     }
   };
 

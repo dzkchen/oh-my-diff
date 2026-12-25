@@ -418,7 +418,7 @@ test('missing subscription login fails before routing and inherited API override
     await writeFile(fake, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${CLI_VERSION}"; elif [ -n "$ANTHROPIC_API_KEY" ]; then echo '{"loggedIn":true,"apiProvider":"firstParty","authMethod":"claude.ai","subscriptionType":"max"}'; else echo '{"loggedIn":false}'; fi\n`);
     await chmod(fake, 0o700);
     for (const name of names) process.env[name] = 'fixture';
-    assert.throws(() => checkCli(fake), /claude_ai_subscription_login_required/);
+    await assert.rejects(checkCli(fake), /claude_ai_subscription_login_required/);
     assert.deepEqual(names.filter(name => name in cliEnv({ ANTHROPIC_BASE_URL: 'relay' })), ['CLAUDE_CODE_MAX_OUTPUT_TOKENS']);
     assert.equal(cliEnv({ ANTHROPIC_BASE_URL: 'relay' }).ANTHROPIC_BASE_URL, 'relay');
   } finally {
@@ -433,8 +433,8 @@ test('an expired login and a missing entitlement tell the user to run /claude lo
   try {
     await writeFile(fake, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${CLI_VERSION}"; else echo '{"loggedIn":false}'; fi\n`);
     await chmod(fake, 0o700);
-    assert.throws(() => checkCli(fake), /claude_ai_subscription_login_required: run `\/claude login`/);
-    assert.throws(() => checkCli(fake, 'api'), /claude_console_api_key_login_required: run `\/claude login api`/);
+    await assert.rejects(checkCli(fake), /claude_ai_subscription_login_required: run `\/claude login`/);
+    await assert.rejects(checkCli(fake, 'api'), /claude_console_api_key_login_required: run `\/claude login api`/);
   } finally { await rm(root, { recursive: true, force: true }); }
   const expired = upstreamFailure(401, {}, '{"error":{"type":"authentication_error"}}');
   assert.equal(expired.code, 'claude_login_expired');
@@ -452,9 +452,9 @@ test('each Claude account signs in and runs through its own config directory, an
   try {
     await writeFile(fake, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${CLI_VERSION}"; elif [ "$1" = "auth" ] && { [ -z "$CLAUDE_CONFIG_DIR" ] || [ "$CLAUDE_CONFIG_DIR" = /accounts/work ]; }; then echo '{"loggedIn":true,"apiProvider":"firstParty","authMethod":"claude.ai","subscriptionType":"max"}'; elif [ "$1" = "auth" ]; then echo '{"loggedIn":false}'; else echo "$CLAUDE_CONFIG_DIR $CLAUDE_CODE_ENTRYPOINT" > "$(dirname "$0")/dir"; fi\n`);
     await chmod(fake, 0o700);
-    const logins = accountLogins({ claude: fake, accounts: [account('default', null), account('work', '/accounts/work'), account('spare', '/accounts/spare')] });
+    const logins = await accountLogins({ claude: fake, accounts: [account('default', null), account('work', '/accounts/work'), account('spare', '/accounts/spare')] });
     assert.deepEqual([...logins], [['default', { plan: 'max' }], ['work', { plan: 'max' }], ['spare', { error: 'claude_ai_subscription_login_required: run `/claude login spare`' }]]);
-    assert.throws(() => accountLogins({ claude: fake, accounts: [account('spare', '/accounts/spare')] }), /run `\/claude login spare`/);
+    await assert.rejects(accountLogins({ claude: fake, accounts: [account('spare', '/accounts/spare')] }), /run `\/claude login spare`/);
     await runClaude(prompt, entry, fake, new AbortController().signal, () => {}, { account: account('work', '/accounts/work') }).catch(() => {});
     assert.equal((await readFile(join(root, 'dir'), 'utf8')).trim(), '/accounts/work oh-my-diff');
     assert.match(upstreamFailure(401, {}, '', 'api', account('work', '/accounts/work')).message, /login api work/);
@@ -607,8 +607,8 @@ test('official CLI auth probe uses the approved user identity', async () => {
   try {
     await writeFile(fake, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${CLI_VERSION}"; elif [ "$HOME" = "/opt/fixture-home" ] && [ "$USER" = "fixture" ] && [ "$LOGNAME" = "fixture" ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro"}'; else echo '{"loggedIn":false}'; fi\n`);
     await chmod(fake, 0o700);
-    assert.throws(() => checkCli(fake, 'subscription', root), /claude_ai_subscription_login_required/);
-    assert.doesNotThrow(() => checkCli(fake, 'subscription', '/opt/fixture-home', 'fixture'));
+    await assert.rejects(checkCli(fake, 'subscription', root), /claude_ai_subscription_login_required/);
+    await assert.doesNotReject(checkCli(fake, 'subscription', '/opt/fixture-home', 'fixture'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -933,6 +933,39 @@ test('a tool whose schema is a top-level union reaches Claude as one object sche
   assert.equal(translateRequest(prompt, model).extra.tools[0].input_schema, plainSchema);
 });
 
+
+test('sign-in checks for several accounts overlap, at startup and in the status probe', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omd-claude-overlap-'));
+  const fake = join(root, 'claude');
+  const dirs = ['one', 'two', 'three'].map(name => join(root, name));
+  const started = async () => (await readdir(root)).filter(name => name.startsWith('started-'));
+  try {
+    await writeFile(fake, `#!${process.execPath}
+const { writeFileSync, readdirSync } = require('node:fs');
+if (process.argv[2] === '--version') { console.log('${CLI_VERSION}'); process.exit(); }
+const root = ${JSON.stringify(root)};
+writeFileSync(root + '/started-' + process.env.CLAUDE_CONFIG_DIR.split('/').at(-1), '');
+const deadline = Date.now() + 5000;
+const wait = () => {
+  const all = readdirSync(root).filter(name => name.startsWith('started-')).length === 3;
+  if (!all && Date.now() < deadline) return setTimeout(wait, 10);
+  console.log(JSON.stringify({ loggedIn: all, apiProvider: 'firstParty', authMethod: 'claude.ai', subscriptionType: 'max' }));
+};
+wait();
+`);
+    await chmod(fake, 0o700);
+    const accounts = dirs.map((config_dir, index) => ({ name: `a${index}`, billing: 'subscription', config_dir, models: [] }));
+    assert.deepEqual([...await accountLogins({ claude: fake, accounts })], accounts.map(({ name }) => [name, { plan: 'max' }]));
+    for (const name of await started()) await rm(join(root, name));
+    const { calls } = modEvent('command', '', { accounts, models: [], published: true }, () => ({ exit_code: 0, stdout: JSON.stringify({ version: CLI_VERSION, auth: [] }), stderr: '' }), 'claude');
+    const { argv, stdin } = calls.find(call => call.operation === 'exec.run').arguments;
+    const probed = spawnSync(process.execPath, argv, { input: stdin, encoding: 'utf8', env: { ...process.env, PATH: root } });
+    const { version, auth } = JSON.parse(probed.stdout);
+    assert.deepEqual([version, auth.map(text => JSON.parse(text).loggedIn)], [CLI_VERSION, [true, true, true]]);
+    const missing = spawnSync(process.execPath, argv, { input: stdin, encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent' } });
+    assert.deepEqual(JSON.parse(missing.stdout), { version: null, auth: [null, null, null] });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test('model discovery overlaps four probes and preserves catalog order across batches', async () => {
   const root = await mkdtemp(join(tmpdir(), 'omd-discovery-'));

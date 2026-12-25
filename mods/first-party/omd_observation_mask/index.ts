@@ -89,8 +89,7 @@ export default function activate(api: ModAPI) {
     cache: null, continuation: null, masked: {}, kept: [], pinned: [], calls: {}, visible: [], advances: 0, continues: 0, hidden_bytes: 0, pending_bytes: 0, last_saved_bytes: 0,
     ...(api.state.get() as Partial<State> | null ?? {}),
   });
-  const save = (state: State) => api.state.set(state as unknown as Json);
-  const lookup = (callId: string) => load().calls[callId] ?? null;
+  const save = (state: State) => api.state.set(state);
 
   const cold = (state: State) => {
     const cache = state.cache;
@@ -167,8 +166,7 @@ export default function activate(api: ModAPI) {
           hidden += item.bytes;
         }
       }
-      if (batch.length) next = { ...next, masked, kept, advances: state.advances + 1, hidden_bytes: state.hidden_bytes + hidden, pending_bytes: sum(pending.filter(item => !Object.hasOwn(masked, item.call_id) && !kept.includes(item.call_id)
-        && Boolean(next.calls[item.call_id]?.reference))) };
+      if (batch.length) next = { ...next, masked, kept, advances: state.advances + 1, hidden_bytes: state.hidden_bytes + hidden, pending_bytes: sum(pending.filter(item => !Object.hasOwn(masked, item.call_id) && !kept.includes(item.call_id))) };
     }
     const replace = outputs.filter(item => item.editable && Object.hasOwn(next.masked, item.call_id))
       .map(item => ({ index: item.index, text: next.masked[item.call_id], saved: item.bytes - next.masked[item.call_id].length }));
@@ -218,7 +216,7 @@ export default function activate(api: ModAPI) {
       save({ ...state, masked, pinned: [...state.pinned.filter(id => id !== callId), callId].slice(-PINS) });
       return { call_id: callId, pinned: true };
     }
-    const record = lookup(callId);
+    const record = load().calls[callId] ?? null;
     if (!record?.reference) throw new Error(`recall_unavailable: no kept output for ${callId}; only outputs of at least ${minBytes} bytes from this thread's own calls are kept`);
     const page = api.host.tryCall('evidence.read', { reference: record.reference, cursor, max_bytes: PAGE });
     if (!page.ok) throw new Error(`recall_unavailable: the saved text of ${callId} is gone (${page.error}); the host keeps only the newest ${KEPT_OUTPUTS} outputs per repository. Verify current state instead of rerunning a command that has side effects`);

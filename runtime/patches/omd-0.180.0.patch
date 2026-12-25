@@ -42951,7 +42951,7 @@ index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..27f60b6c4ad26bb9cb5ca0d4581b52a2
  uuid = { workspace = true }
  wiremock = { workspace = true }
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242bd69f2ae 100644
+index 3264dcf217a26edea15bf998aac3d1a685a5234e..e03cbc011fc8d1c9db306238f09a2f1347b94439 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
 @@ -253,6 +253,10 @@ mod link_hover;
@@ -43089,7 +43089,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
              tui.clipboard.advance(tui.frame_requester());
          }
          Ok(AppRunControl::Continue)
-@@ -1768,6 +1810,92 @@ impl App {
+@@ -1768,6 +1810,102 @@ impl App {
          protocol
      }
 
@@ -43105,6 +43105,13 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +            &self.app_event_tx,
 +            self.current_displayed_thread_id()
 +                .map(|thread| thread.to_string()),
++        );
++        let thread_changed = crate::mod_surface::set_session_threads(
++            self.current_displayed_thread_id()
++                .into_iter()
++                .chain(self.root_thread_id())
++                .map(|thread| thread.to_string())
++                .collect(),
 +        );
 +        self.chat_widget.run_held_mod_commands();
 +        let (depth, view_id) = self.chat_widget.mod_view_state();
@@ -43128,7 +43135,10 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +        }
 +        if crate::omd::disabled_surfaces_changed() {
 +            self.chat_widget.refresh_status_surfaces();
-+        } else if crate::mod_ui::notices_changed() || crate::mod_ui::status_segments_stale() {
++        } else if crate::mod_ui::notices_changed()
++            || crate::mod_ui::status_segments_stale()
++            || thread_changed
++        {
 +            self.chat_widget.refresh_status_line();
 +        }
 +    }
@@ -43182,7 +43192,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
      fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, screen_size: Size) -> Result<Rect> {
          self.render_chat_frame(tui, screen_size, /*preserve_pet*/ false)
      }
-@@ -1779,6 +1907,23 @@ impl App {
+@@ -1779,6 +1917,23 @@ impl App {
          preserve_pet: bool,
      ) -> Result<Rect> {
          self.chat_widget.begin_prompt_draw();
@@ -43206,7 +43216,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
          self.chat_widget
              .set_sparkle_terminal_focus(tui.is_terminal_focused());
-@@ -1802,12 +1947,21 @@ impl App {
+@@ -1802,12 +1957,21 @@ impl App {
              &mut self.agents_overview.rendered_full_screen,
              dashboard_visible,
          );
@@ -43230,7 +43240,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  < screen_size.height;
          if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
              self.schedule_immediate_resize_reflow(tui);
-@@ -1817,21 +1971,21 @@ impl App {
+@@ -1817,21 +1981,21 @@ impl App {
          self.chat_widget.begin_steer_hint_draw();
          let mut rendered_area = Rect::default();
          let mut welcome = None;
@@ -43260,7 +43270,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  if let Some((offer, gap)) = hint {
                      let mut row = gap.area.get();
                      row.width = row.width.min(self.chat_widget.history_wrap_width(width));
-@@ -1840,16 +1994,28 @@ impl App {
+@@ -1840,16 +2004,28 @@ impl App {
                  if let Some(previews) = &self.chat_widget.composer_images {
                      frame.image_placements = previews.placements.take();
                  }
@@ -43292,7 +43302,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.finish_steer_hint_draw();
          Ok(rendered_area)
      }
-@@ -1872,6 +2038,7 @@ impl App {
+@@ -1872,6 +2048,7 @@ impl App {
              Option<(model_welcome::Offer, &crate::bottom_pane::ComposerGap)>,
          ) -> T,
      ) -> T {
@@ -91632,10 +91642,10 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c4d2fe676
+index 0000000000000000000000000000000000000000..8462b50f61bd05b207372d1a256ba70e9e1f1d61
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
-@@ -0,0 +1,3119 @@
+@@ -0,0 +1,3115 @@
 +pub(crate) mod access;
 +mod agents;
 +mod autonomy;
@@ -91820,7 +91830,7 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +    registration: Mutex<Option<clients::Registration>>,
 +    core: Arc<Core>,
 +    initialized_threads: Mutex<std::collections::BTreeSet<String>>,
-+    workspace_before: Mutex<BTreeMap<String, Result<codex_omd::WorkspaceIndex, String>>>,
++    workspace_before: Mutex<BTreeMap<String, codex_omd::SharedIndex>>,
 +    worktrees: Mutex<BTreeMap<std::path::PathBuf, Arc<Host>>>,
 +    pending: Mutex<BTreeMap<String, PendingTool>>,
 +    answered: Mutex<BTreeMap<String, String>>,
@@ -94280,8 +94290,7 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +            })
 +            .await
 +            .ok()
-+            .flatten()
-+            .map(|snapshot| snapshot.map_err(|error| error.to_string()));
++            .flatten();
 +            let Some(snapshot) = snapshot else {
 +                return;
 +            };
@@ -94378,8 +94387,8 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +            let thread = lead.thread.to_string();
 +            let intercepting = tokio::task::spawn_blocking(move || {
 +                let _thread = codex_omd::StateThread::enter(Some(thread));
-+                let mut runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
-+                let _ = runtime.event("tool_call", observed, ModInvokeOptions::default());
++                codex_omd::observe_shared(&runtime, "tool_call", &observed);
++                let runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
 +                Ok::<_, String>((
 +                    runtime.intercepts(surface),
 +                    runtime.intercepts_with(surface, "code_mode_values_v1"),
@@ -94689,13 +94698,10 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +            if let Some(before) = before {
 +                let repository = lead.host.repository.clone();
 +                let changes = tokio::task::spawn_blocking(move || {
-+                    let after = codex_omd::WorkspaceIndex::capture(
-+                        &repository,
-+                        codex_omd::INDEX_FILES,
-+                        codex_omd::INDEX_BYTES,
-+                    )
-+                    .map_err(|error| error.to_string());
-+                    before.and_then(|before| after.map(|after| before.changed(&after)))
++                    before.and_then(|before| {
++                        codex_omd::WorkspaceIndex::shared(&repository)
++                            .map(|after| before.changed(&after))
++                    })
 +                })
 +                .await
 +                .unwrap_or_else(|error| Err(error.to_string()));
@@ -111608,12 +111614,11 @@ index 0000000000000000000000000000000000000000..239078ea83e251af2d117258f6f1073d
 +}
 diff --git a/codex-rs/ext/omd/src/mods/inventory.rs b/codex-rs/ext/omd/src/mods/inventory.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..042055df1dcd9ff44bd30b02b1206cb6c046a4a8
+index 0000000000000000000000000000000000000000..28ca9c19f4ee5a83a807c6afb05c28d32cccb51d
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/inventory.rs
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,401 @@
 +use super::*;
-+use codex_omd::ModInvokeOptions;
 +use codex_omd::peers::now_ms;
 +use std::collections::BTreeSet;
 +
@@ -112000,9 +112005,7 @@ index 0000000000000000000000000000000000000000..042055df1dcd9ff44bd30b02b1206cb6
 +        std::thread::spawn(move || {
 +            for (runtime, thread, payload) in receiver {
 +                let _thread = codex_omd::StateThread::enter(thread);
-+                if let Ok(mut runtime) = runtime.lock() {
-+                    let _ = runtime.event("agent", payload, ModInvokeOptions::default());
-+                }
++                codex_omd::observe_shared(&runtime, "agent", &payload);
 +            }
 +        });
 +        sender
@@ -112524,13 +112527,12 @@ index 0000000000000000000000000000000000000000..406b4be22a1018fc953af5e980734001
 +}
 diff --git a/codex-rs/ext/omd/src/mods/operations.rs b/codex-rs/ext/omd/src/mods/operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2444a32bad81fcefc05f07597a657cea54143141
+index 0000000000000000000000000000000000000000..833071e4bd123b98fe42d31b723ccc56a6df7a5f
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/operations.rs
-@@ -0,0 +1,935 @@
+@@ -0,0 +1,932 @@
 +use super::*;
 +use crate::workspace_operations::WorkspaceAuthority;
-+use codex_omd::ModInvokeOptions;
 +use codex_omd::data_store::Origin;
 +
 +pub(super) fn data_hosts(
@@ -112677,9 +112679,7 @@ index 0000000000000000000000000000000000000000..2444a32bad81fcefc05f07597a657cea
 +    let thread = lead.thread.to_string();
 +    tokio::task::spawn_blocking(move || {
 +        let _thread = codex_omd::StateThread::enter(Some(thread));
-+        if let Ok(mut runtime) = runtime.lock() {
-+            let _ = runtime.event("contract", payload, ModInvokeOptions::default());
-+        }
++        codex_omd::observe_shared(&runtime, "contract", &payload);
 +    });
 +}
 +
@@ -120526,10 +120526,11 @@ index 0000000000000000000000000000000000000000..cc3fc4ce146003349ea5227a4a9d5264
 +  }, serve, base, component: step };
 diff --git a/codex-rs/omd/runner/src/crypto.rs b/codex-rs/omd/runner/src/crypto.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2fe754e7e8
+index 0000000000000000000000000000000000000000..7bfa20a44a05cd217c081f670ecfa1d2c48fbb5b
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/crypto.rs
-@@ -0,0 +1,2093 @@
+@@ -0,0 +1,2164 @@
++use crate::wipe;
 +use aws_lc_rs::aead;
 +use aws_lc_rs::agreement;
 +use aws_lc_rs::cipher;
@@ -120727,6 +120728,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    let outcome = serde_json::from_str::<Vec<Value>>(&payload)
 +        .or_else(|error| fail("TypeError", error.to_string()))
 +        .and_then(|arguments| call(&name, &arguments));
++    wipe::clear_stack();
 +    let reply = match outcome {
 +        Ok(value) => json!({ "value": value }),
 +        Err((name, message)) => json!({ "error": [name, message] }),
@@ -120742,6 +120744,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    arguments.get(index).unwrap_or(&Value::Null)
 +}
 +
++#[inline(never)]
 +fn call(name: &str, arguments: &[Value]) -> Outcome<Value> {
 +    let at = |index| argument(arguments, index);
 +    match name {
@@ -120973,6 +120976,14 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        }
 +    }
 +
++    fn jwk_alg(self) -> &'static str {
++        match self {
++            Curve::P256 => "ES256",
++            Curve::P384 => "ES384",
++            Curve::P521 => "ES512",
++        }
++    }
++
 +    fn oid(self) -> &'static [u8] {
 +        match self {
 +            Curve::P256 => &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
@@ -121036,9 +121047,22 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    json!({ "name": "HMAC", "hash": { "name": hash }, "length": length })
 +}
 +
++fn modulus_bits(n: &[u8]) -> usize {
++    n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize)
++}
++
++fn supported_rsa(n: &[u8], e: &[u8]) -> Outcome<()> {
++    if !(2048..=8192).contains(&modulus_bits(n)) || e != [1, 0, 1] {
++        return fail(
++            "NotSupportedError",
++            "RSA keys must be 2048 to 8192 bits with exponent 65537",
++        );
++    }
++    Ok(())
++}
++
 +fn rsa_algorithm(name: &str, n: &[u8], e: &[u8], hash: &str) -> Value {
-+    let bits = n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize);
-+    json!({ "name": name, "modulusLength": bits, "publicExponent": { "$bytes": latin1(e), "view": true },
++    json!({ "name": name, "modulusLength": modulus_bits(n), "publicExponent": { "$bytes": latin1(e), "view": true },
 +        "hash": { "name": hash } })
 +}
 +
@@ -121320,12 +121344,16 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    encoded
 +}
 +
-+fn integer(value: &[u8]) -> Vec<u8> {
-+    let trimmed: Vec<u8> = value
++fn trimmed(value: &[u8]) -> Vec<u8> {
++    value
 +        .iter()
 +        .copied()
 +        .skip_while(|byte| *byte == 0)
-+        .collect();
++        .collect()
++}
++
++fn integer(value: &[u8]) -> Vec<u8> {
++    let trimmed = trimmed(value);
 +    let mut contents = if trimmed.first().is_some_and(|byte| byte & 0x80 != 0) {
 +        vec![0]
 +    } else {
@@ -121427,13 +121455,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        let (0x02, value, rest) = element(fields)? else {
 +            return fail("DataError", "Invalid keyData");
 +        };
-+        parts.push(
-+            value
-+                .iter()
-+                .copied()
-+                .skip_while(|byte| *byte == 0)
-+                .collect(),
-+        );
++        parts.push(trimmed(value));
 +        fields = rest;
 +    }
 +    if parts.len() < 9 {
@@ -121482,10 +121504,39 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        if !input.is_object() {
 +            return fail("DataError", "Invalid keyData");
 +        }
++        let kind = if input["d"].is_null() {
++            "public"
++        } else {
++            "private"
++        };
++        checked(name, kind, usages)?;
 +        if input["ext"] == false && extractable {
 +            return fail(
 +                "DataError",
 +                "JWK \"ext\" member was false and extractable is true",
++            );
++        }
++        let intended = match name {
++            "HMAC" | "ECDSA" | "Ed25519" | "RSASSA-PKCS1-v1_5" | "RSA-PSS" => "sig",
++            _ => "enc",
++        };
++        if !usages.is_empty() && !input["use"].is_null() && input["use"] != intended {
++            return fail("DataError", "JWK \"use\" does not match the algorithm");
++        }
++        let operations = &input["key_ops"];
++        let permitted = operations.as_array().is_some_and(|listed| {
++            listed
++                .iter()
++                .enumerate()
++                .all(|(index, known)| known.is_string() && !listed[..index].contains(known))
++                && usages
++                    .iter()
++                    .all(|usage| listed.iter().any(|known| known == usage))
++        });
++        if !operations.is_null() && !permitted {
++            return fail(
++                "DataError",
++                "JWK \"key_ops\" is invalid or does not allow the requested usages",
 +            );
 +        }
 +        Ok(input)
@@ -121663,6 +121714,9 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +            if jwk["kty"] != "EC" || jwk["crv"] != curve.name() {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if name == "ECDSA" && !jwk["alg"].is_null() && jwk["alg"] != curve.jwk_alg() {
++                return fail("DataError", "JWK alg does not match the curve");
++            }
 +            let mut public = vec![4];
 +            public.extend(padded(&from_base64url(&jwk["x"])?, curve.scalar()));
 +            public.extend(padded(&from_base64url(&jwk["y"])?, curve.scalar()));
@@ -121756,6 +121810,13 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +            if jwk["kty"] != "OKP" || jwk["crv"] != name {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if curve == Okp::Ed25519
++                && !jwk["alg"].is_null()
++                && jwk["alg"] != "Ed25519"
++                && jwk["alg"] != "EdDSA"
++            {
++                return fail("DataError", "JWK alg does not match the algorithm");
++            }
 +            let public = from_base64url(&jwk["x"])?;
 +            if jwk["d"].is_null() {
 +                return public_key(public);
@@ -121796,6 +121857,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    usages: &[String],
 +) -> Outcome<Key> {
 +    let public_key = |n: Vec<u8>, e: Vec<u8>| -> Outcome<Key> {
++        supported_rsa(&n, &e)?;
 +        Ok(Key {
 +            kind: "public",
 +            algorithm: rsa_algorithm(name, &n, &e, hash),
@@ -121841,7 +121903,12 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +                parsed.exponent().big_endian_without_leading_zero().to_vec(),
 +            )
 +        }
-+        "pkcs8" => private_key(&bytes(input)?),
++        "pkcs8" => {
++            let pkcs8 = bytes(input)?;
++            let parts = rsa_private_parts(&pkcs8)?;
++            supported_rsa(&parts[1], &parts[2])?;
++            private_key(&pkcs8)
++        }
 +        "jwk" => {
 +            let jwk = jwk()?;
 +            if jwk["kty"] != "RSA" {
@@ -121851,10 +121918,14 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +                return fail("DataError", "JWK alg does not match the algorithm");
 +            }
 +            let field = |name: &str| from_base64url(&jwk[name]);
-+            let (n, e) = (field("n")?, field("e")?);
++            let (n, e) = (trimmed(&field("n")?), trimmed(&field("e")?));
++            if n.is_empty() || e.is_empty() {
++                return fail("DataError", "Invalid keyData");
++            }
 +            if jwk["d"].is_null() {
 +                return public_key(n, e);
 +            }
++            supported_rsa(&n, &e)?;
 +            let parts = ["d", "p", "q", "dp", "dq", "qi"].map(field);
 +            let [d, p, q, dp, dq, qi] = parts;
 +            let components = rsa::KeyPairComponents {
@@ -122656,11 +122727,12 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb3b610af1
+index 0000000000000000000000000000000000000000..4d4459f035c34a9fe733ee5ae5c6f6b31da669b5
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1270 @@
+@@ -0,0 +1,1304 @@
 +mod crypto;
++mod wipe;
 +
 +use serde_json::Map;
 +use serde_json::Value;
@@ -122683,8 +122755,17 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +    target_env = "musl",
 +    any(target_arch = "x86_64", target_arch = "aarch64")
 +))]
++use tikv_jemallocator::Jemalloc as Heap;
++
++#[cfg(not(all(
++    target_os = "linux",
++    target_env = "musl",
++    any(target_arch = "x86_64", target_arch = "aarch64")
++)))]
++use std::alloc::System as Heap;
++
 +#[global_allocator]
-+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++static ALLOCATOR: wipe::Wiping<Heap> = wipe::Wiping(Heap);
 +
 +const BOOTSTRAP: &str = include_str!("bootstrap.js");
 +const DISPATCH: &str = include_str!("dispatch.js");
@@ -122774,7 +122855,30 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +        eprintln!("Error: invalid_runner_frame");
 +        std::process::exit(1);
 +    }
-+    frame
++    well_formed(frame)
++}
++
++/// `JSON.stringify` escapes only a string's unpaired surrogates, which the host's parser refuses; each becomes U+FFFD.
++fn well_formed(frame: String) -> String {
++    if !frame.contains("\\ud") {
++        return frame;
++    }
++    let mut bytes = frame.into_bytes();
++    let mut at = 0;
++    while at < bytes.len() {
++        if bytes[at] != b'\\' {
++            at += 1;
++            continue;
++        }
++        if matches!(
++            bytes.get(at + 1..at + 6),
++            Some([b'u', b'd', b'8'..=b'9' | b'a'..=b'f', _, _])
++        ) {
++            bytes[at + 2..at + 6].copy_from_slice(b"fffd");
++        }
++        at += 2;
++    }
++    String::from_utf8(bytes).unwrap_or_default()
 +}
 +
 +struct Watchdog {
@@ -123688,6 +123792,7 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +        .as_array()
 +        .is_some_and(|names| names.iter().any(|name| name == "crypto"))
 +    {
++        wipe::enable();
 +        let bridge = crypto::bridge(scope);
 +        set(scope, global, "__crypto", bridge.into());
 +    }
@@ -123944,6 +124049,115 @@ index 0000000000000000000000000000000000000000..07d0b885e614844925ff3cf47da03d76
 +  if (omd.calls.length < omd.request.receipts.length) throw new Error('host_call_replay_diverged');
 +  return JSON.stringify({ registrations: omd.echo(), state: omd.state(), ...omd.ui(), value, calls: omd.calls, updates: omd.updates });
 +};
+diff --git a/codex-rs/omd/runner/src/wipe.rs b/codex-rs/omd/runner/src/wipe.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f8e1b8e8c864f425f50c55d109f5330decbaab6
+--- /dev/null
++++ b/codex-rs/omd/runner/src/wipe.rs
+@@ -0,0 +1,103 @@
++use std::alloc::GlobalAlloc;
++use std::alloc::Layout;
++use std::sync::atomic::AtomicBool;
++use std::sync::atomic::Ordering::Relaxed;
++
++static ENABLED: AtomicBool = AtomicBool::new(false);
++
++pub fn enable() {
++    ENABLED.store(true, Relaxed);
++}
++
++/// Zeroes `size` bytes in a way the compiler can't drop, even when nothing reads them again.
++unsafe fn clear(memory: *mut u8, size: usize) {
++    unsafe {
++        memory.write_bytes(0, size);
++        std::arch::asm!("/* {0} */", in(reg) memory, options(nostack, preserves_flags));
++    }
++}
++
++/// Clears the stack below the caller, where returned crypto calls leave copies of key schedules.
++#[inline(never)]
++pub fn clear_stack() {
++    let mut below = std::mem::MaybeUninit::<[u8; 65_536]>::uninit();
++    // SAFETY: the buffer is this frame's own memory.
++    unsafe { clear(below.as_mut_ptr().cast(), 65_536) };
++}
++
++/// Clears heap memory as it is freed once enabled, so a reused runner keeps no native copy of an earlier callback's keys.
++pub struct Wiping<A>(pub A);
++
++// SAFETY: every method forwards to the inner allocator with the caller's own guarantees.
++unsafe impl<A: GlobalAlloc> GlobalAlloc for Wiping<A> {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        unsafe { self.0.alloc(layout) }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        unsafe { self.0.alloc_zeroed(layout) }
++    }
++
++    unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
++        if ENABLED.load(Relaxed) {
++            unsafe { clear(memory, layout.size()) };
++        }
++        unsafe { self.0.dealloc(memory, layout) }
++    }
++
++    unsafe fn realloc(&self, memory: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        if !ENABLED.load(Relaxed) {
++            return unsafe { self.0.realloc(memory, layout, size) };
++        }
++        unsafe {
++            let moved = self.alloc(Layout::from_size_align_unchecked(size, layout.align()));
++            if !moved.is_null() {
++                moved.copy_from_nonoverlapping(memory, layout.size().min(size));
++                self.dealloc(memory, layout);
++            }
++            moved
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::alloc::System;
++    use std::sync::atomic::AtomicUsize;
++
++    static CLEARED: AtomicUsize = AtomicUsize::new(0);
++
++    struct Checked;
++
++    unsafe impl GlobalAlloc for Checked {
++        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++            unsafe { System.alloc(layout) }
++        }
++
++        unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
++            let freed = unsafe { std::slice::from_raw_parts(memory, layout.size()) };
++            if freed.iter().all(|byte| *byte == 0) {
++                CLEARED.fetch_add(1, Relaxed);
++            }
++            unsafe { System.dealloc(memory, layout) }
++        }
++    }
++
++    #[test]
++    fn freed_and_moved_memory_is_cleared() {
++        enable();
++        let heap = Wiping(Checked);
++        let layout = Layout::array::<u8>(32).unwrap();
++        unsafe {
++            let first = heap.alloc(layout);
++            first.write_bytes(7, 32);
++            let moved = heap.realloc(first, layout, 64);
++            assert_eq!(CLEARED.load(Relaxed), 1);
++            assert_eq!(std::slice::from_raw_parts(moved, 32), [7; 32]);
++            moved.write_bytes(7, 64);
++            heap.dealloc(moved, Layout::array::<u8>(64).unwrap());
++        }
++        assert_eq!(CLEARED.load(Relaxed), 2);
++    }
++}
 diff --git a/codex-rs/omd/sandbox/Cargo.toml b/codex-rs/omd/sandbox/Cargo.toml
 new file mode 100644
 index 0000000000000000000000000000000000000000..6e28e7accb9887578dd211c1d9d05bdb8ad87ee7
@@ -143976,7 +144190,7 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e75407f49656
+index 0000000000000000000000000000000000000000..a21daff892379dc7cf3588c56448a3a2c9e772ad
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
 @@ -0,0 +1,279 @@
@@ -144092,8 +144306,7 @@ index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e754
 +pub use owner::PolicyOwner;
 +pub use workspace::File;
 +pub use workspace::Fingerprint;
-+pub use workspace::INDEX_BYTES;
-+pub use workspace::INDEX_FILES;
++pub use workspace::SharedIndex;
 +pub use workspace::Snapshot;
 +pub use workspace::WorkspaceChange;
 +pub use workspace::WorkspaceIndex;
@@ -144230,6 +144443,7 @@ index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e754
 +pub use mods::mod_counts;
 +pub use mods::mod_key_name;
 +pub use mods::mod_ui_allowlist;
++pub use mods::observe_shared;
 +pub use mods::owned_command;
 +pub use mods::persist_texts;
 +pub use mods::read_only_call;
@@ -145941,10 +146155,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401fd7530746
+index 0000000000000000000000000000000000000000..f9f6d8553da2816124d1cd09ebac83e590ac1749
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7544 @@
+@@ -0,0 +1,7584 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -149372,6 +149586,20 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +mod reload_tests;
 +
 +impl Loaded {
++    fn session_activated(&self) -> bool {
++        self.package
++            .compatibility
++            .required_features
++            .iter()
++            .any(|feature| feature == "session_activation_v1")
++    }
++
++    fn observes_in_order(&self) -> bool {
++        self.session_activated()
++            || !self.package.requires.is_empty()
++            || !self.package.services.imports.is_empty()
++    }
++
 +    fn inspected(&self) -> Self {
 +        Self {
 +            state: self.state.clone(),
@@ -149853,6 +150081,7 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +/// `time.sleep` waits outside the runtime lock and wakes early when the callback is cancelled.
 +fn sleep(
 +    access: &mut Access<'_>,
++    event: &str,
 +    arguments: &Value,
 +    virtual_time_ms: Option<u64>,
 +    active: &dyn Fn() -> bool,
@@ -149866,9 +150095,9 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +    if virtual_time_ms.is_some() {
 +        return Ok(json!({"slept_ms": ms, "cancelled": false}));
 +    }
-+    if matches!(access, Access::Held(_)) {
++    if matches!(access, Access::Held(_)) || matches!(event, "tool_call" | "agent" | "contract") {
 +        return Err(failure(
-+            "time_sleep_unavailable: this callback holds the mod runtime",
++            "time_sleep_unavailable: other work waits for this callback",
 +        ));
 +    }
 +    let started = Instant::now();
@@ -149998,7 +150227,7 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +                            "time_sleep_unavailable: {surface} runs on the request path"
 +                        )));
 +                    }
-+                    return sleep(&mut *access, &call.arguments, invocation.virtual_time_ms, active);
++                    return sleep(&mut *access, event, &call.arguments, invocation.virtual_time_ms, active);
 +                }
 +                if matches!(event, "terminal" | "component") {
 +                    return host(id, call);
@@ -150218,6 +150447,36 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +        payload,
 +        options,
 +    )
++}
++
++/// Runs observers without host access side by side, holding the runtime lock only to start and finish each one.
++pub fn observe_shared(runtime: &Mutex<ModHost>, event: &str, payload: &Value) {
++    let Ok(mut host) = runtime.lock() else {
++        return;
++    };
++    let ids = host.event_ids(event);
++    if ids.iter().any(|id| host.loaded[id].observes_in_order()) {
++        let _ = host.event(event, payload.clone(), ModInvokeOptions::default());
++        return;
++    }
++    let generation = host.generation;
++    drop(host);
++    let thread = bound_thread();
++    concurrently(ids, &|| true, |id, active| {
++        let _thread = StateThread::enter(thread.clone());
++        let _ = invoke_shared(
++            runtime,
++            &id,
++            generation,
++            event,
++            "",
++            payload.clone(),
++            ModInvokeOptions {
++                active,
++                ..ModInvokeOptions::default()
++            },
++        );
++    });
 +}
 +
 +pub fn event_shared(
@@ -150571,13 +150830,7 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +        let Some(loaded) = self.loaded.get(id) else {
 +            return Ok(None);
 +        };
-+        if !loaded
-+            .package
-+            .compatibility
-+            .required_features
-+            .iter()
-+            .any(|feature| feature == "session_activation_v1")
-+        {
++        if !loaded.session_activated() {
 +            return Ok(None);
 +        }
 +        let Some(thread) = thread else {
@@ -152264,6 +152517,7 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +                let message = error.to_string();
 +                if ![
 +                    "state_conflict",
++                    "store_busy",
 +                    "state_thread_unavailable",
 +                    "state_checkout_unavailable",
 +                    "callback_cancelled",
@@ -154743,10 +154997,10 @@ index 0000000000000000000000000000000000000000..420a4efd50e6e8915dc2d6e201113998
 +}
 diff --git a/codex-rs/omd/src/mods/bridge.rs b/codex-rs/omd/src/mods/bridge.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470e9cdeff6
+index 0000000000000000000000000000000000000000..d42483d085f63091bd998c5824a3a548b4af3239
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/bridge.rs
-@@ -0,0 +1,612 @@
+@@ -0,0 +1,593 @@
 +use super::*;
 +use std::time::Duration;
 +use std::time::Instant;
@@ -155097,34 +155351,30 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +    });
 +    request.invocation["activation_id"] = json!(loaded.session_key);
 +    request.invocation["session_activation"] = json!(session.is_some());
-+    let warm = (session.is_some() || render || component || loaded.package.environment.is_empty())
-+        .then(|| {
-+            request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
-+            request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
-+            if let Some(key) = session {
-+                return key.clone();
++    request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
++    request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
++    let warm = if let Some(key) = session {
++        key.clone()
++    } else if component {
++        let instance = request["payload"]["instance"].as_str().unwrap_or(name);
++        component_key(&loaded.package.id, instance, identity)
++    } else if render {
++        let mut key = Sha256::new();
++        key.update(identity);
++        key.update("state");
++        key.update(request.state.to_string());
++        key.update("ui_state");
++        key.update(request.ui_state.to_string());
++        for (field, value) in request.invocation.as_object().into_iter().flatten() {
++            if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
++                key.update(field);
++                key.update(value.to_string());
 +            }
-+            if component {
-+                let instance = request["payload"]["instance"].as_str().unwrap_or(name);
-+                return component_key(&loaded.package.id, instance, identity);
-+            }
-+            if !render {
-+                return format!("runner:{identity}");
-+            }
-+            let mut key = Sha256::new();
-+            key.update(identity);
-+            key.update("state");
-+            key.update(request.state.to_string());
-+            key.update("ui_state");
-+            key.update(request.ui_state.to_string());
-+            for (field, value) in request.invocation.as_object().into_iter().flatten() {
-+                if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
-+                    key.update(field);
-+                    key.update(value.to_string());
-+                }
-+            }
-+            format!("runner:{:x}", key.finalize())
-+        });
++        }
++        format!("runner:{:x}", key.finalize())
++    } else {
++        format!("runner:{identity}")
++    };
 +    let started = Instant::now();
 +    let budget = Duration::from_millis(loaded.package.hook_budget_ms);
 +    if event == "history" {
@@ -155200,32 +155450,21 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +                .is_ok_and(|registrations| registrations == *loaded.registrations)
 +    };
 +    let mut inspected = None;
-+    let evaluated = match &warm {
-+        Some(key) => process::evaluate_warm(
-+            key,
-+            &request,
-+            loaded.code_cache.as_deref(),
-+            budget,
-+            active,
-+            if event == "inspect" {
-+                process::Retention::Inspection(&mut inspected)
-+            } else {
-+                process::Retention::Callback(&registered)
-+            },
-+            &mut answer,
-+        ),
-+        None => process::evaluate(
-+            &request,
-+            loaded.code_cache.as_deref(),
-+            budget,
-+            active,
-+            &mut answer,
-+        ),
-+    }?;
++    let evaluated = process::evaluate_warm(
++        &warm,
++        &request,
++        loaded.code_cache.as_deref(),
++        budget,
++        active,
++        if event == "inspect" {
++            process::Retention::Inspection(&mut inspected)
++        } else {
++            process::Retention::Callback(&registered)
++        },
++        &mut answer,
++    )?;
 +    let mut reply: Reply = serde_json::from_value(evaluated).inspect_err(|_| {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +    })?;
 +    let execution = started.elapsed().saturating_sub(waited);
 +    scope.charge_execution(execution)?;
@@ -155235,15 +155474,11 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +            .as_ref()
 +            .is_some_and(|registrations| registrations != &*loaded.registrations)
 +    {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +        return Err(failure("registration_changed_during_callback"));
 +    }
 +    if reply.calls != expected {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +        return Err(failure("invalid_host_call_receipts"));
 +    }
 +    forward(event, &reply.updates, &mut forwarded, progress)?;
@@ -159376,10 +159611,10 @@ index 0000000000000000000000000000000000000000..e25e0ed2ff1e1bb787435731d9ca471e
 +}
 diff --git a/codex-rs/omd/src/mods/package_manager.rs b/codex-rs/omd/src/mods/package_manager.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d32cca6fd
+index 0000000000000000000000000000000000000000..48cf2cb1dfef5aada9596a5de6bc64958c6de6c3
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/package_manager.rs
-@@ -0,0 +1,2599 @@
+@@ -0,0 +1,2699 @@
 +use super::*;
 +use serde_json::Map;
 +use std::io::Read;
@@ -159763,6 +159998,8 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    package: ModPackage,
 +}
 +
++type ResolvedRequest = (String, BTreeMap<String, ResolvedPackage>);
++
 +impl ModStore {
 +    pub fn package_lock(&self) -> Result<ModPackageLock> {
 +        let _guard = self.transaction()?;
@@ -159770,7 +160007,10 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    }
 +
 +    pub(super) fn read_package_lock(&self) -> Result<ModPackageLock> {
-+        match store::read(&self.root.join("packages.lock.json"), 524_288) {
++        match store::read(
++            &self.root.join("packages.lock.json"),
++            store::PACKAGE_LOCK_LIMIT as u64,
++        ) {
 +            Ok(bytes) => {
 +                let lock: ModPackageLock = serde_json::from_slice(&bytes).map_err(|error| {
 +                    failure(format!(
@@ -159852,31 +160092,33 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +                "package_plan_action_invalid: use install or update; remove, rollback, enable and disable have their own commands",
 +            ));
 +        }
++        let resolved = self.resolve_packages(&request, false)?;
 +        let _guard = self.transaction()?;
-+        self.package_plan_locked(request, false)
++        self.package_plan_locked(&request, resolved)
 +    }
 +
 +    pub fn package_requirements(&self, request: ModInstallRequest) -> Result<ModPackagePlan> {
++        let resolved = self.resolve_packages(&request, true)?;
 +        let _guard = self.transaction()?;
-+        self.package_plan_locked(request, true)
++        self.package_plan_locked(&request, resolved)
 +    }
 +
-+    fn package_plan_locked(
++    /// Downloads and caches without the store lock, so a slow source never blocks other sessions.
++    fn resolve_packages(
 +        &self,
-+        request: ModInstallRequest,
++        request: &ModInstallRequest,
 +        inspect: bool,
-+    ) -> Result<ModPackagePlan> {
++    ) -> Result<ResolvedRequest> {
 +        if !MOD_SCOPES.contains(&request.scope.as_str()) {
 +            return Err(failure("unsupported_scope: user or project"));
 +        }
-+        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
++        let existing = self.package_lock()?;
 +        let mut resolved = BTreeMap::new();
 +        let mut visiting = Vec::new();
-+        let mut handlers = BTreeSet::new();
 +        let root = self.resolve_requested(
 +            &request.source,
 +            None,
-+            &request,
++            request,
 +            &existing,
 +            &mut resolved,
 +            &mut visiting,
@@ -159884,6 +160126,16 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        )?;
 +        let root_id = root.package.id.clone();
 +        resolved.insert(root_id.clone(), root);
++        Ok((root_id, resolved))
++    }
++
++    fn package_plan_locked(
++        &self,
++        request: &ModInstallRequest,
++        (root_id, resolved): ResolvedRequest,
++    ) -> Result<ModPackagePlan> {
++        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
++        let mut handlers = BTreeSet::new();
 +        let mut packages = resolved
 +            .into_values()
 +            .map(|mut resolved| {
@@ -159973,9 +160225,11 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        request: ModInstallRequest,
 +        confirmation: &str,
 +    ) -> Result<ModPackageLock> {
++        let resolved = self.resolve_packages(&request, false);
 +        let _guard = self.transaction()?;
 +        let source = redacted_source(&request.source);
-+        let result = self.package_apply_locked(request, confirmation);
++        let result = resolved
++            .and_then(|resolved| self.package_apply_locked(&request, resolved, confirmation));
 +        if let Err(error) = &result {
 +            let _ = self.record_security_event(
 +                "package_refused",
@@ -159987,17 +160241,23 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +
 +    fn package_apply_locked(
 +        &self,
-+        request: ModInstallRequest,
++        request: &ModInstallRequest,
++        resolved: ResolvedRequest,
 +        confirmation: &str,
 +    ) -> Result<ModPackageLock> {
-+        let scope = request.scope.clone();
-+        let plan = self.package_plan_locked(request, false)?;
-+        if plan.confirmation != confirmation {
++        let plan = self.package_plan_locked(request, resolved)?;
++        // Another session may have pruned the cached copy before this one took the lock.
++        if plan.confirmation != confirmation
++            || plan.packages.iter().any(|package| {
++                !store::package(&package.cache_path)
++                    .is_ok_and(|(_, _, integrity)| integrity == package.integrity)
++            })
++        {
 +            return Err(failure("package_plan_changed: preview again"));
 +        }
 +        let mut lock = self.read_package_lock()?;
 +        let mut config = self.configuration()?;
-+        require_migration_handlers(&plan, &scope)?;
++        require_migration_handlers(&plan, &request.scope)?;
 +        let mut selection_ids = config
 +            .mods
 +            .iter()
@@ -160471,6 +160731,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        detail: Value,
 +        settings: Option<(&str, &[u8])>,
 +    ) -> Result<ModPackageLock> {
++        let (lock, evicted) = fit_package_lock(lock)?;
 +        let old_lock = serde_json::to_value(self.read_package_lock()?)?;
 +        let mut old_config = serde_json::to_value(self.configuration()?)?;
 +        let old_epochs: Vec<Value> = old_config["mods"]
@@ -160509,6 +160770,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            self.recover_package_transaction()?;
 +        }
 +        let lock = result?;
++        self.prune_evicted_local_snapshots(&lock, &evicted);
 +        let _ = self.record_security_event(event, detail);
 +        Ok(lock)
 +    }
@@ -161047,11 +161309,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            if npm_integrity(&archive) != expected {
 +                return Err(failure("npm_tarball_integrity_failure"));
 +            }
-+            let archive_path = self.root.join(format!(
-+                ".npm-{}.{}.tgz",
-+                &crate::sha256_hex(expected.as_bytes())[..12],
-+                std::process::id()
-+            ));
++            let archive_path = staging.join(".archive.tgz");
 +            std::fs::write(&archive_path, &archive)?;
 +            let files = npm_archive_files(&archive_path);
 +            let _ = std::fs::remove_file(&archive_path);
@@ -161150,7 +161408,13 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            if store::package(&staging.canonicalize()?)?.2 != integrity {
 +                return Err(failure("package_integrity_changed_during_copy"));
 +            }
-+            std::fs::rename(&staging, &destination)?;
++            if let Err(error) = std::fs::rename(&staging, &destination) {
++                // Another session may have cached the same package first.
++                if !store::package(&destination).is_ok_and(|(_, _, cached)| cached == integrity) {
++                    return Err(error);
++                }
++                std::fs::remove_dir_all(&staging)?;
++            }
 +            std::fs::File::open(&base)?.sync_all()?;
 +            destination.canonicalize()
 +        })();
@@ -161260,9 +161524,13 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    revision: &str,
 +    offline: bool,
 +) -> Result<tempfile::TempDir> {
++    sweep_staging(repositories);
 +    std::fs::create_dir_all(cached.join("objects"))?;
 +    let fresh = || -> Result<tempfile::TempDir> {
-+        let view = tempfile::tempdir_in(repositories)?;
++        let view = tempfile::Builder::new()
++            .prefix(".view.")
++            .suffix(".tmp")
++            .tempdir_in(repositories)?;
 +        git(
 +            repositories,
 +            &[
@@ -161279,7 +161547,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    std::os::unix::fs::symlink(cached.join("objects"), view.path().join("objects"))?;
 +    if !offline {
 +        let fetched = fresh()?;
-+        // A stalled transfer under the store lock gives up after 30 s below 1 byte/s.
++        // A stalled transfer gives up after 30 s below 1 byte/s.
 +        git(
 +            fetched.path(),
 +            &[
@@ -161729,6 +161997,23 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    (history.len() > PACKAGE_HISTORY_LIMIT).then(|| history.remove(0))
 +}
 +
++/// Drops the oldest entries of the longest histories until the lock fits, keeping one per package for rollback.
++fn fit_package_lock(mut lock: ModPackageLock) -> Result<(ModPackageLock, Vec<ModLockedPackage>)> {
++    let mut evicted = Vec::new();
++    while serde_json::to_vec_pretty(&lock)?.len() > store::PACKAGE_LOCK_LIMIT {
++        let history = lock
++            .history
++            .values_mut()
++            .filter(|history| history.len() > 1)
++            .max_by_key(|history| history.len())
++            .ok_or_else(|| {
++                failure("package_lock_limit: packages.lock.json is full; remove mods you don't use with omd mods remove ID")
++            })?;
++        evicted.push(history.remove(0));
++    }
++    Ok((lock, evicted))
++}
++
 +pub(super) fn validate_locked_graph(packages: &BTreeMap<String, ModLockedPackage>) -> Result<()> {
 +    for package in packages.values() {
 +        for dependency in &package.dependencies {
@@ -161891,6 +162176,38 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    }
 +
 +    #[test]
++    fn a_paused_download_leaves_the_store_writable() {
++        let temp = tempfile::tempdir().unwrap();
++        let root = temp.path().canonicalize().unwrap().join("store");
++        let store = ModStore::create(root.clone()).unwrap();
++        let registry = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let request: ModInstallRequest = serde_json::from_value(json!({
++            "source": {"kind": "npm", "package": "fixture", "version": "", "integrity": "",
++                "registry": format!("http://{}", registry.local_addr().unwrap())},
++            "scope": "user",
++        }))
++        .unwrap();
++        for (id, apply) in [("planning", false), ("applying", true)] {
++            let (root, request) = (root.clone(), request.clone());
++            let install = std::thread::spawn(move || {
++                let store = ModStore::open(root).unwrap();
++                if apply {
++                    store.package_apply(request, "").map(|_| ())
++                } else {
++                    store.package_plan(request).map(|_| ())
++                }
++            });
++            let paused = registry.accept().unwrap();
++            store
++                .write_state(id, "user", 1, &Value::Null, &json!(1))
++                .unwrap();
++            drop(paused);
++            let error = install.join().unwrap().unwrap_err().to_string();
++            assert!(error.starts_with("npm_fetch_failed"), "{error}");
++        }
++    }
++
++    #[test]
 +    fn online_repository_content_does_not_trust_cached_objects_or_origins() {
 +        let temp = tempfile::tempdir().unwrap();
 +        let root = temp.path().canonicalize().unwrap();
@@ -161971,8 +162288,26 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            )
 +            .is_err()
 +        );
++        let leftover = |name: &str, age: u64| {
++            let path = root.join(name);
++            std::fs::create_dir(&path).unwrap();
++            std::fs::File::open(&path)
++                .unwrap()
++                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
++                .unwrap();
++            path
++        };
++        let old = leftover(".view.old.tmp", 7200);
++        let running = leftover(".view.running.tmp", 0);
 +        let online =
 +            repository_view(&root, &cached, origin.to_str().unwrap(), &revision, false).unwrap();
++        assert!(!old.exists());
++        assert!(running.exists());
++        let name = online.path().file_name().unwrap().to_str().unwrap();
++        assert!(
++            name.starts_with(".view.") && name.ends_with(".tmp"),
++            "{name}"
++        );
 +        assert_eq!(
 +            git_bytes(online.path(), &["show", &format!("{revision}:value")]).unwrap(),
 +            b"good"
@@ -164185,10 +164520,10 @@ index 0000000000000000000000000000000000000000..36e358b0d9f94619ac0d636d1410b556
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0fa7d0aa42
+index 0000000000000000000000000000000000000000..605db112304571614181169e09d471240126999e
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,716 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -164397,6 +164732,75 @@ index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0f
 +    let once = super::evaluate(&request, None, BUDGET, &|| true, &mut |_| unreachable!()).unwrap();
 +    assert_eq!(reply, once);
 +    super::invalidate_warm("fresh-context");
++}
++
++#[test]
++fn crypto_package_reuses_its_runner_and_forgets_keys_between_callbacks() {
++    let _pools = exclusive_pools();
++    use crate::ModHost;
++    use crate::ModInvokeOptions;
++    use crate::ModOpenOptions;
++    use crate::ModStore;
++
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let path = root.join("keys");
++    std::fs::create_dir(&path).unwrap();
++    std::fs::write(
++        path.join("mod.json"),
++        json!({"schema":1,"id":"keys","version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":["commands"],"environment":["crypto"]}).to_string(),
++    )
++    .unwrap();
++    std::fs::write(
++        path.join("index.ts"),
++        "const sign = key => crypto.subtle.sign('HMAC', key, new Uint8Array(1)).then(() => 'signed', error => error.message);
++        export default api => {
++          api.command('make', async () => {
++            globalThis.key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
++            return [await sign(globalThis.key), await sign({ $key: 0 })];
++          });
++          api.command('take', async () => [typeof globalThis.key, await sign({ $key: 0 })]);
++        };",
++    )
++    .unwrap();
++    let store = ModStore::create(root.join("store")).unwrap();
++    let inspected = ModStore::inspect_package(&path).unwrap();
++    store
++        .trust(
++            path.clone(),
++            inspected["sha256"].as_str().unwrap(),
++            vec!["commands".into()],
++            "user",
++        )
++        .unwrap();
++    store.enable(&path, true).unwrap();
++    let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
++    let key = format!(
++        "runner:{}",
++        host.loaded["keys"].request_metadata.get().unwrap().1
++    );
++    let generation = host.generation();
++    let mut run = |name: &str| {
++        let value = host
++            .invoke(
++                "keys",
++                generation,
++                "command",
++                name,
++                json!(null),
++                ModInvokeOptions::default(),
++            )
++            .unwrap();
++        let runners = WARM.lock().unwrap();
++        let runner = runners.iter().find(|runner| runner.key == key);
++        (value, runner.expect("the runner stays pooled").child.id())
++    };
++    let (made, first) = run("make");
++    let (taken, second) = run("take");
++    assert_eq!(made, json!(["signed", "signed"]));
++    assert_eq!(taken, json!(["undefined", "unknown CryptoKey"]));
++    assert_eq!(first, second);
++    super::invalidate_warm(&key);
 +}
 +
 +#[test]
@@ -165798,10 +166202,10 @@ index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189
 +}
 diff --git a/codex-rs/omd/src/mods/store.rs b/codex-rs/omd/src/mods/store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb227382bb45
+index 0000000000000000000000000000000000000000..c595892a3d4234c0cf8b2a648347ad18f7c63383
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/store.rs
-@@ -0,0 +1,1243 @@
+@@ -0,0 +1,1250 @@
 +use super::FileStamp;
 +use super::ModConfiguration;
 +use super::ModPackage;
@@ -166075,6 +166479,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +}
 +
 +pub(super) const STATE_LIMIT: usize = 524_288;
++pub(super) const PACKAGE_LOCK_LIMIT: usize = 524_288;
 +pub(super) const PACKAGE_FILE_LIMIT: u64 = 524_288;
 +const SECURITY_EVENTS: &str = "security-events.jsonl";
 +/// Kept out of `mods.json` so the previous release, which rejects unknown fields, still reads the store after a rollback.
@@ -166102,6 +166507,12 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +            Ok(()) => return Ok(file),
 +            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
 +                std::thread::sleep(std::time::Duration::from_millis(20));
++            }
++            Err(rustix::io::Errno::WOULDBLOCK) => {
++                return Err(std::io::Error::new(
++                    std::io::ErrorKind::WouldBlock,
++                    "store_busy: another session is writing this data; try again",
++                ));
 +            }
 +            Err(error) => return Err(error.into()),
 +        }
@@ -166321,7 +166732,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +    ) -> Result<()> {
 +        let state = name.starts_with("state-");
 +        let limit = match name {
-+            "packages.lock.json" => 524_288,
++            "packages.lock.json" => PACKAGE_LOCK_LIMIT,
 +            "package-transaction.json" => 1_048_576,
 +            _ if state => STATE_LIMIT,
 +            _ => 65_536,
@@ -166840,7 +167251,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +    }
 +
 +    pub fn require(&self, path: &Path) -> Result<()> {
-+        let _lock = self.lock()?;
++        let _lock = self.transaction()?;
 +        let mut config = self.configuration()?;
 +        let selection = config
 +            .mods
@@ -177175,10 +177586,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35e6c54529
+index 0000000000000000000000000000000000000000..7b75517652fc7ddd116bb28f72a6b08721e493a7
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1776 @@
+@@ -0,0 +1,1869 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -177626,6 +178037,41 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +    }
 +}
 +
++type Walked = (
++    Result<ignore::DirEntry, ignore::Error>,
++    Option<io::Result<fs::Metadata>>,
++);
++
++fn indexed_name<'a>(repository: &Path, path: &'a Path) -> Option<&'a str> {
++    let name = path.strip_prefix(repository).ok()?.to_str()?;
++    (!name.contains('\\')).then_some(name)
++}
++
++fn walk(repository: &Path, builder: &mut ignore::WalkBuilder, max_files: usize) -> Vec<Walked> {
++    let (sender, receiver) = std::sync::mpsc::channel();
++    let files = std::sync::atomic::AtomicUsize::new(0);
++    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
++    builder.threads(threads).build_parallel().run(|| {
++        let sender = sender.clone();
++        let files = &files;
++        Box::new(move |entry| {
++            let metadata = entry
++                .as_ref()
++                .ok()
++                .map(|entry| fs::symlink_metadata(entry.path()));
++            let file = matches!((&entry, &metadata), (Ok(entry), Some(Ok(metadata)))
++                if metadata.is_file() && indexed_name(repository, entry.path()).is_some());
++            let _ = sender.send((entry, metadata));
++            if file && files.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= max_files {
++                return ignore::WalkState::Quit;
++            }
++            ignore::WalkState::Continue
++        })
++    });
++    drop(sender);
++    receiver.into_iter().collect()
++}
++
 +fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
 +    match error {
 +        ignore::Error::WithPath { path, .. } => Some(path),
@@ -177635,6 +178081,33 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +}
 +
 +impl WorkspaceIndex {
++    /// Callers waiting on one repository share a capture, but only one that started after they asked.
++    pub fn shared(repository: &Path) -> SharedIndex {
++        let asked = std::time::Instant::now();
++        let slot = CAPTURES
++            .lock()
++            .map_err(|_| "workspace_capture_poisoned")?
++            .entry(repository.to_path_buf())
++            .or_default()
++            .clone();
++        let mut latest = slot
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let (started, index) = match latest.take() {
++            Some((started, index)) if started > asked => (started, index),
++            _ => (
++                std::time::Instant::now(),
++                Self::capture(repository, INDEX_FILES, INDEX_BYTES)
++                    .map(std::sync::Arc::new)
++                    .map_err(|error| error.to_string()),
++            ),
++        };
++        if std::sync::Arc::strong_count(&slot) > 2 {
++            *latest = Some((started, index.clone()));
++        }
++        index
++    }
++
 +    pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
 +        if !repository.is_absolute() || repository.canonicalize()? != repository {
 +            return Err(invalid("repository must be canonical"));
@@ -177649,7 +178122,8 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +            .map_or(0, |now| now.as_secs() as i64 - 2);
 +        let mut found = Vec::new();
 +        let mut bytes = 0_usize;
-+        let walker = ignore::WalkBuilder::new(repository)
++        let mut builder = ignore::WalkBuilder::new(repository);
++        builder
 +            .hidden(false)
 +            .git_global(false)
 +            .require_git(false)
@@ -177658,8 +178132,7 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +                entry.depth() == 0
 +                    || !entry.file_name().eq_ignore_ascii_case(".git")
 +                        && entry.file_name() != ".omd"
-+            })
-+            .build();
++            });
 +        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
 +        let mut unreadable = BTreeSet::new();
 +        let mut denied = |path: &Path, error: &io::Error| {
@@ -177673,7 +178146,7 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +            }
 +            skipped
 +        };
-+        for entry in walker {
++        for (entry, metadata) in walk(repository, &mut builder, max_files) {
 +            let entry = match entry {
 +                Ok(entry) => entry,
 +                Err(error) if error.io_error().is_some_and(gone) => continue,
@@ -177687,16 +178160,14 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +                Err(error) => return Err(io::Error::other(error)),
 +            };
 +            let path = entry.path();
-+            let metadata = match fs::symlink_metadata(path) {
-+                Ok(metadata) => metadata,
-+                Err(error) if gone(&error) || denied(path, &error) => continue,
-+                Err(error) => return Err(error),
++            let metadata = match metadata {
++                Some(Ok(metadata)) => metadata,
++                Some(Err(error)) if gone(&error) || denied(path, &error) => continue,
++                Some(Err(error)) => return Err(error),
++                None => continue,
 +            };
 +            if metadata.is_file() {
-+                let name = path
-+                    .strip_prefix(repository)
-+                    .map_err(|_| invalid("workspace path escaped repository"))?;
-+                let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
++                let Some(name) = indexed_name(repository, path) else {
 +                    continue;
 +                };
 +                bytes = bytes.saturating_add(metadata.len() as usize);
@@ -177775,6 +178246,10 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +/// Content hashes keyed by size, ctime and inode, so unchanged files are not reread.
 +static HASHES: std::sync::Mutex<BTreeMap<PathBuf, std::sync::Arc<Stamped>>> =
 +    std::sync::Mutex::new(BTreeMap::new());
++pub type SharedIndex = Result<std::sync::Arc<WorkspaceIndex>, String>;
++type Capture = std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, SharedIndex)>>>;
++static CAPTURES: std::sync::Mutex<BTreeMap<PathBuf, Capture>> =
++    std::sync::Mutex::new(BTreeMap::new());
 +static RECORDED: std::sync::Mutex<BTreeMap<PathBuf, Vec<RecordedChange>>> =
 +    std::sync::Mutex::new(BTreeMap::new());
 +
@@ -177822,25 +178297,17 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +    path.starts_with(launch) && git_work_tree(launch).is_some()
 +}
 +
-+pub fn change_baseline(repository: &Path) -> Option<io::Result<WorkspaceIndex>> {
++pub fn change_baseline(repository: &Path) -> Option<SharedIndex> {
 +    (OBSERVED
 +        .lock()
 +        .is_ok_and(|repositories| repositories.contains(repository))
 +        && workspace_scoped(repository))
-+    .then(|| WorkspaceIndex::capture(repository, INDEX_FILES, INDEX_BYTES))
++    .then(|| WorkspaceIndex::shared(repository))
 +}
 +
-+pub fn record_workspace_change(
-+    repository: &Path,
-+    source: &'static str,
-+    before: io::Result<WorkspaceIndex>,
-+) {
++pub fn record_workspace_change(repository: &Path, source: &'static str, before: SharedIndex) {
 +    let changes = before
-+        .and_then(|before| {
-+            WorkspaceIndex::capture(repository, INDEX_FILES, INDEX_BYTES)
-+                .map(|after| before.changed(&after))
-+        })
-+        .map_err(|error| error.to_string());
++        .and_then(|before| WorkspaceIndex::shared(repository).map(|after| before.changed(&after)));
 +    if changes.as_ref().is_ok_and(Vec::is_empty) {
 +        return;
 +    }
@@ -178536,6 +179003,42 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +    }
 +
 +    #[test]
++    fn waiting_callers_share_one_capture_and_a_later_caller_gets_a_new_one() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        fs::write(root.join("a.txt"), "one\n").unwrap();
++        let slot = CAPTURES
++            .lock()
++            .unwrap()
++            .entry(root.clone())
++            .or_default()
++            .clone();
++        let running = slot.lock().unwrap();
++        let waiting: Vec<_> = (0..3)
++            .map(|_| {
++                let root = root.clone();
++                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
++            })
++            .collect();
++        while std::sync::Arc::strong_count(&slot) < 5 {
++            std::thread::yield_now();
++        }
++        drop(running);
++        let shared: Vec<_> = waiting
++            .into_iter()
++            .map(|caller| caller.join().unwrap())
++            .collect();
++        assert!(
++            shared
++                .iter()
++                .all(|index| std::sync::Arc::ptr_eq(index, &shared[0]))
++        );
++        fs::write(root.join("b.txt"), "two\n").unwrap();
++        let later = WorkspaceIndex::shared(&root).unwrap();
++        assert_eq!(shared[0].changed(&later).len(), 1);
++    }
++
++    #[test]
 +    fn workspace_index_rehashes_same_size_edits() {
 +        let directory = tempfile::tempdir().unwrap();
 +        let root = directory.path().canonicalize().unwrap();
@@ -178617,6 +179120,7 @@ index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35
 +        .unwrap();
 +        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
 +        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
++        assert!(WorkspaceIndex::capture(&root, 0, 1024).is_err());
 +    }
 +
 +    #[test]
@@ -182999,10 +183503,10 @@ index 0000000000000000000000000000000000000000..ea89ea423aab8fa06aa8f71fb56c4606
 +}
 diff --git a/codex-rs/omd/tests/mods.rs b/codex-rs/omd/tests/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab08f5c2923
+index 0000000000000000000000000000000000000000..581326f285bdb2fd66d042ccdc2db28e9e274e55
 --- /dev/null
 +++ b/codex-rs/omd/tests/mods.rs
-@@ -0,0 +1,8067 @@
+@@ -0,0 +1,8167 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::MOD_API_VERSION;
@@ -187081,6 +187585,74 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 +
 +#[test]
++fn unrelated_tool_call_observers_overlap_and_dependent_ones_keep_their_order() {
++    let source = "export default api => { api.on('tool_call', () => { \
++        const nap = api.host.tryCall('time.sleep', {ms: 1}); \
++        api.state.set({at: Date.now(), nap: nap.error}); \
++        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); }); \
++        api.command('seen', () => api.state.get()); }";
++    let capabilities = ["middleware", "events", "commands", "store"];
++    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
++    for requires in [&[][..], &["fixture"]] {
++        let (temp, store, _) = fixture(source, &capabilities);
++        let root = temp.path().canonicalize().unwrap();
++        let other = packaged(&root, "other", "other", source, &capabilities, requires);
++        trust(&store, &other, &capabilities);
++        let runtime = std::sync::Mutex::new(host(&temp));
++        let payload = json!({"call_id":"c","agent_id":null,"tool":"shell","arguments":{}});
++        codex_omd::observe_shared(&runtime, "tool_call", &payload);
++        let mut runtime = runtime.into_inner().unwrap();
++        let generation = runtime.generation();
++        let started = ["fixture", "other"].map(|id| {
++            let seen = runtime
++                .invoke(
++                    id,
++                    generation,
++                    "command",
++                    "seen",
++                    Value::Null,
++                    ModInvokeOptions::default(),
++                )
++                .unwrap();
++            assert!(
++                seen["nap"]
++                    .as_str()
++                    .is_some_and(|error| error.contains("time_sleep_unavailable")),
++                "{seen}"
++            );
++            seen["at"].as_i64().unwrap()
++        });
++        let overlapped = started[1] - started[0] < 600;
++        assert_eq!(
++            overlapped,
++            requires.is_empty() && cores > 1,
++            "{requires:?} {started:?}"
++        );
++    }
++}
++
++#[test]
++fn a_reply_cut_inside_an_emoji_reaches_the_host_with_a_replacement_character() {
++    let (temp, _, _) = fixture(
++        "export default api => api.command('cut', () => ({display: 'a' + '😀'.slice(0, 1) + '\\\\ud83d 😀'}));",
++        &["commands"],
++    );
++    let mut runtime = host(&temp);
++    let generation = runtime.generation();
++    let reply = runtime
++        .invoke(
++            "fixture",
++            generation,
++            "command",
++            "cut",
++            Value::Null,
++            ModInvokeOptions::default(),
++        )
++        .unwrap();
++    assert_eq!(reply["display"], "a\u{fffd}\\ud83d 😀");
++}
++
++#[test]
 +fn time_sleep_releases_the_runtime_and_wakes_on_cancellation() {
 +    let (temp, _, _) = fixture(
 +        "export default api => { api.command('nap', () => api.time.sleep(300)); api.command('doze', () => api.time.sleep(5000)); api.intercept('command_list', async (e, next) => { await api.time.sleep(10); return next(e); }); api.intercept('composer_edit', async (e, next) => { await api.time.sleep(10); return next(e); }); }",
@@ -187662,6 +188234,38 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +        ["guard", "plain", "sender", "missing"].map(|id| runtime.protective(id)),
 +        [true, false, true, true]
 +    );
++}
++
++#[test]
++fn a_busy_store_is_not_a_fault() {
++    let (temp, store, _) = fixture(
++        "export default api => api.command('write', value => { api.state.set(value); return value; })",
++        &["commands", "store"],
++    );
++    let mut runtime = host(&temp);
++    let lock = std::fs::File::open(store.root().join("store.lock")).unwrap();
++    lock.lock().unwrap();
++    let mut write = || {
++        let generation = runtime.generation();
++        let result = runtime.invoke(
++            "fixture",
++            generation,
++            "command",
++            "write",
++            json!(1),
++            ModInvokeOptions::default(),
++        );
++        (
++            result,
++            runtime.status()["mods"][0]["telemetry"]["faults"].clone(),
++        )
++    };
++    let (result, faults) = write();
++    let error = result.unwrap_err().to_string();
++    assert!(error.starts_with("store_busy"), "{error}");
++    assert_eq!(faults, 0);
++    drop(lock);
++    write().0.unwrap();
 +}
 +
 +#[test]
@@ -191072,10 +191676,10 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 diff --git a/codex-rs/omd/tests/packages.rs b/codex-rs/omd/tests/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a28e477062
+index 0000000000000000000000000000000000000000..8ae1b6e83505d694501c1a91b74a13ca24fccd3e
 --- /dev/null
 +++ b/codex-rs/omd/tests/packages.rs
-@@ -0,0 +1,2017 @@
+@@ -0,0 +1,2087 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +const CURRENT_API: &str = codex_omd::MOD_API_VERSION;
@@ -191980,6 +192584,76 @@ index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a2
 +        );
 +    }
 +    assert!(!store_path.join("package-transaction.json").exists());
++}
++
++#[test]
++fn requiring_a_mod_recovers_an_interrupted_transaction_first() {
++    let temp = TempDir::new().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
++    let store = store(&temp);
++    let lock = install(&store, request(&package, &[]));
++    let journal = store.root().join("package-transaction.json");
++    std::fs::write(
++        &journal,
++        serde_json::to_vec(&json!({"old_lock":lock,"old_config":store.configuration().unwrap()}))
++            .unwrap(),
++    )
++    .unwrap();
++    store.require(&package).unwrap();
++    assert!(!journal.exists());
++    store.reload().unwrap();
++    assert!(store.configuration().unwrap().mods[0].required);
++}
++
++#[test]
++fn a_full_package_lock_drops_old_history_but_keeps_rollback() {
++    for (depth, fits) in [(8, true), (1, false)] {
++        let temp = TempDir::new().unwrap();
++        let root = temp.path().canonicalize().unwrap();
++        let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
++        let store = store(&temp);
++        let mut lock = install(&store, request(&package, &[]));
++        let original = lock.packages["fixture"].clone();
++        let mut fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
++            for index in 0..30 {
++                let mut other = original.clone();
++                other.id = format!("other_{index}");
++                other.license = "x".repeat(padding);
++                lock.history
++                    .insert(other.id.clone(), vec![other.clone(); depth]);
++                lock.packages.insert(other.id.clone(), other);
++            }
++            serde_json::to_vec_pretty(lock).unwrap().len()
++        };
++        let empty = fill(&mut lock, 0);
++        let size = fill(&mut lock, (524_288 - empty) / (30 * (depth + 1)));
++        assert!((523_000..=524_288).contains(&size), "{size}");
++        std::fs::write(
++            store.root().join("packages.lock.json"),
++            serde_json::to_vec_pretty(&lock).unwrap(),
++        )
++        .unwrap();
++
++        edit_manifest(&package, |manifest| manifest["version"] = json!("1.1.0"));
++        let update = request(&package, &[]);
++        let plan = store.package_plan(update.clone()).unwrap();
++        let result = store.package_apply(update, &plan.confirmation);
++        if !fits {
++            let error = result.unwrap_err().to_string();
++            assert!(error.starts_with("package_lock_limit"), "{error}");
++            assert_eq!(store.package_lock().unwrap(), lock);
++            continue;
++        }
++        let updated = result.unwrap();
++        assert_eq!(updated.packages.len(), 31);
++        assert!(updated.history.values().all(|history| !history.is_empty()));
++        let plan = store.package_rollback_plan("fixture").unwrap();
++        let restored = store
++            .package_rollback("fixture", &plan.confirmation)
++            .unwrap();
++        assert_eq!(restored.packages["fixture"].version, "1.0.0");
++    }
 +}
 +
 +fn git(repository: &Path, arguments: &[&str]) {
@@ -220092,10 +220766,10 @@ index 0000000000000000000000000000000000000000..d0100b39f2385c8db6bb1095803283b6
 +}
 diff --git a/codex-rs/tui/src/mod_surface.rs b/codex-rs/tui/src/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec91167c36e595
+index 0000000000000000000000000000000000000000..eae725b4b1eff0303461aef1d4bddd063e177975
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_surface.rs
-@@ -0,0 +1,1282 @@
+@@ -0,0 +1,1308 @@
 +use crate::app_event::AppEvent;
 +use crate::app_event_sender::AppEventSender;
 +use crate::omd::LockExt;
@@ -220176,6 +220850,7 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +    registration: Option<Registration>,
 +    saved_state: Option<Registration>,
 +    thread: Option<String>,
++    session_threads: Vec<String>,
 +    checked: Option<Instant>,
 +    subscribers: Vec<(String, Vec<String>)>,
 +    events: BTreeSet<String>,
@@ -220221,13 +220896,25 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +}
 +
 +#[cfg(test)]
-+pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
-+    struct Restore(Option<State>);
-+    impl Drop for Restore {
-+        fn drop(&mut self) {
-+            *STATE.locked() = self.0.take();
-+        }
++struct Restore(Option<State>);
++
++#[cfg(test)]
++impl Drop for Restore {
++    fn drop(&mut self) {
++        *STATE.locked() = self.0.take();
 +    }
++}
++
++#[cfg(test)]
++pub(crate) fn test_threads(thread: &str, root: &str) -> impl Drop {
++    Restore(STATE.locked().replace(State {
++        session_threads: vec![thread.to_owned(), root.to_owned()],
++        ..Default::default()
++    }))
++}
++
++#[cfg(test)]
++pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
 +    Restore(STATE.locked().replace(State {
 +        checked: Some(Instant::now()),
 +        completers: [id.to_owned()].into(),
@@ -220273,6 +220960,19 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +            json!({"phase": "opened", "view": "thread", "view_id": thread}),
 +        );
 +    }
++}
++
++/// Sets the displayed thread and then the root whose session its sub-agents share; returns whether they changed.
++pub(crate) fn set_session_threads(threads: Vec<String>) -> bool {
++    with(|state| {
++        let changed = state.session_threads != threads;
++        state.session_threads = threads;
++        changed
++    })
++}
++
++pub(crate) fn session_threads() -> Vec<String> {
++    with(|state| state.session_threads.clone())
 +}
 +
 +pub(crate) fn current_thread() -> Option<String> {
@@ -232426,10 +233126,10 @@ index 0000000000000000000000000000000000000000..32cc507259823594a76703cb33669b8e
 +}
 diff --git a/codex-rs/tui/src/omd.rs b/codex-rs/tui/src/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c34907203f9f658
+index 0000000000000000000000000000000000000000..caeea7fa9dc43c5237da3fda0afd845f356f709c
 --- /dev/null
 +++ b/codex-rs/tui/src/omd.rs
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1033 @@
 +use codex_omd::FileStamp;
 +
 +#[cfg(not(test))]
@@ -232974,15 +233674,16 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +    Cow::Owned(rendered)
 +}
 +
-+/// The newest session directory, rescanned only when `sessions/` gains or loses an entry.
-+fn latest_session(root: &Path) -> Option<PathBuf> {
-+    type Cached = (PathBuf, FileStamp, Option<PathBuf>);
++/// The newest session directory of the first thread that has one, rescanned only when `sessions/` gains or loses an entry.
++fn latest_session(root: &Path, threads: &[String]) -> Option<PathBuf> {
++    type Cached = (PathBuf, Vec<String>, FileStamp, Option<PathBuf>);
 +    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
 +    let sessions = root.join("sessions");
 +    let stamp = file_stamp(&sessions)?;
 +    let mut cache = CACHE.locked();
-+    if let Some((cached_root, cached, latest)) = cache.as_ref()
++    if let Some((cached_root, cached_threads, cached, latest)) = cache.as_ref()
 +        && *cached_root == sessions
++        && cached_threads == threads
 +        && *cached == stamp
 +    {
 +        return latest.clone();
@@ -232991,10 +233692,19 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        .ok()?
 +        .filter_map(Result::ok)
 +        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-+        .max_by_key(|(modified, _)| *modified)
++        .filter_map(|entry| {
++            let name = entry.file_name();
++            let name = name.to_str()?;
++            let rank = threads.iter().position(|thread| {
++                name.strip_prefix(thread.as_str())
++                    .is_some_and(|rest| rest.starts_with('-'))
++            })?;
++            let modified = entry.metadata().ok()?.modified().ok()?;
++            Some(((std::cmp::Reverse(rank), modified), entry.path()))
++        })
++        .max_by_key(|(order, _)| *order)
 +        .map(|(_, path)| path);
-+    *cache = Some((sessions, stamp, latest.clone()));
++    *cache = Some((sessions, threads.to_vec(), stamp, latest.clone()));
 +    latest
 +}
 +
@@ -233044,7 +233754,8 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        None
 +    } else {
 +        let paths = mod_paths().ok_or_else(|| "Oh My Diff mod host is not active".to_string())?;
-+        latest_session(&paths.store).and_then(|session| contract_label(&session))
++        latest_session(&paths.store, &crate::mod_surface::session_threads())
++            .and_then(|session| contract_label(&session))
 +    };
 +    Ok(Snapshot {
 +        active_mods,
@@ -233179,7 +233890,7 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +            serde_json::json!({"mods":[{"id":"fixture"}],"rejected":[]}).to_string(),
 +        )
 +        .unwrap();
-+        let session = store.join("sessions").join("thread-1");
++        let session = store.join("sessions").join("thread-1-1-a");
 +        std::fs::create_dir_all(&session).unwrap();
 +        std::fs::write(
 +            session.join("contract.json"),
@@ -233396,28 +234107,49 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +
 +    #[test]
 +    #[serial]
-+    fn status_contract_follows_rewrites_and_new_sessions() {
++    fn status_contract_follows_the_displayed_threads_newest_session() {
 +        let root = TempDir::new().unwrap();
 +        let store = store_fixture(&root);
 +        let _omd = omd_environment(&store);
++        let _thread = crate::mod_surface::test_threads("thread-1", "thread-1");
 +        let contract = |status: &str| {
 +            compact_status()
 +                .unwrap()
 +                .ends_with(&format!(" · contract {status}"))
 +        };
++        let session = |name: &str, status: &str| {
++            let directory = store.join("sessions").join(name);
++            std::fs::create_dir_all(&directory).unwrap();
++            std::fs::write(
++                directory.join("contract.json"),
++                serde_json::json!({"status": status}).to_string(),
++            )
++            .unwrap();
++        };
 +        assert!(contract("reviewed@1 (separately_reviewed)"));
 +        std::fs::write(
-+            store.join("sessions/thread-1/contract.json"),
++            store.join("sessions/thread-1-1-a/contract.json"),
 +            serde_json::json!({"status":"active","active":{"id":"reviewed","version":12,
 +                "assurance":"separately_reviewed"}})
 +            .to_string(),
 +        )
 +        .unwrap();
 +        assert!(contract("reviewed@12 (separately_reviewed)"));
-+        let newer = store.join("sessions").join("thread-2");
-+        std::fs::create_dir_all(&newer).unwrap();
-+        std::fs::write(newer.join("contract.json"), br#"{"status":"pending"}"#).unwrap();
++        session("thread-2-2-b", "other");
++        session("thread-10-2-c", "other");
++        assert!(contract("reviewed@12 (separately_reviewed)"));
++        session("thread-1-3-d", "pending");
 +        assert!(contract("pending"));
++        {
++            let _child = crate::mod_surface::test_threads("child", "thread-1");
++            assert!(contract("pending"));
++        }
++        {
++            let _other = crate::mod_surface::test_threads("thread-2", "thread-1");
++            assert!(contract("other"));
++        }
++        let _unknown = crate::mod_surface::test_threads("thread-3", "thread-3");
++        assert!(!compact_status().unwrap().contains("contract"));
 +    }
 +
 +    #[test]
