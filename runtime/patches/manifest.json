@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "4554f8d0985fa0325007834dab30f597c53235cc7b00bd295ddc8d854ca05360"
+    "sha256": "15a53894cca532ddc94d5e6af9200f1e4b38962ce13a92d2031a9b21b5c68549"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -2175,7 +2175,7 @@
     },
     "codex-rs/tui/src/app.rs": {
       "before": "a27552776bed9ce172df44ceda471f78237ab548718974b0bcdcb3308f542dc2",
-      "after": "6faea1a3e547c8d305e12b85b13e179a16f21b665c1af95057f429abdaf1c3c0"
+      "after": "6984ce8e452ebe775b1096a04a3547716c13cd1f83ea1f12e00b2d71c82c6fa8"
     },
     "codex-rs/tui/src/app/agent_center_tests.rs": {
       "before": "f27eedb56ff1e9b106df436bf4a9194f249c74986f3250c1b389d167d2454f95",
@@ -3219,7 +3219,7 @@
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,
-      "after": "1e5c19fc4cfe8da3277d07e294db6a7c5103cfb166b563fb17ddb6a61bae7cf2"
+      "after": "4ba9096eec6f11613e94ed62703743a38e87910349e1e127479f233809ffb2e6"
     },
     "codex-rs/tui/src/mod_surface_tests.rs": {
       "before": null,
@@ -3259,7 +3259,7 @@
     },
     "codex-rs/tui/src/omd.rs": {
       "before": null,
-      "after": "d50ac81dcb44fdef101b0b753a19f4f19952da17dc818a5df1c824bbf7b9d65a"
+      "after": "8f6b0add0e54ce504250372addb37f28d47869e84f7f4007eb0cdb8f2e7b8085"
     },
     "codex-rs/tui/src/pager_overlay/transcript.rs": {
       "before": "59ddb8a306ce0001be2e9a4dca6521394d88a58c784afb9334c1881c6ae65ffc",
