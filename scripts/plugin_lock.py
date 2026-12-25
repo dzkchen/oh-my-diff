@@ -39,7 +39,7 @@ def build():
 
 def main():
     support.check_or_write(LOCK, json.dumps(build(), indent=2) + "\n", "--write" in sys.argv[1:],
-                           "bundled plugin lock is stale; rerun with --write after reviewing the sources")
+                           "bundled plugin lock is stale; review the sources, then run `python3 .github/scripts/build.py locks`")
 
 
 if __name__ == "__main__":
