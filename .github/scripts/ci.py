@@ -7,7 +7,6 @@ import http.server
 import json
 import os
 import re
-import resource
 from pathlib import Path
 import shutil
 import ssl
@@ -146,6 +145,8 @@ def job_steps(job, target=DARWIN):
 
 
 def raise_file_limit():
+    import resource
+
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     target = 8192 if hard == resource.RLIM_INFINITY else min(8192, hard)
     if soft != resource.RLIM_INFINITY and soft < target:

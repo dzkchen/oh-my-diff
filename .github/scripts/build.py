@@ -444,7 +444,7 @@ def storage(args):
 def clean(args):
     targets = [work_dir(name) / "target" for name in args.names]
     for target in targets:
-        if target.parent.is_symlink() or target.is_symlink():
+        if any(path.is_symlink() or path.is_junction() for path in (target.parent, target)):
             raise SystemExit(f"refusing to clean a symlink: {target}")
     for target in targets:
         if target.exists():

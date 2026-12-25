@@ -20,6 +20,8 @@ jobs:
     outputs:
       native: ${{ steps.select.outputs.native == 'true' && steps.native-success.outputs.cache-hit != 'true' }}
       native-key: ${{ steps.fingerprint.outputs.key }}
+      windows: ${{ steps.select.outputs.native == 'true' && steps.windows-success.outputs.cache-hit != 'true' }}
+      windows-key: ${{ steps.fingerprint.outputs.windows-key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,6 +43,17 @@ jobs:
       - name: Report reused native validation
         if: steps.native-success.outputs.cache-hit == 'true'
         run: echo 'Native inputs match a successful macos-15 validation; reusing it.'
+      - name: Look up successful Windows validation
+        id: windows-success
+        if: steps.select.outputs.native == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .windows-success
+          key: ${{ steps.fingerprint.outputs.windows-key }}
+          lookup-only: true
+      - name: Report reused Windows validation
+        if: steps.windows-success.outputs.cache-hit == 'true'
+        run: echo 'Native inputs match a successful windows-2025 validation; reusing it.'
 
   portable:
     runs-on: ubuntu-latest
@@ -159,6 +172,101 @@ jobs:
         with:
           name: pr-native-logs
           path: ${{ env.OMD_WORK_ROOT }}/omd-bnightly/logs/
+          retention-days: 7
+
+  windows:
+    name: Windows (not required)
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_HOME: C:/cargo
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      MISE_EXEC_AUTO_INSTALL: 'false'
+      OMD_WORK_ROOT: C:/omd
+      OMD_SCCACHE: '1'
+      PYTHONUTF8: '1'
+      SCCACHE_DIR: C:/omd/sccache
+      SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: node python@3.14.6 aqua:nextest-rs/nextest/cargo-nextest aqua:mozilla/sccache
+          cache_save: false
+      - name: Report the process sandbox (MXC)
+        run: mise exec -- python scripts/pr_ci.py mxc
+      - name: Install pinned Rust toolchain
+        run: |
+          OMD_RUST_TOOLCHAIN=$(mise exec -- python -c 'import json; print(json.load(open("upstream.lock.json"))["rust_toolchain"])')
+          rustup toolchain install "$OMD_RUST_TOOLCHAIN" --profile minimal --component rust-src
+          rustup default "$OMD_RUST_TOOLCHAIN"
+      - name: Restore Cargo downloads
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            C:/cargo/registry/index
+            C:/cargo/registry/cache
+            C:/cargo/git/db
+          key: windows-cargo-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}
+      - name: Restore compile cache
+        id: sccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: windows-sccache-${{ runner.arch }}-${{ hashFiles('upstream.lock.json', 'mise.toml', '.github/scripts/build.py') }}
+          restore-keys: windows-sccache-${{ runner.arch }}-
+      - name: Replay patch
+        run: mise exec -- python .github/scripts/build.py setup pr
+      - name: Compile and test the mod host
+        run: |
+          mise exec -- python .github/scripts/build.py v8 pr
+          mise exec -- python .github/scripts/build.py cargo pr "$OMD_WORK_ROOT/omd-bpr/logs/tests.log" nextest run --locked --no-fail-fast \
+            -p codex-omd -p codex-omd-runner -p codex-omd-sandbox
+      - name: sccache statistics
+        if: always()
+        continue-on-error: true
+        run: mise exec -- sccache --show-stats && mise exec -- sccache --stop-server
+      - name: Save Cargo downloads
+        if: github.event_name == 'push' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            C:/cargo/registry/index
+            C:/cargo/registry/cache
+            C:/cargo/git/db
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+      - name: Save compile cache
+        if: success() && steps.sccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.sccache.outputs.cache-primary-key }}
+      - name: Record successful Windows validation
+        run: mkdir -p .windows-success && printf '%s\n' "$GITHUB_RUN_ID" > .windows-success/run
+      - name: Save successful Windows validation
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .windows-success
+          key: ${{ needs.changes.outputs.windows-key }}
+      - name: Preserve Windows logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pr-windows-logs
+          path: ${{ env.OMD_WORK_ROOT }}/omd-bpr/logs/
           retention-days: 7
 
   gate:

@@ -29,6 +29,19 @@ def native_fingerprint():
     return digest.hexdigest()
 
 
+def process_sandbox():
+    """Whether this Windows build has the process sandbox API that `mxc-sdk` needs, with the build's name."""
+    import ctypes
+    import winreg
+
+    implemented = ctypes.WinDLL("api-ms-win-core-apiquery-l2-1-0.dll").IsApiSetImplemented
+    implemented.argtypes = [ctypes.c_char_p]
+    present = bool(implemented(b"api-win-appmodel-processmodel~securityenvironment"))
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
+        build, update = (winreg.QueryValueEx(key, name)[0] for name in ("CurrentBuild", "UBR"))
+    return f"MXC process sandbox: {'available' if present else 'missing'} on Windows build {build}.{update}"
+
+
 def gate(needs):
     selection = needs["changes"]
     selected = selection.get("outputs", {}).get("native")
@@ -42,11 +55,16 @@ def gate(needs):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("select", "gate", "fingerprint"))
+    parser.add_argument("command", choices=("select", "gate", "fingerprint", "mxc"))
     args = parser.parse_args()
+    if args.command == "mxc":
+        print(process_sandbox())
+        return
     if args.command == "fingerprint":
+        fingerprint = native_fingerprint()
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            output.write(f"key=native-success-v1-macos-15-{native_fingerprint()}\n")
+            output.write(f"key=native-success-v1-macos-15-{fingerprint}\n")
+            output.write(f"windows-key=windows-success-v1-windows-2025-{fingerprint}\n")
         return
     if args.command == "gate":
         results = json.loads(os.environ["PR_NEEDS"])
