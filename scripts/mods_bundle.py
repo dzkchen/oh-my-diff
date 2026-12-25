@@ -259,12 +259,12 @@ def build(output, commit, exclude=(), api_reviewed=False, auto=False):
     manifest = {"schema": 1, "omd": planned["omd"], "serial": planned["serial"], "commit": commit, "mod_api": lock["mod_api"],
                 "archive": archive.name, "sha256": support.digest(archive),
                 "packages": {identifier: package["package_sha256"] for identifier, package in lock["packages"].items()}}
-    (output / "omd-mods.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    (output / "omd-mods.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", newline="\n")
     lines = [f"First-party mod updates for Oh My Diff {planned['omd']}: {', '.join(planned['new'])}.",
              *([f"New mods, off until you install them: {', '.join(planned['added'])}."] if planned["added"] else []), "",
              "Installed by `omd update` or **Update mods** in `/update`, and automatically when automatic updates are on.",
              "`omd update rollback` undoes it.", "", *(f"- {line}" for line in planned["commits"][:30])]
-    (output / "notes.md").write_text("\n".join(lines) + "\n")
+    (output / "notes.md").write_text("\n".join(lines) + "\n", newline="\n")
     return manifest | {"new": planned["new"], "added": planned["added"], "needs_release": planned["needs_release"],
                        "held": planned.get("held", {})}
 

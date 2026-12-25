@@ -36,15 +36,23 @@ def shipped_crates(tree):
     return sorted((packages[identifier] for identifier in linked - members), key=lambda p: (p["name"], p["version"]))
 
 
+def license_text(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # Git for Windows checks a symlink out as a small file that holds its target.
+    if len(text) < 100 and "\n" not in text and (path.parent / text).is_file():
+        return (path.parent / text).read_text(encoding="utf-8", errors="replace")
+    return text
+
+
 def render(tree):
     texts, entries = {}, []
     for package in shipped_crates(tree):
         directory = Path(package["manifest_path"]).parent
-        files = sorted(path for path in directory.iterdir() if path.is_file() and LICENSE_FILE.match(path.name))
+        files = sorted((path for path in directory.iterdir() if path.is_file() and LICENSE_FILE.match(path.name)), key=lambda path: path.name)
         copyrights, numbers = [], []
         for path in files:
             body = []
-            raw = path.read_text(encoding="utf-8", errors="replace")
+            raw = license_text(path)
             if len(raw.strip()) < 100:
                 continue
             for line in raw.splitlines():
@@ -80,7 +88,7 @@ def main():
     text = render(args.tree)
     if args.check:
         raise SystemExit(0 if OUTPUT.is_file() and OUTPUT.read_text(encoding="utf-8") == text else f"{OUTPUT} is stale")
-    OUTPUT.write_text(text, encoding="utf-8")
+    OUTPUT.write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

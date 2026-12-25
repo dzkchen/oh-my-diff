@@ -36,6 +36,7 @@ MIRRORS = (("codex-rs/omd", "runtime/omd"), ("codex-rs/ext/omd", "runtime/native
 ZIG = "0.14.0"
 GENERATORS = ("plugin_lock", "mods_lock")
 EXE = ".exe" if sys.platform == "win32" else ""
+EXACT_FILES = {"core.autocrlf": "false", "core.longpaths": "true"} if sys.platform == "win32" else {}
 
 
 def pin():
@@ -83,7 +84,9 @@ def scratch_repo():
         git(SCRATCH, "config", "core.ignorecase", "true")
         git(SCRATCH, "config", "core.precomposeunicode", "true")
     if not (SCRATCH / ".git/HEAD").exists():
-        (SCRATCH / ".git/HEAD").write_text(lock["commit"] + "\n")
+        (SCRATCH / ".git/HEAD").write_text(lock["commit"] + "\n", newline="\n")
+    for name, value in EXACT_FILES.items():
+        git(SCRATCH, "config", name, value)
     if not git(SCRATCH, "tag", "-l", lock["tag"]).strip():
         depth = ["--depth", "1"] if rebuild_config or (SCRATCH / ".git/shallow").exists() else []
         git(SCRATCH, "fetch", "--quiet", *depth, "origin", "tag", lock["tag"])
@@ -356,6 +359,8 @@ def replayed(work, tree, scripts=("normalize_upstream_lock.py", "apply_runtime_p
     with tempfile.TemporaryDirectory(dir=work, prefix="replay-") as temporary:
         replay = Path(temporary) / "codex"
         run("git", "clone", "--quiet", "--shared", "--no-checkout", tree, replay)
+        for name, value in EXACT_FILES.items():
+            git(replay, "config", name, value)
         git(replay, "checkout", "--quiet", "--detach", pin()["commit"])
         outputs = [run(sys.executable, ROOT / "scripts" / script, replay, cwd=ROOT).decode().strip() for script in scripts]
         yield replay, outputs
@@ -477,7 +482,7 @@ def sync(args):
     manifest["files"] = {name: {"before": before[name], "after": after} for name, after in changed.items()}
     (ROOT / manifest["patch"]["path"]).write_bytes(patch)
     manifest["patch"]["sha256"] = sha(patch)
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", newline="\n")
     mirrors = 0
     for src, dst in MIRRORS:
         names = git(source, "ls-files", "--cached", "--others", "--exclude-standard", "--", src).decode().splitlines()

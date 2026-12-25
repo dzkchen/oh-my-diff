@@ -25,7 +25,7 @@ def main():
     if args.check:
         print("install.sh differs from scripts/omd_installer.py; run python3 scripts/install_bundle.py", file=sys.stderr)
         return 1
-    path.write_text(bundled())
+    path.write_text(bundled(), newline="\n")
     return 0
 
 

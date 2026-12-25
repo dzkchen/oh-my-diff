@@ -258,12 +258,12 @@ def prepare(version, summary):
     run("git", "switch", "--create", branch, "origin/main")
     lock = json.loads(LOCK.read_text())
     lock["version"] = version
-    LOCK.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n")
-    CATALOG.write_text(json.dumps(pinned(json.loads(CATALOG.read_text()), version), indent=2, ensure_ascii=False) + "\n")
+    LOCK.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", newline="\n")
+    CATALOG.write_text(json.dumps(pinned(json.loads(CATALOG.read_text()), version), indent=2, ensure_ascii=False) + "\n", newline="\n")
     entries = json.loads(CHANGELOG.read_text())
     entries.insert(0, release_entry(entries, version, summary))
-    CHANGELOG.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
-    MARKDOWN.write_text(render(entries))
+    CHANGELOG.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", newline="\n")
+    MARKDOWN.write_text(render(entries), newline="\n")
     check(version, tagged=False)
     run("git", "add", LOCK, CATALOG, CHANGELOG, MARKDOWN)
     run("git", "commit", "--message", f"chore(release): {version}")
@@ -286,8 +286,8 @@ def refresh(version, branch):
     if commits := uncovered(entries):
         entries[0]["sections"] = changes(commits, entries[0]["sections"])
         entries[0]["commits"] += commits
-        CHANGELOG.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
-        MARKDOWN.write_text(render(entries))
+        CHANGELOG.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n", newline="\n")
+        MARKDOWN.write_text(render(entries), newline="\n")
         check(version, tagged=False)
         run("git", "add", CHANGELOG, MARKDOWN)
         run("git", "commit", "--message", f"chore(release): add changes merged since {version} was prepared")
@@ -426,7 +426,7 @@ def main():
     elif args.command == "status":
         status(args.version)
     elif args.command == "render":
-        MARKDOWN.write_text(render(json.loads(CHANGELOG.read_text())))
+        MARKDOWN.write_text(render(json.loads(CHANGELOG.read_text())), newline="\n")
     elif args.command == "notes":
         sys.stdout.write(notes(json.loads(CHANGELOG.read_text()), args.version))
     elif args.command == "reuse":
