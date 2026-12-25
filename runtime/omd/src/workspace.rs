@@ -113,6 +113,7 @@ fn stat_fingerprint(root: &Path, name: &str) -> io::Result<Option<(u64, u64)>> {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WorkspaceIndex {
     pub files: BTreeMap<String, String>,
+    unreadable: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -444,6 +445,14 @@ impl WorkspaceTransaction {
     }
 }
 
+fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithDepth { err, .. } => walk_error_path(err),
+        _ => None,
+    }
+}
+
 impl WorkspaceIndex {
     pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
         if !repository.is_absolute() || repository.canonicalize()? != repository {
@@ -465,36 +474,55 @@ impl WorkspaceIndex {
             .require_git(false)
             .follow_links(false)
             .filter_entry(|entry| {
-                !(entry.depth() > 0
-                    && entry.file_type().is_some_and(|kind| kind.is_dir())
-                    && matches!(entry.file_name().to_str(), Some(".git" | ".omd")))
+                entry.depth() == 0
+                    || !entry.file_name().eq_ignore_ascii_case(".git")
+                        && entry.file_name() != ".omd"
             })
             .build();
         let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+        let mut unreadable = BTreeSet::new();
+        let mut denied = |path: &Path, error: &io::Error| {
+            let inside = path
+                .strip_prefix(repository)
+                .ok()
+                .filter(|name| !name.as_os_str().is_empty());
+            let skipped = error.kind() == io::ErrorKind::PermissionDenied && inside.is_some();
+            if skipped {
+                unreadable.extend(inside.and_then(Path::to_str).map(str::to_owned));
+            }
+            skipped
+        };
         for entry in walker {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) if error.io_error().is_some_and(gone) => continue,
+                Err(error)
+                    if walk_error_path(&error)
+                        .zip(error.io_error())
+                        .is_some_and(|(path, error)| denied(path, error)) =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(io::Error::other(error)),
             };
             let path = entry.path();
             let metadata = match fs::symlink_metadata(path) {
                 Ok(metadata) => metadata,
-                Err(error) if gone(&error) => continue,
+                Err(error) if gone(&error) || denied(path, &error) => continue,
                 Err(error) => return Err(error),
             };
             if metadata.is_file() {
+                let name = path
+                    .strip_prefix(repository)
+                    .map_err(|_| invalid("workspace path escaped repository"))?;
+                let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
+                    continue;
+                };
                 bytes = bytes.saturating_add(metadata.len() as usize);
                 if found.len() >= max_files || bytes > max_bytes {
                     return Err(invalid("workspace index exceeds bounds"));
                 }
-                let name = path
-                    .strip_prefix(repository)
-                    .map_err(|_| invalid("workspace path escaped repository"))?
-                    .to_str()
-                    .ok_or_else(|| invalid("non-UTF8 workspace path"))?
-                    .to_owned();
-                found.push((name, metadata));
+                found.push((name.to_owned(), metadata));
             }
         }
         let mut stamped = BTreeMap::new();
@@ -510,9 +538,10 @@ impl WorkspaceIndex {
                 Some((seen, hash)) if *seen == stamp => hash.clone(),
                 // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
                 _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
-                _ => match read_version(repository, &name, max_bytes)? {
-                    Some((content, _)) => crate::sha256_hex(&content),
-                    None => continue,
+                _ => match read_version(repository, &name, max_bytes) {
+                    Ok(Some((content, _))) => crate::sha256_hex(&content),
+                    Ok(None) => continue,
+                    Err(_) => crate::sha256_hex(identity(&metadata)),
                 },
             };
             if stamp.1 < settled {
@@ -523,10 +552,16 @@ impl WorkspaceIndex {
         if let Ok(mut hashes) = HASHES.lock() {
             hashes.insert(repository.to_path_buf(), std::sync::Arc::new(stamped));
         }
-        Ok(Self { files })
+        Ok(Self { files, unreadable })
     }
 
     pub fn changed(&self, after: &Self) -> Vec<WorkspaceChange> {
+        let unseen = |path: &str| {
+            self.unreadable
+                .iter()
+                .chain(&after.unreadable)
+                .any(|hidden| Path::new(path).starts_with(hidden))
+        };
         self.files
             .keys()
             .chain(after.files.keys())
@@ -535,7 +570,7 @@ impl WorkspaceIndex {
             .filter_map(|path| {
                 let before_hash = self.files.get(path).cloned();
                 let after_hash = after.files.get(path).cloned();
-                (before_hash != after_hash).then(|| WorkspaceChange {
+                (before_hash != after_hash && !unseen(path)).then(|| WorkspaceChange {
                     path: path.clone(),
                     before: before_hash,
                     after: after_hash,
@@ -1387,6 +1422,70 @@ mod transaction_tests {
             .map(|change| change.path)
             .collect();
         assert_eq!(changed, [".cache/note.md", "build/x.rs"]);
+    }
+
+    #[test]
+    fn workspace_index_skips_git_files_and_names_it_cannot_address() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        fs::create_dir(root.join("sub")).unwrap();
+        for name in [
+            ".git",
+            "sub/.git",
+            "sub/.GIT",
+            "sub/.omd",
+            "sub/a\\b.txt",
+            "sub/a.txt",
+        ] {
+            fs::write(root.join(name), "gitdir: elsewhere\n").unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        fs::write(
+            root.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt")),
+            "one\n",
+        )
+        .unwrap();
+        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
+    }
+
+    #[test]
+    fn workspace_index_skips_unreadable_directories_without_reporting_deletions() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        for name in ["listed", "locked"] {
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("a.txt"), "one\n").unwrap();
+        }
+        fs::write(root.join("b.txt"), "one\n").unwrap();
+        let mode = |name: &str, mode| {
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        fs::write(root.join("b.txt"), "two\n").unwrap();
+        mode("listed", 0o400);
+        mode("locked", 0);
+        let after = WorkspaceIndex::capture(&root, 16, 1024);
+        mode("listed", 0o700);
+        mode("locked", 0o700);
+        let after = after.unwrap();
+        for changes in [before.changed(&after), after.changed(&before)] {
+            let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
+            assert_eq!(paths, ["b.txt"]);
+        }
+    }
+
+    #[test]
+    fn workspace_index_tracks_an_unreadable_file_by_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let path = root.join("locked.txt");
+        fs::write(&path, "one\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
+        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        fs::write(&path, "longer\n").unwrap();
+        let after = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
+        assert_eq!(before.changed(&after).len(), 1);
     }
 
     #[test]
