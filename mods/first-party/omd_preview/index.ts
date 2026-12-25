@@ -23,10 +23,10 @@ export default function activate(api: ModAPI) {
     const state: State = { inline: null, revision: 0, ...(api.state.get() as Partial<State> | null) };
     return state.inline && !['markdown', 'diagram'].includes(state.inline.kind) ? { ...state, inline: null } : state;
   };
-  const save = (patch: Partial<State>) => api.state.set({ ...load(), ...patch } as unknown as Json);
+  const save = (patch: Partial<State>) => api.state.set({ ...load(), ...patch });
   const watches = (stored: { value: Json; revision: number } | null) =>
     ({ revision: stored?.revision ?? null, watch: [], hashes: {}, ...(stored?.value as unknown as Partial<Watches> | null) });
-  const keep = (revision: number | null, value: Watches) => api.host.tryCall('store.put', { key: 'watch', value: value as unknown as Exclude<Json, null>, expected_revision: revision });
+  const keep = (revision: number | null, value: Watches) => api.host.tryCall('store.put', { key: 'watch', value: value, expected_revision: revision });
 
   const render = (output: string, title: string, source?: string, markdown?: string, watch = false): Rendered => {
     const input = markdown === undefined ? '' : `const markdown = ${JSON.stringify(markdown)};\n`;
@@ -186,7 +186,7 @@ export default function activate(api: ModAPI) {
   api.on('workspace_change', event => {
     const stored = api.host.tryCall('store.get', { key: 'watch' });
     const { watch } = watches(stored.ok ? stored.value : null);
-    if (event.changes.some(change => watch.includes(change.path))) poll(false, false);
+    if (event.status === 'unavailable' ? watch.length : event.changes.some(change => watch.includes(change.path))) poll(false, false);
   });
   for (const event of ['start', 'resume'] as const) api.on(event, () => {
     if (event === 'resume' && load().inline) save({ inline: null });

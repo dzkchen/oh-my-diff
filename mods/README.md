@@ -38,6 +38,6 @@ Then follow [the first-mod tutorial](https://github.com/dzkchen/oh-my-diff/blob/
 - [Mod API reference](reference/README.md): every operation, event, view field and layout component.
   [`REFERENCE.md`](REFERENCE.md) has all of it in one file.
 - [`api.d.ts`](api.d.ts): the types the reference describes.
-- [Agent mod guide](https://github.com/dzkchen/oh-my-diff/blob/main/docs/AGENT_MOD_GUIDE.md): rules and lookups for
-  coding agents.
+- [Agent mod guide](https://github.com/dzkchen/oh-my-diff/blob/main/docs/AGENT_MOD_GUIDE.md): steps and approval
+  rules for coding agents.
 - [Support](https://github.com/dzkchen/oh-my-diff/blob/main/docs/support.md): platforms, versions and API stability.

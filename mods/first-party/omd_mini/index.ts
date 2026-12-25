@@ -1,4 +1,4 @@
-import type { Json, ModAPI, TerminalPatch } from '../../api.d.ts';
+import type { ModAPI, TerminalPatch } from '../../api.d.ts';
 
 type Mode = 'mini' | 'full';
 type Usage = { seq: number; model?: string; context?: number; window?: number | null };
@@ -12,7 +12,7 @@ const THREAD = /^[\w-]{1,64}$/;
 
 export default function activate(api: ModAPI) {
   const saved = (): Saved => ({ mode: null, launch: null, resumed: false, busy: false, model: null, threads: {}, seq: 0, limit: null, monthly: null, ...api.state.get() as unknown as Saved | null });
-  const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch } as unknown as Json);
+  const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch });
   const fit = (text: string, max: number) => [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
   const sessionModel = () => {
     const session = api.host.tryCall('session.info', null);

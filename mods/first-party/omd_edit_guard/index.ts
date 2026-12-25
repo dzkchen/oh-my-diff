@@ -162,7 +162,7 @@ export default function activate(api: ModAPI) {
     const { reports, clean } = found.length ? check(found, state) : { reports: [], clean: [] };
     const current = [...state.pending.filter(entry => !clean.includes(entry.path) && !reports.some(report => report.path === entry.path)), ...reports];
     const held = caller === 'code_mode' ? current.slice(-FILES) : [];
-    if (JSON.stringify([state.known, held]) !== JSON.stringify([loaded.known, loaded.pending])) api.state.set({ known: state.known, pending: held } as unknown as Json);
+    if (JSON.stringify([state.known, held]) !== JSON.stringify([loaded.known, loaded.pending])) api.state.set({ known: state.known, pending: held });
     const all = caller === 'model' ? current.map(entry => entry.text) : [];
     const introduced = all.filter(entry => !entry.startsWith(NEW));
     const fresh = all.filter(entry => entry.startsWith(NEW)).map(entry => entry.slice(NEW.length));

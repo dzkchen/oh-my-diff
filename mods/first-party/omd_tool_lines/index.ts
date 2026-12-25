@@ -55,8 +55,9 @@ const kind = (call: RenderExecCall) => {
 };
 
 const STEP: Record<string, [string, string]> = { read: ['Read', 'Reading'], list_files: ['Listed', 'Listing'], search: ['Searched for', 'Searching for'] };
-const step = (call: RenderExecCall, running = call.status === 'running') => {
+const step = (call: RenderExecCall) => {
   const type = kind(call);
+  const running = call.status === 'running';
   if (type === 'command') return running ? `Running ${call.command}` : call.command;
   const args = call.parsed.map(parsed => parsed.type === 'read' ? parsed.name ?? ''
     : parsed.type === 'list_files' ? parsed.path ?? '.'
@@ -69,22 +70,6 @@ const exec = (call: RenderExecCall): Row => ({
   marker: call.status === 'failed' && call.exit_code ? `exit ${call.exit_code}` : null,
   failed: call.status === 'failed' || call.status === 'interrupted', running: call.status === 'running',
 });
-
-const PHRASES: Record<string, [string, string]> = { read: ['read a file', 'read files'], list_files: ['listed a folder', 'listed folders'], search: ['searched files', 'searched files'], command: ['ran a command', 'ran commands'] };
-const group = (calls: RenderExecCall[]): Row => {
-  const failed = calls.filter(call => call.status === 'failed');
-  const interrupted = calls.filter(call => call.status === 'interrupted').length;
-  const live = calls.filter(call => call.status === 'running').at(-1);
-  const counts = new Map<string, number>();
-  for (const call of calls) counts.set(kind(call), (counts.get(kind(call)) ?? 0) + (kind(call) === 'command' ? 1 : call.parsed.length));
-  const text = [...counts].map(([type, count]) => PHRASES[type][count === 1 ? 0 : 1]).join(', ');
-  return {
-    text: live ? step(live, true) : capital(text),
-    marker: [failed.length ? `${failed.length} failed` : null, failed.at(-1)?.exit_code ? `exit ${failed.at(-1)!.exit_code}` : null,
-      interrupted ? `${interrupted} interrupted` : null].filter(Boolean).join(' · '),
-    failed: failed.length + interrupted > 0, running: !!live,
-  };
-};
 
 const web = (action: string, query: string, running: boolean) => {
   const [done, live] = action === 'open_page' ? query ? ['Opened', 'Opening'] : ['Opened page', 'Opening page']
@@ -126,7 +111,8 @@ const row = (props: Step): Row | null => {
   }
 };
 
-const STEPS: Record<string, [string, string]> = { web: ['searched the web', 'searched the web'], patch: ['edited a file', 'edited files'], tool: ['called a tool', 'called tools'],
+const PHRASES: Record<string, [string, string]> = { read: ['read a file', 'read files'], list_files: ['listed a folder', 'listed folders'], search: ['searched files', 'searched files'], command: ['ran a command', 'ran commands'],
+  web: ['searched the web', 'searched the web'], patch: ['edited a file', 'edited files'], tool: ['called a tool', 'called tools'],
   view_image: ['viewed an image', 'viewed images'], image_generation: ['generated an image', 'generated images'], spawn_agent: ['started an agent', 'started agents'],
   send_input: ['messaged an agent', 'messaged agents'], wait: ['waited for an agent', 'waited for agents'], resume_agent: ['resumed an agent', 'resumed agents'],
   close_agent: ['closed an agent', 'closed agents'], agent: ['used an agent', 'used agents'] };
@@ -135,7 +121,6 @@ const phrase = (call: Exclude<Step, { kind: 'subagent' }>): [string, number] => 
     case 'exec': { const type = kind(call); return [type, type === 'command' ? 1 : call.parsed.length]; }
     case 'web_search': return ['web', 1];
     case 'patch': return ['patch', Math.max(1, call.file_count)];
-    case 'mcp': case 'dynamic': return ['tool', 1];
     case 'image': return [call.tool, 1];
     case 'agent': return [call.tool, Math.max(1, call.agents.length)];
     default: return ['tool', 1];
@@ -155,9 +140,9 @@ const summary = (calls: Step[]) => {
     const part = parts.find(part => part.key === key);
     if (part) part.count += count; else parts.push({ key, count });
   }
-  return parts.map(part => part.text ?? (PHRASES[part.key!] ?? STEPS[part.key!])[part.count === 1 ? 0 : 1]).join(', ');
+  return parts.map(part => part.text ?? PHRASES[part.key!][part.count === 1 ? 0 : 1]).join(', ');
 };
-const run = (calls: Step[], status: string): Row => {
+const run = (calls: Step[], failedRun = false): Row => {
   const failed = calls.filter(call => call.status === 'failed');
   const interrupted = calls.filter(call => call.status === 'interrupted').length;
   const live = calls.filter(call => call.status === 'running').at(-1);
@@ -166,7 +151,7 @@ const run = (calls: Step[], status: string): Row => {
   return {
     text: (live && row(live)?.text) || capital(summary(calls)),
     marker: [failed.length ? `${failed.length} failed` : null, exit ? `exit ${exit}` : null, interrupted ? `${interrupted} interrupted` : null].filter(Boolean).join(' · '),
-    failed: failed.length + interrupted > 0 || status === 'failed', running: !!live,
+    failed: failed.length + interrupted > 0 || failedRun, running: !!live,
   };
 };
 
@@ -188,8 +173,8 @@ export default function activate(api: ModAPI) {
     const { props, viewport } = event as RenderEvent<'tool_call'>;
     if (props.presentation === 'transcript' || (props.expanded && props.kind !== 'run') || (props.kind === 'exec' && props.user_shell)) return next(event);
     try {
-      const item = props.kind === 'run' ? run(props.calls, props.status)
-        : props.kind === 'explore' ? props.calls.length > 1 ? group(props.calls) : props.calls[0] && exec(props.calls[0]) : row(props);
+      const item = props.kind === 'run' ? run(props.calls, props.status === 'failed')
+        : props.kind === 'explore' ? props.calls.length > 1 ? run(props.calls) : props.calls[0] && exec(props.calls[0]) : row(props);
       if (item) return { tree: [line(item, viewport.columns)] };
     } catch {}
     return next(event);

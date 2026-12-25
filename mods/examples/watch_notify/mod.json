@@ -13,7 +13,8 @@
   "compatibility": {
     "required_features": [
       "events_v1",
-      "terminal_surface_v1"
+      "terminal_surface_v1",
+      "workspace_watch_key_v1"
     ]
   }
 }

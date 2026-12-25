@@ -964,17 +964,14 @@ impl Core {
         Box::pin(async move {
             let (status, changes, reason) = match changes {
                 Ok(changes)
-                    if changes.len() > 128
-                        || changes
-                            .iter()
-                            .map(|change| change.path.len())
-                            .sum::<usize>()
-                            > 16_000 =>
+                    if expansion::over_batch_limit(
+                        changes.iter().map(|change| change.path.as_str()),
+                    ) =>
                 {
                     (
                         "unavailable",
                         Vec::new(),
-                        Some("workspace_change_batch_limit".to_owned()),
+                        Some(expansion::BATCH_LIMIT.to_owned()),
                     )
                 }
                 Ok(changes) if changes.is_empty() => return,

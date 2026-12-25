@@ -22,7 +22,8 @@ omd install ./my_mod
 
 The command lists the mod's permissions in plain words, riskiest first, and asks `Proceed? [y/N]`; answer `d`
 (or pass `--details`) to see its source and integrity. It then installs the mod and turns it on; `--off` installs
-it without turning it on. Add `--scope project` to install it for the current project only.
+it without turning it on. Add `--scope project` to install it for the current project only;
+this fails with `package_scope_conflict` if the mod is already installed for the user.
 
 A folder install runs the folder itself, not the release copy in `dist/` (see
 [Build a release copy](#build-a-release-copy)). User-scope source edits and changes within approved capability

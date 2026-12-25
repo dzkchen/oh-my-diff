@@ -36,6 +36,11 @@ export const locate = (node: Node, id: string, path: number[] = []): number[] | 
 };
 export const orient = (node: Node, narrow: boolean): Node => (!narrow || typeof node === 'string' || 'tabs' in node ? node
   : { ...node, split: leaves(node).includes('chat') ? 'vertical' : 'horizontal', children: node.children.map(child => orient(child, narrow)) });
+export const groupOf = (root: Node, id: string): Group | null => {
+  const path = locate(root, id);
+  const holder = path?.length ? at(root, path.slice(0, -1)) : null;
+  return holder && typeof holder === 'object' && 'tabs' in holder ? holder : null;
+};
 export const groupsOf = (node: Node): Group[] => (typeof node === 'object' && 'tabs' in node ? [node] : kids(node).flatMap(groupsOf));
 export const clone = (node: Node): Node => JSON.parse(JSON.stringify(node)) as Node;
 const fail = (error: string): Failure => ({ error });
@@ -87,11 +92,11 @@ const spread = (ratio: number[] | undefined, count: number, index: number, share
 export const insert = (root: Node, id: string, beside: string, edge: Edge, share?: number): Node | Failure => {
   let path = locate(root, beside);
   if (!path) return fail(`${beside} is not shown`);
-  const holder = path.length ? at(root, path.slice(0, -1)) : null;
-  if (holder && typeof holder === 'object' && 'tabs' in holder) {
+  const group = groupOf(root, beside);
+  if (group) {
     if (edge === 'tab') {
-      if (holder.tabs.length >= PANELS) return fail(`tabs hold at most ${PANELS} panels`);
-      holder.tabs.splice(path[path.length - 1] + 1, 0, id);
+      if (group.tabs.length >= PANELS) return fail(`tabs hold at most ${PANELS} panels`);
+      group.tabs.splice(group.tabs.indexOf(beside) + 1, 0, id);
       return root;
     }
     path = path.slice(0, -1);
@@ -121,7 +126,7 @@ export const place = (root: Node, id: string, beside: string, edge: Edge, share?
 export const move = (root: Node, id: string, way: string): Node | Failure => {
   const tree = clone(root);
   const path = locate(tree, id);
-  if (!path || !path.length) return fail(`${id} is not shown`);
+  if (!path?.length) return fail(`${id} is not shown`);
   const parent = at(tree, path.slice(0, -1)) as Fork | Group;
   const index = path[path.length - 1];
   if (way === 'tab') {

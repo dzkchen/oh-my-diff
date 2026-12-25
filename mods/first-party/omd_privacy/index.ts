@@ -20,17 +20,20 @@ const PEM_END = /-----END[ A-Z0-9]*PRIVATE KEY(?: BLOCK)?-----/g;
 const JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g;
 const JWT_OPEN_RIGHT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}$/;
 const JWT_OPEN_LEFT = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}(?![A-Za-z0-9_.-])/;
+const GOOGLE_TOKEN = /(?<![A-Za-z0-9_-])ya29\.[A-Za-z0-9._-]{20,}(?![A-Za-z0-9_-])/g;
+const GOOGLE_OPEN_LEFT = /^[A-Za-z0-9._-]*[A-Za-z0-9_-]/;
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
 const plain = (value: string) => value.replace(PLAIN, '') !== value && !/\d.*\d/.test(value.replace(PLAIN, ''));
 const varied = (value: string, distinct = 8) => new Set(value).size >= distinct && !plain(value);
 const mixed = (value: string) => /\d/.test(value) && /[A-Za-z]/.test(value) && varied(value);
 const opaque = (value: string) => /[A-Z]/.test(value) || /^[0-9a-f._~+/-]+$/.test(value) || value.split(/[._~+/-]/).some(part => part.length >= 16);
+const named = (value: string) => value.split(/[_-]/).every(part => part.length <= 20 && /^(?:[A-Z]?[a-z]+|[A-Z]+)?\d{0,6}$/.test(part));
 
 function regex(pattern: RegExp, check?: Check, groups: string[] = []): Rule {
   return (text, { exempt }) => [...text.matchAll(pattern)].flatMap(match => {
     const span = groups.map(group => match.indices!.groups![group]).find(Boolean);
-    const [start, end] = span ?? [match.index!, match.index! + match[0].length];
+    const [start, end] = span ?? [match.index, match.index + match[0].length];
     const value = text.slice(start, end);
     return !SAMPLES.has(value) && (!check || check(value, match.groups ?? {}, exempt)) ? [[start, end] as [number, number]] : [];
   });
@@ -47,13 +50,13 @@ function assigned(value: string, groups: Record<string, string | undefined>) {
 }
 
 const pem: Rule = (text, { leftOpen }) => {
-  const ends = [...text.matchAll(PEM_END)].map(match => match.index! + match[0].length);
+  const ends = [...text.matchAll(PEM_END)].map(match => match.index + match[0].length);
   const found: [number, number][] = [];
   let from = 0;
   for (const begin of text.matchAll(PEM_BEGIN)) {
-    if (begin.index! < from) continue;
-    from = ends.find(end => end > begin.index! + begin[0].length) ?? text.length;
-    found.push([begin.index!, from]);
+    if (begin.index < from) continue;
+    from = ends.find(end => end > begin.index + begin[0].length) ?? text.length;
+    found.push([begin.index, from]);
   }
   const orphan = ends.find(end => end <= (found[0]?.[0] ?? text.length));
   if (leftOpen && orphan !== undefined) found.push([0, orphan]);
@@ -66,6 +69,13 @@ const jwt: Rule = (text, context) => {
   if (right) found.push([right.index, text.length]);
   const left = context.leftOpen ? JWT_OPEN_LEFT.exec(text) : null;
   if (left && left[0].length > context.before) found.push([0, left[0].length]);
+  return found;
+};
+
+const google: Rule = (text, context) => {
+  const found = regex(GOOGLE_TOKEN, value => varied(value))(text, context);
+  const left = context.leftOpen ? GOOGLE_OPEN_LEFT.exec(text)?.[0] ?? '' : '';
+  if (left.length > context.before && /[A-Z]/.test(left) && /[a-z]/.test(left) && mixed(left)) found.push([0, left.length]);
   return found;
 };
 
@@ -135,17 +145,26 @@ const SECRETS: Record<string, Rule> = {
   aws_access_key: regex(/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Za-z0-9])/g, value => varied(value.slice(4), 6)),
   github_token: regex(/(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,251}|github_pat_[A-Za-z0-9_]{22,242})(?![A-Za-z0-9_])/g, value => varied(value)),
   gitlab_token: regex(/(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,64}(?![A-Za-z0-9_-])/g, value => varied(value)),
-  slack_token: regex(/(?<![A-Za-z0-9-])(?:xox[abposr]-[A-Za-z0-9-]{10,250}|https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,120})(?![A-Za-z0-9-])/g, value => varied(value)),
+  slack_token: regex(/(?<![A-Za-z0-9-])(?:(?:xox[abposr]|xapp-\d)-[A-Za-z0-9-]{10,250}|https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,120})(?![A-Za-z0-9-])/g, value => varied(value)),
   stripe_key: regex(/(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,247}(?![A-Za-z0-9])/g, value => varied(value)),
-  ai_api_key: regex(/(?<![A-Za-z0-9_-])sk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,250}(?![A-Za-z0-9_-])/g, mixed),
+  ai_api_key: regex(/(?<![A-Za-z0-9_-])sk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,250}(?![A-Za-z0-9_-])/g,
+    value => mixed(value) && !named(value) && (opaque(value.slice(3)) || /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}/.test(value))),
   google_api_key: regex(/(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, value => varied(value)),
   npm_token: regex(/(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])/g, value => varied(value)),
+  huggingface_token: regex(/(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{34,64}(?![A-Za-z0-9])/g, value => varied(value)),
+  sendgrid_key: regex(/(?<![A-Za-z0-9_])SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{32,64}(?![A-Za-z0-9_-])/g, value => varied(value)),
+  google_oauth_token: google,
+  pypi_token: regex(/(?<![A-Za-z0-9_-])pypi-AgE[A-Za-z0-9_-]{50,1024}(?![A-Za-z0-9_-])/g, value => varied(value)),
+  shopify_token: regex(/(?<![A-Za-z0-9_])shp(?:at|ca|pa|ss|ua)_[A-Fa-f0-9]{32,64}(?![A-Za-z0-9])/g, value => varied(value)),
+  digitalocean_token: regex(/(?<![A-Za-z0-9_])do[opr]_v1_[a-f0-9]{64}(?![A-Za-z0-9])/g, value => varied(value)),
+  webhook_secret: regex(/(?<![A-Za-z0-9_])whsec_[A-Za-z0-9+/]{24,128}={0,2}(?![A-Za-z0-9+/=])/g, value => varied(value)),
+  twilio_key: regex(/(?<![A-Za-z0-9_])SK[a-f0-9]{32}(?![A-Za-z0-9])/g, value => varied(value)),
   jwt,
   bearer_token: regex(/\b(?:Bearer\s+(?<value>[A-Za-z0-9._~+/-]{16,1024}=*)|Basic\s+(?<basic>[A-Za-z0-9+/]{16,1024}={0,2}))(?![A-Za-z0-9._~+/=-])/dgi,
     value => mixed(value) && opaque(value), ['value', 'basic']),
   url_credentials: regex(/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/"'<>[\]\\]{1,128}:(?<value>[^\s@/"'<>[\]\\]{1,256})@(?<host>\[[0-9A-Fa-f:.]{2,45}\]|[^\s/:?#"'<>[\]\\]{1,253})?/dgi,
     (value, groups, exempt) => !/^(?:\*+|\$\{?[A-Za-z_]+\}?)$/.test(value) && !domainExempt(groups.host ?? '', exempt) && !/^(?:127\.|0\.0\.0\.0$|\[::1\]$)/.test(groups.host ?? ''), ['value']),
-  assigned_secret: regex(/(?<![A-Za-z0-9_.-])(?<name>[A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|credentials?))(?:\\*["'])?\s*(?::=|=>|=|:)\s*(?:(?<quote>\\*["'])(?<quoted>(?:(?!\k<quote>|\[REDACTED:)[^\n\\]){6,256})\k<quote>|(?<value>[^\s"'`,;&{}()<>[\]\\]{6,256})(?![^\s"'`,;&{}()<>[\]\\])(?!\s*\())/dgi,
+  assigned_secret: regex(/(?<![A-Za-z0-9_.-])(?<name>[A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:access|account|private)[_-]?key|secret[_-]?key(?:[_-]?base)?|credentials?)(?:[_.-]?(?:prod(?:uction)?|staging|dev(?:elopment)?|old|new))?)(?:\\*["'])?\s*(?::=|=>|=|:)(?![^\S\n]*\n\s*["']?[\w.-]+["']?(?::\s|=[^\s=]))\s*(?:(?<quote>\\*["'])(?<quoted>(?:(?!\k<quote>|\[REDACTED:)[^\n\\]){6,256})\k<quote>|(?<value>[^\s"'`,;&{}()<>[\]\\]{6,256})(?![^\s"'`,;&{}()<>[\]\\])(?!\s*\())/dgi,
     assigned, ['quoted', 'value']),
 };
 
@@ -384,7 +403,7 @@ export default function activate(api: ModAPI) {
     const refuse = (reason: string) => {
       saved.denied = (saved.denied ?? 0) + 1;
       saved.last = `denied ${reason.split(';')[0]} (${where})`;
-      api.state.set(saved as Json);
+      api.state.set(saved);
       return { deny: `omd_privacy: ${reason}` };
     };
     const unscanned = config.unscanned === 'deny' ? page.opaque.find(item => item.kind !== 'encrypted_content') : undefined;
@@ -410,7 +429,7 @@ export default function activate(api: ModAPI) {
         else merged.push({ ...finding });
       }
       const taken = inner.edits.filter(edit => edit.segment === segment.id);
-      const skip = [...taken, ...[...framed.matchAll(PLACEHOLDER)].map(match => ({ start: match.index! - head.length, end: match.index! + match[0].length - head.length }))]
+      const skip = [...taken, ...[...framed.matchAll(PLACEHOLDER)].map(match => ({ start: match.index - head.length, end: match.index + match[0].length - head.length }))]
         .sort((a, b) => a.start - b.start);
       const own: FinalRequestEdit[] = [];
       for (const { rule, start, end } of merged) {
@@ -450,7 +469,7 @@ export default function activate(api: ModAPI) {
       for (const [rule, count] of Object.entries(counts)) saved.counts[rule] = (saved.counts[rule] ?? 0) + count;
       saved.last = `redacted ${redacted} (${where})`;
     }
-    if (JSON.stringify(saved) !== before) api.state.set(saved as Json);
+    if (JSON.stringify(saved) !== before) api.state.set(saved);
     return { edits: [...inner.edits, ...edits], ...(inner.cache === false ? { cache: false as const } : {}) };
   });
 

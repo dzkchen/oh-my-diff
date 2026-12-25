@@ -178,8 +178,10 @@ limit fails with `channel_sequence_limit`, while existing channels remain publis
 
 ### Callback delivery
 
-- [Watches](workspace-files.md#workspacewatch) and timers end when their mod is disabled or its source changes, and each
-  delivery runs in the thread that registered it.
+- [Watches](workspace-files.md#workspacewatch) and timers end when their thread ends, their mod is disabled or its source
+  changes, and each delivery runs in the thread that registered it.
+- A thread that is resumed in the same process gets `resume`, not another `start`, so register watches on both. A
+  keyed watch that another thread has replaced belongs to that thread.
 - A `channel`, `timer`, [`process_event`](managed-processes.md#process-notifications) or watched `workspace_change`
   callback that changes its mod's state republishes the terminal view, so background results appear without waiting for
   the next turn.

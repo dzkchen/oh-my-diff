@@ -199,6 +199,17 @@ test('usage resets are refreshed while idle and empty snapshots clear old limits
   assert.deepEqual(empty.limits, []);
 });
 
+test('a rate-limit update for another provider leaves the Codex limits, credits and spend alone', () => {
+  const update = (state, rateLimits) => call({ event: 'app_notification', payload: { method: 'account/rateLimits/updated', params: { rateLimits }, thread_id: null, coalesced: 0, dropped: 0 }, state }).state;
+  const slot = usedPercent => ({ usedPercent, windowDurationMins: 300, resetsAt: (NOW + 7_200_000) / 1000 });
+  const codex = update(started(), { limitId: 'codex', primary: slot(12), credits: { hasCredits: true }, individualLimit: { unit: 'usd', used: '9.00', limit: '100.00', remainingPercent: 91 } });
+  assert.match(lines(view(codex, { preset: 'custom', layout: 'limits' }))[0], /5h 12%/);
+  assert.deepEqual(update(codex, { limitId: 'cursor', primary: slot(97), credits: { unlimited: true }, individualLimit: null }), codex);
+  assert.equal(update(codex, { primary: slot(20) }).limits[0].used, 20);
+  const gateway = host({ 'app.request': () => ({ rateLimits: { limitId: 'gateway', individualLimit: { unit: 'usd', used: '7.00', limit: '50.00', remainingPercent: 86 } } }) });
+  assert.match(lines(view(fire(codex, 'limits', {}, gateway).state, { preset: 'custom', layout: 'limits' }))[0], /\$7\.00\/\$50\.00/, 'the session provider still reports its own spend');
+});
+
 test('turn_end forgets tools still marked running and schedules a refresh', () => {
   const state = { ...started(), tools: { 'exec-1': NOW - 5_000, 'exec-2': NOW - 1_000 } };
   const ended = call({ event: 'turn_end', payload: { turn_id: 't1' }, state });

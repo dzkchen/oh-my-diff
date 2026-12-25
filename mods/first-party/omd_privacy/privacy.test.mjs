@@ -86,6 +86,42 @@ test('ordinary test values and well-known documentation samples are not redacted
   redacted.forEach((text, index) => assert.match(out[`/s${kept.length + index}`], /\[REDACTED:/, text));
 });
 
+const hex = length => 'a3f9c2d8e1b74f60'.repeat(4).slice(0, length);
+
+test('AI keys are redacted, branch and package names that start with sk- are kept', () => {
+  const kept = ['sk-feature-branch-for-issue-1234', 'sk-learn-pipeline-classifier-model-v2', 'sk-PROJ-1234-fix-login-redirect',
+    'sk-i18n-support-for-settings-page', 'sk-internationalization-part-2'];
+  const keys = [['sk', '-proj-', body(40)], ['sk', '-ant-api03-', body(60), '-', body(20)], ['sk', '-', hex(32)], ['sk', '-or-v1-', hex(64)],
+    ['sk', '-lf-e6a2b75a-bbb8-42e4-a241-f8de7a5e189a']].map(parts => parts.join(''));
+  const segments = [...kept, ...keys].map((text, index) => segment(`/s${index}`, text));
+  assert.deepEqual(Object.values(applied(segments, send(segments).result.edits)).map(text => text.replace(PLACEHOLDER, '<$1>')), [...kept, ...keys.map(() => '<ai_api_key>')]);
+});
+
+test('bare service tokens and suffixed secret names are redacted, token settings stay', () => {
+  const tokens = {
+    huggingface_token: [['h', 'f_', body(34)]],
+    sendgrid_key: [['S', 'G.', body(22), '.', body(43, 5)]],
+    google_oauth_token: [['ya', '29.', body(120)], ['ya', '29.c.', body(300, 4)]],
+    pypi_token: [['py', 'pi-AgEIcHlwaS5vcmc', body(120)]],
+    shopify_token: [['shp', 'at_', hex(32)], ['shp', 'ss_', hex(32)]],
+    digitalocean_token: [['do', 'p_v1_', hex(64)], ['do', 'o_v1_', hex(64)]],
+    slack_token: [['xa', 'pp-1-A0', body(9), '-1234567890123-', hex(64)]],
+    webhook_secret: [['wh', 'sec_', body(32)], ['wh', 'sec_', body(30), '+/==']],
+    twilio_key: [['S', 'K', hex(32)]],
+  };
+  const bare = Object.entries(tokens).flatMap(([rule, values]) => values.map(value => [rule, value.join('')]));
+  const named = [['DB_PASSWORD_PROD=', 'MyS3cretPass123!'], ['api_key_old: ', hex(16)], ['dbPasswordStaging=', 'MyS3cretPass123!'], ['secret_key_base: ', hex(64)],
+    ['API_TOKEN_PRODUCTION=', hex(16)], ['API_TOKEN_DEV=', hex(16)], ['API_TOKEN_NEW=', hex(16)],
+    ['credentials_prod:\n  password: ', 'Zq7mP2xL9v'], ['DB_PASSWORD_OLD=\nDB_PASSWORD=', 'Zq7mP2xL9v'], ['password_old:\n  ', 'Zq7mP2xL9v'],
+    ['AccountName=acme;AccountKey=', `${body(64)}${body(22)}==`, ';EndpointSuffix=core.windows.net']];
+  const kept = ['TOKEN_TTL_SECONDS=864000', 'token_base: https://auth.acme.io/v1', 'DB_PASSWORD_OLD=\nDB_HOST=db1.acme.io'];
+  const segments = [...bare.map(([, value]) => `- ${value}, https://acme.io/?t=${value}`), ...named.map(parts => parts.join('')), ...kept].map((text, index) => segment(`/s${index}`, text));
+  const out = Object.values(applied(segments, send(segments).result.edits));
+  bare.forEach(([rule], index) => assert.equal(out[index].replace(PLACEHOLDER, '<$1>'), `- <${rule}>, https://acme.io/?t=<${rule}>`));
+  named.forEach(([name, , rest = ''], index) => assert.equal(out[bare.length + index].replace(PLACEHOLDER, '<$1>'), `${name}<assigned_secret>${rest}`));
+  assert.deepEqual(out.slice(bare.length + named.length), kept);
+});
+
 test('tool calls carrying a redaction placeholder are refused by name, others pass', () => {
   const placeholder = '[REDACTED:assigned_secret:q7xk2m6fhd4w]';
   const call = (tool, args) => {
@@ -151,9 +187,11 @@ test('secrets split across request pieces are fully redacted with one placeholde
   const token = fake.github(4);
   const key = fake.pem();
   const long = fake.jwt(3000);
-  const text = `${filler(5000)} ${token} ${filler(5000)}\n${key}\n${filler(5000)} ${long} ${filler(3000)}`;
+  const google = ['ya', '29.c.', body(3000, 4)].join('');
+  const digest = hex(64).repeat(47);
+  const text = `${filler(5000)} ${token} ${filler(5000)}\n${key}\n${filler(5000)} ${long} ${filler(3000)} ${google} ${filler(3000)} ${digest} ${filler(3000)}`;
   const at = value => text.indexOf(value);
-  const cuts = [at(token) + 20, at(key) + 900, at(long) + 1800];
+  const cuts = [at(token) + 20, at(key) + 900, at(long) + 1800, at(google) + 1800, at(digest) + 1800];
   let state = null;
   const edits = [];
   for (const piece of pieces(text, cuts)) {
@@ -162,8 +200,8 @@ test('secrets split across request pieces are fully redacted with one placeholde
     edits.push(...sent.result.edits.map(edit => ({ ...edit, start: edit.start + piece.offset, end: edit.end + piece.offset })));
   }
   const out = applied([segment('/input/0/output', text)], edits)['/input/0/output'];
-  assert.deepEqual([...out.matchAll(PLACEHOLDER)].map(match => match[1]), ['github_token', 'private_key', 'jwt']);
-  assert.equal(out.replace(PLACEHOLDER, 'X'), `${filler(5000)} X ${filler(5000)}\nX\n${filler(5000)} X ${filler(3000)}`);
+  assert.deepEqual([...out.matchAll(PLACEHOLDER)].map(match => match[1]), ['github_token', 'private_key', 'jwt', 'google_oauth_token']);
+  assert.equal(out.replace(PLACEHOLDER, 'X'), `${filler(5000)} X ${filler(5000)}\nX\n${filler(5000)} X ${filler(3000)} X ${filler(3000)} ${digest} ${filler(3000)}`);
 });
 
 test('refuses what it cannot redact: protected kinds, requested unscanned content, malformed pages and broken JSON', () => {

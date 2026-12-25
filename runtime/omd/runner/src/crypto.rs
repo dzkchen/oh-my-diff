@@ -1,3 +1,4 @@
+use crate::wipe;
 use aws_lc_rs::aead;
 use aws_lc_rs::agreement;
 use aws_lc_rs::cipher;
@@ -195,6 +196,7 @@ fn subtle(
     let outcome = serde_json::from_str::<Vec<Value>>(&payload)
         .or_else(|error| fail("TypeError", error.to_string()))
         .and_then(|arguments| call(&name, &arguments));
+    wipe::clear_stack();
     let reply = match outcome {
         Ok(value) => json!({ "value": value }),
         Err((name, message)) => json!({ "error": [name, message] }),
@@ -210,6 +212,7 @@ fn argument(arguments: &[Value], index: usize) -> &Value {
     arguments.get(index).unwrap_or(&Value::Null)
 }
 
+#[inline(never)]
 fn call(name: &str, arguments: &[Value]) -> Outcome<Value> {
     let at = |index| argument(arguments, index);
     match name {
@@ -441,6 +444,14 @@ impl Curve {
         }
     }
 
+    fn jwk_alg(self) -> &'static str {
+        match self {
+            Curve::P256 => "ES256",
+            Curve::P384 => "ES384",
+            Curve::P521 => "ES512",
+        }
+    }
+
     fn oid(self) -> &'static [u8] {
         match self {
             Curve::P256 => &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
@@ -504,9 +515,22 @@ fn hmac_algorithm(hash: &str, length: usize) -> Value {
     json!({ "name": "HMAC", "hash": { "name": hash }, "length": length })
 }
 
+fn modulus_bits(n: &[u8]) -> usize {
+    n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize)
+}
+
+fn supported_rsa(n: &[u8], e: &[u8]) -> Outcome<()> {
+    if !(2048..=8192).contains(&modulus_bits(n)) || e != [1, 0, 1] {
+        return fail(
+            "NotSupportedError",
+            "RSA keys must be 2048 to 8192 bits with exponent 65537",
+        );
+    }
+    Ok(())
+}
+
 fn rsa_algorithm(name: &str, n: &[u8], e: &[u8], hash: &str) -> Value {
-    let bits = n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize);
-    json!({ "name": name, "modulusLength": bits, "publicExponent": { "$bytes": latin1(e), "view": true },
+    json!({ "name": name, "modulusLength": modulus_bits(n), "publicExponent": { "$bytes": latin1(e), "view": true },
         "hash": { "name": hash } })
 }
 
@@ -788,12 +812,16 @@ fn der(tag: u8, contents: &[u8]) -> Vec<u8> {
     encoded
 }
 
-fn integer(value: &[u8]) -> Vec<u8> {
-    let trimmed: Vec<u8> = value
+fn trimmed(value: &[u8]) -> Vec<u8> {
+    value
         .iter()
         .copied()
         .skip_while(|byte| *byte == 0)
-        .collect();
+        .collect()
+}
+
+fn integer(value: &[u8]) -> Vec<u8> {
+    let trimmed = trimmed(value);
     let mut contents = if trimmed.first().is_some_and(|byte| byte & 0x80 != 0) {
         vec![0]
     } else {
@@ -895,13 +923,7 @@ fn rsa_private_parts(pkcs8: &[u8]) -> Outcome<Vec<Vec<u8>>> {
         let (0x02, value, rest) = element(fields)? else {
             return fail("DataError", "Invalid keyData");
         };
-        parts.push(
-            value
-                .iter()
-                .copied()
-                .skip_while(|byte| *byte == 0)
-                .collect(),
-        );
+        parts.push(trimmed(value));
         fields = rest;
     }
     if parts.len() < 9 {
@@ -950,10 +972,39 @@ fn import(
         if !input.is_object() {
             return fail("DataError", "Invalid keyData");
         }
+        let kind = if input["d"].is_null() {
+            "public"
+        } else {
+            "private"
+        };
+        checked(name, kind, usages)?;
         if input["ext"] == false && extractable {
             return fail(
                 "DataError",
                 "JWK \"ext\" member was false and extractable is true",
+            );
+        }
+        let intended = match name {
+            "HMAC" | "ECDSA" | "Ed25519" | "RSASSA-PKCS1-v1_5" | "RSA-PSS" => "sig",
+            _ => "enc",
+        };
+        if !usages.is_empty() && !input["use"].is_null() && input["use"] != intended {
+            return fail("DataError", "JWK \"use\" does not match the algorithm");
+        }
+        let operations = &input["key_ops"];
+        let permitted = operations.as_array().is_some_and(|listed| {
+            listed
+                .iter()
+                .enumerate()
+                .all(|(index, known)| known.is_string() && !listed[..index].contains(known))
+                && usages
+                    .iter()
+                    .all(|usage| listed.iter().any(|known| known == usage))
+        });
+        if !operations.is_null() && !permitted {
+            return fail(
+                "DataError",
+                "JWK \"key_ops\" is invalid or does not allow the requested usages",
             );
         }
         Ok(input)
@@ -1131,6 +1182,9 @@ fn import_ec<'a>(
             if jwk["kty"] != "EC" || jwk["crv"] != curve.name() {
                 return fail("DataError", "Invalid JWK kty or crv");
             }
+            if name == "ECDSA" && !jwk["alg"].is_null() && jwk["alg"] != curve.jwk_alg() {
+                return fail("DataError", "JWK alg does not match the curve");
+            }
             let mut public = vec![4];
             public.extend(padded(&from_base64url(&jwk["x"])?, curve.scalar()));
             public.extend(padded(&from_base64url(&jwk["y"])?, curve.scalar()));
@@ -1224,6 +1278,13 @@ fn import_okp<'a>(
             if jwk["kty"] != "OKP" || jwk["crv"] != name {
                 return fail("DataError", "Invalid JWK kty or crv");
             }
+            if curve == Okp::Ed25519
+                && !jwk["alg"].is_null()
+                && jwk["alg"] != "Ed25519"
+                && jwk["alg"] != "EdDSA"
+            {
+                return fail("DataError", "JWK alg does not match the algorithm");
+            }
             let public = from_base64url(&jwk["x"])?;
             if jwk["d"].is_null() {
                 return public_key(public);
@@ -1264,6 +1325,7 @@ fn import_rsa<'a>(
     usages: &[String],
 ) -> Outcome<Key> {
     let public_key = |n: Vec<u8>, e: Vec<u8>| -> Outcome<Key> {
+        supported_rsa(&n, &e)?;
         Ok(Key {
             kind: "public",
             algorithm: rsa_algorithm(name, &n, &e, hash),
@@ -1309,7 +1371,12 @@ fn import_rsa<'a>(
                 parsed.exponent().big_endian_without_leading_zero().to_vec(),
             )
         }
-        "pkcs8" => private_key(&bytes(input)?),
+        "pkcs8" => {
+            let pkcs8 = bytes(input)?;
+            let parts = rsa_private_parts(&pkcs8)?;
+            supported_rsa(&parts[1], &parts[2])?;
+            private_key(&pkcs8)
+        }
         "jwk" => {
             let jwk = jwk()?;
             if jwk["kty"] != "RSA" {
@@ -1319,10 +1386,14 @@ fn import_rsa<'a>(
                 return fail("DataError", "JWK alg does not match the algorithm");
             }
             let field = |name: &str| from_base64url(&jwk[name]);
-            let (n, e) = (field("n")?, field("e")?);
+            let (n, e) = (trimmed(&field("n")?), trimmed(&field("e")?));
+            if n.is_empty() || e.is_empty() {
+                return fail("DataError", "Invalid keyData");
+            }
             if jwk["d"].is_null() {
                 return public_key(n, e);
             }
+            supported_rsa(&n, &e)?;
             let parts = ["d", "p", "q", "dp", "dq", "qi"].map(field);
             let [d, p, q, dp, dq, qi] = parts;
             let components = rsa::KeyPairComponents {

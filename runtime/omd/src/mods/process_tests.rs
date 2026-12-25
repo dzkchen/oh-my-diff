@@ -209,6 +209,75 @@ fn reused_process_resets_callback_globals_and_reloads_source() {
 }
 
 #[test]
+fn crypto_package_reuses_its_runner_and_forgets_keys_between_callbacks() {
+    let _pools = exclusive_pools();
+    use crate::ModHost;
+    use crate::ModInvokeOptions;
+    use crate::ModOpenOptions;
+    use crate::ModStore;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("keys");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(
+        path.join("mod.json"),
+        json!({"schema":1,"id":"keys","version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":["commands"],"environment":["crypto"]}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        path.join("index.ts"),
+        "const sign = key => crypto.subtle.sign('HMAC', key, new Uint8Array(1)).then(() => 'signed', error => error.message);
+        export default api => {
+          api.command('make', async () => {
+            globalThis.key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+            return [await sign(globalThis.key), await sign({ $key: 0 })];
+          });
+          api.command('take', async () => [typeof globalThis.key, await sign({ $key: 0 })]);
+        };",
+    )
+    .unwrap();
+    let store = ModStore::create(root.join("store")).unwrap();
+    let inspected = ModStore::inspect_package(&path).unwrap();
+    store
+        .trust(
+            path.clone(),
+            inspected["sha256"].as_str().unwrap(),
+            vec!["commands".into()],
+            "user",
+        )
+        .unwrap();
+    store.enable(&path, true).unwrap();
+    let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
+    let key = format!(
+        "runner:{}",
+        host.loaded["keys"].request_metadata.get().unwrap().1
+    );
+    let generation = host.generation();
+    let mut run = |name: &str| {
+        let value = host
+            .invoke(
+                "keys",
+                generation,
+                "command",
+                name,
+                json!(null),
+                ModInvokeOptions::default(),
+            )
+            .unwrap();
+        let runners = WARM.lock().unwrap();
+        let runner = runners.iter().find(|runner| runner.key == key);
+        (value, runner.expect("the runner stays pooled").child.id())
+    };
+    let (made, first) = run("make");
+    let (taken, second) = run("take");
+    assert_eq!(made, json!(["signed", "signed"]));
+    assert_eq!(taken, json!(["undefined", "unknown CryptoKey"]));
+    assert_eq!(first, second);
+    super::invalidate_warm(&key);
+}
+
+#[test]
 fn reused_process_resends_changed_package_fields_and_replaces_a_runner_that_died_idle() {
     let _pools = exclusive_pools();
     let mut request = json!({"source":"export default api => api.command('v', () => 1);",

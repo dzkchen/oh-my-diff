@@ -44,10 +44,18 @@ pub fn write_bytes_before(
     Ok(())
 }
 
-/// Creates `path` durably, failing if it exists; the file is removed again if its directory can't be synced.
+/// Creates `path` durably, failing if it exists.
 pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (parent, file) = staged(path, bytes, Durability::Durable)?;
+    create_new_with(path, bytes, Durability::Durable)
+}
+
+/// Creates `path`, failing if it exists; a `Durable` file is removed again if its directory can't be synced.
+pub fn create_new_with(path: &Path, bytes: &[u8], durability: Durability) -> io::Result<()> {
+    let (parent, file) = staged(path, bytes, durability)?;
     file.persist_noclobber(path).map_err(|error| error.error)?;
+    if durability != Durability::Durable {
+        return Ok(());
+    }
     fs::File::open(parent)
         .and_then(|parent| parent.sync_all())
         .inspect_err(|_| {

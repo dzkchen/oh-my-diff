@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "upstream": {
-  "tag": "rust-v0.179.0",
-  "commit": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
+  "tag": "rust-v0.180.0",
+  "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3"
  },
  "requests": {
   "account/bedrock/checkGovCloudRequirements": {
@@ -1736,6 +1736,7 @@
   "features.guardianv2_decisions_comparison",
   "features.guardianv3",
   "features.login_shell_package_path",
+  "features.mcp_direct_call_mixed_output",
   "features.mcp_oauth_refresh_coordination",
   "features.network_proxy",
   "features.plugin_sharing",
@@ -1746,6 +1747,7 @@
   "features.request_permissions_tool",
   "features.request_rule",
   "features.respect_system_proxy",
+  "features.rollout_image_blobs",
   "features.secret_auth_storage",
   "features.shell_zsh_fork",
   "features.skill_mcp_dependency_install",
@@ -1797,6 +1799,7 @@
   "otel.log_sse_deltas",
   "otel.log_user_prompt",
   "otel.metrics_exporter",
+  "otel.resource_attributes",
   "otel.span_attributes",
   "otel.tool_result",
   "otel.trace_exporter",
@@ -1820,6 +1823,7 @@
   "shell_environment_policy.inherit",
   "shell_environment_policy.set",
   "sqlite_home",
+  "tools.image_generation",
   "tui.default_cloud_environments",
   "tui.default_hosts",
   "tui.status_line_provider",
@@ -1956,7 +1960,6 @@
   "features.incremental_exec_tools",
   "features.incremental_tools",
   "features.incremental_tools_legacy",
-  "features.incremental_tools_legacy_gcp",
   "features.instant_interrupt",
   "features.interrupt_on_cancel",
   "features.item_ids",

@@ -1,4 +1,5 @@
 mod crypto;
+mod wipe;
 
 use serde_json::Map;
 use serde_json::Value;
@@ -21,8 +22,17 @@ use std::time::Instant;
     target_env = "musl",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
+use tikv_jemallocator::Jemalloc as Heap;
+
+#[cfg(not(all(
+    target_os = "linux",
+    target_env = "musl",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+use std::alloc::System as Heap;
+
 #[global_allocator]
-static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static ALLOCATOR: wipe::Wiping<Heap> = wipe::Wiping(Heap);
 
 const BOOTSTRAP: &str = include_str!("bootstrap.js");
 const DISPATCH: &str = include_str!("dispatch.js");
@@ -104,6 +114,15 @@ fn write_out(text: &str) -> bool {
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
         .is_ok()
+}
+
+/// The host reads one frame per line, so text mod code can influence must not start another.
+fn single_line(frame: String) -> String {
+    if frame.contains('\n') {
+        eprintln!("Error: invalid_runner_frame");
+        std::process::exit(1);
+    }
+    frame
 }
 
 struct Watchdog {
@@ -295,7 +314,7 @@ fn exchange(
     if generation <= 0 || LIVE.get() != generation {
         std::process::exit(1);
     }
-    let frame = args.get(0).to_rust_string_lossy(scope);
+    let frame = single_line(args.get(0).to_rust_string_lossy(scope));
     if !write_out(&(frame + "\n")) {
         std::process::exit(1);
     }
@@ -908,7 +927,7 @@ fn callback<'s>(
     if result.length() > OUTPUT_LIMIT {
         return Err(Some(error(scope, "output_limit")));
     }
-    let result = result.to_rust_string_lossy(scope);
+    let result = single_line(result.to_rust_string_lossy(scope));
     report_compiled();
     let reuse = request["reuse"] == true;
     if request["serve"] != true {
@@ -940,7 +959,7 @@ fn callback<'s>(
         if value.length() > OUTPUT_LIMIT {
             return Err(Some(error(scope, "output_limit")));
         }
-        result = value.to_rust_string_lossy(scope);
+        result = single_line(value.to_rust_string_lossy(scope));
     }
 }
 
@@ -1017,6 +1036,7 @@ fn run(
         .as_array()
         .is_some_and(|names| names.iter().any(|name| name == "crypto"))
     {
+        wipe::enable();
         let bridge = crypto::bridge(scope);
         set(scope, global, "__crypto", bridge.into());
     }

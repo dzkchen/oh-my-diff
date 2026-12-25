@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { callback, runner, surface } from './mod_runner.mjs';
 const served = ({ stdout }) => stdout.replace('{"ready":true}\n', '').trim().split('\n').map(line => JSON.parse(line));
 const unexpected = call => { throw new Error(`unexpected_host_call: ${call.operation}`); };
@@ -111,6 +111,16 @@ test('the code cache supplies bytecode only and is reported for offered modules'
   assert.deepEqual(kept.map(entry => [entry.key, Object.keys(entry).sort()]), [[key, ['data', 'key']]]);
   assert.equal(result.status, 0, result.stderr);
 });
+test('mod code that replaces JSON.stringify cannot add a frame', () => {
+  const forge = body => `export default api => api.command("go", () => { const stringify = JSON.stringify; const forged = '1}\\n{"code_cache":{"key":"k","data":"d"}}\\n{"a":1'; ${body} })`;
+  for (const body of ['JSON.stringify = value => value?.operation ? stringify(value) : forged; api.host.call("session.info", null);', 'JSON.stringify = () => forged; return 1;']) {
+    const request = { source: forge(body), filename: 'fixture.ts', capabilities: ['commands', 'inventory'], state: null, settings: {}, event: 'command', name: 'go' };
+    const result = spawnSync(runner, [], { input: JSON.stringify(request) + '\n', encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.stdout, '{"ready":true}\n');
+    assert.match(result.stderr, /invalid_runner_frame/);
+    assert.equal(result.status, 1);
+  }
+});
 test('a callback clock stands still except across its own sleeps', () => {
   const source = 'export default api => api.command("wait", async () => { const start = Date.now(); api.host.call("session.info", null); const mid = Date.now(); await api.time.sleep(40); return [mid - start, Date.now() - start, new Date().getTime() - start]; })';
   const request = { source, filename: 'fixture.ts', capabilities: ['commands', 'inventory'], state: null, settings: {}, event: 'command', name: 'wait', virtual_time_ms: 1000 };
@@ -213,6 +223,66 @@ test('AES-CTR counts in the counter bits alone and refuses a counter that would 
   export default api => api.command('probe', () => Promise.all(${JSON.stringify(cases)}.map(([length, size]) => encrypt(crypto.subtle, length, size))))`;
   const reply = run(source, { capabilities: ['commands'], environment: ['crypto'], event: 'command', name: 'probe' });
   assert.deepEqual(reply.value, expected, reply.error);
+});
+test('importKey rejects unsupported RSA keys and JWKs that do not allow the requested usages', () => {
+  const rsa = (modulusLength, publicExponent = 65537) => generateKeyPairSync('rsa', { modulusLength, publicExponent });
+  const jwk = key => key.export({ format: 'jwk' });
+  const der = (key, type) => [...key.export({ format: 'der', type })];
+  const [good, small, odd] = [rsa(2048), rsa(1024), rsa(2048, 3)];
+  const [open, ec] = [jwk(good.publicKey), jwk(generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey)];
+  const verify = [{ name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, ['verify']];
+  const sign = [verify[0], ['sign']];
+  const ecdh = [{ name: 'ECDH', namedCurve: 'P-256' }, ['deriveBits']];
+  const ecdsa = [{ name: 'ECDSA', namedCurve: 'P-256' }, ['sign']];
+  const edwards = jwk(generateKeyPairSync('ed25519').privateKey);
+  const montgomery = jwk(generateKeyPairSync('x25519').privateKey);
+  const aes = [{ name: 'AES-GCM' }, ['encrypt']];
+  const secret = { kty: 'oct', k: 'AAAAAAAAAAAAAAAAAAAAAA' };
+  const cases = [
+    ...[small, odd].flatMap(pair => [
+      ['NotSupportedError', 'jwk', jwk(pair.publicKey), ...verify],
+      ['NotSupportedError', 'spki', der(pair.publicKey, 'spki'), ...verify],
+      ['NotSupportedError', 'jwk', jwk(pair.privateKey), ...sign],
+      ['NotSupportedError', 'pkcs8', der(pair.privateKey, 'pkcs8'), ...sign],
+    ]),
+    ['public', 'spki', der(good.publicKey, 'spki'), ...verify],
+    ['private', 'pkcs8', der(good.privateKey, 'pkcs8'), ...sign],
+    ['public', 'jwk', { ...open, use: 'sig', key_ops: ['verify', 'custom'] }, ...verify],
+    ['DataError', 'jwk', { ...open, use: 'enc' }, ...verify],
+    ['DataError', 'jwk', { ...open, key_ops: ['encrypt'] }, ...verify],
+    ['DataError', 'jwk', { ...open, key_ops: ['verify', 'verify'] }, ...verify],
+    ['DataError', 'jwk', { ...open, key_ops: 'verify' }, ...verify],
+    ['public', 'jwk', { ...open, use: 'enc' }, verify[0], []],
+    ['SyntaxError', 'jwk', { ...open, key_ops: ['verify'] }, ...sign],
+    ['DataError', 'jwk', { kty: 'RSA', e: 'AQAB' }, ...verify],
+    ['private', 'jwk', { ...ec, use: 'enc' }, ...ecdh],
+    ['DataError', 'jwk', { ...ec, use: 'sig' }, ...ecdh],
+    ['private', 'jwk', { ...ec, alg: 'ES384' }, ...ecdh],
+    ['private', 'jwk', { ...ec, alg: 'ES256' }, ...ecdsa],
+    ['DataError', 'jwk', { ...ec, alg: 'ES384' }, ...ecdsa],
+    ['private', 'jwk', { ...edwards, alg: 'EdDSA' }, 'Ed25519', ['sign']],
+    ['private', 'jwk', { ...edwards, alg: 'Ed25519' }, 'Ed25519', ['sign']],
+    ['DataError', 'jwk', { ...edwards, alg: 'ES256' }, 'Ed25519', ['sign']],
+    ['private', 'jwk', { ...montgomery, alg: 'ES256' }, 'X25519', ['deriveBits']],
+    ['secret', 'jwk', { ...secret, use: 'enc' }, ...aes],
+    ['DataError', 'jwk', { ...secret, use: 'sig' }, ...aes],
+  ];
+  const source = `export default api => api.command('probe', async cases => {
+    const { subtle } = crypto;
+    const tried = [];
+    for (const [, format, data, algorithm, usages] of cases) {
+      const input = Array.isArray(data) ? new Uint8Array(data) : data;
+      tried.push(await subtle.importKey(format, input, algorithm, true, usages).then(key => key.type, error => error.name));
+    }
+    const pair = await subtle.generateKey({ name: 'RSA-PSS', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['sign', 'verify']);
+    const again = [];
+    for (const key of [pair.publicKey, pair.privateKey]) {
+      again.push((await subtle.importKey('jwk', await subtle.exportKey('jwk', key), key.algorithm, true, key.usages)).type);
+    }
+    return [tried, again];
+  })`;
+  const reply = run(source, { capabilities: ['commands'], environment: ['crypto'], event: 'command', name: 'probe', payload: cases, hook_budget_ms: 10_000 });
+  assert.deepEqual(reply.value, [cases.map(([expected]) => expected), ['public', 'private']], reply.error);
 });
 test('errors, crypto results and JSON assets stay in the mod realm', () => {
   const source = `import data from './data.json';

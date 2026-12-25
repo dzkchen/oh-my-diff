@@ -44,9 +44,9 @@ export default function activate(api: ModAPI) {
     const stored = api.state.get() as Partial<Snapshot> | null ?? {};
     return { ...EMPTY, ...stored, hud: { ...HUD, ...stored.hud } };
   };
-  const save = (state: Snapshot) => api.state.set(state as unknown as Json);
+  const save = (state: Snapshot) => api.state.set(state);
   const hud = (change: (hud: Hud) => void) => { const state = saved(); change(state.hud); save(state); };
-  const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+  const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
   const visible = (value: string, limit = 160) => [...value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')].slice(0, limit).join('');
   const fit = (text: string, max: number) => [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
@@ -68,35 +68,38 @@ export default function activate(api: ModAPI) {
     const micros = number(object(object(read.value).threadUsage).nativeUsageUsdMicros);
     return micros === null ? null : micros / 1e6;
   };
+  const credit = (hud: Hud, name: string, usd: number, lead: boolean) => {
+    const seen = hud.counted.find(([other]) => other === name)?.[1] ?? 0;
+    hud.shed += Math.max(0, usd - seen);
+    if (lead) hud.leadShed += Math.max(0, usd - seen);
+    hud.counted = [...hud.counted.filter(([other]) => other !== name), [name, Math.max(usd, seen)] as [string, number]].slice(-MAX_COUNTED);
+  };
   const capture = (state: Snapshot, usage = true): Snapshot => {
     const task = api.host.tryCall('task.status', null);
     const cost = object(task.ok ? task.value.ledger.cost : null);
     const limits = object(task.ok ? task.value.limits : null);
-    const attempts: Record<string, any>[] = Array.isArray(cost.attempts) ? cost.attempts.map(object) : [];
+    const attempts = Array.isArray(cost.attempts) ? cost.attempts.map(object) : [];
     const entries = state.hud.entries.map(entry => {
       const settled = attempts.find(attempt => attempt.request === entry.billing);
-      return entry.cost.basis === 'unsettled' && settled && number(settled.settled_microusd) !== null
-        ? { ...entry, cost: { microusd: settled.settled_microusd, basis: (settled.provider_billed === true ? 'provider_reported' : 'settled') as CostBasis }, revision: entry.revision + 1 } : entry;
+      const microusd = number(settled?.settled_microusd);
+      return entry.cost.basis === 'unsettled' && settled && microusd !== null
+        ? { ...entry, cost: { microusd, basis: settled.provider_billed === true ? 'provider_reported' as const : 'settled' as const }, revision: entry.revision + 1 } : entry;
     });
-    let shed = state.hud.shed;
-    let leadShed = state.hud.leadShed;
-    let counted = state.hud.counted;
-    const owed = state.hud.owed.filter(([id, name, lead]) => {
+    const h = { ...state.hud, entries };
+    h.owed = h.owed.filter(([id, name, lead]) => {
       const attempt = attempts.find(attempt => attempt.request === id);
       const microusd = number(attempt?.settled_microusd);
       if (microusd === null) return true;
-      const seen = counted.find(([other]) => other === name)?.[1] ?? 0;
-      shed += Math.max(0, microusd / 1e6 - seen);
-      if (lead && attempt?.provider_billed !== true) leadShed += Math.max(0, microusd / 1e6 - seen);
-      counted = [...counted.filter(([other]) => other !== name), [name, Math.max(microusd / 1e6, seen)] as [string, number]].slice(-MAX_COUNTED);
+      credit(h, name, microusd / 1e6, lead && attempt?.provider_billed !== true);
       return false;
     });
+    const exposure = number(limits.exposure_microusd);
     return {
       ...state,
       ledger: task.ok ? { ...task.value.ledger, cost: { settled_task_charge_microusd: number(cost.settled_task_charge_microusd) } } : state.ledger,
       error: task.ok ? null : `Task status unavailable: ${visible(task.error, 120)}`,
-      allowance: task.ok && number(limits.exposure_microusd) ? { used: number(cost.retained_exposure_upper_bound_microusd) ?? 0, limit: limits.exposure_microusd, requests: attempts.length, max: number(limits.requests) ?? 0 } : null,
-      hud: { ...state.hud, entries, owed, shed, leadShed, counted, native: usage ? nativeUsd(state.hud.thread, state.hud.native) : state.hud.native },
+      allowance: task.ok && exposure ? { used: number(cost.retained_exposure_upper_bound_microusd) ?? 0, limit: exposure, requests: attempts.length, max: number(limits.requests) ?? 0 } : null,
+      hud: { ...h, native: usage ? nativeUsd(state.hud.thread, state.hud.native) : state.hud.native },
     };
   };
 
@@ -182,10 +185,7 @@ export default function activate(api: ModAPI) {
       const item = charge(gone);
       const cost = item.kind === 'billed' || item.kind === 'estimate' ? item.usd! : 0;
       const name = tag(gone.key);
-      const seen = hud.counted.find(([other]) => other === name)?.[1] ?? 0;
-      hud.shed += Math.max(0, cost - seen);
-      if (item.kind === 'estimate' && isLead(hud, gone)) hud.leadShed += Math.max(0, cost - seen);
-      if (cost) hud.counted = [...hud.counted.filter(([other]) => other !== name), [name, Math.max(cost, seen)] as [string, number]].slice(-MAX_COUNTED);
+      if (cost) credit(hud, name, cost, item.kind === 'estimate' && isLead(hud, gone));
       if (item.kind === 'pending' && gone.billing !== null) hud.owed = [...hud.owed.filter(([, other]) => other !== name), [gone.billing, name, isLead(hud, gone)] as [number, string, boolean]].slice(-64);
       size -= JSON.stringify(gone).length + 1;
     }
@@ -196,7 +196,7 @@ export default function activate(api: ModAPI) {
     }
   };
 
-  const limits = (hud: Hud, params: Record<string, any>, now: number) => {
+  const limits = (hud: Hud, params: Record<string, unknown>, now: number) => {
     const snapshot = object(params.rateLimits);
     const scope = typeof snapshot.limitId === 'string' && snapshot.limitId ? snapshot.limitId : 'codex';
     for (const name of ['primary', 'secondary']) {
@@ -208,7 +208,7 @@ export default function activate(api: ModAPI) {
       const resets = at === null ? null : at < 1e12 ? at * 1000 : at;
       const group = hud.samples.filter(sample => sample.scope === scope && sample.minutes === minutes);
       const latest = group.at(-1);
-      if (latest && latest.used === used && latest.resets === resets) latest.seen = now;
+      if (latest?.used === used && latest.resets === resets) latest.seen = now;
       else hud.samples.push({ scope, minutes, used, resets, at: now, seen: now });
     }
     const credits = object(snapshot.credits);
@@ -395,13 +395,14 @@ export default function activate(api: ModAPI) {
     const usage = object(response.usage);
     const summary = api.usage.summarize(response);
     const reported = object(usage.omd_reported_cost);
+    const reportedUsd = number(reported.usd);
     hud(state => record(state, {
       key: `${response.request_id}#${response.attempt}`, request: response.request_id, attempt: response.attempt, billing: response.ledger_request,
       thread: response.scope.thread_id, agent: response.scope.agent_id, kind: response.scope.kind, turn: response.scope.kind === 'main' ? state.turn : null,
       provider: response.provider, credential: response.credential, route: response.route, requested: response.requested_model, served: response.served_model, status: response.status,
       tokens: summary.measured ? { input: summary.tokens.input, cached: summary.tokens.cached, write: summary.tokens.cache_write, output: summary.tokens.output, reasoning: summary.tokens.reasoning } : null,
       estimated: usage.omd_usage_estimated === true, window: response.context_window, cost: { microusd: response.cost.microusd, basis: response.cost.basis },
-      reported: number(reported.usd) !== null && (reported.basis === 'provider_billed' || reported.basis === 'client_list_estimate') ? { usd: reported.usd, basis: reported.basis } : null,
+      reported: reportedUsd !== null && (reported.basis === 'provider_billed' || reported.basis === 'client_list_estimate') ? { usd: reportedUsd, basis: reported.basis } : null,
       overage: usage.omd_subscription_charge === 'unknown', ttl: number(usage.omd_cache_ttl_seconds), cache: response.cache, started: response.timing.started_at_ms,
       at: response.timing.started_at_ms + response.timing.duration_ms, synthetic: response.synthetic, revision: 0,
     }));
@@ -444,14 +445,8 @@ export default function activate(api: ModAPI) {
   api.on('app_notification', ({ method, params, thread_id }) => {
     const update = object(params);
     const thread = thread_id ?? update.threadId ?? null;
-    if (method === 'account/updated') {
-      hud(state => { state.samples = []; state.credits = null; state.spend = null; });
-      return;
-    }
-    if (method === 'account/rateLimits/updated') {
-      hud(state => limits(state, update, Date.now()));
-      return;
-    }
+    if (method === 'account/updated') return hud(state => { state.samples = []; state.credits = null; state.spend = null; });
+    if (method === 'account/rateLimits/updated') return hud(state => limits(state, update, Date.now()));
     const state = saved();
     if (state.hud.thread !== null && thread !== state.hud.thread) return;
     if (method === 'thread/settings/updated') {
@@ -463,8 +458,8 @@ export default function activate(api: ModAPI) {
     } else if (method === 'thread/reverted') hud(h => { h.reverted = Date.now(); });
     else if (method === 'turn/plan/updated' && Array.isArray(update.plan)) {
       const steps = update.plan.map(object);
-      const active = steps.find(step => step.status === 'inProgress' && typeof step.step === 'string');
-      hud(h => { h.plan = steps.length ? { done: steps.filter(step => step.status === 'completed').length, total: steps.length, step: active ? visible(active.step, 60) : null } : null; });
+      const active = steps.find(step => step.status === 'inProgress' && typeof step.step === 'string')?.step;
+      hud(h => { h.plan = steps.length ? { done: steps.filter(step => step.status === 'completed').length, total: steps.length, step: typeof active === 'string' ? visible(active, 60) : null } : null; });
     }
   });
   if (categories) {

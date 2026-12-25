@@ -1,4 +1,4 @@
-import type { AgentFailure, AgentSpawnRequest, Json, ModAPI, ReasoningEffort, RouteInfo } from '../../api.d.ts';
+import type { AgentFailure, AgentResult, AgentSpawnRequest, Json, ModAPI, ReasoningEffort, RouteInfo } from '../../api.d.ts';
 
 type Role = 'research' | 'review' | 'worker';
 type Choice = { query: string; effort: ReasoningEffort | null };
@@ -10,6 +10,7 @@ type Task = { role: string; route: string; provider: string; billing: RouteInfo[
   status: 'running' | 'completed' | 'failed' | 'cancelled'; text?: string; error?: string; paths?: string[]; candidate?: string; held?: boolean; at: number;
   brief?: string; retry_at?: number; retry_of?: string };
 type State = Directives & { tasks?: Record<string, Task> };
+type Slot = { usedPercent?: number; resetsAt?: number | null } | null;
 type Vitals = { windows?: Record<string, { used: number; resets: number | null; at: number }>; failed?: Record<string, { at: number; category: string }> };
 
 const ROLES: Role[] = ['research', 'review', 'worker'];
@@ -120,14 +121,14 @@ export default function activate(api: ModAPI) {
   const spares = typeof api.settings.fallback_models === 'string' ? api.settings.fallback_models.split(',').map(query => query.trim()).filter(Boolean) : [];
   const retrying = api.settings.retry_after_limit === true;
   const current = () => api.state.get() as State | null ?? {};
-  const save = (state: State) => api.state.set(state as Json);
+  const save = (state: State) => api.state.set(state);
   const fallback = (text: string) => {
     api.host.tryCall('terminal.notice', { text, kind: 'warning', placement: 'toast', id: 'fallback' });
     api.host.tryCall('terminal.notice', { text, kind: 'warning', placement: 'transcript' });
   };
   const catalog = () => {
     const listed = api.host.tryCall('app.request', { method: 'model/list', params: { includeHidden: true } });
-    return listed.ok && listed.value !== null && typeof listed.value === 'object' && 'data' in listed.value ? listed.value.data as unknown as Model[] : [];
+    return (listed.ok ? (listed.value as { data?: Model[] } | null)?.data : null) ?? [];
   };
   const routes = () => {
     const listed = api.host.tryCall('routes.list', null);
@@ -148,8 +149,8 @@ export default function activate(api: ModAPI) {
 
   api.on('app_notification', ({ method, params }) => {
     if (method !== 'account/rateLimits/updated') return;
-    const limits = (params as Record<string, any> | null)?.rateLimits ?? {};
-    const slots = [limits.primary, limits.secondary].filter(slot => typeof slot?.usedPercent === 'number');
+    const limits = (params as { rateLimits?: { primary?: Slot; secondary?: Slot; limitId?: string } } | null)?.rateLimits ?? {};
+    const slots = [limits.primary, limits.secondary].filter((slot): slot is { usedPercent: number; resetsAt?: number | null } => typeof slot?.usedPercent === 'number');
     if (!slots.length) return;
     const top = slots.reduce((a, b) => b.usedPercent > a.usedPercent ? b : a);
     const resets = typeof top.resetsAt === 'number' ? (top.resetsAt < 1e12 ? top.resetsAt * 1000 : top.resetsAt) : null;
@@ -158,7 +159,7 @@ export default function activate(api: ModAPI) {
     const now = Date.now();
     remember(value => {
       const known = value.windows?.[id];
-      return known && known.used === used && known.resets === resets && now - known.at < RECHECK_MS ? null : { ...value, windows: { ...value.windows, [id]: { used, resets, at: now } } };
+      return known?.used === used && known.resets === resets && now - known.at < RECHECK_MS ? null : { ...value, windows: { ...value.windows, [id]: { used, resets, at: now } } };
     });
   });
 
@@ -235,7 +236,7 @@ export default function activate(api: ModAPI) {
   const settle = (handle: string, outcome: Outcome, deliver = true) => {
     const state = current();
     const task = state.tasks?.[handle];
-    if (!task || task.status !== 'running' || outcome.status === 'running') return;
+    if (task?.status !== 'running' || outcome.status === 'running') return;
     let next: Task;
     if (outcome.status === 'completed') {
       const consumed = api.host.tryCall('agents.result', { handle, consume: true });
@@ -353,11 +354,7 @@ export default function activate(api: ModAPI) {
       ? api.host.tryCall('agents.wait', { handle })
       : api.host.tryCall('agents.result', { handle, claim: true });
     if (early.ok) settle(handle, early.value, false);
-    const reported = report(handle) as Record<string, Json>;
-    if (early.ok && 'delivered' in early.value && early.value.delivered !== undefined) {
-      const { result: _result, error: _error, ...shown } = reported;
-      return { ...shown, text: DELIVERED, ...skipped.length ? { skipped } : {} };
-    }
+    const reported = early.ok && delivered(early.value) ? hidden(handle) : report(handle) as Record<string, Json>;
     return skipped.length ? { ...reported, skipped } : reported;
   };
 
@@ -376,20 +373,21 @@ export default function activate(api: ModAPI) {
     return handle;
   };
 
+  const delivered = (result: AgentResult) => 'delivered' in result && result.delivered !== undefined;
+  const hidden = (handle: string) => {
+    const { result: _result, error: _error, ...shown } = report(handle) as Record<string, Json>;
+    return { ...shown, text: DELIVERED };
+  };
   const poll = (handle: string, claim = false) => {
     const result = api.host.tryCall('agents.result', claim ? { handle, claim } : { handle });
     settle(handle, result.ok ? result.value : { status: 'failed', error: result.error }, !claim);
-    return result.ok && 'delivered' in result.value && result.value.delivered !== undefined;
+    return result.ok && delivered(result.value);
   };
 
   const status = (handle: string): Json => {
     const tasks = current().tasks ?? {};
     if (handle) {
-      if (tasks[handle]?.status === 'running' && poll(handle, true)) {
-        const { result: _result, error: _error, ...shown } = report(handle) as Record<string, Json>;
-        return { ...shown, text: DELIVERED };
-      }
-      return report(handle);
+      return tasks[handle]?.status === 'running' && poll(handle, true) ? hidden(handle) : report(handle);
     }
     for (const name of Object.keys(tasks)) if (tasks[name].status === 'running') poll(name);
     return { tasks: Object.entries(current().tasks ?? {}).map(([name, task]) => ({ handle: name, role: task.role, route: task.route, status: task.retry_at ? 'waiting' : task.status })) };
@@ -412,7 +410,7 @@ export default function activate(api: ModAPI) {
     if (!task?.held) return { status: 'refused', error: `${handle || 'No handle'} is not a finished worktree task waiting to be integrated` };
     const applied = api.host.tryCall('workspace.integrate', { handle });
     if (!applied.ok) return { status: 'refused', error: applied.error };
-    if (applied.value.status === 'refused') return { status: 'refused', error: 'The contract still lacks required receipts', missing: applied.value.missing as unknown as Json };
+    if (applied.value.status === 'refused') return { status: 'refused', error: 'The contract still lacks required receipts', missing: applied.value.missing };
     api.host.tryCall('agents.cancel', { handle });
     save({ ...state, tasks: { ...state.tasks, [handle]: { ...task, held: false } } });
     return { handle, status: 'integrated', changed_paths: applied.value.changed_paths, candidate_sha256: applied.value.candidate_sha256 };
