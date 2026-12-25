@@ -780,6 +780,29 @@ mod tests {
     use crate::test_files::unlink_folder;
     use std::cell::Cell;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_session_listing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
+        let sessions = root.join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let index = SessionIndex {
+            database: None,
+            root: &sessions,
+            repository: &root,
+            enabled: true,
+            tools: false,
+        };
+        for (operation, arguments) in [
+            ("sessions.list", json!({})),
+            ("sessions.read", json!({"id": "00000000-0000-4000-8000-000000000001"})),
+        ] {
+            let refused = index.call(operation, arguments, || true).unwrap_err();
+            assert_eq!(refused.to_string(), "session_policy_backend_unavailable");
+        }
+    }
+
     #[test]
     fn projection_revalidates_the_scope_used_to_build_its_records() {
         let temp = tempfile::tempdir().unwrap();

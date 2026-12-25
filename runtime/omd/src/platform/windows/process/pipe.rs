@@ -53,7 +53,7 @@ pub(super) enum Direction {
 }
 
 /// This program's end of a stream of `program`. It ends with that program, because one started at the same moment can inherit a copy of the other end and keep it open.
-pub(crate) struct Pipe {
+pub struct Pipe {
     file: fs::File,
     ready: OwnedHandle,
     program: Arc<OwnedHandle>,

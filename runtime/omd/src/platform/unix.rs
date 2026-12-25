@@ -12,6 +12,7 @@ use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::FileExt;
@@ -31,6 +32,16 @@ pub(crate) const SEPARATORS: [char; 1] = ['/'];
 
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     path.canonicalize()
+}
+
+/// An absolute path as mods read it.
+pub fn slashed(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+/// Fills `bytes` with random data fit for a secret.
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
+    fs::File::open("/dev/urandom")?.read_exact(bytes)
 }
 
 /// A relative path as stored and compared: its parts joined with `/`, or `None` when it can't be written that way.
@@ -119,14 +130,14 @@ impl Access {
     }
 }
 
-pub(crate) fn private_dir(path: &Path, recursive: bool) -> io::Result<()> {
+pub fn private_dir(path: &Path, recursive: bool) -> io::Result<()> {
     fs::DirBuilder::new()
         .recursive(recursive)
         .mode(0o700)
         .create(path)
 }
 
-pub(crate) fn private_tempdir(prefix: &str, parent: &Path) -> io::Result<tempfile::TempDir> {
+pub fn private_tempdir(prefix: &str, parent: &Path) -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new().prefix(prefix).tempdir_in(parent)
 }
 
@@ -158,7 +169,7 @@ pub(crate) fn append_private(path: &Path) -> io::Result<fs::File> {
         .open(path)
 }
 
-pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
+pub fn create_private(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -168,7 +179,7 @@ pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Opens a file for reading, refusing a link and never waiting for a pipe's writer.
-pub(crate) fn open_no_follow(path: &Path) -> io::Result<fs::File> {
+pub fn open_no_follow(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
@@ -402,7 +413,7 @@ pub(crate) fn installed(program: &Path) -> bool {
     system_roots().iter().any(|root| program.starts_with(root))
 }
 
-pub(crate) fn remove_scratch(folder: &Path) {
+pub fn remove_scratch(folder: &Path) {
     let _ = fs::remove_dir_all(folder);
 }
 
@@ -422,7 +433,7 @@ pub(crate) fn system_roots() -> Vec<PathBuf> {
 }
 
 /// The file names a bare program name may stand for, in order.
-pub(crate) fn program_names(name: &str) -> Vec<String> {
+pub fn program_names(name: &str) -> Vec<String> {
     vec![name.to_owned()]
 }
 
@@ -497,13 +508,13 @@ pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> 
 
 pub(crate) const SQLITE: Option<&str> = Some("/usr/bin/sqlite3");
 
-pub(crate) const TEMPORARY_NAMES: &[&str] = &["TMPDIR"];
+pub const TEMPORARY_NAMES: &[&str] = &["TMPDIR"];
 
 /// What a sandboxed program keeps of the host's environment, besides `PATH` and the language.
-pub(crate) const SANDBOX_ENVIRONMENT: &[&str] = &[];
+pub const SANDBOX_ENVIRONMENT: &[&str] = &[];
 
 /// The folders a sandboxed program believes are the user's own.
-pub(crate) const HOME_NAMES: &[&str] = &["HOME"];
+pub const HOME_NAMES: &[&str] = &["HOME"];
 
 /// The name the runner knows a package's file by.
 pub(crate) fn module_name(path: &Path) -> String {

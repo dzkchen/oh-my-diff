@@ -260,7 +260,7 @@ impl Container {
     pub(super) fn check(&self, child: &Child) -> io::Result<()> {
         let failed =
             |error: io::Error| unavailable(format!("the runner's token can't be read: {error}"));
-        let token = token(child.process.as_raw_handle()).map_err(failed)?;
+        let token = token(child.tree.process.as_raw_handle()).map_err(failed)?;
         let flag = token_information(&token, TokenIsAppContainer).map_err(failed)?;
         if flag.first().is_none_or(|flag| *flag as u32 != 1) {
             return Err(unavailable("the runner has no app container".to_owned()));
@@ -451,7 +451,7 @@ impl Container {
     ) -> io::Result<Child> {
         let program = Path::new(command.get_program());
         startable(program).map_err(unavailable)?;
-        let mut child = start(command, true, confinement).map_err(|error| {
+        let mut child = start(command, true, true, confinement).map_err(|error| {
             match error.raw_os_error().unwrap_or_default() as u32 {
                 ERROR_FILE_NOT_FOUND => error,
                 code @ (ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION

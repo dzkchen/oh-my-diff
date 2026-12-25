@@ -43,21 +43,20 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     if relative.components().any(|c| c.as_os_str() == ".git") {
         return None;
     }
-    relative.to_str().map(str::to_owned)
+    codex_omd::portable(relative)
 }
 
 const WORKTREE_GIT_FILES: [&str; 2] = ["HEAD", "index"];
 
 fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let top = &codex_omd::git_work_tree(root)?;
-    let dot = top.join(".git").canonicalize().ok()?;
+    let dot = codex_omd::canonical(&top.join(".git")).ok()?;
     if dot.is_dir() {
         return Some((dot.clone(), dot));
     }
     let text = std::fs::read_to_string(&dot).ok()?;
-    let git = top
-        .join(text.strip_prefix("gitdir:")?.trim())
-        .canonicalize()
+    let git = codex_omd::canonical(&top
+        .join(text.strip_prefix("gitdir:")?.trim()))
         .ok()?;
     let Ok(common) = std::fs::read_to_string(git.join("commondir")) else {
         let submodule = git.ancestors().any(|dir| {
@@ -73,10 +72,10 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
             && git.join("objects").is_dir())
         .then(|| (git.clone(), git));
     };
-    let common = git.join(common.trim()).canonicalize().ok()?;
+    let common = codex_omd::canonical(&git.join(common.trim())).ok()?;
     let backlink = std::fs::read_to_string(git.join("gitdir")).ok()?;
     (git.parent() == Some(common.join("worktrees").as_path())
-        && git.join(backlink.trim()).canonicalize().ok()? == dot)
+        && codex_omd::canonical(&git.join(backlink.trim())).ok()? == dot)
         .then_some((git, common))
 }
 
@@ -84,13 +83,13 @@ fn git_change(dirs: &(PathBuf, PathBuf), path: &Path) -> Option<String> {
     let own = path
         .strip_prefix(&dirs.0)
         .ok()
-        .and_then(Path::to_str)
-        .filter(|name| WORKTREE_GIT_FILES.contains(name));
+        .and_then(codex_omd::portable)
+        .filter(|name| WORKTREE_GIT_FILES.contains(&name.as_str()));
     let shared = || {
         path.strip_prefix(&dirs.1)
             .ok()
-            .and_then(Path::to_str)
-            .filter(|name| *name == "packed-refs" || name.starts_with("refs/"))
+            .and_then(codex_omd::portable)
+            .filter(|name| name == "packed-refs" || name.starts_with("refs/"))
     };
     own.or_else(shared)
         .filter(|name| !name.ends_with(".lock"))
@@ -113,7 +112,7 @@ impl WorkspaceWatches {
         protected: Vec<PathBuf>,
         limits: codex_omd::mod_limits::ModLimits,
     ) -> io::Result<Self> {
-        let root = root.canonicalize()?;
+        let root = codex_omd::canonical(&root)?;
         Ok(Self {
             watcher,
             root,
@@ -133,10 +132,9 @@ impl WorkspaceWatches {
         {
             return Err(io::Error::other(format!("watch_path_invalid: {path}")));
         }
-        let resolved = self
+        let resolved = codex_omd::canonical(&self
             .root
-            .join(candidate)
-            .canonicalize()
+            .join(candidate))
             .map_err(|_| io::Error::other(format!("watch_path_missing: {path}")))?;
         let protected = self
             .protected

@@ -53,7 +53,7 @@ impl From<fs::FileType> for FileKind {
 pub struct FileStatus {
     pub kind: FileKind,
     pub stamp: FileStamp,
-    pub(crate) links: u64,
+    pub links: u64,
     pub(crate) mode: u32,
 }
 

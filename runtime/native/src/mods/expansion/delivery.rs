@@ -375,7 +375,7 @@ async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending
                     Ok(changes) => ("observed", changes, None),
                     Err(reason) => ("unavailable", Vec::new(), Some(reason)),
                 };
-            let payload = json!({"repository": lead.host.repository, "source": "external",
+            let payload = json!({"repository": codex_omd::slashed(&lead.host.repository), "source": "external",
                 "call_id": null, "watch_id": watch, "changes": changes, "status": status, "reason": reason});
             invoke_one(core, &lead, owner, "workspace_change", payload).await;
         }

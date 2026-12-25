@@ -723,7 +723,9 @@ fn unrestricted_command_from(
 ) -> Result<Command, String> {
     let mut command = if access.network {
         Command::new(program)
-    } else if cfg!(target_os = "linux") {
+    } else if cfg!(any(target_os = "linux", windows)) {
+        #[cfg(windows)]
+        codex_omd_sandbox::probe()?;
         let argv = codex_omd_sandbox::Policy {
             network: codex_omd_sandbox::Network::Unix,
             container_boundary: codex_omd_sandbox::container_boundary(),
@@ -1538,7 +1540,10 @@ impl Host<'_> {
         command.envs(&input.env);
         let started = Instant::now();
         let mut child = spawn_child(&command, input.stdin.is_some(), true)
-            .map_err(|error| format!("exec_spawn_failed: {error}"))?;
+            .map_err(|error| {
+                platform::spawn_refused(&error)
+                    .unwrap_or_else(|| format!("exec_spawn_failed: {error}"))
+            })?;
         if let (Some(bytes), Some(mut pipe)) = (input.stdin, child.stdin.take()) {
             let bytes = bytes.into_bytes();
             std::thread::spawn(move || {
@@ -1611,8 +1616,26 @@ impl Host<'_> {
                 .map(|output| output.clone())
                 .map_err(|_| "exec_output_failed")
         };
-        let (stdout, stdout_truncated) = drained(&stdout.1)?;
+        let (stdout, mut stdout_truncated) = drained(&stdout.1)?;
         let (stderr, stderr_truncated) = drained(&stderr.1)?;
+        let (mut stdout, stderr) = (
+            platform::printed(stdout, stdout_truncated),
+            platform::printed(stderr, stderr_truncated),
+        );
+        if stdout.len() > limit {
+            let end = (0..=limit)
+                .rev()
+                .find(|end| stdout[*end] & 0xc0 != 0x80)
+                .unwrap_or(0);
+            stdout.truncate(end);
+            stdout_truncated = true;
+        }
+        if let Some(error) = platform::launch_refused(
+            status.and_then(|status| status.code()),
+            &String::from_utf8_lossy(&stderr),
+        ) {
+            return Err(error);
+        }
         if input.output_artifact && stdout_truncated {
             return Err("exec_output_artifact_limit".into());
         }
@@ -1644,7 +1667,7 @@ impl Host<'_> {
             "stderr_preview_truncated": stderr.len() > visible_stderr.len(),
             "timed_out": timed_out,
             "duration_ms": started.elapsed().as_millis() as u64,
-            "program": {"path": program, "sha256": digest},
+            "program": {"path": crate::slashed(&program), "sha256": digest},
             "guards_verified": guard_count,
         }))
     }
@@ -2171,6 +2194,63 @@ mod exec_policy_tests {
             protected.contains(&home.join("Library/Keychains")),
             !cfg!(target_os = "linux")
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn windows_refuses_exclusive_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
+        let store = root.join("store");
+        fs::create_dir_all(root.join("project")).unwrap();
+        fs::create_dir(&store).unwrap();
+        struct Open(PathBuf);
+        impl Authority for Open {
+            fn repository(&self) -> &Path {
+                &self.0
+            }
+            fn readable(&self, _path: &Path) -> bool {
+                true
+            }
+            fn writable(&self, _path: &Path) -> bool {
+                true
+            }
+            fn command(&self, _argv: Vec<String>, _access: &ExecAccess<'_>) -> Result<Command, String> {
+                panic!("the command must not start")
+            }
+            fn protected(&self) -> &[PathBuf] {
+                &[]
+            }
+        }
+        let authority = Open(root.join("project"));
+        let host = Host {
+            authority: &authority,
+            data_root: &store,
+            environment: None,
+            active: &|| true,
+            record_changes: false,
+        };
+        let refused = host.call(
+            &Caller {
+                id: "fixture",
+                source_sha256: &"a".repeat(64),
+                capabilities: &["exec".to_owned()],
+                exec_environment: &[],
+                os_access: None,
+                fs_access: None,
+                origin: Origin::Tool,
+                thread: None,
+            },
+            "exec.run",
+            json!({"program": "cmd", "argv": ["/c", "exit"], "write": true, "exclusive_workspace": authority.0}),
+        );
+        assert_eq!(refused.unwrap_err(), "workspace_ownership_unavailable");
     }
 }
 

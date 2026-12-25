@@ -1,8 +1,7 @@
 # Develop on Windows
 
-OMD doesn't run on Windows yet. This page sets up a Windows 11 checkout for porting it and lists what is left. The
-mod host, `codex-omd`, builds, passes its tests and runs mods in a sandbox; the app around it doesn't compile. For
-the rest of the workflow, follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the
+OMD can't be installed on Windows yet. This page sets up a Windows 11 checkout for porting it and lists what is left. A
+development build runs, with mods and the programs they start in sandboxes. For the rest of the workflow, follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the
 [runtime guide](runtime.md).
 
 ## Set up
@@ -101,15 +100,20 @@ fail. Windows creates one app container profile, `ohmydiff.runner`, for each use
 Never add a way to run mods without it: they are untrusted code, and running them unconfined drops the boundary
 described in [Trust and permissions](../trust-and-permissions.md).
 
+### How commands are confined
+
+`omd-sandbox` starts the programs mods run in a process container, through Microsoft's `mxc-sdk`. It reads the policy
+the Linux helper reads, so the host builds one policy for both. [The sandbox on
+Windows](../../mods/reference/running-commands.md#the-sandbox-on-windows) lists its limits. The code is in
+`runtime/omd/sandbox/src/container.rs`.
+
+- Only `omd-sandbox` links `mxc-sdk`. `build.py` sets `MXC_TELEMETRY_COMPONENT_PATH` to an empty value, which builds that
+  library without Microsoft's telemetry.
+- Mods never get a program that would run unconfined: a missing or failed sandbox is an error.
+- In OMD mode Codex's own commands always use the same containers, whatever `windows.sandbox` in `config.toml` says, and
+  Codex's `elevated` sandbox setup refuses to start. It changes accounts and firewall rules for the whole computer.
+
 ### What is left
 
-`codex-core` and `codex-tui` depend on `codex-omd`, so port in this order:
-
-| Step | Crate | Replace |
-| --- | --- | --- |
-| 1 | `codex-omd-extension` | `waitid` in `managed_process.rs`, `/dev/urandom` in `credential_gateway.rs` and the Unix program paths in `execution.rs` |
-| 2 | `codex-tui` | Mod terminals in `mod_pty.rs` and the terminal handling in `app/mod_surface.rs` |
-| 3 | All | A sandbox for the programs mods start. Until there is one, `exec.run` refuses with `exec_sandbox_unavailable`, except for programs a mod may run unsandboxed with network access |
-| 4 | Scripts | The installer and `scripts/profiles.py`, which use `fcntl`, user ids, symlinks and shell launchers |
-
-`mise run dev:run win` starts working after step 2.
+- Services, sidecars, credential gateways, stored sessions and `exclusive_workspace` are refused on Windows.
+- The installer, profiles and launchers use `fcntl`, user ids, symbolic links and shell scripts.

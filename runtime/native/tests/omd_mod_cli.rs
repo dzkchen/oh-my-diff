@@ -63,7 +63,7 @@ fn trust(store: &ModStore, path: &Path, capabilities: &[&str]) {
 fn credentials_cli_stores_and_replaces_a_mod_owned_secret_from_stdin() {
     use std::io::Write;
     let temp = TempDir::new().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = codex_omd::canonical(&temp.path()).unwrap();
     let add = |value: &str| {
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_omd-mod"))
             .arg("credentials")
@@ -113,7 +113,7 @@ fn credentials_cli_stores_and_replaces_a_mod_owned_secret_from_stdin() {
 #[test]
 fn omd_mod_reset_moves_only_resettable_store_files_aside() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("store");
+    let root = codex_omd::canonical(&temp.path()).unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
     std::fs::write(root.join("host.json"), b"{broken").unwrap();
     let reset = |name: &str| {
@@ -140,7 +140,7 @@ fn omd_mod_reset_moves_only_resettable_store_files_aside() {
 fn command_cli_scopes_state_to_the_thread_or_the_checkout_of_its_cwd() {
     let source = "export default api => { api.command('count', () => { api.state.set(Number(api.state.get() ?? 0)+1); return api.state.get(); }); }";
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(&temp.path()).unwrap();
     let checkout = root.join("checkout");
     std::fs::create_dir_all(checkout.join(".git")).unwrap();
     std::fs::create_dir_all(checkout.join("sub")).unwrap();
@@ -183,7 +183,7 @@ fn omd_mod_rejects_a_tool_schema_the_host_validator_refuses() {
             "export default api => api.tool({{name:'probe',description:'probe',parameters:{parameters}}},()=>null)"
         );
         let temp = TempDir::new().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let store_path = root.join("store");
         let store = ModStore::create(store_path.clone()).unwrap();
         let path = package(&root, "fixture", &source, &["tools"], None);

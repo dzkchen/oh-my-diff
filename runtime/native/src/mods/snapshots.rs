@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn capture_requires_current_permissions_and_preserves_frozen_bytes() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         assert!(
             std::process::Command::new("git")
                 .args(["init", "--quiet"])
@@ -562,11 +562,14 @@ mod tests {
         let denied = authority(root.clone(), FileSystemAccessMode::Deny);
         assert!(capture(&denied, &[], &paths, 128, &|| true).is_err());
         assert!(permitted(&captured, &denied, &[]).is_err());
-        std::fs::remove_file(root.join("source")).unwrap();
-        std::os::unix::fs::symlink("elsewhere", root.join("source")).unwrap();
-        let linked = capture(&readable, &[], &paths, 128, &|| true).unwrap();
-        assert!(linked.files["source"].symlink);
-        assert_eq!(linked.files["source"].bytes, b"elsewhere");
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(root.join("source")).unwrap();
+            std::os::unix::fs::symlink("elsewhere", root.join("source")).unwrap();
+            let linked = capture(&readable, &[], &paths, 128, &|| true).unwrap();
+            assert!(linked.files["source"].symlink);
+            assert_eq!(linked.files["source"].bytes, b"elsewhere");
+        }
     }
 
     #[test]

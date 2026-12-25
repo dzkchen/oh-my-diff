@@ -9,9 +9,12 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::path::Prefix;
+use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::Globalization::CSTR_EQUAL;
 use windows_sys::Win32::Globalization::CompareStringOrdinal;
+use windows_sys::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+use windows_sys::Win32::Security::Cryptography::BCryptGenRandom;
 use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 
@@ -73,6 +76,36 @@ pub(super) fn local(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other(
         "local_path_required: the path isn't on a drive of this computer",
     ))
+}
+
+/// An absolute path as mods read it: `C:/folder`, which every program takes and a mod can split at `/`.
+pub fn slashed(path: &Path) -> PathBuf {
+    path.to_str().map_or_else(
+        || path.to_path_buf(),
+        |path| {
+            let path = path.strip_prefix(r"\\?\")
+                .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+                .unwrap_or(path);
+            path.replace('\\', "/").into()
+        },
+    )
+}
+
+/// Fills `bytes` with random data fit for a secret.
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
+    // SAFETY: the buffer is writable for the length passed.
+    let status = unsafe {
+        BCryptGenRandom(
+            null_mut(),
+            bytes.as_mut_ptr(),
+            bytes.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::other(format!("random_unavailable: {status:#x}")));
+    }
+    Ok(())
 }
 
 /// A relative path as stored and compared: its parts joined with `/`, or `None` when it can't be written that way.
@@ -190,7 +223,7 @@ pub(super) fn terminated_path(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 /// The file names a bare program name may stand for, in order; a batch file is found only to be refused by name.
-pub(crate) fn program_names(name: &str) -> Vec<String> {
+pub fn program_names(name: &str) -> Vec<String> {
     let known = ["exe", "com", "cmd", "bat"];
     if Path::new(name).extension().is_some_and(|extension| {
         known
@@ -202,7 +235,7 @@ pub(crate) fn program_names(name: &str) -> Vec<String> {
     known.map(|suffix| format!("{name}.{suffix}")).into()
 }
 
-pub(crate) fn startable(program: &Path) -> Result<(), String> {
+pub fn startable(program: &Path) -> Result<(), String> {
     let name = program
         .file_name()
         .unwrap_or_default()
@@ -254,10 +287,10 @@ pub(crate) fn url_path(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-pub(crate) const TEMPORARY_NAMES: &[&str] = &["TEMP", "TMP", "TMPDIR"];
+pub const TEMPORARY_NAMES: &[&str] = &["TEMP", "TMP", "TMPDIR"];
 
 /// What a sandboxed program keeps of the host's environment, besides `PATH` and the language.
-pub(crate) const SANDBOX_ENVIRONMENT: &[&str] = &[
+pub const SANDBOX_ENVIRONMENT: &[&str] = &[
     "CommonProgramFiles",
     "CommonProgramFiles(x86)",
     "CommonProgramW6432",
@@ -276,7 +309,7 @@ pub(crate) const SANDBOX_ENVIRONMENT: &[&str] = &[
 ];
 
 /// The folders a sandboxed program believes are the user's own.
-pub(crate) const HOME_NAMES: &[&str] = &["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+pub const HOME_NAMES: &[&str] = &["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
 
 /// The name the runner knows a package's file by, which has only forward slashes.
 pub(crate) fn module_name(path: &Path) -> String {

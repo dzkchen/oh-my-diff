@@ -113,15 +113,45 @@ pub use mode::MODE_ENV;
 pub use mode::RuntimeMode;
 pub use mode::effective_mode;
 pub use owner::PolicyOwner;
+#[cfg(windows)]
+pub use platform::Child;
+#[cfg(windows)]
+pub use platform::Directory;
 pub use platform::FileKind;
 pub use platform::FileStamp;
 pub use platform::FileStatus;
+#[cfg(windows)]
+pub use platform::Pipe;
+#[cfg(windows)]
+pub use platform::Tree;
+pub use platform::HOME_NAMES;
+pub use platform::SANDBOX_ENVIRONMENT;
+pub use platform::TEMPORARY_NAMES;
 pub use platform::canonical;
+pub use platform::create_private;
 pub use platform::file_stamp;
 pub use platform::home;
+pub use platform::launch_refused;
+pub use platform::open_no_follow;
 pub use platform::portable;
+pub use platform::private_dir;
+pub use platform::private_tempdir;
+#[cfg(windows)]
+pub use platform::process_gone;
+pub use platform::program_names;
+pub use platform::random;
+pub use platform::remove_scratch;
 pub use platform::shell_quote;
+pub use platform::slashed;
+#[cfg(windows)]
+pub use platform::spawn_owned;
+#[cfg(windows)]
+pub use platform::startable;
+#[cfg(windows)]
+pub use platform::system_command;
 pub use platform::system_configuration;
+#[cfg(windows)]
+pub use platform::system_roots;
 pub use platform::terminal;
 pub use workspace::File;
 pub use workspace::Fingerprint;

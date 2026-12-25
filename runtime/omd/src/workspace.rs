@@ -1670,3 +1670,56 @@ mod transaction_tests {
         assert!(root.join("keep.txt").exists());
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// `where` fails when it can't find its arguments, so a hook that is a copy of it fails the command that ran it.
+    #[test]
+    fn windows_host_git_ignores_planted_hooks() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
+        let run = |command: &mut Command| {
+            command
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap()
+        };
+        for arguments in [
+            vec!["init", "--quiet", "--initial-branch=main"],
+            vec![
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@localhost",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        ] {
+            let output = run(git(&root).unwrap().args(arguments));
+            assert!(output.status.success(), "{output:?}");
+        }
+        let hook = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+        let nul = PathBuf::from(format!(r"\\?\{}\NUL", root.display()));
+        for folder in [root.join(".git/hooks"), nul, root.join("dev/null")] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::copy(&hook, folder.join("post-checkout.exe")).unwrap();
+        }
+        let switch = |setting: Option<&str>| {
+            let mut command = git(&root).unwrap();
+            if let Some(setting) = setting {
+                command.args(["-c", setting]);
+            }
+            run(command.args(["checkout", "--quiet", "--detach"]))
+                .status
+                .success()
+        };
+        assert!(!switch(Some("core.hooksPath=.git/hooks")), "the planted hook never runs");
+        assert!(!switch(Some("core.hooksPath=NUL")), "the hook in the folder named NUL never runs");
+        assert!(switch(None), "a planted hook ran");
+    }
+}

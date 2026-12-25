@@ -98,7 +98,7 @@ impl Peers {
         Ok(Self {
             root,
             session: session.to_owned(),
-            repository: repository.to_owned(),
+            repository: crate::slashed(repository),
             _lock: lock,
             seen: Mutex::new(BTreeMap::new()),
             sent: Mutex::new(BTreeMap::new()),

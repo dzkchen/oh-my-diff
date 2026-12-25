@@ -5,7 +5,7 @@ use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::path::Path;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::path::PathBuf;
 
 pub fn read_policy(
@@ -71,8 +71,8 @@ const PLATFORM_READS: &[&str] = &[
     "/nix/store",
 ];
 
-#[cfg(target_os = "linux")]
-pub fn linux_policy(
+#[cfg(any(target_os = "linux", windows))]
+pub fn helper_policy(
     policy: &FileSystemSandboxPolicy,
     cwd: &Path,
     protected: &[PathBuf],
@@ -90,12 +90,17 @@ pub fn linux_policy(
                 .into_iter()
                 .map(AbsolutePathBuf::into_path_buf),
         );
+        #[cfg(windows)]
+        if policy.include_platform_defaults() {
+            read.extend(codex_omd::system_roots());
+        }
+        #[cfg(target_os = "linux")]
         if policy.include_platform_defaults() {
             read.extend(PLATFORM_READS.iter().map(PathBuf::from));
             read.extend(
                 LINKED_PLATFORM_FILES
                     .iter()
-                    .filter_map(|path| Path::new(path).canonicalize().ok())
+                    .filter_map(|path| codex_omd::canonical(&Path::new(path)).ok())
                     .filter(|target| !PLATFORM_READS.iter().any(|root| target.starts_with(root))),
             );
         }
@@ -115,12 +120,23 @@ pub fn linux_policy(
         }
     }
     let mut protected = codex_omd::host::protected_paths(protected)?;
+    #[cfg(windows)]
+    protected.extend(
+        AbsolutePathBuf::from_absolute_path_checked(cwd)
+            .map_err(|error| error.to_string())
+            .and_then(|cwd| codex_windows_sandbox::resolve_windows_deny_read_paths(policy, &cwd))
+            .map_err(|error| format!("sandbox_policy_invalid: {error}"))?
+            .into_iter()
+            .map(AbsolutePathBuf::into_path_buf),
+    );
+    #[cfg(target_os = "linux")]
     protected.extend(
         policy
             .get_unreadable_roots_with_cwd(cwd)
             .into_iter()
             .map(AbsolutePathBuf::into_path_buf),
     );
+    #[cfg(target_os = "linux")]
     protected.extend(
         codex_linux_sandbox::expand_unreadable_globs(
             &policy.get_unreadable_globs_with_cwd(cwd),
@@ -149,11 +165,13 @@ pub fn linux_policy(
 #[cfg(target_os = "linux")]
 pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
 
-#[cfg(target_os = "linux")]
-pub fn linux_argv(
+#[cfg(any(target_os = "linux", windows))]
+pub fn helper_argv(
     policy: &codex_omd_sandbox::Policy,
     argv: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
     if !policy.container_boundary {
         codex_omd_sandbox::probe()?;
     }

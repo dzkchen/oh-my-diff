@@ -431,6 +431,9 @@ impl Services {
                 json!({"id":selection.id,"running":!record.finished(),"started_at_ms":record.started_at_ms}),
             );
         }
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+            return Err("service_sandbox_unavailable".into());
+        }
         if records.contains_key(&selection.id) {
             return Err("service_already_registered".into());
         }
@@ -500,12 +503,8 @@ impl Services {
         }
         for (path, expected) in &grant.read_hashes {
             use std::io::Read;
-            use std::os::unix::fs::OpenOptionsExt;
             let mut bytes = Vec::new();
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(path)
+            let file = codex_omd::open_no_follow(path)
                 .map_err(|_| "service_source_unavailable")?;
             if !file
                 .metadata()
@@ -518,8 +517,7 @@ impl Services {
                 .read_to_end(&mut bytes)
                 .map_err(|_| "service_source_unavailable")?;
             if !path.is_absolute()
-                || path
-                    .canonicalize()
+                || codex_omd::canonical(&path)
                     .map_err(|_| "service_source_unavailable")?
                     != *path
                 || bytes.len() > 4 * 1024 * 1024
@@ -549,7 +547,7 @@ impl Services {
             }
         }
         if codex_omd::agent_writable(&grant.program, &host.repository)
-            || grant.program.canonicalize().map_err(|e| e.to_string())? != grant.program
+            || codex_omd::canonical(&grant.program).map_err(|e| e.to_string())? != grant.program
         {
             return Err("service_executable_must_be_canonical_and_outside_repository".into());
         }
@@ -573,7 +571,7 @@ impl Services {
         if grant.read_paths.len() > 16 {
             return Err("service_read_path_limit".into());
         }
-        let canonical = |path: &Path| path.canonicalize().ok();
+        let canonical = |path: &Path| codex_omd::canonical(&path).ok();
         let codex_home = canonical(parent.codex_home.as_path());
         let root = canonical(&host.root);
         let routes = root
@@ -589,10 +587,9 @@ impl Services {
             .filter_map(|path| canonical(path))
             .collect();
         let writable = |path: &PathBuf| {
-            use std::os::unix::fs::MetadataExt;
             canonical(path).as_ref() == Some(path)
-                && std::fs::symlink_metadata(path)
-                    .is_ok_and(|metadata| metadata.is_file() && metadata.nlink() == 1)
+                && codex_omd::FileStatus::at(path)
+                    .is_ok_and(|status| status.is_file() && status.links == 1)
                 && codex_home
                     .as_ref()
                     .is_some_and(|home| !path.starts_with(home))
@@ -607,9 +604,8 @@ impl Services {
         }
         let mut reads = host.config.toolchain_reads.clone();
         reads.push(grant.program.clone());
-        let supervisor = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .canonicalize()
+        let supervisor = codex_omd::canonical(&std::env::current_exe()
+            .map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         reads.push(supervisor.clone());
         reads.extend(grant.read_paths.iter().cloned());
@@ -642,7 +638,7 @@ impl Services {
                 return Err("service_parent_denial_unsupported".into());
             };
             let path = path.to_path_buf();
-            if path == Path::new("/")
+            if path.parent().is_none()
                 || host.root == path
                 || (source.as_ref() == Some(&path) && grant.read_paths.contains(&path))
             {
@@ -1052,7 +1048,10 @@ fn request_argv(_config: &Config, _command: Vec<String>) -> Result<Vec<String>, 
 async fn request_output(config: &Config, command: Vec<String>) -> Result<Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     let argv = request_argv(config, command)?;
-    let mut child = tokio::process::Command::new(&argv[0])
+    let mut command = tokio::process::Command::new(&argv[0]);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
         .args(&argv[1..])
         .current_dir(&config.cwd)
         .env_clear()
@@ -1060,7 +1059,6 @@ async fn request_output(config: &Config, command: Vec<String>) -> Result<Value, 
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| error.to_string())?;
@@ -1191,6 +1189,7 @@ mod tests {
         assert!(codex_model_provider_info::runtime_provider("remote_provider").is_none());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn endpoint_handoff_reads_only_the_granted_file() {
         let home = tempfile::tempdir().unwrap();
@@ -1209,14 +1208,14 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         let user_temp = std::env::current_dir().unwrap();
         let store = tempfile::tempdir_in(user_temp).unwrap();
-        let root = repository.path().canonicalize().unwrap();
-        let store = store.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&repository.path()).unwrap();
+        let store = codex_omd::canonical(&store.path()).unwrap();
         let endpoint = store.join("pane.json");
         let private = store.join("vault.json");
         std::fs::write(&endpoint, "endpoint-token\n").unwrap();
         std::fs::write(&private, "private-cookie").unwrap();
         let parent = Config::load_default_with_cli_overrides_for_codex_home(
-            home.path().canonicalize().unwrap(),
+            codex_omd::canonical(&home.path()).unwrap(),
             vec![],
         )
         .await

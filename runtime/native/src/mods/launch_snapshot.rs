@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -14,7 +13,7 @@ pub(super) struct Tree {
 }
 
 pub(super) fn capture(root: &Path) -> Result<Tree, String> {
-    let canonical = root.canonicalize().map_err(|error| error.to_string())?;
+    let canonical = codex_omd::canonical(&root).map_err(|error| error.to_string())?;
     if canonical != root || !root.is_dir() {
         return Err("service_code_root_invalid".into());
     }
@@ -40,8 +39,7 @@ pub(super) fn capture(root: &Path) -> Result<Tree, String> {
             if kind.is_symlink() {
                 let target = fs::read_link(&path).map_err(|error| error.to_string())?;
                 if target.is_absolute()
-                    || !path
-                        .canonicalize()
+                    || !codex_omd::canonical(&path)
                         .map_err(|error| error.to_string())?
                         .starts_with(root)
                 {
@@ -52,10 +50,7 @@ pub(super) fn capture(root: &Path) -> Result<Tree, String> {
                 pending.push(path);
             } else if kind.is_file() {
                 let mut bytes = Vec::new();
-                let file = fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    .open(&path)
+                let file = codex_omd::open_no_follow(&path)
                     .map_err(|error| error.to_string())?;
                 let status = codex_omd::FileStatus::of(&file).map_err(|error| error.to_string())?;
                 if !status.is_file() {
@@ -167,10 +162,11 @@ pub(super) fn materialize(
         let target = path(snapshot.path(), source)?;
         fs::create_dir_all(target.parent().ok_or("service_source_path_invalid")?)
             .map_err(|error| error.to_string())?;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o500)
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o500);
+        let mut file = options
             .open(target)
             .map_err(|error| error.to_string())?;
         file.write_all(bytes).map_err(|error| error.to_string())?;
@@ -179,14 +175,25 @@ pub(super) fn materialize(
         let target = path(snapshot.path(), source)?;
         fs::create_dir_all(target.parent().ok_or("service_source_path_invalid")?)
             .map_err(|error| error.to_string())?;
+        #[cfg(unix)]
         std::os::unix::fs::symlink(relative, target).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        return Err(format!(
+            "service_dependency_type_invalid: {} -> {}",
+            target.display(),
+            relative.display()
+        ));
     }
-    fs::set_permissions(snapshot.path(), fs::Permissions::from_mode(0o700))
-        .map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    fs::set_permissions(
+        snapshot.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .map_err(|error| error.to_string())?;
     Ok(snapshot)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -195,7 +202,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let code = root.path().join("code");
         fs::create_dir(&code).unwrap();
-        let code = code.canonicalize().unwrap();
+        let code = codex_omd::canonical(&code).unwrap();
         fs::write(code.join("helper.mjs"), "admitted helper").unwrap();
         fs::write(code.join("dependency.mjs"), "admitted dependency").unwrap();
         fs::write(code.join("executable"), "#!/bin/sh\nexit 0\n").unwrap();

@@ -145,7 +145,7 @@ pub(super) fn homes_with(profile: Option<PathBuf>) -> Result<Vec<PathBuf>, Strin
 pub(crate) const GIT_OPTIONS: &[&str] = &["-c", "core.longpaths=true"];
 
 /// A program the system installs, with a cleared environment whose `PATH` holds only system folders.
-pub(crate) fn system_command(program: &str) -> io::Result<Command> {
+pub fn system_command(program: &str) -> io::Result<Command> {
     let name = Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
@@ -247,7 +247,7 @@ pub(crate) fn installed(program: &Path) -> bool {
     })
 }
 
-pub(crate) fn system_roots() -> Vec<PathBuf> {
+pub fn system_roots() -> Vec<PathBuf> {
     default_folders([
         FOLDERID_System,
         FOLDERID_SystemX86,

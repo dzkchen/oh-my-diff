@@ -3,14 +3,16 @@ mod directory;
 mod files;
 mod folders;
 mod names;
+mod output;
 mod process;
 
-pub(crate) use access::*;
-pub(crate) use directory::*;
-pub(crate) use files::*;
+pub use access::*;
+pub use directory::*;
+pub use files::*;
 pub use folders::*;
 pub use names::*;
-pub(crate) use process::*;
+pub use output::*;
+pub use process::*;
 
 fn check(result: i32) -> std::io::Result<()> {
     if result == 0 {

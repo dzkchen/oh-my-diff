@@ -80,13 +80,13 @@ fn status(code: NTSTATUS) -> io::Result<()> {
 
 /// An open folder reached without following a link; every name below it is opened the same way.
 /// The path the system reports for each opened file must be the one asked for, so another name for a file is refused too.
-pub(crate) struct Directory {
+pub struct Directory {
     handle: fs::File,
     path: Vec<u16>,
 }
 
 impl Directory {
-    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+    pub fn open(path: &Path) -> io::Result<Self> {
         let path = verbatim(path)?;
         let folders = path
             .iter()
@@ -214,7 +214,7 @@ impl Directory {
         Ok((parent, last.into()))
     }
 
-    pub(crate) fn read(&self, name: &str) -> io::Result<fs::File> {
+    pub fn read(&self, name: &str) -> io::Result<fs::File> {
         self.start(
             &units(parts(name)?.join("\\")),
             FILE_GENERIC_READ,

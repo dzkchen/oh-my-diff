@@ -13,17 +13,21 @@ mod seccomp;
 mod supervisor;
 #[cfg(target_os = "linux")]
 pub use linux::*;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
 
 pub const HELPER: &str = "omd-sandbox";
 pub const BOUNDARY_ENV: &str = "OMD_SANDBOX_BOUNDARY";
 
 pub fn container_boundary() -> bool {
-    std::env::var(BOUNDARY_ENV).is_ok_and(|value| value == "container")
+    cfg!(not(windows)) && std::env::var(BOUNDARY_ENV).is_ok_and(|value| value == "container")
 }
 
-/// One line on how mod processes are sandboxed on this machine, or `None` where Landlock is not used.
+/// One line on how mod processes are sandboxed on this machine, or `None` where this helper is not used.
 pub fn status() -> Option<String> {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", windows)) {
         return None;
     }
     if container_boundary() {
@@ -92,15 +96,16 @@ impl Policy {
             return Err("exec_command_empty".into());
         }
         let policy = serde_json::to_string(self).map_err(|error| error.to_string())?;
-        Ok([
-            helper.display().to_string(),
-            "--policy".into(),
-            policy,
-            "--".into(),
-        ]
-        .into_iter()
-        .chain(argv)
-        .collect())
+        #[cfg(windows)]
+        let policy = windows::policy_arguments(policy, &argv)?;
+        #[cfg(not(windows))]
+        let policy = ["--policy".to_owned(), policy];
+        Ok([helper.display().to_string()]
+            .into_iter()
+            .chain(policy)
+            .chain(["--".to_owned()])
+            .chain(argv)
+            .collect())
     }
 }
 
@@ -112,6 +117,9 @@ pub fn helper() -> Result<PathBuf, String> {
     HELPER_PATH
         .get_or_init(|| {
             let release = release_helper()?;
+            if cfg!(windows) {
+                return Ok(release);
+            }
             let system = Path::new(SYSTEM_HELPER);
             let same = std::fs::read(system)
                 .ok()
@@ -123,16 +131,17 @@ pub fn helper() -> Result<PathBuf, String> {
 
 fn release_helper() -> Result<PathBuf, String> {
     let host = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| if cfg!(windows) { Ok(path) } else { path.canonicalize() })
         .map_err(|error| format!("sandbox_unavailable: {error}"))?;
-    let helper = host.with_file_name(HELPER);
+    let name = format!("{HELPER}{}", std::env::consts::EXE_SUFFIX);
+    let helper = host.with_file_name(&name);
     if helper.is_file() {
         return Ok(helper);
     }
     let parent = host
         .parent()
         .and_then(Path::parent)
-        .map(|dir| dir.join(HELPER));
+        .map(|dir| dir.join(&name));
     parent.filter(|path| path.is_file()).ok_or_else(|| {
         format!(
             "sandbox_unavailable: {HELPER} is missing beside {}",
@@ -141,7 +150,7 @@ fn release_helper() -> Result<PathBuf, String> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn probe() -> Result<u32, String> {
     Err("sandbox_unavailable: Landlock sandboxes exist only on Linux".into())
 }

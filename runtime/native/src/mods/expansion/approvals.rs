@@ -32,11 +32,52 @@ fn program_matches(pattern: &str, program: &str, repository: &std::path::Path) -
     };
     matches(pattern, program)
         || path.is_absolute()
-            && !pattern.contains('/')
+            && !pattern.contains(std::path::is_separator)
             && name
                 .and_then(|name| codex_omd::host::resolve_program(name, repository))
-                .and_then(|resolved| resolved.canonicalize().ok())
-                .is_some_and(|resolved| path.canonicalize().is_ok_and(|real| real == resolved))
+                .and_then(|resolved| codex_omd::canonical(&resolved).ok())
+                .is_some_and(|resolved| codex_omd::canonical(&path).is_ok_and(|real| real == resolved))
+}
+
+/// The one plain command a shell was asked to run, or `None` for anything that could be more than that.
+#[cfg(not(windows))]
+fn script<'a>(command: &'a Value, repository: &std::path::Path) -> Option<&'a str> {
+    let shell = command[0].as_str().is_some_and(|program| {
+        ["sh", "bash", "zsh"]
+            .iter()
+            .any(|shell| program_matches(shell, program, repository))
+    });
+    match (shell, command[1].as_str(), command[2].as_str()) {
+        (true, Some("-c" | "-lc"), Some(script))
+            if !script.contains(|c: char| ";&|`$<>(){}\n\\".contains(c)) =>
+        {
+            Some(script)
+        }
+        _ => None,
+    }
+}
+
+/// The one plain command PowerShell was asked to run, or `None` for anything that could be more than that.
+#[cfg(windows)]
+fn script<'a>(command: &'a Value, repository: &std::path::Path) -> Option<&'a str> {
+    let command = command
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()?;
+    let (program, script) = match command[..] {
+        [program, "-Command", script] | [program, "-NoProfile", "-Command", script] => {
+            (program, script)
+        }
+        _ => return None,
+    };
+    (["powershell", "pwsh"]
+        .iter()
+        .any(|shell| program_matches(shell, program, repository))
+        && script
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || br"._-/\:=+ ".contains(&byte)))
+    .then_some(script)
 }
 
 /// Resolves symlinks through the deepest existing ancestor; a dangling symlink is unreadable.
@@ -44,7 +85,7 @@ fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut missing = Vec::new();
     let mut current = path;
     loop {
-        if let Ok(real) = current.canonicalize() {
+        if let Ok(real) = codex_omd::canonical(&current) {
             return Some(
                 missing
                     .into_iter()
@@ -90,23 +131,13 @@ pub(super) fn within_grant(
     let tool = match kind {
         "exec" => {
             let command = &details["command"];
-            let shell = command[0].as_str().is_some_and(|program| {
-                ["sh", "bash", "zsh"]
-                    .iter()
-                    .any(|shell| program_matches(shell, program, repository))
-            });
-            match (shell, command[1].as_str(), command[2].as_str()) {
-                (true, Some("-c" | "-lc"), Some(script))
-                    if !script.contains(|c: char| ";&|`$<>(){}\n\\".contains(c)) =>
-                {
-                    script
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned()
-                }
-                _ => command[0].as_str().unwrap_or_default().to_owned(),
-            }
+            script(command, repository)
+                .map_or_else(
+                    || command[0].as_str(),
+                    |script| Some(script.split_whitespace().next().unwrap_or_default()),
+                )
+                .unwrap_or_default()
+                .to_owned()
         }
         "mcp_tool" => format!(
             "{}/{}",

@@ -38,7 +38,7 @@ fn open_host(root: &str, in_checkout: bool) -> io::Result<ModHost> {
 }
 
 fn store(root: &str) -> io::Result<PathBuf> {
-    PathBuf::from(root).canonicalize().map_err(|error| {
+    codex_omd::canonical(&PathBuf::from(root)).map_err(|error| {
         let hint = if error.kind() == io::ErrorKind::NotFound {
             "; create it with omd-mod init STORE"
         } else {
@@ -85,7 +85,8 @@ fn plugin_files(root: &std::path::Path) -> io::Result<BTreeMap<String, String>> 
             }
             let path = entry_path.strip_prefix(root).map_err(io::Error::other)?;
             files.insert(
-                path.to_string_lossy().into_owned(),
+                codex_omd::portable(path)
+                    .ok_or_else(|| io::Error::other("plugin_preview_name_invalid"))?,
                 codex_omd::sha256_hex(bytes),
             );
         }
@@ -105,8 +106,8 @@ fn plugin_preview(codex: &str, home: &str, id: &str, candidate: &str) -> io::Res
     }) {
         return Err(io::Error::other("invalid_plugin_id"));
     }
-    let home = PathBuf::from(home).canonicalize()?;
-    let candidate = PathBuf::from(candidate).canonicalize()?;
+    let home = codex_omd::canonical(&PathBuf::from(home))?;
+    let candidate = codex_omd::canonical(&PathBuf::from(candidate))?;
     let output = Command::new(codex)
         .env("CODEX_HOME", &home)
         .args(["plugin", "list", "--json", "--marketplace", marketplace])
@@ -175,10 +176,10 @@ fn plugin_preview(codex: &str, home: &str, id: &str, candidate: &str) -> io::Res
     }))
 }
 
-/// A mod id stays a bare name; anything with a `/` is a package folder.
+/// A mod id stays a bare name; anything with a path separator is a package folder.
 fn package_target(target: &str) -> io::Result<PathBuf> {
-    if target.contains('/') || matches!(target, "." | "..") {
-        PathBuf::from(target).canonicalize()
+    if target.contains(std::path::is_separator) || matches!(target, "." | "..") {
+        codex_omd::canonical(&PathBuf::from(target))
     } else {
         Ok(PathBuf::from(target))
     }
@@ -192,7 +193,7 @@ fn run(args: &[String]) -> io::Result<Value> {
     };
     match args {
         [command, root] if command == "plugin-component" => {
-            codex_omd::plugin_component::inspect(&PathBuf::from(root).canonicalize()?)
+            codex_omd::plugin_component::inspect(&codex_omd::canonical(&PathBuf::from(root))?)
         }
         [command, codex, home, id, candidate] if command == "plugin-preview" => {
             plugin_preview(codex, home, id, candidate)
@@ -240,7 +241,7 @@ fn run(args: &[String]) -> io::Result<Value> {
         }
         [command, root, path, settings] if command == "settings" => {
             open(root)?.settings(
-                &PathBuf::from(path).canonicalize()?,
+                &codex_omd::canonical(&PathBuf::from(path))?,
                 serde_json::from_str(settings)?,
             )?;
             Ok(Value::String(
@@ -272,7 +273,7 @@ fn run(args: &[String]) -> io::Result<Value> {
             Ok(json!({"pinned": program, "sha256": sha256}))
         }
         [command, path] if command == "inspect" => {
-            ModStore::inspect_package(&PathBuf::from(path).canonicalize()?)
+            ModStore::inspect_package(&codex_omd::canonical(&PathBuf::from(path))?)
         }
         [command, root, path, sha, capabilities, rest @ ..] if command == "trust" => {
             let mut scope = "user".to_owned();
@@ -310,7 +311,7 @@ fn run(args: &[String]) -> io::Result<Value> {
                 .collect();
             let exposure = codex_omd::authority_exposure(&capabilities);
             open(root)?.trust_all(vec![codex_omd::Trust {
-                path: PathBuf::from(path).canonicalize()?,
+                path: codex_omd::canonical(&PathBuf::from(path))?,
                 sha256: sha.clone(),
                 capabilities,
                 scope: scope.clone(),
@@ -324,8 +325,8 @@ fn run(args: &[String]) -> io::Result<Value> {
             }))
         }
         [command, root, target] if command == "revoke" => {
-            let target = match PathBuf::from(target).canonicalize() {
-                Ok(path) if target.contains('/') => path.display().to_string(),
+            let target = match codex_omd::canonical(&PathBuf::from(target)) {
+                Ok(path) if target.contains(std::path::is_separator) => path.display().to_string(),
                 _ => target.clone(),
             };
             open(root)?.revoke(&target)?;
@@ -354,7 +355,7 @@ fn run(args: &[String]) -> io::Result<Value> {
                             .ok_or_else(|| io::Error::other(format!("trust-all needs {key}")))
                     };
                     Ok(codex_omd::Trust {
-                        path: PathBuf::from(text("path")?).canonicalize()?,
+                        path: codex_omd::canonical(&PathBuf::from(text("path")?))?,
                         sha256: text("sha256")?,
                         capabilities: serde_json::from_value(package["capabilities"].clone())?,
                         scope: package["scope"].as_str().unwrap_or("user").to_owned(),
@@ -371,14 +372,14 @@ fn run(args: &[String]) -> io::Result<Value> {
         }
         [command, root, path] if command == "require" => {
             let path = PathBuf::from(path);
-            open(root)?.require(&path.canonicalize().unwrap_or(path))?;
+            open(root)?.require(&codex_omd::canonical(&path).unwrap_or(path))?;
             Ok(Value::String(
                 "selection required; in-app mod screens keep it on".into(),
             ))
         }
         [command, root, path] if command == "enable" || command == "disable" => {
             let path = PathBuf::from(path);
-            open(root)?.enable(&path.canonicalize().unwrap_or(path), command == "enable")?;
+            open(root)?.enable(&codex_omd::canonical(&path).unwrap_or(path), command == "enable")?;
             Ok(Value::String(
                 "selection saved; takes effect at the next turn boundary".into(),
             ))

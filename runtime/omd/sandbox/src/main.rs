@@ -42,7 +42,15 @@ fn main() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod container;
+
+#[cfg(windows)]
+fn main() {
+    std::process::exit(container::run());
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {
     eprintln!("omd-sandbox: sandbox_unavailable: Landlock sandboxes exist only on Linux");
     std::process::exit(126);

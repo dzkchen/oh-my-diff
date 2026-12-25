@@ -118,7 +118,7 @@ fn install_package(
     )
     .unwrap();
     std::fs::write(package.join("index.ts"), source).unwrap();
-    let package = package.canonicalize().unwrap();
+    let package = codex_omd::canonical(&package).unwrap();
     let inspected = ModStore::inspect_package(&package).unwrap();
     store
         .trust(
@@ -133,7 +133,7 @@ fn install_package(
         .unwrap();
     store.enable(&package, true).unwrap();
     let runtime = ModHost::open(
-        root.join("mod-store").canonicalize().unwrap(),
+        codex_omd::canonical(&root.join("mod-store")).unwrap(),
         ModOpenOptions::default(),
     )
     .unwrap();
@@ -378,7 +378,7 @@ fn credential_routes_replace_auth_only_for_the_enrolled_origin() {
     let (root, accounts, task, mut request, body) = setup();
     let store = root.path().join("store");
     std::fs::create_dir(&store).unwrap();
-    let store = store.canonicalize().unwrap();
+    let store = codex_omd::canonical(&store).unwrap();
     set_credential_root(store.clone());
     let profiles = codex_omd::credentials::CredentialProfiles::open(&store).unwrap();
     let profile = profiles.create("work key", "api_key", None, None).unwrap();
@@ -898,6 +898,7 @@ fn raw_usage_keeps_unknown_fields_and_prices_cached_input_once() {
     assert_eq!(record.raw_usage, Some(usage));
     assert_eq!(record.settled_microusd, Some(8));
     assert_eq!(record.status, "completed");
+    #[cfg(unix)]
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(
             &std::fs::metadata(root.path().join("evidence/task-cost.json"))
@@ -1053,10 +1054,13 @@ fn paid_preset_grants_bind_repository_route_and_current_bytes() {
     std::fs::write(&path, "revoked").unwrap();
     assert!(!allowed());
     std::fs::remove_file(&path).unwrap();
-    let target = root.path().join("target.json");
-    std::fs::write(&target, grant.to_string()).unwrap();
-    std::os::unix::fs::symlink(target, &path).unwrap();
-    assert!(!allowed());
+    #[cfg(unix)]
+    {
+        let target = root.path().join("target.json");
+        std::fs::write(&target, grant.to_string()).unwrap();
+        std::os::unix::fs::symlink(target, &path).unwrap();
+        assert!(!allowed());
+    }
 }
 
 #[test]
@@ -1335,7 +1339,7 @@ fn provider_billed_requests_skip_reservations_record_provider_cost_and_settle_la
 #[test]
 fn an_added_plan_route_authorizes_only_the_repositories_it_was_approved_in() {
     let root = tempfile::tempdir().unwrap();
-    let store = root.path().canonicalize().unwrap();
+    let store = codex_omd::canonical(&root.path()).unwrap();
     let (repository, other) = (store.join("repo"), store.join("other"));
     std::fs::create_dir(&repository).unwrap();
     std::fs::create_dir(&other).unwrap();

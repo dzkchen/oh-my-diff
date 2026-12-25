@@ -13,7 +13,7 @@ pub(crate) fn open(
     match std::fs::symlink_metadata(&directory) {
         Ok(metadata) => {
             if !metadata.is_dir()
-                || directory.canonicalize().map_err(|e| e.to_string())? != directory
+                || codex_omd::canonical(&directory).map_err(|e| e.to_string())? != directory
             {
                 return Err("ledger_directory_invalid".into());
             }
@@ -55,6 +55,8 @@ pub(crate) fn open(
 
 #[cfg(test)]
 mod tests {
+
+    use crate::test_files::link_folder;
     use super::*;
 
     fn limits() -> codex_omd::Limits {
@@ -70,7 +72,7 @@ mod tests {
     #[test]
     fn resumed_ledgers_keep_allowance_observation_and_uncertain_requests() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let thread = ThreadId::new();
         let task = open(&root, "repository", thread, limits(), false).unwrap();
         task.authorize_route("fixture", "worker").unwrap();
@@ -110,11 +112,11 @@ mod tests {
     }
 
     #[test]
-    fn symlinked_ledgers_never_reset_allowance() {
+    fn linked_ledgers_never_reset_allowance() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let other = ThreadId::new();
-        std::os::unix::fs::symlink(&root, root.join(format!("ledger-repository-{other}"))).unwrap();
+        link_folder(&root, &root.join(format!("ledger-repository-{other}")));
         assert!(open(&root, "repository", other, limits(), true).is_err());
     }
 }

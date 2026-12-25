@@ -160,7 +160,7 @@ impl Core {
                 None => None,
             };
             if let Some(cwd) = &plan.cwd
-                && !std::fs::canonicalize(cwd).is_ok_and(|cwd| {
+                && !codex_omd::canonical(&cwd).is_ok_and(|cwd| {
                     codex_omd::app_routes::session_roots(&lead.host.repository).contains(&cwd)
                 })
             {
@@ -288,7 +288,7 @@ impl Core {
         json!({"origin": "model", "caller": "model", "thread_id": lead.thread.to_string(),
             "agent_id": (lead.owner != "lead").then(|| lead.owner.clone()),
             "definition": arguments["agent_type"], "prompt": prompt, "model": arguments["model"],
-            "effort": arguments["reasoning_effort"], "cwd": cwd.to_string_lossy(),
+            "effort": arguments["reasoning_effort"], "cwd": codex_omd::slashed(cwd).to_string_lossy(),
             "tools": null})
     }
 
@@ -331,7 +331,7 @@ impl Core {
             .then(|| effective["cwd"].as_str().map(std::path::PathBuf::from))
             .flatten();
         if let Some(cwd) = &cwd {
-            let allowed = std::fs::canonicalize(cwd).is_ok_and(|cwd| {
+            let allowed = codex_omd::canonical(&cwd).is_ok_and(|cwd| {
                 codex_omd::app_routes::session_roots(&self.host.repository).contains(&cwd)
             });
             if !allowed {

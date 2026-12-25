@@ -120,18 +120,17 @@ impl SessionContract {
 
     pub(crate) fn restore(&mut self, path: &std::path::Path) -> Result<(), String> {
         use std::io::Read;
-        use std::os::unix::fs::MetadataExt;
-        let metadata = match std::fs::symlink_metadata(path) {
+        let metadata = match codex_omd::FileStatus::at(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.to_string()),
         };
-        if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > STATE_BYTES as u64 {
+        if !metadata.is_file() || metadata.links != 1 || metadata.size() > STATE_BYTES as u64 {
             return Err("contract_state_file_invalid".into());
         }
         let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        let opened = file.metadata().map_err(|error| error.to_string())?;
-        if opened.dev() != metadata.dev() || opened.ino() != metadata.ino() {
+        let opened = codex_omd::FileStatus::of(&file).map_err(|error| error.to_string())?;
+        if (opened.stamp.0, opened.stamp.1) != (metadata.stamp.0, metadata.stamp.1) {
             return Err("contract_state_file_changed".into());
         }
         let mut bytes = Vec::new();
@@ -631,9 +630,12 @@ mod tests {
         );
         std::fs::write(&path, b"{").unwrap();
         assert!(after.restore(&path).is_err());
-        let link = directory.path().join("link");
-        std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(after.restore(&link).is_err());
+        #[cfg(unix)]
+        {
+            let link = directory.path().join("link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(after.restore(&link).is_err());
+        }
     }
 
     #[test]

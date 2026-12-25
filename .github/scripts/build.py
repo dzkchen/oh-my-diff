@@ -29,8 +29,9 @@ V8 = Path(os.environ.get("OMD_V8_DIR", TMP / "omd-cache/v8"))
 CHECK = ["check", "--locked", "-p", "codex-cli", "-p", "codex-exec", "-p", "codex-omd", "-p", "codex-omd-runner",
          "-p", "codex-omd-extension", "-p", "codex-tui", "-p", "codex-core", "-p", "codex-core-plugins", "-p", "codex-git-utils",
          "--tests"]
+SANDBOX = ["-p", "codex-omd-sandbox", "--bin", "omd-sandbox"] if sys.platform == "win32" else []
 DEV_BUILD = ["build", "--locked", "--timings", "-p", "codex-cli", "--bin", "codex", "-p", "codex-omd-runner", "--bin", "omd-runner",
-             "-p", "codex-code-mode-host", "--bin", "codex-code-mode-host", "-p", "codex-omd-extension", "--bin", "omd-mod"]
+             "-p", "codex-code-mode-host", "--bin", "codex-code-mode-host", "-p", "codex-omd-extension", "--bin", "omd-mod", *SANDBOX]
 SUMMARY = re.compile(r"^test result|^\s+(Summary \[|Finished |Timing report|(?:FAIL|TIMEOUT) \[)|^error|FAILED|panicked|^warning: unused")
 MIRRORS = (("codex-rs/omd", "runtime/omd"), ("codex-rs/ext/omd", "runtime/native"))
 ZIG = "0.14.0"
@@ -145,6 +146,9 @@ def cargo_env(work, cargo_args=()):
         "CARGO_PROFILE_RELEASE_DEBUG": os.environ.get("CARGO_PROFILE_RELEASE_DEBUG", "0"),
         "RUST_MIN_STACK": "16777216",
     })
+    if sys.platform == "win32":
+        # Set but empty, this builds the sandbox library without Microsoft's telemetry.
+        env["MXC_TELEMETRY_COMPONENT_PATH"] = ""
     if env.get("OMD_LOW_RESOURCE") == "1":
         env.setdefault("CARGO_BUILD_JOBS", "3")
     nextest = bool(cargo_args) and cargo_args[0] == "nextest"
@@ -238,7 +242,7 @@ def test_runner(work, cargo_args, env, output):
     if "codex-omd-runner" not in scope:
         scope += ["-p", "codex-omd-runner"]
     bins = ["--bin", "omd-runner"]
-    if sys.platform == "linux" and (work / "codex/codex-rs/omd/sandbox").is_dir():
+    if sys.platform in ("linux", "win32") and (work / "codex/codex-rs/omd/sandbox").is_dir():
         scope += ["-p", "codex-omd-sandbox"] * ("codex-omd-sandbox" not in scope)
         bins += ["--bin", "omd-sandbox"]
     status = subprocess.run(["cargo", "build", *flags, *scope, *bins], cwd=work / "codex/codex-rs", env=env,
@@ -419,7 +423,7 @@ def dev_mods(args):
     work = work_dir(args.name)
     status = cargo_run(work, work / "logs/dev-mods.log", [
         "build", "--locked", "--timings", "-p", "codex-omd-extension", "--bin", "omd-mod",
-        "-p", "codex-omd-runner", "--bin", "omd-runner"])
+        "-p", "codex-omd-runner", "--bin", "omd-runner", *SANDBOX])
     if status == 0:
         print(work / f"target/debug/omd-mod{EXE}")
     raise SystemExit(status)

@@ -110,6 +110,44 @@ fn owned_shutdown<K: Send + 'static>(
     })
 }
 
+/// Codex takes the root for the working folder's volume. Here it is every volume, so the ones `other` names are added.
+#[cfg(windows)]
+fn with_volumes(
+    policy: &FileSystemSandboxPolicy,
+    other: &FileSystemSandboxPolicy,
+) -> FileSystemSandboxPolicy {
+    let root = FileSystemPath::Special {
+        value: FileSystemSpecialPath::Root,
+    };
+    let mut policy = policy.clone();
+    let Some(access) = policy
+        .entries
+        .iter()
+        .find(|entry| entry.path == root)
+        .map(|entry| entry.access)
+    else {
+        return policy;
+    };
+    for entry in &other.entries {
+        let FileSystemPath::Path { path } = &entry.path else {
+            continue;
+        };
+        let volume = path
+            .to_abs_path()
+            .ok()
+            .and_then(|path| AbsolutePathBuf::from_absolute_path_checked(path.ancestors().last()?).ok())
+            .map(|volume| FileSystemPath::Path {
+                path: PathUri::from_abs_path(&volume),
+            });
+        if let Some(volume) = volume
+            && !policy.entries.iter().any(|entry| entry.path == volume)
+        {
+            policy.entries.push(Entry::new(volume, access));
+        }
+    }
+    policy
+}
+
 pub(super) fn intersect(
     parent: &PermissionProfile,
     requested: &PermissionProfile,
@@ -124,6 +162,11 @@ pub(super) fn intersect(
         parent.file_system_sandbox_policy(),
         requested.file_system_sandbox_policy(),
     ];
+    #[cfg(windows)]
+    let policies = [
+        with_volumes(&policies[0], &policies[1]),
+        with_volumes(&policies[1], &policies[0]),
+    ];
     if policies.iter().flat_map(|p| &p.entries).any(|e| {
         matches!(
             e.path,
@@ -137,7 +180,7 @@ pub(super) fn intersect(
     let minimal = policies.iter().all(|p| {
         p.has_full_disk_read_access()
             || p.include_platform_defaults()
-            || p.can_read_local_path_with_cwd(Path::new("/"), cwd)
+            || p.can_read_local_path_with_cwd(cwd.ancestors().last().unwrap_or(cwd), cwd)
     });
     let stripped: Vec<_> = policies
         .into_iter()
@@ -210,7 +253,7 @@ pub(super) fn isolated(
     .into_iter()
     .map(PathBuf::from)
     .chain(git().parent().map(Path::to_path_buf))
-    .filter(|p| p.exists());
+    .filter(|p| p.is_absolute() && p.exists());
     let allowed_reads: Vec<_> = reads
         .iter()
         .cloned()
@@ -264,14 +307,19 @@ pub(super) fn isolated(
         .set(AskForApproval::Never)
         .map_err(error)?;
     config.permissions.shell_environment_policy.inherit = ShellEnvironmentPolicyInherit::None;
+    let (system, separator) = if cfg!(windows) {
+        (std::env::var("PATH").unwrap_or_default(), ";")
+    } else {
+        ("/usr/bin:/bin:/usr/sbin:/sbin".to_owned(), ":")
+    };
     let path = reads
         .iter()
         .filter(|p| p.is_file())
         .filter_map(|p| p.parent())
         .map(|p| p.display().to_string())
-        .chain(["/usr/bin:/bin:/usr/sbin:/sbin".into()])
+        .chain([system])
         .collect::<Vec<_>>()
-        .join(":");
+        .join(separator);
     config.permissions.shell_environment_policy.r#set = HashMap::from([
         ("PATH".into(), path),
         ("HOME".into(), root.display().to_string()),
@@ -280,6 +328,17 @@ pub(super) fn isolated(
         ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
         ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
     ]);
+    #[cfg(windows)]
+    config.permissions.shell_environment_policy.r#set.extend(
+        codex_omd::SANDBOX_ENVIRONMENT
+            .iter()
+            .filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?)))
+            .chain(
+                codex_omd::HOME_NAMES
+                    .iter()
+                    .map(|name| ((*name).to_owned(), root.display().to_string())),
+            ),
+    );
     config.permissions.shell_environment_policy.use_profile = false;
     config.permissions.file_system_helper_sandbox = true;
     config.mcp_servers.set(HashMap::new()).map_err(error)?;
@@ -312,7 +371,15 @@ fn git() -> PathBuf {
     PathBuf::from("/Library/Developer/CommandLineTools/usr/bin/git")
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn git() -> PathBuf {
+    codex_omd::system_command("git").map_or_else(
+        |_| PathBuf::from("git.exe"),
+        |command| command.get_program().into(),
+    )
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn git() -> PathBuf {
     let system = Path::new("/usr/bin/git");
     std::iter::once(system.to_path_buf())
@@ -323,11 +390,11 @@ fn git() -> PathBuf {
                 .filter(|dir| dir.is_absolute())
                 .map(|dir| dir.join("git")),
         )
-        .find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))
+        .find_map(|path| codex_omd::canonical(&path).ok().filter(|path| path.is_file()))
         .unwrap_or_else(|| system.to_path_buf())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(super) fn sandboxed_argv(
     config: &Config,
     argv: Vec<String>,
@@ -339,7 +406,7 @@ pub(super) fn sandboxed_argv(
     } else {
         codex_omd_sandbox::Network::None
     };
-    let mut policy = crate::sandbox::linux_policy(
+    let mut policy = crate::sandbox::helper_policy(
         &profile.file_system_sandbox_policy(),
         config.cwd.as_path(),
         &[],
@@ -352,16 +419,21 @@ pub(super) fn sandboxed_argv(
         .cloned()
         .collect();
     policy.protected.retain(|path| !named.contains(path));
+    #[cfg(windows)]
+    if scratch {
+        return Err("service_sandbox_unavailable".into());
+    }
+    #[cfg(target_os = "linux")]
     if scratch {
         let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
             .iter()
-            .filter_map(|path| Path::new(path).canonicalize().ok())
+            .filter_map(|path| codex_omd::canonical(&Path::new(path)).ok())
             .collect();
         let carved: Vec<PathBuf> = policy
             .read
             .iter()
             .filter(|path| {
-                let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                let path = codex_omd::canonical(&path).unwrap_or_else(|_| path.to_path_buf());
                 !named.contains(&path) && scratch.iter().any(|root| path.starts_with(root))
             })
             .cloned()
@@ -369,7 +441,7 @@ pub(super) fn sandboxed_argv(
         policy.read_only.extend(carved);
         policy.write.extend(scratch);
     }
-    crate::sandbox::linux_argv(&policy, argv)
+    crate::sandbox::helper_argv(&policy, argv)
 }
 
 pub(super) async fn command(
@@ -385,7 +457,10 @@ pub(super) async fn command(
     if remaining.is_zero() {
         return Err("task deadline exceeded".into());
     }
-    #[cfg(target_os = "linux")]
+    if !cfg!(any(target_os = "macos", target_os = "linux", windows)) {
+        return Err("service_sandbox_unavailable".into());
+    }
+    #[cfg(any(target_os = "linux", windows))]
     let (command, profile) = (
         sandboxed_argv(config, argv.clone(), scratch)?,
         PermissionProfile::from_runtime_permissions(
@@ -393,7 +468,7 @@ pub(super) async fn command(
             NetworkSandboxPolicy::Enabled,
         ),
     );
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     let (command, profile) = {
         let _ = scratch;
         (
@@ -416,7 +491,8 @@ pub(super) async fn command(
             windows_sandbox_level: WindowsSandboxLevel::Disabled,
             justification: None,
             arg0: None,
-            file_system_helper_sandbox: config.permissions.file_system_helper_sandbox,
+            file_system_helper_sandbox: cfg!(target_os = "macos")
+                && config.permissions.file_system_helper_sandbox,
         },
         &profile,
         &config.cwd,
@@ -428,6 +504,9 @@ pub(super) async fn command(
     )
     .await
     .map_err(error)?;
+    if let Some(error) = codex_omd::launch_refused(Some(result.exit_code), &result.stderr.text) {
+        return Err(error);
+    }
     Ok(
         json!({"argv": argv, "exit_code": result.exit_code, "stdout": result.stdout.text, "stdout_truncated": result.stdout.truncated_after_lines.is_some() || result.stdout.text.len() >= output_bytes.saturating_mul(4).saturating_add(65536), "stderr": result.stderr.text, "timed_out": result.timed_out, "wall_seconds": result.duration.as_secs_f64()}),
     )
@@ -588,12 +667,26 @@ pub(super) async fn apply_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_programs::EVAL;
+    use crate::test_programs::PROGRAM;
+    use crate::test_programs::script;
+
+    fn program() -> String {
+        let access = codex_omd::ModOsAccess {
+            programs: vec![PROGRAM.into()],
+            network: false,
+        };
+        codex_omd::host::unrestricted_program(&access, PROGRAM, Path::new("."))
+            .unwrap()
+            .display()
+            .to_string()
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn only_provider_services_write_the_shared_temporary_directories() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let parent = codex_core::config::ConfigBuilder::default()
             .codex_home(root.join("codex"))
             .loader_overrides(
@@ -615,11 +708,11 @@ mod tests {
     #[test]
     fn isolated_commands_keep_platform_reads_without_reopening_parent_denials() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let path = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
         let denied = root.join("private");
         let outside = tempfile::tempdir().unwrap();
-        let outside_file = outside.path().canonicalize().unwrap().join("source");
+        let outside_file = codex_omd::canonical(&outside.path()).unwrap().join("source");
         std::fs::write(&outside_file, "parent-source").unwrap();
         std::fs::create_dir(&denied).unwrap();
         let denial = Entry::new(
@@ -669,10 +762,13 @@ mod tests {
             &root,
             &[],
             vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                "if cat \"$1\"; then exit 19; fi; printf sandbox-ok".into(),
-                "check".into(),
+                program(),
+                EVAL.into(),
+                script(
+                    "if cat \"$0\"; then exit 19; fi; printf sandbox-ok",
+                    "try { require('fs').readFileSync(process.argv[1]); process.exit(19) } catch { process.stdout.write('sandbox-ok') }",
+                )
+                .into(),
                 outside_file.display().to_string(),
             ],
             &codex_omd::host::ExecAccess {
@@ -692,7 +788,7 @@ mod tests {
     #[test]
     fn protected_host_paths_stay_unreadable_even_under_an_unrestricted_session() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let repository = root.join("repo");
         let protected = root.join("omd-data");
         std::fs::create_dir(&repository).unwrap();
@@ -703,10 +799,13 @@ mod tests {
             &repository,
             std::slice::from_ref(&protected),
             vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                "if cat \"$1\"; then exit 19; fi; printf sandbox-ok".into(),
-                "check".into(),
+                program(),
+                EVAL.into(),
+                script(
+                    "if cat \"$0\"; then exit 19; fi; printf sandbox-ok",
+                    "try { require('fs').readFileSync(process.argv[1]); process.exit(19) } catch { process.stdout.write('sandbox-ok') }",
+                )
+                .into(),
                 protected.join("secret").display().to_string(),
             ],
             &codex_omd::host::ExecAccess {
@@ -723,10 +822,11 @@ mod tests {
         assert_eq!(output.stdout, b"sandbox-ok");
     }
 
+    #[cfg(unix)]
     #[test]
     fn sandboxed_commands_reach_only_granted_unix_sockets() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(&temp.path()).unwrap();
         let socket = root.join("integration.sock");
         let scratch = root.join("scratch");
         std::fs::create_dir(&scratch).unwrap();

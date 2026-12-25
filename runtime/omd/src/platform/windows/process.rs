@@ -52,6 +52,7 @@ use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_HANDLE_LIST;
 use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_JOB_LIST;
 use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
 use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
 use windows_sys::Win32::System::Threading::PROCESS_TERMINATE;
 use windows_sys::Win32::System::Threading::STARTF_USESTDHANDLES;
 use windows_sys::Win32::System::Threading::STARTUPINFOEXW;
@@ -64,24 +65,60 @@ mod pipe;
 use container::Confinement;
 pub(crate) use container::spawn_runner;
 use pipe::Direction;
-pub(crate) use pipe::Pipe;
+pub use pipe::Pipe;
 use pipe::pipe;
 
 const KILLED: u32 = 1;
 const KILL_WAIT_MS: u32 = 10_000;
 
-/// A started program; it and everything it starts share a job that ends with this value or with the host.
-pub(crate) struct Child {
+/// Ends or waits for a started program from any thread; the program's id can't be reused while this exists.
+#[derive(Clone)]
+pub struct Tree {
     process: Arc<OwnedHandle>,
-    job: OwnedHandle,
+    job: Arc<OwnedHandle>,
+}
+
+impl Tree {
+    /// Ends the program and everything it started.
+    pub fn kill(&self) {
+        // SAFETY: the job handle is open.
+        unsafe { TerminateJobObject(self.job.as_raw_handle(), KILLED) };
+    }
+
+    /// Whether the program itself has ended within `milliseconds`.
+    fn ended_within(&self, milliseconds: u32) -> io::Result<bool> {
+        // SAFETY: the process handle is open.
+        match unsafe { WaitForSingleObject(self.process.as_raw_handle(), milliseconds) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    pub fn ended(&self) -> io::Result<bool> {
+        self.ended_within(0)
+    }
+
+    pub fn wait(&self) -> io::Result<()> {
+        self.ended_within(INFINITE).map(drop)
+    }
+}
+
+/// A started program; it and everything it starts share a job that ends with this value or with the host.
+pub struct Child {
+    tree: Tree,
     pid: u32,
     status: Option<ExitStatus>,
-    pub(crate) stdin: Option<Pipe>,
-    pub(crate) stdout: Option<Pipe>,
-    pub(crate) stderr: Option<Pipe>,
+    pub stdin: Option<Pipe>,
+    pub stdout: Option<Pipe>,
+    pub stderr: Option<Pipe>,
 }
 
 impl Child {
+    pub fn tree(&self) -> Tree {
+        self.tree.clone()
+    }
+
     pub(crate) fn id(&self) -> u32 {
         self.pid
     }
@@ -91,33 +128,23 @@ impl Child {
     }
 
     fn wait_for(&mut self, milliseconds: u32) -> io::Result<Option<ExitStatus>> {
-        if self.status.is_none() {
-            let process = self.process.as_raw_handle();
-            // SAFETY: `process` is open and the exit code is writable.
-            unsafe {
-                match WaitForSingleObject(process, milliseconds) {
-                    WAIT_OBJECT_0 => {
-                        let mut code = 0;
-                        check(GetExitCodeProcess(process, &mut code))?;
-                        self.status = Some(ExitStatus::from_raw(code));
-                    }
-                    WAIT_TIMEOUT => {}
-                    _ => return Err(io::Error::last_os_error()),
-                }
-            }
+        if self.status.is_none() && self.tree.ended_within(milliseconds)? {
+            let mut code = 0;
+            // SAFETY: the process handle is open and the exit code is writable.
+            check(unsafe { GetExitCodeProcess(self.tree.process.as_raw_handle(), &mut code) })?;
+            self.status = Some(ExitStatus::from_raw(code));
         }
         Ok(self.status)
     }
 
-    pub(crate) fn kill(&mut self) {
+    pub fn kill(&mut self) {
         self.kill_tree();
         let _ = self.wait_for(KILL_WAIT_MS);
     }
 
     /// Ends the program and everything it started.
     pub(crate) fn kill_tree(&self) {
-        // SAFETY: the job handle is open.
-        unsafe { TerminateJobObject(self.job.as_raw_handle(), KILLED) };
+        self.tree.kill();
     }
 
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
@@ -262,11 +289,21 @@ fn environment(command: &Command) -> io::Result<Vec<u16>> {
 
 /// Starts `command` with only its standard streams and in its own job; its environment must already be cleared and set in full.
 pub(crate) fn spawn_child(command: &Command, stdin: bool, _session: bool) -> io::Result<Child> {
-    startable(Path::new(command.get_program())).map_err(io::Error::other)?;
-    start(command, stdin, None)
+    spawn_owned(command, stdin, true)
 }
 
-fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> io::Result<Child> {
+/// `spawn_child` for a program that may have no `stdin`, and no `stderr` either.
+pub fn spawn_owned(command: &Command, stdin: bool, stderr: bool) -> io::Result<Child> {
+    startable(Path::new(command.get_program())).map_err(io::Error::other)?;
+    start(command, stdin, stderr, None)
+}
+
+fn start(
+    command: &Command,
+    stdin: bool,
+    stderr: bool,
+    confinement: Option<&Confinement>,
+) -> io::Result<Child> {
     static INHERITING: Mutex<()> = Mutex::new(());
     let program = Path::new(command.get_program());
     if !program.is_absolute() {
@@ -297,7 +334,12 @@ fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> i
         (fs::File::open("NUL")?.into(), None)
     };
     let (stdout, output) = pipe(Direction::FromProgram)?;
-    let (stderr, errors) = pipe(Direction::FromProgram)?;
+    let (stderr, errors) = if stderr {
+        let (read, write) = pipe(Direction::FromProgram)?;
+        (Some(read), write)
+    } else {
+        (None, fs::OpenOptions::new().write(true).open("NUL")?.into())
+    };
     let ends = [&input, &output, &errors].map(AsRawHandle::as_raw_handle);
     #[cfg(test)]
     tests::keep_copies([&input, &output, &errors]);
@@ -377,8 +419,10 @@ fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> i
         Arc::new(OwnedHandle::from_raw_handle(process.hProcess))
     };
     let mut child = Child {
-        process: handle.clone(),
-        job,
+        tree: Tree {
+            process: handle.clone(),
+            job: Arc::new(job),
+        },
         pid: process.dwProcessId,
         status: None,
         stdin: None,
@@ -387,7 +431,7 @@ fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> i
     };
     child.stdin = writer.map(|end| Pipe::new(end, &handle)).transpose()?;
     child.stdout = Some(Pipe::new(stdout, &handle)?);
-    child.stderr = Some(Pipe::new(stderr, &handle)?);
+    child.stderr = stderr.map(|end| Pipe::new(end, &handle)).transpose()?;
     Ok(child)
 }
 
@@ -399,6 +443,17 @@ fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
             return Err(io::Error::last_os_error());
         }
         Ok(OwnedHandle::from_raw_handle(process))
+    }
+}
+
+/// Whether no process has this id any more; a process that can't be opened still exists.
+pub fn process_gone(pid: u32) -> bool {
+    match open_process(pid, PROCESS_SYNCHRONIZE) {
+        Err(error) => error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32),
+        // SAFETY: the process handle is open.
+        Ok(process) => unsafe {
+            WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0
+        },
     }
 }
 

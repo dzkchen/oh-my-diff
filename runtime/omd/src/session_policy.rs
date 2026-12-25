@@ -28,6 +28,8 @@ pub(crate) fn permitted(
     configured_database: Option<&Path>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Policy> {
+    let sqlite = crate::platform::SQLITE
+        .ok_or_else(|| io::Error::other("session_policy_backend_unavailable"))?;
     let home = root
         .parent()
         .ok_or_else(|| io::Error::other("session_home_missing"))?;
@@ -78,7 +80,7 @@ pub(crate) fn permitted(
     if let Some(policy) = cached {
         return Ok(policy);
     }
-    let policy = query(root, repository, &database, active)?;
+    let policy = query(sqlite, root, repository, &database, active)?;
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -90,6 +92,7 @@ pub(crate) fn permitted(
 }
 
 fn query(
+    sqlite: &str,
     root: &Path,
     repository: &Path,
     database: &Path,
@@ -104,8 +107,6 @@ fn query(
     let sql = format!(
         "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; SELECT id,memory_mode,rollout_path FROM threads WHERE cwd=CAST(X'{hex}' AS TEXT) ORDER BY id LIMIT 4097;"
     );
-    let sqlite = crate::platform::SQLITE
-        .ok_or_else(|| io::Error::other("session_policy_backend_unavailable"))?;
     let mut child = Command::new(sqlite)
         .args([
             "-batch",

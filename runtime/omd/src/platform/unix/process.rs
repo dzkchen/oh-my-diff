@@ -358,6 +358,18 @@ pub(crate) fn exit_signal(status: ExitStatus) -> Option<i32> {
     status.signal()
 }
 
+pub(crate) fn printed(bytes: Vec<u8>, _truncated: bool) -> Vec<u8> {
+    bytes
+}
+
+pub(crate) fn spawn_refused(_error: &io::Error) -> Option<String> {
+    None
+}
+
+pub fn launch_refused(_code: Option<i32>, _stderr: &str) -> Option<String> {
+    None
+}
+
 /// Ends reads that wait on a pipe some other process still holds open.
 pub(crate) struct Interrupt {
     pub(crate) shutdown: UnixStream,

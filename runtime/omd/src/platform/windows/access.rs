@@ -260,7 +260,7 @@ pub(crate) fn append_private(path: &Path) -> io::Result<fs::File> {
     )
 }
 
-pub(crate) fn create_private(path: &Path) -> io::Result<fs::File> {
+pub fn create_private(path: &Path) -> io::Result<fs::File> {
     open_with(path, WRITE_ACCESS, CREATE_NEW)
 }
 
@@ -270,13 +270,13 @@ pub(crate) fn private_tempfile(prefix: &str, parent: &Path) -> io::Result<tempfi
         .make_in(parent, create_private)
 }
 
-pub(crate) fn private_tempdir(prefix: &str, parent: &Path) -> io::Result<tempfile::TempDir> {
+pub fn private_tempdir(prefix: &str, parent: &Path) -> io::Result<tempfile::TempDir> {
     let directory = tempfile::Builder::new().prefix(prefix).tempdir_in(parent)?;
     make_private(directory.path())?;
     Ok(directory)
 }
 
-pub(crate) fn private_dir(path: &Path, recursive: bool) -> io::Result<()> {
+pub fn private_dir(path: &Path, recursive: bool) -> io::Result<()> {
     let name = [verbatim(path)?, vec![0]].concat();
     let descriptor = Descriptor::folder()?;
     let create = || {

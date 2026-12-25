@@ -238,7 +238,7 @@ pub(super) fn regular(file: fs::File) -> io::Result<fs::File> {
 }
 
 /// Opens a file for reading, refusing a link, pipe or device.
-pub(crate) fn open_no_follow(path: &Path) -> io::Result<fs::File> {
+pub fn open_no_follow(path: &Path) -> io::Result<fs::File> {
     regular(
         fs::OpenOptions::new()
             .read(true)
@@ -426,6 +426,6 @@ pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> 
 }
 
 /// Removes a folder whose files a program that just ended, or a scanner, may still hold for a moment.
-pub(crate) fn remove_scratch(folder: &Path) {
+pub fn remove_scratch(folder: &Path) {
     let _ = retrying(|| fs::remove_dir_all(folder));
 }

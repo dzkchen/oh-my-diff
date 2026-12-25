@@ -701,8 +701,8 @@ async fn run(
                 .copied()
                 .unwrap_or(0);
             Ok(
-                json!({"thread_id": lead.thread.to_string(), "root": host.repository,
-                "cwd": snapshot.cwd(), "codex_version": env!("CARGO_PKG_VERSION"),
+                json!({"thread_id": lead.thread.to_string(), "root": codex_omd::slashed(&host.repository),
+                "cwd": codex_omd::slashed(snapshot.cwd().as_ref()), "codex_version": env!("CARGO_PKG_VERSION"),
                 "omd_version": codex_omd::OMD_HOST_RELEASE, "model": snapshot.model,
                 "provider": account.as_ref().map_or(config.model_provider_id.clone(), |account| account.provider.clone()),
                 "route": account.and_then(|account| account.route), "turns_started": turns,
@@ -861,16 +861,17 @@ mod tests {
 
     #[test]
     fn unsandboxed_process_start_checks_the_program_before_asking() {
+        use crate::test_programs::PROGRAM;
         let access = codex_omd::ModOsAccess {
-            programs: vec!["sh".into()],
+            programs: vec![PROGRAM.into()],
             network: true,
         };
         let (repository, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let sh = codex_omd::host::unrestricted_program(&access, "sh", repository.path()).unwrap();
+        let sh = codex_omd::host::unrestricted_program(&access, PROGRAM, repository.path()).unwrap();
         let start = |path: &std::path::Path| {
             trust_start(
                 &access,
-                &json!({"name": "sh", "path": path, "sha256": "aa"}),
+                &json!({"name": PROGRAM, "path": path, "sha256": "aa"}),
                 repository.path(),
                 store.path(),
                 "m",
@@ -879,7 +880,7 @@ mod tests {
             )
         };
         assert_eq!(
-            start(std::path::Path::new("/bin/ls")),
+            start(&std::env::current_exe().unwrap()),
             Err("process_program_or_arguments_invalid".into())
         );
         assert_eq!(start(&sh), Err("process_executable_changed".into()));

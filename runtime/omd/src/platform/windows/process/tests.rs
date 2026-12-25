@@ -218,7 +218,7 @@ fn runner_container_denies_escapes() {
     );
 
     let optional = ["read/profile", "create/reports", "create/queue", "key/open"];
-    let allowed = results(&mut start(&command, true, None).unwrap());
+    let allowed = results(&mut start(&command, true, true, None).unwrap());
     let failed = allowed
         .iter()
         .filter(|(name, result)| !optional.contains(&name.as_str()) && *result != "allowed")
@@ -239,7 +239,7 @@ fn runner_cannot_open_another_runner() {
     for (name, result) in results(&mut confined(&command).unwrap()) {
         assert!(result.starts_with("denied"), "{name}: {result}");
     }
-    for (name, result) in results(&mut start(&command, true, None).unwrap()) {
+    for (name, result) in results(&mut start(&command, true, true, None).unwrap()) {
         assert_eq!(result, "allowed", "the unconfined control: {name}");
     }
 }
@@ -271,7 +271,7 @@ fn runner_keeps_every_restriction() {
         // SAFETY: each of these policies is one word of flags.
         let known = unsafe {
             GetProcessMitigationPolicy(
-                child.process.as_raw_handle(),
+                child.tree.process.as_raw_handle(),
                 policy,
                 (&raw mut flags).cast(),
                 size_of::<u32>(),
@@ -284,7 +284,7 @@ fn runner_keeps_every_restriction() {
     // SAFETY: the structure is writable and passed with its size.
     let known = unsafe {
         QueryInformationJobObject(
-            child.job.as_raw_handle(),
+            child.tree.job.as_raw_handle(),
             JobObjectExtendedLimitInformation,
             (&raw mut limits).cast(),
             size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
@@ -319,7 +319,7 @@ fn runner_container_checks_token() {
         (Some(&open), "the runner can reach what every app may read"),
         (Some(&writing), "the runner can write where every app may"),
     ] {
-        let child = start(&command, true, weaker).unwrap();
+        let child = start(&command, true, true, weaker).unwrap();
         let error = container.check(&child).unwrap_err().to_string();
         assert_eq!(error, format!("runner_sandbox_unavailable: {reason}"));
     }
