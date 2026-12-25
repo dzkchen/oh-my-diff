@@ -472,3 +472,9 @@ test('published route status decides health per account, and a model runs on the
   const listed = delegate({ action: 'targets' }, { routes: accounts, answer }).value.targets;
   assert.deepEqual(listed.map(target => [target.route, target.models, target.usable]), [['claude', ['claude-sonnet-5-5'], true], ['claude-work', undefined, false]]);
 });
+
+test('delegate_task answers malformed arguments, which the host passes through unchecked', () => {
+  const call = payload => callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state: null, settings: {}, event: 'tool', name: 'delegate_task', payload }, ({ operation }) => assert.fail(`unexpected ${operation}`));
+  for (const payload of [null, {}, { action: 'result', handle: 'h1' }]) assert.match(call(payload).value.error, /^action must be/);
+  assert.match(call({ action: 'start', task: ['x'], request_id: 7 }).value.error, /^task must be/);
+});

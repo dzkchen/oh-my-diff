@@ -1,8 +1,8 @@
-import type { Json, ModAPI, VirtualReadResponse } from '@oh-my-diff/mod-api';
+import type { ModAPI, VirtualReadResponse } from '@oh-my-diff/mod-api';
 
 export default function activate(api: ModAPI) {
   api.virtualRead({ scheme: 'github', version: '1.0.0' }, request => {
-    const result = api.host.tryCall('sidecars.invoke', { id: 'omd_github_read', input: request as unknown as Json });
+    const result = api.host.tryCall('sidecars.invoke', { id: 'omd_github_read', input: request });
     if (!result.ok) throw new Error(result.error);
     const value = result.value.result;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('github_response_invalid');

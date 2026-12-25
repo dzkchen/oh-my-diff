@@ -1,4 +1,4 @@
-import type { ContractDocument, Json, ModAPI } from '@oh-my-diff/mod-api';
+import type { ContractDocument, ModAPI } from '@oh-my-diff/mod-api';
 
 const contract: ContractDocument = {
   schema: 2,
@@ -22,7 +22,7 @@ export default function activate(api: ModAPI) {
   api.contract(contract);
   const parameters = { type: 'object' as const, properties: {}, additionalProperties: false };
   api.tool({ name: 'workflow', description: 'Show the active workflow contract, its assurance label, and its provenance', parameters },
-    () => api.host.call('contract.status', null) as unknown as Json);
+    () => api.host.call('contract.status', null));
   api.tool({ name: 'no_delegation', description: 'Remove delegation authority for the rest of this task', parameters },
-    () => api.host.call('contract.restrict', { operations: ['agents.spawn'], reason: 'this repository reviews every change in a pair instead of delegating' }) as unknown as Json);
+    () => api.host.call('contract.restrict', { operations: ['agents.spawn'], reason: 'this repository reviews every change in a pair instead of delegating' }));
 }

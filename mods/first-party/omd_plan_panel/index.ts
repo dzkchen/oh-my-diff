@@ -1,4 +1,4 @@
-import type { Json, ModAPI, TerminalComponent, TerminalPatch, TerminalTone } from '../../api.d.ts';
+import type { ModAPI, TerminalComponent, TerminalPatch, TerminalTone } from '../../api.d.ts';
 
 type Status = 'pending' | 'inProgress' | 'completed';
 type Step = { step: string; status: Status };
@@ -24,7 +24,7 @@ function fit(steps: Step[], rows: number): { shown: Step[]; hidden: Step[] } {
 
 export default function activate(api: ModAPI) {
   const load = (): State => ({ plans: {}, seq: 0, ...(api.state.get() as Partial<State> | null) });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
   const view = (): View => ({ collapsed: false, all: false, ...(api.uiState.get() as Partial<View> | null) });
   const utf8 = new TextEncoder();
   const rows = Math.max(2, Math.min(40, Number(api.settings.rows) || 8));
@@ -62,7 +62,7 @@ export default function activate(api: ModAPI) {
     const current = view();
     if (arg === 'toggle') current.collapsed = !current.collapsed;
     else current.all = !current.all;
-    api.uiState.set(current as unknown as Json);
+    api.uiState.set(current);
     return null;
   }, { description: 'Toggle the plan panel between its row limit and every step (/todos toggle or Alt+p collapses it); /todos clear drops the plan for this thread' });
 

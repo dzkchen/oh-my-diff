@@ -1,4 +1,4 @@
-import type { Json, ModAPI } from '../../api.d.ts';
+import type { ModAPI } from '../../api.d.ts';
 
 type Plan = { steps: { step: string; status: string }[]; since: number };
 const STEPS = 8;
@@ -6,7 +6,7 @@ const MARK: Record<string, string> = { completed: 'x', in_progress: '>', pending
 
 export default function activate(api: ModAPI) {
   const every = () => Math.min(50, Math.max(2, Math.round(Number(api.settings.every) || 8)));
-  const save = (plan: Plan) => api.state.set(plan as unknown as Json);
+  const save = (plan: Plan) => api.state.set(plan);
 
   api.on('turn_start', () => {
     if (api.state.get() !== null) api.state.set(null);
