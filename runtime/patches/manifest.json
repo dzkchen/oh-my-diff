@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "eff44233cbfd3af388fa70bcfa7b6b49bef56ecc4cd4c885d648517ee84e29c0"
+    "sha256": "8bbe35e4e5ded239874c95ff577bdcac4e5cb617dcb578bc966fdbab0233a036"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -3151,11 +3151,11 @@
     },
     "codex-rs/tui/src/mod_client.rs": {
       "before": null,
-      "after": "34d0b7dc965d5278f7c8b884ac6661902de3ac14664a9f6922e6d4bcdc8881de"
+      "after": "9e94ec149c35b5e7f8aaef20c927233afa4e1fa0b2f5507039a9081ccbcb286b"
     },
     "codex-rs/tui/src/mod_client_tests.rs": {
       "before": null,
-      "after": "fe827ac1b286a4668d98822a222a4335bcc1b077c6ec15c8b274490a44b3645f"
+      "after": "4ff3c4b8983e29f61963f96740c50a16a1f30f2c451b332b3604999c4cc213b5"
     },
     "codex-rs/tui/src/mod_components.rs": {
       "before": null,
@@ -3211,11 +3211,11 @@
     },
     "codex-rs/tui/src/mod_runtime.rs": {
       "before": null,
-      "after": "6452ea518c59b58c4a3ce66a30b0c4092dc8ed42c4e5b35ea855a22db662dc76"
+      "after": "03d51fccd3e01d0341c3fde566831613cf8da368595e41b279ef0fdaa4359dc1"
     },
     "codex-rs/tui/src/mod_runtime_tests.rs": {
       "before": null,
-      "after": "dbd657631c9dc2298d8bb3ac2bcef58ed11e23173b7023eecd322992d909fb8a"
+      "after": "52d4d90d5a821ff0dd8bc8a4b46defcbf8973567a129edc99110be7a5d6a3bb4"
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,

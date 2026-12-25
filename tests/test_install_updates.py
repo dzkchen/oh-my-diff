@@ -1732,6 +1732,7 @@ class UpdateSelection(unittest.TestCase):
                 printed = main("uninstall", "--yes")
         self.assertIn("Oh My Diff is uninstalled", printed[0])
         self.assertIn(f"The AppArmor profile {profile} is still installed", printed[0])
+        self.assertIn(f"run: sudo apparmor_parser -R {profile} && sudo rm -f {profile} {self.module.SYSTEM_HELPER}", printed[0])
         self.assertTrue((self.root / "stores").is_dir())
         self.assertFalse((self.root / "current").is_symlink() or (self.root / "releases").exists())
         self.assertEqual((bin_dir / "codex").read_text(), "upstream codex")

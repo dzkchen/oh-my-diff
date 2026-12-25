@@ -206137,10 +206137,10 @@ index 0000000000000000000000000000000000000000..e9b477a576c28bfaf1f484aa9fea5773
 +}
 diff --git a/codex-rs/tui/src/mod_client.rs b/codex-rs/tui/src/mod_client.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e37da71fca429cdf7e2eaea04b0e673113ee2677
+index 0000000000000000000000000000000000000000..350d5128e438529a4c7c2d29f7b67ba1db5c01e2
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_client.rs
-@@ -0,0 +1,808 @@
+@@ -0,0 +1,820 @@
 +use crate::omd::LockExt;
 +use codex_terminal_detection::TerminalName;
 +use crossterm::event::MouseEvent;
@@ -206314,20 +206314,32 @@ index 0000000000000000000000000000000000000000..e37da71fca429cdf7e2eaea04b0e6731
 +    }
 +}
 +
-+static FACTS: Mutex<Option<Facts>> = Mutex::new(None);
++crate::omd::isolated_static! { FACTS: Mutex<Option<Facts>> = Mutex::new(None) }
 +static PIXEL_MODE: AtomicBool = AtomicBool::new(false);
 +crate::omd::isolated_static! { RERENDER: AtomicBool = AtomicBool::new(false) }
 +static HALF: AtomicU8 = AtomicU8::new(HALF_UNKNOWN);
 +static FRACTION: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 +fn with<T>(run: impl FnOnce(&mut Facts) -> T) -> T {
-+    let mut facts = FACTS.locked();
-+    run(facts.get_or_insert_with(|| {
-+        if cfg!(test) {
-+            Facts::default()
-+        } else {
-+            Facts::detect()
-+        }
-+    }))
++    FACTS.with(|facts| {
++        run(facts.locked().get_or_insert_with(|| {
++            if cfg!(test) {
++                Facts::default()
++            } else {
++                Facts::detect()
++            }
++        }))
++    })
++}
++
++#[cfg(test)]
++pub(crate) fn inherit_test_facts(
++    run: impl FnOnce() + Send + 'static,
++) -> impl FnOnce() + Send + 'static {
++    let facts = FACTS.capture();
++    move || {
++        FACTS.replace(facts);
++        run();
++    }
 +}
 +
 +pub(crate) fn facts() -> Facts {
@@ -206951,7 +206963,7 @@ index 0000000000000000000000000000000000000000..e37da71fca429cdf7e2eaea04b0e6731
 +mod tests;
 diff --git a/codex-rs/tui/src/mod_client_tests.rs b/codex-rs/tui/src/mod_client_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..da3a9bd5094c5c0dcd6e6cfe8c73ca2cd9f930e2
+index 0000000000000000000000000000000000000000..6a5a0d433f788b3a5d5e6c6c2d1560e2bb13f748
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_client_tests.rs
 @@ -0,0 +1,270 @@
@@ -207076,7 +207088,7 @@ index 0000000000000000000000000000000000000000..da3a9bd5094c5c0dcd6e6cfe8c73ca2c
 +#[test]
 +#[serial_test::serial]
 +fn pixel_reports_convert_to_cells_with_the_half_row() {
-+    *FACTS.lock().unwrap() = Some(Facts {
++    *FACTS.capture().locked() = Some(Facts {
 +        pixel_pointer: true,
 +        cell: Some((10, 20)),
 +        ..Facts::default()
@@ -207122,13 +207134,13 @@ index 0000000000000000000000000000000000000000..da3a9bd5094c5c0dcd6e6cfe8c73ca2c
 +            &json!({"x": 0, "y": 1, "columns": 90, "rows": 39})
 +        )
 +    );
-+    *FACTS.lock().unwrap() = None;
++    *FACTS.capture().locked() = None;
 +}
 +
 +#[test]
 +#[serial_test::serial]
 +fn raster_pointers_map_to_the_drawn_frame_pixels() {
-+    *FACTS.lock().unwrap() = Some(Facts::default());
++    *FACTS.capture().locked() = Some(Facts::default());
 +    let mut png = Vec::new();
 +    image::RgbImage::from_pixel(8, 4, image::Rgb([1, 2, 3]))
 +        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -207175,7 +207187,7 @@ index 0000000000000000000000000000000000000000..da3a9bd5094c5c0dcd6e6cfe8c73ca2c
 +        "the in-cell offset wins over the half"
 +    );
 +    crate::mod_raster::retain(&BTreeSet::new());
-+    *FACTS.lock().unwrap() = None;
++    *FACTS.capture().locked() = None;
 +}
 +
 +#[cfg(unix)]
@@ -215213,10 +215225,10 @@ index 0000000000000000000000000000000000000000..25dc35ce5e4a66db9e85a66b1ac1f1d7
 +}
 diff --git a/codex-rs/tui/src/mod_runtime.rs b/codex-rs/tui/src/mod_runtime.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4fb1e6c7aeff4f328636b31fcb1f6934c5ef048b
+index 0000000000000000000000000000000000000000..dd0ec197c4f969f4cbed7ef09fc20f309dc2cf17
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime.rs
-@@ -0,0 +1,2785 @@
+@@ -0,0 +1,2789 @@
 +use crate::omd::LockExt;
 +use crate::slash_command::SlashCommand;
 +use codex_omd::ModCommandOutcome;
@@ -215301,6 +215313,7 @@ index 0000000000000000000000000000000000000000..4fb1e6c7aeff4f328636b31fcb1f6934
 +pub(crate) fn inherit_test_context(
 +    run: impl FnOnce() + Send + 'static,
 +) -> impl FnOnce() + Send + 'static {
++    let run = crate::mod_client::inherit_test_facts(run);
 +    let context = ACTIVE_CONTEXT.capture();
 +    let revision = RENDER_REVISION.capture();
 +    let requests = RENDER_REQUEST.capture();
@@ -216375,7 +216388,10 @@ index 0000000000000000000000000000000000000000..4fb1e6c7aeff4f328636b31fcb1f6934
 +    };
 +    drop(previous);
 +    if remote {
-+        std::thread::spawn(send_client_viewport);
++        let work = send_client_viewport;
++        #[cfg(test)]
++        let work = inherit_test_context(work);
++        std::thread::spawn(work);
 +    } else if token.is_some() {
 +        open_in_background();
 +    }
@@ -218004,10 +218020,10 @@ index 0000000000000000000000000000000000000000..4fb1e6c7aeff4f328636b31fcb1f6934
 +}
 diff --git a/codex-rs/tui/src/mod_runtime_tests.rs b/codex-rs/tui/src/mod_runtime_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..28abc1f52ca926901aa95005a53b3f9db09327e3
+index 0000000000000000000000000000000000000000..d0100b39f2385c8db6bb1095803283b61cffb0e9
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime_tests.rs
-@@ -0,0 +1,2069 @@
+@@ -0,0 +1,2066 @@
 +use super::*;
 +use codex_omd::ModOpenOptions;
 +use pretty_assertions::assert_eq;
@@ -219707,10 +219723,7 @@ index 0000000000000000000000000000000000000000..28abc1f52ca926901aa95005a53b3f9d
 +    let held = TERMINAL_TOKEN.locked();
 +    let publisher = std::thread::spawn(|| activate_configuration(true, Some("new-owner"), None));
 +    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-+    loop {
-+        if FRONTEND_APPLY.try_lock().is_err() {
-+            break;
-+        }
++    while owner_view_active() {
 +        assert!(
 +            std::time::Instant::now() < deadline,
 +            "publisher did not begin"
