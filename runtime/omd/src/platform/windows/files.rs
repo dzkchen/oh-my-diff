@@ -1,4 +1,6 @@
+use super::access::open_lock;
 use super::check;
+use super::names::local;
 use super::names::plain;
 use super::names::same_text;
 use super::names::units;
@@ -195,6 +197,7 @@ pub(super) fn final_path(file: &fs::File) -> io::Result<Vec<u16>> {
 
 /// `path` as the disk spells it, refusing one whose existing part is reached through a link or an alias.
 pub(crate) fn spelled(path: PathBuf) -> io::Result<PathBuf> {
+    let path = local(&path)?;
     let mut missing = Vec::new();
     let mut existing = path.as_path();
     let file = loop {
@@ -217,11 +220,7 @@ pub(crate) fn spelled(path: PathBuf) -> io::Result<PathBuf> {
     if !same_text(&found, &verbatim(existing)?) {
         return Err(alias_refused());
     }
-    let mut spelled = if path.as_os_str().as_encoded_bytes().starts_with(br"\\?\") {
-        PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&found))
-    } else {
-        plain(&found)
-    };
+    let mut spelled = plain(&found)?;
     spelled.extend(missing.into_iter().rev());
     Ok(spelled)
 }
@@ -406,7 +405,27 @@ pub(super) fn joined(folder: &[u16], name: &[u16]) -> Vec<u16> {
     [folder, gap, name].concat()
 }
 
-/// Whether opening a file failed because another process has it to itself.
-pub(crate) fn in_use(error: &io::Error) -> bool {
-    is_code(error, &[ERROR_SHARING_VIOLATION])
+/// Takes the lock in `path`, waiting at most `limit` for its holder or for a program that has it open alone.
+pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        let busy = match open_lock(path) {
+            Ok(file) => match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::WouldBlock) => fs::TryLockError::WouldBlock.into(),
+                Err(fs::TryLockError::Error(error)) => return Err(error),
+            },
+            Err(error) if is_code(&error, &[ERROR_SHARING_VIOLATION]) => error,
+            Err(error) => return Err(error),
+        };
+        if std::time::Instant::now() >= deadline {
+            return Err(busy);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Removes a folder whose files a program that just ended, or a scanner, may still hold for a moment.
+pub(crate) fn remove_scratch(folder: &Path) {
+    let _ = retrying(|| fs::remove_dir_all(folder));
 }

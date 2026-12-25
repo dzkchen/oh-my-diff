@@ -1,11 +1,10 @@
 use super::check;
-use super::folders::terminated_path;
 use super::names::startable;
+use super::names::terminated_path;
 use std::ffi::OsStr;
 use std::ffi::c_void;
 use std::fs;
 use std::io;
-use std::io::Read;
 use std::mem::size_of;
 use std::mem::size_of_val;
 use std::os::windows::ffi::OsStrExt;
@@ -21,17 +20,12 @@ use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
-use std::time::Duration;
 use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
-use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
 use windows_sys::Win32::Foundation::SetHandleInformation;
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT;
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -39,12 +33,11 @@ use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
 use windows_sys::Win32::System::JobObjects::SetInformationJobObject;
 use windows_sys::Win32::System::JobObjects::TerminateJobObject;
-use windows_sys::Win32::System::Pipes::CreatePipe;
-use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 use windows_sys::Win32::System::ProcessStatus::K32GetProcessMemoryInfo;
-use windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS;
+use windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT;
+use windows_sys::Win32::System::Threading::CreateProcessAsUserW;
 use windows_sys::Win32::System::Threading::CreateProcessW;
 use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
 use windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList;
@@ -65,22 +58,25 @@ use windows_sys::Win32::System::Threading::UpdateProcThreadAttribute;
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 mod container;
+mod pipe;
 use container::Confinement;
 pub(crate) use container::spawn_runner;
+use pipe::Direction;
+pub(crate) use pipe::Pipe;
+use pipe::pipe;
 
-const PIPE_BYTES: u32 = 64 << 10;
 const KILLED: u32 = 1;
 const KILL_WAIT_MS: u32 = 10_000;
 
 /// A started program; it and everything it starts share a job that ends with this value or with the host.
 pub(crate) struct Child {
-    process: OwnedHandle,
+    process: Arc<OwnedHandle>,
     job: OwnedHandle,
     pid: u32,
     status: Option<ExitStatus>,
-    pub(crate) stdin: Option<fs::File>,
-    pub(crate) stdout: Option<fs::File>,
-    pub(crate) stderr: Option<fs::File>,
+    pub(crate) stdin: Option<Pipe>,
+    pub(crate) stdout: Option<Pipe>,
+    pub(crate) stderr: Option<Pipe>,
 }
 
 impl Child {
@@ -175,18 +171,6 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // SAFETY: the list was initialized and is deleted once.
         unsafe { DeleteProcThreadAttributeList(self.storage.as_mut_ptr().cast()) };
-    }
-}
-
-fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
-    let (mut read, mut write) = (null_mut(), null_mut());
-    // SAFETY: success returns two new handles, owned here.
-    unsafe {
-        check(CreatePipe(&mut read, &mut write, null(), PIPE_BYTES))?;
-        Ok((
-            OwnedHandle::from_raw_handle(read),
-            OwnedHandle::from_raw_handle(write),
-        ))
     }
 }
 
@@ -297,14 +281,16 @@ fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> i
     let folder = command.get_current_dir().map(terminated_path).transpose()?;
 
     let (input, writer) = if stdin {
-        let (read, write) = pipe()?;
-        (read, Some(fs::File::from(write)))
+        let (write, read) = pipe(Direction::ToProgram)?;
+        (read, Some(write))
     } else {
         (fs::File::open("NUL")?.into(), None)
     };
-    let (stdout, output) = pipe()?;
-    let (stderr, errors) = pipe()?;
+    let (stdout, output) = pipe(Direction::FromProgram)?;
+    let (stderr, errors) = pipe(Direction::FromProgram)?;
     let ends = [&input, &output, &errors].map(AsRawHandle::as_raw_handle);
+    #[cfg(test)]
+    tests::keep_copies([&input, &output, &errors]);
     let job = job(|limits| {
         if confinement.is_some() {
             Confinement::limit(limits);
@@ -340,38 +326,59 @@ fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> i
             // SAFETY: the handle is open.
             check(unsafe { SetHandleInformation(end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
         }
+        let flags = console | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+        let folder = folder.as_ref().map_or(null(), Vec::as_ptr);
         // SAFETY: every string ends in a NUL, and everything the attributes point at outlives the call.
         let started = check(unsafe {
-            CreateProcessW(
-                application.as_ptr(),
-                line.as_mut_ptr(),
-                security,
-                security,
-                1,
-                console | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-                block.as_ptr().cast(),
-                folder.as_ref().map_or(null(), Vec::as_ptr),
-                (&raw const startup).cast(),
-                &mut process,
-            )
+            match confinement.and_then(|confinement| confinement.token.as_ref()) {
+                Some(token) => CreateProcessAsUserW(
+                    token.as_raw_handle(),
+                    application.as_ptr(),
+                    line.as_mut_ptr(),
+                    security,
+                    security,
+                    1,
+                    flags,
+                    block.as_ptr().cast(),
+                    folder,
+                    (&raw const startup).cast(),
+                    &mut process,
+                ),
+                None => CreateProcessW(
+                    application.as_ptr(),
+                    line.as_mut_ptr(),
+                    security,
+                    security,
+                    1,
+                    flags,
+                    block.as_ptr().cast(),
+                    folder,
+                    (&raw const startup).cast(),
+                    &mut process,
+                ),
+            }
         });
         drop((input, output, errors));
         started?;
     }
     // SAFETY: success returned two new handles, owned here.
-    let process_handle = unsafe {
+    let handle = unsafe {
         drop(OwnedHandle::from_raw_handle(process.hThread));
-        OwnedHandle::from_raw_handle(process.hProcess)
+        Arc::new(OwnedHandle::from_raw_handle(process.hProcess))
     };
-    Ok(Child {
-        process: process_handle,
+    let mut child = Child {
+        process: handle.clone(),
         job,
         pid: process.dwProcessId,
         status: None,
-        stdin: writer,
-        stdout: Some(stdout.into()),
-        stderr: Some(stderr.into()),
-    })
+        stdin: None,
+        stdout: None,
+        stderr: None,
+    };
+    child.stdin = writer.map(|end| Pipe::new(end, &handle)).transpose()?;
+    child.stdout = Some(Pipe::new(stdout, &handle)?);
+    child.stderr = Some(Pipe::new(stderr, &handle)?);
+    Ok(child)
 }
 
 fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
@@ -385,24 +392,24 @@ fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     }
 }
 
-/// Peak private memory; a process that exists but can't be measured counts as over any limit.
+/// Peak private memory plus the shared memory it has made; a process that exists but can't be measured counts as over any limit.
 pub(crate) fn footprint(pid: u32) -> Option<u64> {
     let process = match open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => return None,
         Err(_) => return Some(u64::MAX),
         Ok(process) => process,
     };
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
     // SAFETY: the structure is writable and passed with its size.
     let known = unsafe {
         K32GetProcessMemoryInfo(
             process.as_raw_handle(),
-            &mut counters,
-            size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            (&raw mut counters).cast(),
+            size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
         )
     } != 0;
     Some(if known {
-        counters.PeakPagefileUsage as u64
+        counters.PeakPagefileUsage as u64 + counters.SharedCommitUsage
     } else {
         u64::MAX
     })
@@ -420,85 +427,22 @@ pub(crate) fn exit_signal(_status: ExitStatus) -> Option<i32> {
     None
 }
 
-/// Ends reads that wait on a pipe some other process still holds open.
-pub(crate) struct Interrupt(Arc<AtomicBool>);
+/// Ends a runner's readers where its pipes can outlive it; here a `Pipe` ends with its program.
+pub(crate) struct Interrupt;
 
 impl Interrupt {
     pub(crate) fn new() -> io::Result<Self> {
-        Ok(Self(Arc::default()))
+        Ok(Self)
     }
 
-    /// Reads `pipe` until it closes or the interrupt fires, then at most `remaining` bytes already in it.
-    pub(crate) fn reader<R>(&self, pipe: R, remaining: usize) -> RunnerPipe<R> {
-        RunnerPipe {
-            pipe,
-            stopped: self.0.clone(),
-            remaining,
-        }
+    pub(crate) fn reader(&self, pipe: Pipe, _remaining: usize) -> Pipe {
+        pipe
     }
 
-    pub(crate) fn fire(&self) {
-        self.0.store(true, Ordering::Release);
-    }
+    pub(crate) fn fire(&self) {}
 
-    /// Waits for a thread whose reads this interrupt ended.
     pub(crate) fn join<T>(&self, reader: std::thread::JoinHandle<T>) -> std::thread::Result<T> {
-        while !reader.is_finished() {
-            // SAFETY: the thread handle stays open until the join below.
-            unsafe { CancelSynchronousIo(reader.as_raw_handle()) };
-            std::thread::sleep(Duration::from_millis(1));
-        }
         reader.join()
-    }
-}
-
-pub(crate) struct RunnerPipe<R> {
-    pipe: R,
-    stopped: Arc<AtomicBool>,
-    remaining: usize,
-}
-
-impl<R: AsRawHandle + Read> RunnerPipe<R> {
-    fn waiting(&self) -> usize {
-        let mut available = 0;
-        // SAFETY: the pipe is open and the count is writable.
-        let known = unsafe {
-            PeekNamedPipe(
-                self.pipe.as_raw_handle(),
-                null_mut(),
-                0,
-                null_mut(),
-                &mut available,
-                null_mut(),
-            )
-        } != 0;
-        if known { available as usize } else { 0 }
-    }
-}
-
-impl<R: AsRawHandle + Read> Read for RunnerPipe<R> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let stopped = self.stopped.load(Ordering::Acquire);
-            let limit = if stopped {
-                buffer.len().min(self.remaining).min(self.waiting())
-            } else {
-                buffer.len()
-            };
-            if limit == 0 {
-                return Ok(0);
-            }
-            match self.pipe.read(&mut buffer[..limit]) {
-                Err(error) if error.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32) => {}
-                result => {
-                    let count = result?;
-                    if stopped {
-                        self.remaining -= count;
-                    }
-                    return Ok(count);
-                }
-            }
-        }
     }
 }
 

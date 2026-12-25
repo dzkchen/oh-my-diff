@@ -450,7 +450,10 @@ fn mods(action: &str, args: &[String]) -> io::Result<Value> {
 }
 
 fn folder_reference(reference: &str) -> io::Result<String> {
-    let path = if let Some(rest) = reference.strip_prefix("~/") {
+    let home = reference
+        .strip_prefix("~/")
+        .or_else(|| reference.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    let path = if let Some(rest) = home {
         codex_omd::home()
             .ok_or_else(|| io::Error::other("home_unavailable"))?
             .join(rest)

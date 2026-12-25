@@ -1048,9 +1048,11 @@ fn publish(origin: &str, routes: &Routes, versions: &[(&str, Vec<u8>)]) {
         metadata["dist-tags"]["latest"] = json!(version);
         routes.insert(path, archive.clone());
     }
-    for path in ["/@fixture%2fomd-npm", "/@fixture%2Fomd-npm"] {
-        routes.insert(path.into(), serde_json::to_vec(&metadata).unwrap());
+    let metadata = serde_json::to_vec(&metadata).unwrap();
+    if cfg!(windows) {
+        routes.insert("/@fixture%2Fomd-npm".into(), metadata.clone());
     }
+    routes.insert("/@fixture%2fomd-npm".into(), metadata);
 }
 
 fn npm_archive(version: &str, capabilities: &[&str]) -> Vec<u8> {

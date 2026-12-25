@@ -7,6 +7,8 @@ use super::start;
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::io::BufReader;
+use std::io::Read;
+use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::io::FromRawHandle;
 use std::os::windows::io::OwnedHandle;
@@ -23,7 +25,22 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::TH32CS_SNAPTHREAD;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::THREADENTRY32;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::Thread32First;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::Thread32Next;
+use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
+use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
+use windows_sys::Win32::System::JobObjects::QueryInformationJobObject;
 use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+use windows_sys::Win32::System::Threading::GetProcessMitigationPolicy;
+use windows_sys::Win32::System::Threading::ProcessChildProcessPolicy;
+use windows_sys::Win32::System::Threading::ProcessControlFlowGuardPolicy;
+use windows_sys::Win32::System::Threading::ProcessExtensionPointDisablePolicy;
+use windows_sys::Win32::System::Threading::ProcessFontDisablePolicy;
+use windows_sys::Win32::System::Threading::ProcessImageLoadPolicy;
+use windows_sys::Win32::System::Threading::ProcessStrictHandleCheckPolicy;
+use windows_sys::Win32::System::Threading::ProcessSystemCallDisablePolicy;
 
 fn runner() -> PathBuf {
     crate::mods::runner_path().unwrap()
@@ -103,8 +120,6 @@ fn first_thread(pid: u32) -> u32 {
     panic!("no thread")
 }
 
-const STORAGE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner";
-
 #[test]
 fn runner_container_denies_escapes() {
     let temp = tempfile::tempdir().unwrap();
@@ -120,8 +135,13 @@ fn runner_container_denies_escapes() {
     let (_pipe, pipe) = named_pipe();
     let variable = |name: &str| std::env::var(name).unwrap();
     let local = variable("LOCALAPPDATA");
-    let package = format!(r"{local}\Packages\ohmydiff.runner");
     container().unwrap();
+    let package = format!(r"{local}\Packages\ohmydiff.runner");
+    let user = format!(
+        r"\Registry\User\{}",
+        crate::platform::windows::access::user_sid().unwrap()
+    );
+    let reports = r"C:\ProgramData\Microsoft\Windows\WER";
     let host = std::process::id();
     let targets = [
         ("read", secret.clone()),
@@ -159,8 +179,25 @@ fn runner_container_denies_escapes() {
             "machine",
             r"Software\Microsoft\Windows NT\CurrentVersion".to_owned(),
         ),
-        ("key", format!(r"Software\omd-probe-{host}")),
-        ("key/storage", format!(r"{STORAGE}\omd-probe-{host}")),
+        ("create/reports", format!(r"{reports}\Temp")),
+        ("create/queue", format!(r"{reports}\ReportQueue")),
+        ("network", String::new()),
+        ("section", format!("omd-probe-{host}")),
+        ("serve", format!(r"\\.\pipe\omd-probe-{host}-own")),
+        ("serve/local", format!(r"\\.\pipe\LOCAL\omd-probe-{host}")),
+        ("key", format!(r"{user}\Software\omd-probe-{host}")),
+        (
+            "key/storage",
+            format!(
+                r"{user}_Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner"
+            ),
+        ),
+        (
+            "key/open",
+            format!(
+                r"\Registry\Machine\SOFTWARE\Microsoft\Windows\CurrentVersion\PlayReady\Troubleshooter\omd-probe-{host}"
+            ),
+        ),
         ("query", host.to_string()),
         ("peek", host.to_string()),
         ("end", host.to_string()),
@@ -180,10 +217,11 @@ fn runner_container_denies_escapes() {
         "synthetic secret\n"
     );
 
+    let optional = ["read/profile", "create/reports", "create/queue", "key/open"];
     let allowed = results(&mut start(&command, true, None).unwrap());
     let failed = allowed
         .iter()
-        .filter(|(name, result)| *name != "read/profile" && *result != "allowed")
+        .filter(|(name, result)| !optional.contains(&name.as_str()) && *result != "allowed")
         .collect::<Vec<_>>();
     assert!(failed.is_empty(), "the unconfined control: {failed:#?}");
 }
@@ -207,6 +245,65 @@ fn runner_cannot_open_another_runner() {
 }
 
 #[test]
+fn runner_shared_memory_counts() {
+    for (size, over) in [(64_u32 << 20, false), (600 << 20, true)] {
+        let mut child = confined(&probe_command(&[("memory", size.to_string())])).unwrap();
+        assert_eq!(results(&mut child)["memory"], "allowed");
+        let bytes = super::footprint(child.id()).unwrap();
+        assert!(bytes >= size.into(), "{bytes}");
+        assert_eq!(bytes > 512 << 20, over, "{bytes}");
+    }
+}
+
+#[test]
+fn runner_keeps_every_restriction() {
+    let child = spawn_runner(&runner()).unwrap();
+    for (policy, expected) in [
+        (ProcessStrictHandleCheckPolicy, 0b11),
+        (ProcessSystemCallDisablePolicy, 0b1),
+        (ProcessExtensionPointDisablePolicy, 0b1),
+        (ProcessControlFlowGuardPolicy, 0b1),
+        (ProcessFontDisablePolicy, 0b1),
+        (ProcessImageLoadPolicy, 0b111),
+        (ProcessChildProcessPolicy, 0b1),
+    ] {
+        let mut flags = 0_u32;
+        // SAFETY: each of these policies is one word of flags.
+        let known = unsafe {
+            GetProcessMitigationPolicy(
+                child.process.as_raw_handle(),
+                policy,
+                (&raw mut flags).cast(),
+                size_of::<u32>(),
+            )
+        };
+        assert_ne!(known, 0, "{policy}");
+        assert_eq!(flags & expected, expected, "policy {policy}: {flags:#b}");
+    }
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // SAFETY: the structure is writable and passed with its size.
+    let known = unsafe {
+        QueryInformationJobObject(
+            child.job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw mut limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(known, 0);
+    assert_eq!(
+        limits.BasicLimitInformation.LimitFlags,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
+    );
+    assert_eq!(limits.BasicLimitInformation.ActiveProcessLimit, 1);
+    assert_eq!(limits.ProcessMemoryLimit, 1 << 30);
+}
+
+#[test]
 fn runner_container_checks_token() {
     let container = container().unwrap();
     let command = runner_command(&runner()).unwrap();
@@ -215,9 +312,12 @@ fn runner_container_checks_token() {
     container.check(&child).unwrap();
     let mut open = container.confinement().unwrap();
     open.opted_out = 0;
+    let mut writing = container.confinement().unwrap();
+    writing.token = None;
     for (weaker, reason) in [
         (None, "the runner has no app container"),
         (Some(&open), "the runner can reach what every app may read"),
+        (Some(&writing), "the runner can write where every app may"),
     ] {
         let child = start(&command, true, weaker).unwrap();
         let error = container.check(&child).unwrap_err().to_string();
@@ -326,6 +426,113 @@ fn children_die_as_a_tree_and_keep_only_their_streams() {
         started.elapsed() < Duration::from_secs(5),
         "a grandchild held the pipe"
     );
+}
+
+thread_local! {
+    static COPIES: std::cell::RefCell<Option<Vec<OwnedHandle>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn keep_copies(ends: [&OwnedHandle; 3]) {
+    COPIES.with_borrow_mut(|copies| {
+        if let Some(copies) = copies {
+            copies.extend(ends.map(|end| end.try_clone().unwrap()));
+        }
+    });
+}
+
+/// Starts `cmd` with a copy of each of its ends of the pipes left open here, as another program starting at the same moment can inherit them.
+fn started_with_stray_copies(script: &str) -> (Child, Vec<OwnedHandle>) {
+    let mut command = Command::new(
+        crate::platform::windows::folders::windows_folder()
+            .unwrap()
+            .join(r"System32\cmd.exe"),
+    );
+    command.env_clear().args(["/d", "/c", script]);
+    COPIES.set(Some(Vec::new()));
+    let child = super::spawn_child(&command, true, false).unwrap();
+    let copies = COPIES.take().unwrap();
+    assert_eq!(copies.len(), 3);
+    (child, copies)
+}
+
+#[test]
+fn pipes_end_with_their_program_whoever_still_holds_them() {
+    let (mut child, _copies) = started_with_stray_copies("echo text& exit 3");
+    let started = Instant::now();
+    let mut text = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text.trim(), "text");
+    let mut errors = Vec::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_end(&mut errors)
+        .unwrap();
+    assert!(errors.is_empty());
+    let error = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&[b'x'; 1 << 20])
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    assert_eq!(child.wait().unwrap().code(), Some(3));
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    let (mut child, _copies) = started_with_stray_copies("pause");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(&[b' '; 1 << 20]));
+        let reader = scope.spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
+        std::thread::sleep(Duration::from_millis(200));
+        child.kill();
+        let started = Instant::now();
+        let _ = writer.join().unwrap();
+        reader.join().unwrap().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+    });
+}
+
+#[test]
+fn a_large_exchange_arrives_whole() {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .env_clear()
+        .env("SystemRoot", std::env::var("SystemRoot").unwrap())
+        .env("OMD_TEST_COPY", "1")
+        .args(["--exact", "--nocapture"])
+        .arg("platform::windows::process::tests::copy_role");
+    let mut child = super::spawn_child(&command, true, false).unwrap();
+    let sent = (0..3_000_000_u32)
+        .map(|index| b'a' + (index % 23) as u8)
+        .collect::<Vec<_>>();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            stdin.write_all(&sent).unwrap();
+            drop(stdin);
+        });
+        let mut received = Vec::new();
+        stdout.read_to_end(&mut received).unwrap();
+        assert!(received.windows(sent.len()).any(|window| window == sent));
+    });
+}
+
+/// Runs only as the child process of the test above.
+#[test]
+fn copy_role() {
+    if std::env::var_os("OMD_TEST_COPY").is_some() {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::stdout()).unwrap();
+        std::process::exit(0);
+    }
 }
 
 #[test]

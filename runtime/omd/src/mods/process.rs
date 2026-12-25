@@ -4,13 +4,13 @@ use super::code_cache::CodeCache;
 use super::failure;
 use crate::platform::Child;
 use crate::platform::Interrupt;
+use crate::platform::Pipe;
 use crate::platform::footprint;
 use crate::platform::spawn_runner;
 use crate::platform::terminate;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::fs::File;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
@@ -294,7 +294,7 @@ struct RunnerOutput {
 }
 
 impl RunnerOutput {
-    fn new(stdout: File, stderr: File, interrupt: Interrupt) -> Self {
+    fn new(stdout: Pipe, stderr: Pipe, interrupt: Interrupt) -> Self {
         let (lines, reader) = lines(interrupt.reader(stdout, 0));
         let mut pipe = interrupt.reader(stderr, DIAGNOSTIC_BYTES);
         let errors = std::thread::spawn(move || {
@@ -326,7 +326,7 @@ impl RunnerOutput {
     }
 }
 
-fn start_runner(event: &Value) -> Result<(Child, File, RunnerOutput)> {
+fn start_runner(event: &Value) -> Result<(Child, Pipe, RunnerOutput)> {
     let interrupt = Interrupt::new()?;
     let mut child = runner(event)?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -367,7 +367,7 @@ const RUNNER_START: Duration = Duration::from_secs(10);
 
 #[allow(clippy::too_many_arguments)]
 fn converse(
-    stdin: &mut File,
+    stdin: &mut Pipe,
     lines: &mpsc::Receiver<Vec<u8>>,
     bytes: &[u8],
     cache: Option<&CodeCache>,
@@ -432,7 +432,7 @@ fn converse(
 struct Warm {
     key: String,
     child: Child,
-    stdin: File,
+    stdin: Pipe,
     output: RunnerOutput,
     used: Instant,
     serve: bool,
@@ -463,9 +463,10 @@ impl Warm {
 
     /// Stops a failed runner; a watchdog kill outranks the failure it caused.
     fn fail(self, error: Option<std::io::Error>) -> std::io::Error {
+        let overran = cfg!(windows) && overran(&self.child);
         match self.halt() {
-            (_, true) => memory_failure(),
-            (errors, false) => error.unwrap_or_else(|| process_failure(&errors)),
+            (_, exceeded) if exceeded || overran => memory_failure(),
+            (errors, _) => error.unwrap_or_else(|| process_failure(&errors)),
         }
     }
 }

@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::fs::File;
-use std::fs::TryLockError;
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
@@ -280,22 +279,7 @@ pub(super) enum StateLocation {
 }
 
 pub(crate) fn lock(path: &Path) -> Result<File> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let busy = match platform::open_lock(path) {
-            Ok(file) => match file.try_lock() {
-                Ok(()) => return Ok(file),
-                Err(TryLockError::WouldBlock) => TryLockError::WouldBlock.into(),
-                Err(TryLockError::Error(error)) => return Err(error),
-            },
-            Err(error) if platform::in_use(&error) => error,
-            Err(error) => return Err(error),
-        };
-        if std::time::Instant::now() >= deadline {
-            return Err(busy);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    platform::lock_within(path, std::time::Duration::from_secs(2))
 }
 
 fn state_value(bytes: &[u8], version: u32) -> Result<Value> {

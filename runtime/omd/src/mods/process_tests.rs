@@ -15,11 +15,7 @@ fn file(pipe: std::io::PipeReader) -> std::fs::File {
     std::os::fd::OwnedFd::from(pipe).into()
 }
 
-#[cfg(windows)]
-fn file(pipe: std::io::PipeReader) -> std::fs::File {
-    std::os::windows::io::OwnedHandle::from(pipe).into()
-}
-
+#[cfg(unix)]
 #[test]
 fn teardown_joins_both_readers_with_writers_still_open() {
     use std::io::Write;
@@ -33,10 +29,7 @@ fn teardown_joins_both_readers_with_writers_still_open() {
         let (stdout, mut stdout_writer) = std::io::pipe().unwrap();
         let (stderr, mut stderr_writer) = std::io::pipe().unwrap();
         let interrupt = super::Interrupt::new().unwrap();
-        #[cfg(unix)]
         let duplicate_shutdown = interrupt.shutdown.try_clone().unwrap();
-        #[cfg(windows)]
-        let duplicate_shutdown = ();
         let output = super::RunnerOutput::new(file(stdout), file(stderr), interrupt);
         if completed {
             stdout_writer.write_all(b"result\n").unwrap();
@@ -457,6 +450,18 @@ fn runner_over_memory_limit_reports_out_of_memory() {
             None,
             Duration::from_secs(10),
             &|| true,
+            &mut |_| unreachable!(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("mod_out_of_memory:"), "{fill}: {error}");
+        let error = evaluate_warm(
+            fill,
+            &request,
+            None,
+            Duration::from_secs(10),
+            &|| true,
+            super::Retention::Callback(&|_| true),
             &mut |_| unreachable!(),
         )
         .unwrap_err()

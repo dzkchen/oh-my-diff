@@ -22,6 +22,7 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 mod process;
 pub(crate) use process::*;
@@ -225,12 +226,12 @@ fn rename_exclusive<D: std::os::fd::AsFd + Copy, P: rustix::path::Arg + Copy>(
     }
 }
 
-/// Renames a file or folder onto an absent target.
 /// Renames onto a target the caller found absent.
 pub(crate) fn rename(old: &Path, new: &Path) -> io::Result<()> {
     fs::rename(old, new)
 }
 
+/// Renames a file or folder onto an absent target.
 pub(crate) fn rename_new(old: &Path, new: &Path) -> io::Result<()> {
     rename_exclusive(rustix::fs::CWD, old, rustix::fs::CWD, new)
 }
@@ -391,6 +392,15 @@ pub(crate) fn temporary_roots() -> Vec<PathBuf> {
     .collect()
 }
 
+/// Whether `program` is where only an administrator or a package manager puts programs.
+pub(crate) fn installed(program: &Path) -> bool {
+    system_roots().iter().any(|root| program.starts_with(root))
+}
+
+pub(crate) fn remove_scratch(folder: &Path) {
+    let _ = fs::remove_dir_all(folder);
+}
+
 pub(crate) fn system_roots() -> Vec<PathBuf> {
     [
         "/bin",
@@ -458,9 +468,25 @@ pub(crate) fn url_path(path: &str) -> &str {
     path
 }
 
-/// Whether opening a file failed because another process has it to itself.
-pub(crate) fn in_use(_error: &io::Error) -> bool {
-    false
+/// Takes the lock in `path`, waiting at most `limit` for its holder.
+pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .open(path)?;
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 pub(crate) const SQLITE: Option<&str> = Some("/usr/bin/sqlite3");

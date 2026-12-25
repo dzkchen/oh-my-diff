@@ -36,10 +36,7 @@ fn agent_writable(
                 !root.as_os_str().is_empty()
                     && (program.starts_with(root) || program.starts_with(canonical(root)))
             })
-            || writable(program)
-                && !crate::platform::system_roots()
-                    .iter()
-                    .any(|root| program.starts_with(root))
+            || writable(program) && !crate::platform::installed(program)
     })
 }
 
@@ -248,6 +245,23 @@ mod tests {
         ));
         pin(store.path(), "m", &temporary, "aa").unwrap();
         assert!(trusted(temporary.to_str().unwrap()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn system_programs_are_trusted_where_only_an_administrator_writes() {
+        let needs_pin = |program: &Path| {
+            let program = crate::canonical(program).unwrap_or_else(|_| program.to_owned());
+            agent_writable(&program, &program, Path::new(r"C:\repo"), &|_| true)
+        };
+        assert!(!needs_pin(Path::new(r"C:\WINDOWS\system32\where.exe")));
+        assert!(!needs_pin(Path::new(r"c:\windows\SysWOW64\where.exe")));
+        for program in [
+            r"C:\Windows\System32\spool\drivers\color\tool.exe",
+            r"C:\Tools\tool.exe",
+        ] {
+            assert!(needs_pin(Path::new(program)), "{program}");
+        }
     }
 
     #[test]

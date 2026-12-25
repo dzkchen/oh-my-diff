@@ -81,17 +81,21 @@ Everything that differs between systems in `codex-omd` is behind `platform.rs`: 
 `platform/windows.rs` offer the same functions for private files, folder handles, path checks and child processes. Call
 those from the rest of the crate and keep `cfg(windows)` out of it where you can.
 
-- Compare and check paths after `canonical`, which returns the name Windows stores. A folder has other names too: 8.3
-  short names, other letter case, junctions and `\\?\` forms.
+- Compare and check paths after `canonical`, which returns the name Windows stores, always as `C:\folder`. A folder has
+  other names too: 8.3 short names, other letter case, junctions and `\\?\` forms.
+- Never open a path a mod or repository gave before `canonical` accepted it. Only opening `\\server\share` already sends
+  the user's sign-in there, so `canonical` refuses everything that isn't on a local drive.
 - Keep names that are stored, hashed or given to mods with `/`, as on macOS and Linux.
 - Link folders with junctions in tests (`tests/support/files.rs`). Symbolic links need a privilege most users don't have.
 
 ### How mods are confined
 
 A runner starts in an app container without capabilities, in a job that ends with the host, limits its memory and allows
-no children. The host reads the started process's token before it resumes it and refuses to run mods if any part is
-missing. The code is in `platform/windows/process/container.rs`, and `omd-runner`'s debug-only `probe` tries the escapes
-its tests expect to fail. Windows creates one app container profile, `ohmydiff.runner`, for each user.
+no children. Its token is also write-restricted, because Windows leaves a few folders and registry keys writable to every
+container, and because runners could otherwise share named pipes and memory. The host reads the started process's token
+before it sends any mod code and refuses to run mods if any part is missing. The code is in
+`platform/windows/process/container.rs`, and `omd-runner`'s debug-only `probe` tries the escapes its tests expect to
+fail. Windows creates one app container profile, `ohmydiff.runner`, for each user.
 
 Never add a way to run mods without it: they are untrusted code, and running them unconfined drops the boundary
 described in [Trust and permissions](../trust-and-permissions.md).
@@ -104,7 +108,7 @@ described in [Trust and permissions](../trust-and-permissions.md).
 | --- | --- | --- |
 | 1 | `codex-omd-extension` | `waitid` in `managed_process.rs`, `/dev/urandom` in `credential_gateway.rs` and the Unix program paths in `execution.rs` |
 | 2 | `codex-tui` | Mod terminals in `mod_pty.rs` and the terminal handling in `app/mod_surface.rs` |
-| 3 | All | A sandbox for the programs mods start. `exec.run` refuses with `exec_sandbox_unavailable` until there is one |
+| 3 | All | A sandbox for the programs mods start. Until there is one, `exec.run` refuses with `exec_sandbox_unavailable`, except for programs a mod may run unsandboxed with network access |
 | 4 | Scripts | The installer and `scripts/profiles.py`, which use `fcntl`, user ids, symlinks and shell launchers |
 
 `mise run dev:run win` starts working after step 2.

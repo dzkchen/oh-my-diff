@@ -94,10 +94,7 @@ impl Directory {
             .filter(|(_, unit)| **unit == u16::from(b'\\'))
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        let share = path.starts_with(&units(r"\\?\UNC\"));
-        let root = folders
-            .get(if share { 5 } else { 3 })
-            .map_or(path.len(), |index| index + 1);
+        let root = folders.get(3).map_or(path.len(), |index| index + 1);
         let (volume, rest) = path.split_at(root);
         let handle = fs::OpenOptions::new()
             .access_mode(FOLDER)
@@ -378,7 +375,7 @@ fn link_target(data: &[u8]) -> Option<Vec<u8>> {
     if data.get(..4)? != IO_REPARSE_TAG_SYMLINK.to_le_bytes() {
         return None;
     }
-    let (start, length) = (20 + short(12)?, short(14)?);
+    let (start, length) = (20 + short(8)?, short(10)?);
     let text = data
         .get(start..start + length)?
         .as_chunks()
@@ -386,7 +383,9 @@ fn link_target(data: &[u8]) -> Option<Vec<u8>> {
         .iter()
         .map(|pair| u16::from_le_bytes(*pair))
         .collect::<Vec<_>>();
-    Some(String::from_utf16(&text).ok()?.replace('\\', "/").into())
+    let text = String::from_utf16(&text).ok()?;
+    let text = text.strip_prefix(r"\??\").unwrap_or(&text);
+    Some(text.replace('\\', "/").into())
 }
 
 fn parts(name: &str) -> io::Result<Vec<&str>> {

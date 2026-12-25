@@ -1,21 +1,72 @@
+use super::files::alias_refused;
 use std::ffi::OsStr;
 use std::ffi::OsString;
+use std::fs;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
+use std::path::Prefix;
+use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::Globalization::CSTR_EQUAL;
 use windows_sys::Win32::Globalization::CompareStringOrdinal;
+use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 
 pub(crate) const SEPARATORS: [char; 3] = ['/', '\\', ':'];
 
 const VERBATIM: &str = r"\\?\";
-const VERBATIM_UNC: &str = r"\\?\UNC\";
+const VERBATIM_VOLUME: &str = r"\\?\Volume{";
+const LINKS: usize = 40;
 
+/// The path with its links followed, in the one spelling every comparison uses.
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
-    dunce::canonicalize(path)
+    let mut links = LINKS;
+    plain(&units(fs::canonicalize(unlinked(path, &mut links)?)?))
+}
+
+/// `path` with each link on it replaced by its target, so that opening the result reaches no other computer.
+fn unlinked(path: &Path, links: &mut usize) -> io::Result<PathBuf> {
+    let mut real = PathBuf::new();
+    for part in local(path)?.components() {
+        real.push(part);
+        if !matches!(part, Component::Normal(_)) || !fs::symlink_metadata(&real)?.is_symlink() {
+            continue;
+        }
+        let target = fs::read_link(&real)?;
+        if target
+            .as_os_str()
+            .as_encoded_bytes()
+            .starts_with(VERBATIM_VOLUME.as_bytes())
+        {
+            continue;
+        }
+        *links = links
+            .checked_sub(1)
+            .ok_or_else(|| io::Error::other("linked_path_refused: too many links"))?;
+        real.pop();
+        real = unlinked(&real.join(target), links)?;
+    }
+    Ok(real)
+}
+
+/// `path` made absolute, refusing any but a local drive by its text, because just opening a network path sends the user's sign-in to its server.
+pub(super) fn local(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if let Some(Component::Prefix(prefix)) = path.components().next()
+        && let Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) = prefix.kind()
+    {
+        let root = [drive, b':', b'\\', 0].map(u16::from);
+        // SAFETY: the root ends in a NUL.
+        if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_REMOTE {
+            return Ok(path);
+        }
+    }
+    Err(io::Error::other(
+        "local_path_required: the path isn't on a drive of this computer",
+    ))
 }
 
 /// A relative path as stored and compared: its parts joined with `/`, or `None` when it can't be written that way.
@@ -94,47 +145,42 @@ pub(super) fn same_text(left: &[u16], right: &[u16]) -> bool {
 
 /// `path` as an absolute `\\?\` path with only backslashes, which no later step trims or shortens.
 pub(super) fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
-    let text = path.as_os_str();
-    let wide = units(text);
-    if wide.contains(&0) {
+    let path = units(local(path)?);
+    if path.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    if text.as_encoded_bytes().starts_with(VERBATIM.as_bytes()) {
-        return Ok(wide
-            .into_iter()
-            .map(|unit| {
-                if unit == u16::from(b'/') {
-                    u16::from(b'\\')
-                } else {
-                    unit
-                }
-            })
-            .collect());
-    }
-    let absolute = units(std::path::absolute(path)?);
-    let slashes = units(r"\\");
-    let (prefix, rest) = match absolute.strip_prefix(slashes.as_slice()) {
-        Some(share) => (VERBATIM_UNC, share),
-        None => (VERBATIM, absolute.as_slice()),
-    };
-    Ok(units(prefix)
+    let prefix = units(VERBATIM);
+    let rest = path.strip_prefix(prefix.as_slice()).unwrap_or(&path);
+    Ok(prefix
         .into_iter()
-        .chain(rest.iter().copied())
+        .chain(rest.iter().map(|unit| match *unit {
+            0x2f => 0x5c,
+            unit => unit,
+        }))
         .collect())
 }
 
-/// The ordinary spelling of a `\\?\` path.
-pub(super) fn plain(path: &[u16]) -> PathBuf {
-    let (share, disk) = (units(VERBATIM_UNC), units(VERBATIM));
-    let text = if let Some(rest) = path.strip_prefix(share.as_slice()) {
-        units(r"\\")
-            .into_iter()
-            .chain(rest.iter().copied())
-            .collect()
+/// The ordinary spelling of a `\\?\` path, refused where the system would read it as another file.
+pub(super) fn plain(path: &[u16]) -> io::Result<PathBuf> {
+    let path = path
+        .strip_prefix(units(VERBATIM).as_slice())
+        .unwrap_or(path);
+    let path = PathBuf::from(OsString::from_wide(path));
+    if local(&path)?.as_os_str() == path.as_os_str() {
+        Ok(path)
     } else {
-        path.strip_prefix(disk.as_slice()).unwrap_or(path).to_vec()
-    };
-    PathBuf::from(OsString::from_wide(&text))
+        Err(alias_refused())
+    }
+}
+
+/// `path` for a call that takes at most 260 characters unless it starts with `\\?\`.
+pub(super) fn terminated_path(path: &Path) -> io::Result<Vec<u16>> {
+    let mut path = verbatim(path)?;
+    if path.len() - VERBATIM.len() < MAX_PATH as usize {
+        path.drain(..VERBATIM.len());
+    }
+    path.push(0);
+    Ok(path)
 }
 
 /// The file names a bare program name may stand for, in order; a batch file is found only to be refused by name.

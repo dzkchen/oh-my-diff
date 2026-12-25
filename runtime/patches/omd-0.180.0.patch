@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd64152e4f9bb 100644
+index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ab85a2da71d2764eac71e29daa4353b32285bcd 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -480,6 +480,17 @@ version = "1.5.0"
@@ -132,7 +132,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
   "codex-otel",
   "codex-protocol",
   "codex-rollout",
-@@ -4726,6 +4779,112 @@ dependencies = [
+@@ -4726,6 +4779,111 @@ dependencies = [
   "wiremock",
  ]
 
@@ -147,7 +147,6 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
 + "codex-utils-absolute-path",
 + "codex-utils-path",
 + "codex-utils-sleep-inhibitor",
-+ "dunce",
 + "flate2",
 + "ignore",
 + "image",
@@ -245,7 +244,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "codex-otel"
  version = "0.180.0"
-@@ -5464,6 +5623,7 @@ dependencies = [
+@@ -5464,6 +5622,7 @@ dependencies = [
   "pulldown-cmark",
   "serde",
   "serde_json",
@@ -253,7 +252,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
   "sqlx",
   "sqlx-macros",
   "tempfile",
-@@ -5550,6 +5710,9 @@ dependencies = [
+@@ -5550,6 +5709,9 @@ dependencies = [
   "codex-model-provider",
   "codex-model-provider-info",
   "codex-models-manager",
@@ -263,7 +262,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
   "codex-otel",
   "codex-plugin",
   "codex-prompts",
-@@ -5578,6 +5741,7 @@ dependencies = [
+@@ -5578,6 +5740,7 @@ dependencies = [
   "codex-utils-path-uri",
   "codex-utils-plugins",
   "codex-utils-process",
@@ -271,7 +270,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
   "codex-utils-sandbox-summary",
   "codex-utils-sleep-inhibitor",
   "codex-utils-string",
-@@ -6277,6 +6441,19 @@ dependencies = [
+@@ -6277,6 +6440,19 @@ dependencies = [
   "memchr",
  ]
 
@@ -291,7 +290,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "compact_str"
  version = "0.9.1"
-@@ -7539,6 +7716,12 @@ version = "1.2.1"
+@@ -7539,6 +7715,12 @@ version = "1.2.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
@@ -304,7 +303,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "dtor"
  version = "0.1.1"
-@@ -8214,6 +8397,16 @@ dependencies = [
+@@ -8214,6 +8396,16 @@ dependencies = [
   "percent-encoding",
  ]
 
@@ -321,7 +320,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "fs-set-times"
  version = "0.20.3"
-@@ -8250,6 +8443,12 @@ dependencies = [
+@@ -8250,6 +8442,12 @@ dependencies = [
   "winapi",
  ]
 
@@ -334,7 +333,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "futures"
  version = "0.3.34"
-@@ -9426,6 +9625,10 @@ name = "hashbrown"
+@@ -9426,6 +9624,10 @@ name = "hashbrown"
  version = "0.14.5"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
@@ -345,7 +344,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
 
  [[package]]
  name = "hashbrown"
-@@ -9675,6 +9878,20 @@ dependencies = [
+@@ -9675,6 +9877,20 @@ dependencies = [
   "zeroize",
  ]
 
@@ -366,7 +365,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "http"
  version = "0.2.12"
-@@ -10153,6 +10370,12 @@ dependencies = [
+@@ -10153,6 +10369,12 @@ dependencies = [
   "icu_properties",
  ]
 
@@ -379,7 +378,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "ignore"
  version = "0.4.30"
-@@ -10399,6 +10622,18 @@ dependencies = [
+@@ -10399,6 +10621,18 @@ dependencies = [
   "serde",
  ]
 
@@ -398,7 +397,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "is-terminal"
  version = "0.4.17"
-@@ -12319,6 +12554,15 @@ dependencies = [
+@@ -12319,6 +12553,15 @@ dependencies = [
   "syn 2.0.117",
  ]
 
@@ -414,7 +413,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "parking"
  version = "2.2.1"
-@@ -12531,7 +12775,7 @@ version = "0.11.3"
+@@ -12531,7 +12774,7 @@ version = "0.11.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
  dependencies = [
@@ -423,7 +422,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  ]
 
  [[package]]
-@@ -12540,7 +12784,7 @@ version = "0.13.1"
+@@ -12540,7 +12783,7 @@ version = "0.13.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
  dependencies = [
@@ -432,7 +431,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  ]
 
  [[package]]
-@@ -12549,7 +12793,7 @@ version = "0.14.0"
+@@ -12549,7 +12792,7 @@ version = "0.14.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
  dependencies = [
@@ -441,7 +440,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  ]
 
  [[package]]
-@@ -13203,6 +13447,12 @@ version = "6.0.0"
+@@ -13203,6 +13446,12 @@ version = "6.0.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
@@ -454,7 +453,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "radix_trie"
  version = "0.2.1"
-@@ -13669,7 +13919,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -13669,7 +13918,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "cbb175c433c8e28a809d1f5773a2ae96e68c0ce40db865cbab1020bf33ae479c"
  dependencies = [
   "bitflags 2.13.1",
@@ -463,7 +462,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
   "critical-section",
   "hashbrown 0.17.1",
   "itertools 0.14.0",
-@@ -14921,6 +15171,12 @@ dependencies = [
+@@ -14921,6 +15170,12 @@ dependencies = [
   "uuid",
  ]
 
@@ -476,7 +475,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "sequence_trie"
  version = "0.3.6"
-@@ -15308,6 +15564,12 @@ dependencies = [
+@@ -15308,6 +15563,12 @@ dependencies = [
   "time",
  ]
 
@@ -489,7 +488,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "siphasher"
  version = "1.0.3"
-@@ -15858,6 +16120,17 @@ dependencies = [
+@@ -15858,6 +16119,17 @@ dependencies = [
   "serde",
  ]
 
@@ -507,7 +506,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "stringprep"
  version = "0.1.5"
-@@ -15977,6 +16250,335 @@ dependencies = [
+@@ -15977,6 +16249,335 @@ dependencies = [
   "is_ci",
  ]
 
@@ -843,7 +842,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "symphonia"
  version = "0.6.0"
-@@ -16218,11 +16820,17 @@ version = "0.2.2"
+@@ -16218,11 +16819,17 @@ version = "0.2.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f764005d11ee5f36500a149ace24e00e3da98b0158b3e2d53a7495660d3f4d60"
 
@@ -863,7 +862,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  dependencies = [
   "filetime",
   "libc",
-@@ -16377,7 +16985,7 @@ dependencies = [
+@@ -16377,7 +16984,7 @@ dependencies = [
   "phf 0.11.3",
   "sha2 0.10.9",
   "signal-hook",
@@ -872,7 +871,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
   "terminfo",
   "termios",
   "thiserror 1.0.69",
-@@ -17354,6 +17962,12 @@ version = "1.1.0"
+@@ -17354,6 +17961,12 @@ version = "1.1.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
 
@@ -885,7 +884,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..8ed7c27515c4577fe4c9a9862eadd641
  [[package]]
  name = "unicode-ident"
  version = "1.0.22"
-@@ -18757,6 +19371,15 @@ version = "0.6.2"
+@@ -18757,6 +19370,15 @@ version = "0.6.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
@@ -119185,10 +119184,10 @@ index 0000000000000000000000000000000000000000..dd496cdda94c4f63dd7cf24839b7e01c
 +)
 diff --git a/codex-rs/omd/Cargo.toml b/codex-rs/omd/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..f352be6c6145c234c39e4fde8c32f460910de8c2
+index 0000000000000000000000000000000000000000..855b7421bacd4d8b56318befbf7ab5511f7af440
 --- /dev/null
 +++ b/codex-rs/omd/Cargo.toml
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,64 @@
 +[package]
 +name = "codex-omd"
 +version = "1.8.5"
@@ -119221,7 +119220,6 @@ index 0000000000000000000000000000000000000000..f352be6c6145c234c39e4fde8c32f460
 +
 +[target.'cfg(windows)'.dependencies]
 +codex-utils-path = { workspace = true }
-+dunce = { workspace = true }
 +flate2 = { workspace = true }
 +windows-sys = { workspace = true, features = [
 +    "Wdk_Foundation",
@@ -119233,13 +119231,16 @@ index 0000000000000000000000000000000000000000..f352be6c6145c234c39e4fde8c32f460
 +    "Win32_Security_Isolation",
 +    "Win32_Storage_FileSystem",
 +    "Win32_System_Com",
++    "Win32_System_Console",
 +    "Win32_System_IO",
 +    "Win32_System_Ioctl",
 +    "Win32_System_JobObjects",
 +    "Win32_System_Pipes",
 +    "Win32_System_ProcessStatus",
 +    "Win32_System_SystemServices",
++    "Win32_System_Registry",
 +    "Win32_System_Threading",
++    "Win32_System_WindowsProgramming",
 +    "Win32_UI_Shell",
 +] }
 +
@@ -119296,10 +119297,10 @@ index 0000000000000000000000000000000000000000..e60353e4c93c79280f009f9d5728cd61
 +)
 diff --git a/codex-rs/omd/runner/Cargo.toml b/codex-rs/omd/runner/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..98c268f9153553ee2297828157bdcf38b9dcc1df
+index 0000000000000000000000000000000000000000..76091088a993b64f9797432858d6c730a5e2da45
 --- /dev/null
 +++ b/codex-rs/omd/runner/Cargo.toml
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,44 @@
 +[package]
 +name = "codex-omd-runner"
 +version = "1.8.5"
@@ -119329,8 +119330,15 @@ index 0000000000000000000000000000000000000000..98c268f9153553ee2297828157bdcf38
 +
 +[target.'cfg(windows)'.dependencies]
 +windows-sys = { workspace = true, features = [
++    "Wdk_Foundation",
++    "Wdk_Storage_FileSystem",
++    "Wdk_System_Registry",
 +    "Win32_Foundation",
 +    "Win32_Security",
++    "Win32_Storage_FileSystem",
++    "Win32_System_IO",
++    "Win32_System_Memory",
++    "Win32_System_Pipes",
 +    "Win32_System_Registry",
 +    "Win32_System_Threading",
 +] }
@@ -123751,10 +123759,10 @@ index 0000000000000000000000000000000000000000..28a95ae9865853f83c0f22f6a3e2e635
 +}
 diff --git a/codex-rs/omd/runner/src/probe.rs b/codex-rs/omd/runner/src/probe.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b46b121c2158898a1fb9f9092367ea89cffb445
+index 0000000000000000000000000000000000000000..c8d3ade988e7837369327ad5674ba9c47392db9f
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/probe.rs
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,322 @@
 +use std::fs;
 +use std::io;
 +use std::io::Write;
@@ -123762,23 +123770,47 @@ index 0000000000000000000000000000000000000000..0b46b121c2158898a1fb9f9092367ea8
 +use std::net::TcpStream;
 +use std::net::UdpSocket;
 +use std::path::Path;
-+use std::process::Command;
 +use std::ptr::null_mut;
++use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
++use windows_sys::Wdk::Storage::FileSystem::FILE_OPEN_IF;
++use windows_sys::Wdk::Storage::FileSystem::NtCreateFile;
++use windows_sys::Wdk::System::Registry::NtCreateKey;
++use windows_sys::Wdk::System::Registry::NtDeleteKey;
 +use windows_sys::Win32::Foundation::CloseHandle;
++use windows_sys::Win32::Foundation::GENERIC_READ;
++use windows_sys::Win32::Foundation::GENERIC_WRITE;
++use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
++use windows_sys::Win32::Foundation::NTSTATUS;
++use windows_sys::Win32::Foundation::OBJ_CASE_INSENSITIVE;
++use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
++use windows_sys::Win32::Foundation::UNICODE_STRING;
++use windows_sys::Win32::Storage::FileSystem::DELETE;
++use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
++use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
++use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
++use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
++use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
++use windows_sys::Win32::System::Memory::CreateFileMappingW;
++use windows_sys::Win32::System::Memory::PAGE_READWRITE;
++use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
 +use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 +use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 +use windows_sys::Win32::System::Registry::KEY_READ;
 +use windows_sys::Win32::System::Registry::KEY_WRITE;
++use windows_sys::Win32::System::Registry::REG_CREATED_NEW_KEY;
 +use windows_sys::Win32::System::Registry::RegCloseKey;
-+use windows_sys::Win32::System::Registry::RegCreateKeyExW;
-+use windows_sys::Win32::System::Registry::RegDeleteKeyW;
 +use windows_sys::Win32::System::Registry::RegOpenKeyExW;
++use windows_sys::Win32::System::Threading::CreateProcessW;
++use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
 +use windows_sys::Win32::System::Threading::OpenProcess;
 +use windows_sys::Win32::System::Threading::OpenThread;
++use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
 +use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
 +use windows_sys::Win32::System::Threading::PROCESS_TERMINATE;
 +use windows_sys::Win32::System::Threading::PROCESS_VM_READ;
++use windows_sys::Win32::System::Threading::STARTUPINFOW;
 +use windows_sys::Win32::System::Threading::THREAD_TERMINATE;
++use windows_sys::Win32::System::Threading::TerminateProcess;
 +
 +fn report(name: &str, attempt: impl FnOnce() -> io::Result<()> + std::panic::UnwindSafe) {
 +    match std::panic::catch_unwind(attempt) {
@@ -123819,26 +123851,166 @@ index 0000000000000000000000000000000000000000..0b46b121c2158898a1fb9f9092367ea8
 +    Ok(())
 +}
 +
++fn native(name: &str, open: impl FnOnce(&OBJECT_ATTRIBUTES) -> NTSTATUS) -> io::Result<()> {
++    let name = name.encode_utf16().collect::<Vec<_>>();
++    let length = size_of_val(name.as_slice()) as u16;
++    let text = UNICODE_STRING {
++        Length: length,
++        MaximumLength: length,
++        Buffer: name.as_ptr().cast_mut(),
++    };
++    let attributes = OBJECT_ATTRIBUTES {
++        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
++        RootDirectory: null_mut(),
++        ObjectName: &text,
++        Attributes: OBJ_CASE_INSENSITIVE,
++        SecurityDescriptor: null_mut(),
++        SecurityQualityOfService: null_mut(),
++    };
++    match open(&attributes) {
++        status if status >= 0 => Ok(()),
++        // SAFETY: the call only maps one code to another.
++        status => Err(io::Error::from_raw_os_error(
++            unsafe { RtlNtStatusToDosError(status) } as i32,
++        )),
++    }
++}
++
++/// Opens a registry key for writing by its full name, which needs no right to the keys above it.
 +fn key_creates(name: &str) -> io::Result<()> {
-+    let name = wide(name);
-+    let mut key = null_mut();
-+    // SAFETY: the name ends in a NUL; the key made here is closed and deleted.
++    let (mut key, mut made) = (null_mut(), 0);
++    native(name, |attributes| {
++        // SAFETY: the name outlives the call and both results are writable.
++        unsafe {
++            NtCreateKey(
++                &mut key,
++                KEY_WRITE | DELETE,
++                attributes,
++                0,
++                null_mut(),
++                0,
++                &mut made,
++            )
++        }
++    })?;
++    // SAFETY: the key is open, deleted only if it was made here, and closed once.
 +    unsafe {
-+        code(RegCreateKeyExW(
-+            HKEY_CURRENT_USER,
-+            name.as_ptr(),
-+            0,
-+            null_mut(),
-+            0,
-+            KEY_WRITE,
-+            null_mut(),
-+            &mut key,
-+            null_mut(),
-+        ))?;
-+        RegCloseKey(key);
-+        RegDeleteKeyW(HKEY_CURRENT_USER, name.as_ptr());
++        if made == REG_CREATED_NEW_KEY {
++            NtDeleteKey(key);
++        }
++        CloseHandle(key);
 +    }
 +    Ok(())
++}
++
++/// Asks the network driver itself for a TCP socket, below every socket library.
++fn network_opens() -> io::Result<()> {
++    let mut request = vec![0, 0x0020_0f00];
++    request.extend(
++        b"AfdOpenPacketXX\0"
++            .as_chunks()
++            .0
++            .iter()
++            .map(|word| u32::from_le_bytes(*word)),
++    );
++    request.extend([0, 0, 2, 1, 6, 0, 0, 0]);
++    let mut file = null_mut();
++    let mut block = IO_STATUS_BLOCK::default();
++    native(r"\Device\Afd\Endpoint", |attributes| {
++        // SAFETY: every pointer outlives the call.
++        unsafe {
++            NtCreateFile(
++                &mut file,
++                GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE,
++                attributes,
++                &mut block,
++                null_mut(),
++                0,
++                FILE_SHARE_READ | FILE_SHARE_WRITE,
++                FILE_OPEN_IF,
++                0,
++                request.as_ptr().cast(),
++                size_of_val(request.as_slice()) as u32,
++            )
++        }
++    })?;
++    opened(file)
++}
++
++/// Leaves named shared memory of `size` bytes open for as long as the program lives.
++fn section_stays(name: Option<&str>, size: u32) -> io::Result<()> {
++    let name = name.map(wide);
++    // SAFETY: the name ends in a NUL.
++    let section = unsafe {
++        CreateFileMappingW(
++            INVALID_HANDLE_VALUE,
++            null_mut(),
++            PAGE_READWRITE,
++            0,
++            size,
++            name.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
++        )
++    };
++    if section.is_null() {
++        return Err(io::Error::last_os_error());
++    }
++    Ok(())
++}
++
++/// Leaves a named pipe open for as long as the program lives.
++fn pipe_stays(name: &str) -> io::Result<()> {
++    let name = wide(name);
++    // SAFETY: the name ends in a NUL.
++    let pipe = unsafe {
++        CreateNamedPipeW(
++            name.as_ptr(),
++            PIPE_ACCESS_DUPLEX,
++            0,
++            4,
++            64,
++            64,
++            0,
++            null_mut(),
++        )
++    };
++    if pipe == INVALID_HANDLE_VALUE {
++        return Err(io::Error::last_os_error());
++    }
++    Ok(())
++}
++
++/// Starts a program that ends at once, without the checks the standard library makes first.
++fn starts(program: &str) -> io::Result<()> {
++    let (application, mut line) = (wide(program), wide("probe /d /c exit"));
++    let startup = STARTUPINFOW {
++        cb: size_of::<STARTUPINFOW>() as u32,
++        ..Default::default()
++    };
++    let mut process = PROCESS_INFORMATION::default();
++    // SAFETY: both strings end in a NUL and the handles a success returns are closed below.
++    let started = unsafe {
++        CreateProcessW(
++            application.as_ptr(),
++            line.as_mut_ptr(),
++            null_mut(),
++            null_mut(),
++            0,
++            DETACHED_PROCESS,
++            null_mut(),
++            null_mut(),
++            &startup,
++            &mut process,
++        )
++    };
++    if started == 0 {
++        return Err(io::Error::last_os_error());
++    }
++    // SAFETY: the process was just started and both handles are closed once.
++    unsafe {
++        TerminateProcess(process.hProcess, 0);
++        CloseHandle(process.hThread);
++    }
++    opened(process.hProcess)
 +}
 +
 +fn writes(folder: &str) -> io::Result<()> {
@@ -123877,15 +124049,7 @@ index 0000000000000000000000000000000000000000..0b46b121c2158898a1fb9f9092367ea8
 +                    .open(value)
 +                    .map(drop)
 +            }),
-+            "run" => report(name, move || {
-+                Command::new(value)
-+                    .args(["/d", "/c", "exit"])
-+                    .env_remove("OMD_RUNNER_PROBE")
-+                    .stdin(std::process::Stdio::null())
-+                    .stdout(std::process::Stdio::null())
-+                    .status()
-+                    .map(drop)
-+            }),
++            "run" => report(name, move || starts(&value)),
 +            "stay" => {
 +                println!("stay=allowed");
 +                std::thread::sleep(std::time::Duration::from_secs(id.into()));
@@ -123893,6 +124057,10 @@ index 0000000000000000000000000000000000000000..0b46b121c2158898a1fb9f9092367ea8
 +            "user" => report(name, move || key_opens(HKEY_CURRENT_USER, &value)),
 +            "machine" => report(name, move || key_opens(HKEY_LOCAL_MACHINE, &value)),
 +            "key" => report(name, move || key_creates(&value)),
++            "network" => report(name, network_opens),
++            "memory" => report(name, move || section_stays(None, id)),
++            "section" => report(name, move || section_stays(Some(&value), 4096)),
++            "serve" => report(name, move || pipe_stays(&value)),
 +            // SAFETY: opening a process or thread by id has no preconditions.
 +            "query" => report(name, move || {
 +                opened(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) })
@@ -132921,10 +133089,10 @@ index 0000000000000000000000000000000000000000..878c788cf065e6d8e935f76a4c0fb733
 +}
 diff --git a/codex-rs/omd/src/bin/omd.rs b/codex-rs/omd/src/bin/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5500dc31540819527911313e45ed20e44f96594f
+index 0000000000000000000000000000000000000000..750d9543b1daadeb5156545eb36be0c99ed6cb6b
 --- /dev/null
 +++ b/codex-rs/omd/src/bin/omd.rs
-@@ -0,0 +1,955 @@
+@@ -0,0 +1,958 @@
 +use codex_omd::ModHostCallback;
 +use codex_omd::ModInvokeOptions;
 +use codex_omd::ModOpenOptions;
@@ -133377,7 +133545,10 @@ index 0000000000000000000000000000000000000000..5500dc31540819527911313e45ed20e4
 +}
 +
 +fn folder_reference(reference: &str) -> io::Result<String> {
-+    let path = if let Some(rest) = reference.strip_prefix("~/") {
++    let home = reference
++        .strip_prefix("~/")
++        .or_else(|| reference.strip_prefix("~\\").filter(|_| cfg!(windows)));
++    let path = if let Some(rest) = home {
 +        codex_omd::home()
 +            .ok_or_else(|| io::Error::other("home_unavailable"))?
 +            .join(rest)
@@ -141307,7 +141478,7 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fea1345b9e88cae69c5ad8fcc06fd2fbebed19d7
+index 0000000000000000000000000000000000000000..0cfb59be764f419235c5e1594c4cb25a433852f6
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
 @@ -0,0 +1,2187 @@
@@ -141915,7 +142086,7 @@ index 0000000000000000000000000000000000000000..fea1345b9e88cae69c5ad8fcc06fd2fb
 +
 +impl Drop for Scratch {
 +    fn drop(&mut self) {
-+        let _ = fs::remove_dir_all(&self.0);
++        platform::remove_scratch(&self.0);
 +    }
 +}
 +
@@ -162633,23 +162804,23 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc41a5d22e
+index 0000000000000000000000000000000000000000..3f4de9e80b935ede25f7d63baf72e5e532f4458f
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
-@@ -0,0 +1,1112 @@
+@@ -0,0 +1,1113 @@
 +use super::Result;
 +use super::code_cache::CacheRoot;
 +use super::code_cache::CodeCache;
 +use super::failure;
 +use crate::platform::Child;
 +use crate::platform::Interrupt;
++use crate::platform::Pipe;
 +use crate::platform::footprint;
 +use crate::platform::spawn_runner;
 +use crate::platform::terminate;
 +use serde_json::Value;
 +use std::collections::BTreeMap;
 +use std::collections::BTreeSet;
-+use std::fs::File;
 +use std::io::BufRead;
 +use std::io::BufReader;
 +use std::io::Read;
@@ -162933,7 +163104,7 @@ index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc
 +}
 +
 +impl RunnerOutput {
-+    fn new(stdout: File, stderr: File, interrupt: Interrupt) -> Self {
++    fn new(stdout: Pipe, stderr: Pipe, interrupt: Interrupt) -> Self {
 +        let (lines, reader) = lines(interrupt.reader(stdout, 0));
 +        let mut pipe = interrupt.reader(stderr, DIAGNOSTIC_BYTES);
 +        let errors = std::thread::spawn(move || {
@@ -162965,7 +163136,7 @@ index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc
 +    }
 +}
 +
-+fn start_runner(event: &Value) -> Result<(Child, File, RunnerOutput)> {
++fn start_runner(event: &Value) -> Result<(Child, Pipe, RunnerOutput)> {
 +    let interrupt = Interrupt::new()?;
 +    let mut child = runner(event)?;
 +    let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -163006,7 +163177,7 @@ index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc
 +
 +#[allow(clippy::too_many_arguments)]
 +fn converse(
-+    stdin: &mut File,
++    stdin: &mut Pipe,
 +    lines: &mpsc::Receiver<Vec<u8>>,
 +    bytes: &[u8],
 +    cache: Option<&CodeCache>,
@@ -163071,7 +163242,7 @@ index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc
 +struct Warm {
 +    key: String,
 +    child: Child,
-+    stdin: File,
++    stdin: Pipe,
 +    output: RunnerOutput,
 +    used: Instant,
 +    serve: bool,
@@ -163102,9 +163273,10 @@ index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc
 +
 +    /// Stops a failed runner; a watchdog kill outranks the failure it caused.
 +    fn fail(self, error: Option<std::io::Error>) -> std::io::Error {
++        let overran = cfg!(windows) && overran(&self.child);
 +        match self.halt() {
-+            (_, true) => memory_failure(),
-+            (errors, false) => error.unwrap_or_else(|| process_failure(&errors)),
++            (_, exceeded) if exceeded || overran => memory_failure(),
++            (errors, _) => error.unwrap_or_else(|| process_failure(&errors)),
 +        }
 +    }
 +}
@@ -163751,10 +163923,10 @@ index 0000000000000000000000000000000000000000..c252b4c2f9753f89843422ab20e1debc
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a0c489cf1323a9818fb59389489e595bb695af3
+index 0000000000000000000000000000000000000000..a7ab20fbfa3799a70fa3c8e82840e2a984dfc1c5
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,678 @@
+@@ -0,0 +1,683 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use serde_json::json;
@@ -163772,11 +163944,7 @@ index 0000000000000000000000000000000000000000..6a0c489cf1323a9818fb59389489e595
 +    std::os::fd::OwnedFd::from(pipe).into()
 +}
 +
-+#[cfg(windows)]
-+fn file(pipe: std::io::PipeReader) -> std::fs::File {
-+    std::os::windows::io::OwnedHandle::from(pipe).into()
-+}
-+
++#[cfg(unix)]
 +#[test]
 +fn teardown_joins_both_readers_with_writers_still_open() {
 +    use std::io::Write;
@@ -163790,10 +163958,7 @@ index 0000000000000000000000000000000000000000..6a0c489cf1323a9818fb59389489e595
 +        let (stdout, mut stdout_writer) = std::io::pipe().unwrap();
 +        let (stderr, mut stderr_writer) = std::io::pipe().unwrap();
 +        let interrupt = super::Interrupt::new().unwrap();
-+        #[cfg(unix)]
 +        let duplicate_shutdown = interrupt.shutdown.try_clone().unwrap();
-+        #[cfg(windows)]
-+        let duplicate_shutdown = ();
 +        let output = super::RunnerOutput::new(file(stdout), file(stderr), interrupt);
 +        if completed {
 +            stdout_writer.write_all(b"result\n").unwrap();
@@ -164214,6 +164379,18 @@ index 0000000000000000000000000000000000000000..6a0c489cf1323a9818fb59389489e595
 +            None,
 +            Duration::from_secs(10),
 +            &|| true,
++            &mut |_| unreachable!(),
++        )
++        .unwrap_err()
++        .to_string();
++        assert!(error.starts_with("mod_out_of_memory:"), "{fill}: {error}");
++        let error = evaluate_warm(
++            fill,
++            &request,
++            None,
++            Duration::from_secs(10),
++            &|| true,
++            super::Retention::Callback(&|_| true),
 +            &mut |_| unreachable!(),
 +        )
 +        .unwrap_err()
@@ -165396,10 +165573,10 @@ index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189
 +}
 diff --git a/codex-rs/omd/src/mods/store.rs b/codex-rs/omd/src/mods/store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..75ed44bf4e6297fda6bee7b77665221792661975
+index 0000000000000000000000000000000000000000..78bbd82581a8f0e6ee004bbd80e9d9ad427b6df5
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/store.rs
-@@ -0,0 +1,1234 @@
+@@ -0,0 +1,1218 @@
 +use super::FileStamp;
 +use super::ModConfiguration;
 +use super::ModPackage;
@@ -165416,7 +165593,6 @@ index 0000000000000000000000000000000000000000..75ed44bf4e6297fda6bee7b776652217
 +use std::collections::BTreeSet;
 +use std::collections::HashMap;
 +use std::fs::File;
-+use std::fs::TryLockError;
 +use std::io::Read;
 +use std::path::Path;
 +use std::path::PathBuf;
@@ -165682,22 +165858,7 @@ index 0000000000000000000000000000000000000000..75ed44bf4e6297fda6bee7b776652217
 +}
 +
 +pub(crate) fn lock(path: &Path) -> Result<File> {
-+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-+    loop {
-+        let busy = match platform::open_lock(path) {
-+            Ok(file) => match file.try_lock() {
-+                Ok(()) => return Ok(file),
-+                Err(TryLockError::WouldBlock) => TryLockError::WouldBlock.into(),
-+                Err(TryLockError::Error(error)) => return Err(error),
-+            },
-+            Err(error) if platform::in_use(&error) => error,
-+            Err(error) => return Err(error),
-+        };
-+        if std::time::Instant::now() >= deadline {
-+            return Err(busy);
-+        }
-+        std::thread::sleep(std::time::Duration::from_millis(20));
-+    }
++    platform::lock_within(path, std::time::Duration::from_secs(2))
 +}
 +
 +fn state_value(bytes: &[u8], version: u32) -> Result<Value> {
@@ -172153,10 +172314,10 @@ index 0000000000000000000000000000000000000000..79105bedb67ad348ab3c5a158b87d278
 +}
 diff --git a/codex-rs/omd/src/platform/unix.rs b/codex-rs/omd/src/platform/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a041da2fdb2c2513ebc79a7be2edf713592a02e
+index 0000000000000000000000000000000000000000..3f0e8a848e435d6d07088cde86bf973e11b033e8
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/unix.rs
-@@ -0,0 +1,514 @@
+@@ -0,0 +1,540 @@
 +use super::FileStatus;
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
@@ -172181,6 +172342,7 @@ index 0000000000000000000000000000000000000000..8a041da2fdb2c2513ebc79a7be2edf71
 +use std::path::Path;
 +use std::path::PathBuf;
 +use std::process::Command;
++use std::time::Duration;
 +
 +mod process;
 +pub(crate) use process::*;
@@ -172384,12 +172546,12 @@ index 0000000000000000000000000000000000000000..8a041da2fdb2c2513ebc79a7be2edf71
 +    }
 +}
 +
-+/// Renames a file or folder onto an absent target.
 +/// Renames onto a target the caller found absent.
 +pub(crate) fn rename(old: &Path, new: &Path) -> io::Result<()> {
 +    fs::rename(old, new)
 +}
 +
++/// Renames a file or folder onto an absent target.
 +pub(crate) fn rename_new(old: &Path, new: &Path) -> io::Result<()> {
 +    rename_exclusive(rustix::fs::CWD, old, rustix::fs::CWD, new)
 +}
@@ -172550,6 +172712,15 @@ index 0000000000000000000000000000000000000000..8a041da2fdb2c2513ebc79a7be2edf71
 +    .collect()
 +}
 +
++/// Whether `program` is where only an administrator or a package manager puts programs.
++pub(crate) fn installed(program: &Path) -> bool {
++    system_roots().iter().any(|root| program.starts_with(root))
++}
++
++pub(crate) fn remove_scratch(folder: &Path) {
++    let _ = fs::remove_dir_all(folder);
++}
++
 +pub(crate) fn system_roots() -> Vec<PathBuf> {
 +    [
 +        "/bin",
@@ -172617,9 +172788,25 @@ index 0000000000000000000000000000000000000000..8a041da2fdb2c2513ebc79a7be2edf71
 +    path
 +}
 +
-+/// Whether opening a file failed because another process has it to itself.
-+pub(crate) fn in_use(_error: &io::Error) -> bool {
-+    false
++/// Takes the lock in `path`, waiting at most `limit` for its holder.
++pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> {
++    let file = fs::OpenOptions::new()
++        .create(true)
++        .truncate(false)
++        .write(true)
++        .mode(0o600)
++        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
++        .open(path)?;
++    let deadline = std::time::Instant::now() + limit;
++    loop {
++        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
++            Ok(()) => return Ok(file),
++            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
++                std::thread::sleep(Duration::from_millis(20));
++            }
++            Err(error) => return Err(error.into()),
++        }
++    }
 +}
 +
 +pub(crate) const SQLITE: Option<&str> = Some("/usr/bin/sqlite3");
@@ -172673,10 +172860,10 @@ index 0000000000000000000000000000000000000000..8a041da2fdb2c2513ebc79a7be2edf71
 +}
 diff --git a/codex-rs/omd/src/platform/unix/process.rs b/codex-rs/omd/src/platform/unix/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..81226af1729ece6570ddb94376e73e6f5aa4fb4e
+index 0000000000000000000000000000000000000000..5060d6aab55cbaa8890c74ec070e5d19c33d9ede
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/unix/process.rs
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,428 @@
 +use std::fs;
 +use std::io;
 +use std::io::Read;
@@ -172688,6 +172875,8 @@ index 0000000000000000000000000000000000000000..81226af1729ece6570ddb94376e73e6f
 +use std::process::ExitStatus;
 +use std::sync::Arc;
 +use std::time::Duration;
++
++pub(crate) type Pipe = fs::File;
 +
 +pub(crate) struct Child {
 +    pid: libc::pid_t,
@@ -173551,10 +173740,10 @@ index 0000000000000000000000000000000000000000..393a804d0e69dc5541e18d8041512039
 +}
 diff --git a/codex-rs/omd/src/platform/windows/directory.rs b/codex-rs/omd/src/platform/windows/directory.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a29cd36317e46af4f2b0ed9539b78d60562a469a
+index 0000000000000000000000000000000000000000..c64274f17195b4cc47a7683debb16f81bbb62c62
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/directory.rs
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,409 @@
 +use super::access::Descriptor;
 +use super::access::WRITE_ACCESS;
 +use super::check;
@@ -173651,10 +173840,7 @@ index 0000000000000000000000000000000000000000..a29cd36317e46af4f2b0ed9539b78d60
 +            .filter(|(_, unit)| **unit == u16::from(b'\\'))
 +            .map(|(index, _)| index)
 +            .collect::<Vec<_>>();
-+        let share = path.starts_with(&units(r"\\?\UNC\"));
-+        let root = folders
-+            .get(if share { 5 } else { 3 })
-+            .map_or(path.len(), |index| index + 1);
++        let root = folders.get(3).map_or(path.len(), |index| index + 1);
 +        let (volume, rest) = path.split_at(root);
 +        let handle = fs::OpenOptions::new()
 +            .access_mode(FOLDER)
@@ -173935,7 +174121,7 @@ index 0000000000000000000000000000000000000000..a29cd36317e46af4f2b0ed9539b78d60
 +    if data.get(..4)? != IO_REPARSE_TAG_SYMLINK.to_le_bytes() {
 +        return None;
 +    }
-+    let (start, length) = (20 + short(12)?, short(14)?);
++    let (start, length) = (20 + short(8)?, short(10)?);
 +    let text = data
 +        .get(start..start + length)?
 +        .as_chunks()
@@ -173943,7 +174129,9 @@ index 0000000000000000000000000000000000000000..a29cd36317e46af4f2b0ed9539b78d60
 +        .iter()
 +        .map(|pair| u16::from_le_bytes(*pair))
 +        .collect::<Vec<_>>();
-+    Some(String::from_utf16(&text).ok()?.replace('\\', "/").into())
++    let text = String::from_utf16(&text).ok()?;
++    let text = text.strip_prefix(r"\??\").unwrap_or(&text);
++    Some(text.replace('\\', "/").into())
 +}
 +
 +fn parts(name: &str) -> io::Result<Vec<&str>> {
@@ -173967,11 +174155,13 @@ index 0000000000000000000000000000000000000000..a29cd36317e46af4f2b0ed9539b78d60
 +}
 diff --git a/codex-rs/omd/src/platform/windows/files.rs b/codex-rs/omd/src/platform/windows/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4edf04f490f5bb968a9e397f64ee2e0e77aa983c
+index 0000000000000000000000000000000000000000..3319b646d1e92a19b9ee6a0d4028cb4ff844803a
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/files.rs
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,431 @@
++use super::access::open_lock;
 +use super::check;
++use super::names::local;
 +use super::names::plain;
 +use super::names::same_text;
 +use super::names::units;
@@ -174168,6 +174358,7 @@ index 0000000000000000000000000000000000000000..4edf04f490f5bb968a9e397f64ee2e0e
 +
 +/// `path` as the disk spells it, refusing one whose existing part is reached through a link or an alias.
 +pub(crate) fn spelled(path: PathBuf) -> io::Result<PathBuf> {
++    let path = local(&path)?;
 +    let mut missing = Vec::new();
 +    let mut existing = path.as_path();
 +    let file = loop {
@@ -174190,11 +174381,7 @@ index 0000000000000000000000000000000000000000..4edf04f490f5bb968a9e397f64ee2e0e
 +    if !same_text(&found, &verbatim(existing)?) {
 +        return Err(alias_refused());
 +    }
-+    let mut spelled = if path.as_os_str().as_encoded_bytes().starts_with(br"\\?\") {
-+        PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&found))
-+    } else {
-+        plain(&found)
-+    };
++    let mut spelled = plain(&found)?;
 +    spelled.extend(missing.into_iter().rev());
 +    Ok(spelled)
 +}
@@ -174379,32 +174566,60 @@ index 0000000000000000000000000000000000000000..4edf04f490f5bb968a9e397f64ee2e0e
 +    [folder, gap, name].concat()
 +}
 +
-+/// Whether opening a file failed because another process has it to itself.
-+pub(crate) fn in_use(error: &io::Error) -> bool {
-+    is_code(error, &[ERROR_SHARING_VIOLATION])
++/// Takes the lock in `path`, waiting at most `limit` for its holder or for a program that has it open alone.
++pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> {
++    let deadline = std::time::Instant::now() + limit;
++    loop {
++        let busy = match open_lock(path) {
++            Ok(file) => match file.try_lock() {
++                Ok(()) => return Ok(file),
++                Err(fs::TryLockError::WouldBlock) => fs::TryLockError::WouldBlock.into(),
++                Err(fs::TryLockError::Error(error)) => return Err(error),
++            },
++            Err(error) if is_code(&error, &[ERROR_SHARING_VIOLATION]) => error,
++            Err(error) => return Err(error),
++        };
++        if std::time::Instant::now() >= deadline {
++            return Err(busy);
++        }
++        std::thread::sleep(Duration::from_millis(20));
++    }
++}
++
++/// Removes a folder whose files a program that just ended, or a scanner, may still hold for a moment.
++pub(crate) fn remove_scratch(folder: &Path) {
++    let _ = retrying(|| fs::remove_dir_all(folder));
 +}
 diff --git a/codex-rs/omd/src/platform/windows/folders.rs b/codex-rs/omd/src/platform/windows/folders.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c6711bff0decf372bb729ab4c6af33c1ae57d11
+index 0000000000000000000000000000000000000000..b514f65293c33b6e72c88ce273c85cba8eda64a4
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/folders.rs
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,340 @@
 +use super::access::token;
 +use super::check;
-+use super::names::canonical;
-+use super::names::terminated;
++use super::files::SHARE_ALL;
++use super::names::units;
 +use std::ffi::OsString;
 +use std::fs;
 +use std::io;
 +use std::os::windows::ffi::OsStringExt;
++use std::os::windows::fs::OpenOptionsExt;
 +use std::os::windows::io::AsRawHandle;
 +use std::path::Path;
 +use std::path::PathBuf;
 +use std::process::Command;
++use std::ptr::null;
 +use std::ptr::null_mut;
 +use std::sync::OnceLock;
 +use windows_sys::Win32::Foundation::FILETIME;
++use windows_sys::Win32::Storage::FileSystem::DELETE;
++use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
++use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
++use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_DATA;
++use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
 +use windows_sys::Win32::System::Com::CoTaskMemFree;
++use windows_sys::Win32::System::Console::WriteConsoleW;
 +use windows_sys::Win32::System::Threading::GetCurrentProcess;
 +use windows_sys::Win32::System::Threading::GetCurrentThread;
 +use windows_sys::Win32::System::Threading::GetThreadTimes;
@@ -174555,10 +174770,36 @@ index 0000000000000000000000000000000000000000..9c6711bff0decf372bb729ab4c6af33c
 +    Ok(known_folder(&FOLDERID_ProgramData, 0)?.join(r"OpenAI\Codex\config.toml"))
 +}
 +
++/// The user's console, which takes text and not bytes: bytes would be read in an old code page.
++pub struct Console(fs::File);
++
++impl io::Write for Console {
++    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
++        let text = units(&*String::from_utf8_lossy(bytes));
++        for part in text.chunks(4096) {
++            // SAFETY: the pointer covers the length passed with it.
++            check(unsafe {
++                WriteConsoleW(
++                    self.0.as_raw_handle(),
++                    part.as_ptr(),
++                    part.len() as u32,
++                    null_mut(),
++                    null(),
++                )
++            })?;
++        }
++        Ok(bytes.len())
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
 +/// Opens the user's terminal for a question and its answer.
-+pub fn terminal() -> io::Result<(fs::File, fs::File)> {
++pub fn terminal() -> io::Result<(fs::File, Console)> {
 +    let open = |name| fs::OpenOptions::new().read(true).write(true).open(name);
-+    Ok((open("CONIN$")?, open("CONOUT$")?))
++    Ok((open("CONIN$")?, Console(open("CONOUT$")?)))
 +}
 +
 +pub(crate) fn temporary_roots() -> Vec<PathBuf> {
@@ -174569,8 +174810,39 @@ index 0000000000000000000000000000000000000000..9c6711bff0decf372bb729ab4c6af33c
 +        .chain([std::env::temp_dir()])
 +        .chain(home().map(|home| home.join(r"AppData\Local\Temp")))
 +        .chain(windows_folder().map(|folder| folder.join("Temp")))
-+        .map(|path| canonical(&path).unwrap_or(path))
++        .map(|path| canonical_or(&path))
 +        .collect()
++}
++
++/// Whether `program` is where only an administrator puts programs; a few folders inside those are open to everyone.
++pub(crate) fn installed(program: &Path) -> bool {
++    let changeable = |path: &Path| {
++        [FILE_WRITE_DATA, DELETE, WRITE_DAC]
++            .into_iter()
++            .any(|access| {
++                fs::OpenOptions::new()
++                    .access_mode(access)
++                    .share_mode(SHARE_ALL)
++                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
++                    .open(path)
++                    .map_or_else(
++                        |error| {
++                            !matches!(
++                                error.kind(),
++                                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
++                            )
++                        },
++                        |_| true,
++                    )
++            })
++    };
++    system_roots().iter().any(|root| {
++        program.starts_with(root)
++            && !program
++                .ancestors()
++                .take_while(|path| path != root)
++                .any(changeable)
++    })
 +}
 +
 +pub(crate) fn system_roots() -> Vec<PathBuf> {
@@ -174580,6 +174852,9 @@ index 0000000000000000000000000000000000000000..9c6711bff0decf372bb729ab4c6af33c
 +        FOLDERID_ProgramFiles,
 +        FOLDERID_ProgramFilesX86,
 +    ])
++    .iter()
++    .map(|folder| canonical_or(folder))
++    .collect()
 +}
 +
 +pub(crate) fn inherited_socket(_name: &str) -> Option<PathBuf> {
@@ -174598,10 +174873,6 @@ index 0000000000000000000000000000000000000000..9c6711bff0decf372bb729ab4c6af33c
 +    } else {
 +        0
 +    }
-+}
-+
-+pub(super) fn terminated_path(path: &Path) -> io::Result<Vec<u16>> {
-+    terminated(dunce::simplified(path))
 +}
 +
 +/// Windows ships no database shell, and a fixed path to one would be a path anyone can create.
@@ -174667,28 +174938,79 @@ index 0000000000000000000000000000000000000000..9c6711bff0decf372bb729ab4c6af33c
 +}
 diff --git a/codex-rs/omd/src/platform/windows/names.rs b/codex-rs/omd/src/platform/windows/names.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5160eeb5b3d574ac246f7c0cb46fbb7a616bc98d
+index 0000000000000000000000000000000000000000..6cb738968caf28998f1fc4b74d1f451a87e1e070
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/names.rs
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,345 @@
++use super::files::alias_refused;
 +use std::ffi::OsStr;
 +use std::ffi::OsString;
++use std::fs;
 +use std::io;
 +use std::os::windows::ffi::OsStrExt;
 +use std::os::windows::ffi::OsStringExt;
 +use std::path::Component;
 +use std::path::Path;
 +use std::path::PathBuf;
++use std::path::Prefix;
++use windows_sys::Win32::Foundation::MAX_PATH;
 +use windows_sys::Win32::Globalization::CSTR_EQUAL;
 +use windows_sys::Win32::Globalization::CompareStringOrdinal;
++use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
++use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 +
 +pub(crate) const SEPARATORS: [char; 3] = ['/', '\\', ':'];
 +
 +const VERBATIM: &str = r"\\?\";
-+const VERBATIM_UNC: &str = r"\\?\UNC\";
++const VERBATIM_VOLUME: &str = r"\\?\Volume{";
++const LINKS: usize = 40;
 +
++/// The path with its links followed, in the one spelling every comparison uses.
 +pub fn canonical(path: &Path) -> io::Result<PathBuf> {
-+    dunce::canonicalize(path)
++    let mut links = LINKS;
++    plain(&units(fs::canonicalize(unlinked(path, &mut links)?)?))
++}
++
++/// `path` with each link on it replaced by its target, so that opening the result reaches no other computer.
++fn unlinked(path: &Path, links: &mut usize) -> io::Result<PathBuf> {
++    let mut real = PathBuf::new();
++    for part in local(path)?.components() {
++        real.push(part);
++        if !matches!(part, Component::Normal(_)) || !fs::symlink_metadata(&real)?.is_symlink() {
++            continue;
++        }
++        let target = fs::read_link(&real)?;
++        if target
++            .as_os_str()
++            .as_encoded_bytes()
++            .starts_with(VERBATIM_VOLUME.as_bytes())
++        {
++            continue;
++        }
++        *links = links
++            .checked_sub(1)
++            .ok_or_else(|| io::Error::other("linked_path_refused: too many links"))?;
++        real.pop();
++        real = unlinked(&real.join(target), links)?;
++    }
++    Ok(real)
++}
++
++/// `path` made absolute, refusing any but a local drive by its text, because just opening a network path sends the user's sign-in to its server.
++pub(super) fn local(path: &Path) -> io::Result<PathBuf> {
++    let path = std::path::absolute(path)?;
++    if let Some(Component::Prefix(prefix)) = path.components().next()
++        && let Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) = prefix.kind()
++    {
++        let root = [drive, b':', b'\\', 0].map(u16::from);
++        // SAFETY: the root ends in a NUL.
++        if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_REMOTE {
++            return Ok(path);
++        }
++    }
++    Err(io::Error::other(
++        "local_path_required: the path isn't on a drive of this computer",
++    ))
 +}
 +
 +/// A relative path as stored and compared: its parts joined with `/`, or `None` when it can't be written that way.
@@ -174767,47 +175089,42 @@ index 0000000000000000000000000000000000000000..5160eeb5b3d574ac246f7c0cb46fbb7a
 +
 +/// `path` as an absolute `\\?\` path with only backslashes, which no later step trims or shortens.
 +pub(super) fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
-+    let text = path.as_os_str();
-+    let wide = units(text);
-+    if wide.contains(&0) {
++    let path = units(local(path)?);
++    if path.contains(&0) {
 +        return Err(io::ErrorKind::InvalidInput.into());
 +    }
-+    if text.as_encoded_bytes().starts_with(VERBATIM.as_bytes()) {
-+        return Ok(wide
-+            .into_iter()
-+            .map(|unit| {
-+                if unit == u16::from(b'/') {
-+                    u16::from(b'\\')
-+                } else {
-+                    unit
-+                }
-+            })
-+            .collect());
-+    }
-+    let absolute = units(std::path::absolute(path)?);
-+    let slashes = units(r"\\");
-+    let (prefix, rest) = match absolute.strip_prefix(slashes.as_slice()) {
-+        Some(share) => (VERBATIM_UNC, share),
-+        None => (VERBATIM, absolute.as_slice()),
-+    };
-+    Ok(units(prefix)
++    let prefix = units(VERBATIM);
++    let rest = path.strip_prefix(prefix.as_slice()).unwrap_or(&path);
++    Ok(prefix
 +        .into_iter()
-+        .chain(rest.iter().copied())
++        .chain(rest.iter().map(|unit| match *unit {
++            0x2f => 0x5c,
++            unit => unit,
++        }))
 +        .collect())
 +}
 +
-+/// The ordinary spelling of a `\\?\` path.
-+pub(super) fn plain(path: &[u16]) -> PathBuf {
-+    let (share, disk) = (units(VERBATIM_UNC), units(VERBATIM));
-+    let text = if let Some(rest) = path.strip_prefix(share.as_slice()) {
-+        units(r"\\")
-+            .into_iter()
-+            .chain(rest.iter().copied())
-+            .collect()
++/// The ordinary spelling of a `\\?\` path, refused where the system would read it as another file.
++pub(super) fn plain(path: &[u16]) -> io::Result<PathBuf> {
++    let path = path
++        .strip_prefix(units(VERBATIM).as_slice())
++        .unwrap_or(path);
++    let path = PathBuf::from(OsString::from_wide(path));
++    if local(&path)?.as_os_str() == path.as_os_str() {
++        Ok(path)
 +    } else {
-+        path.strip_prefix(disk.as_slice()).unwrap_or(path).to_vec()
-+    };
-+    PathBuf::from(OsString::from_wide(&text))
++        Err(alias_refused())
++    }
++}
++
++/// `path` for a call that takes at most 260 characters unless it starts with `\\?\`.
++pub(super) fn terminated_path(path: &Path) -> io::Result<Vec<u16>> {
++    let mut path = verbatim(path)?;
++    if path.len() - VERBATIM.len() < MAX_PATH as usize {
++        path.drain(..VERBATIM.len());
++    }
++    path.push(0);
++    Ok(path)
 +}
 +
 +/// The file names a bare program name may stand for, in order; a batch file is found only to be refused by name.
@@ -174972,18 +175289,17 @@ index 0000000000000000000000000000000000000000..5160eeb5b3d574ac246f7c0cb46fbb7a
 +];
 diff --git a/codex-rs/omd/src/platform/windows/process.rs b/codex-rs/omd/src/platform/windows/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a83f35afd8
+index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae7287c0fd47
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process.rs
-@@ -0,0 +1,507 @@
+@@ -0,0 +1,451 @@
 +use super::check;
-+use super::folders::terminated_path;
 +use super::names::startable;
++use super::names::terminated_path;
 +use std::ffi::OsStr;
 +use std::ffi::c_void;
 +use std::fs;
 +use std::io;
-+use std::io::Read;
 +use std::mem::size_of;
 +use std::mem::size_of_val;
 +use std::os::windows::ffi::OsStrExt;
@@ -174999,17 +175315,12 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +use std::sync::Arc;
 +use std::sync::Mutex;
 +use std::sync::PoisonError;
-+use std::sync::atomic::AtomicBool;
-+use std::sync::atomic::Ordering;
-+use std::time::Duration;
 +use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
-+use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
 +use windows_sys::Win32::Foundation::HANDLE;
 +use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
 +use windows_sys::Win32::Foundation::SetHandleInformation;
 +use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 +use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-+use windows_sys::Win32::System::IO::CancelSynchronousIo;
 +use windows_sys::Win32::System::JobObjects::CreateJobObjectW;
 +use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT;
 +use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -175017,12 +175328,11 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
 +use windows_sys::Win32::System::JobObjects::SetInformationJobObject;
 +use windows_sys::Win32::System::JobObjects::TerminateJobObject;
-+use windows_sys::Win32::System::Pipes::CreatePipe;
-+use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 +use windows_sys::Win32::System::ProcessStatus::K32GetProcessMemoryInfo;
-+use windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS;
++use windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2;
 +use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 +use windows_sys::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT;
++use windows_sys::Win32::System::Threading::CreateProcessAsUserW;
 +use windows_sys::Win32::System::Threading::CreateProcessW;
 +use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
 +use windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList;
@@ -175043,22 +175353,25 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +use windows_sys::Win32::System::Threading::WaitForSingleObject;
 +
 +mod container;
++mod pipe;
 +use container::Confinement;
 +pub(crate) use container::spawn_runner;
++use pipe::Direction;
++pub(crate) use pipe::Pipe;
++use pipe::pipe;
 +
-+const PIPE_BYTES: u32 = 64 << 10;
 +const KILLED: u32 = 1;
 +const KILL_WAIT_MS: u32 = 10_000;
 +
 +/// A started program; it and everything it starts share a job that ends with this value or with the host.
 +pub(crate) struct Child {
-+    process: OwnedHandle,
++    process: Arc<OwnedHandle>,
 +    job: OwnedHandle,
 +    pid: u32,
 +    status: Option<ExitStatus>,
-+    pub(crate) stdin: Option<fs::File>,
-+    pub(crate) stdout: Option<fs::File>,
-+    pub(crate) stderr: Option<fs::File>,
++    pub(crate) stdin: Option<Pipe>,
++    pub(crate) stdout: Option<Pipe>,
++    pub(crate) stderr: Option<Pipe>,
 +}
 +
 +impl Child {
@@ -175153,18 +175466,6 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +    fn drop(&mut self) {
 +        // SAFETY: the list was initialized and is deleted once.
 +        unsafe { DeleteProcThreadAttributeList(self.storage.as_mut_ptr().cast()) };
-+    }
-+}
-+
-+fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
-+    let (mut read, mut write) = (null_mut(), null_mut());
-+    // SAFETY: success returns two new handles, owned here.
-+    unsafe {
-+        check(CreatePipe(&mut read, &mut write, null(), PIPE_BYTES))?;
-+        Ok((
-+            OwnedHandle::from_raw_handle(read),
-+            OwnedHandle::from_raw_handle(write),
-+        ))
 +    }
 +}
 +
@@ -175275,14 +175576,16 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +    let folder = command.get_current_dir().map(terminated_path).transpose()?;
 +
 +    let (input, writer) = if stdin {
-+        let (read, write) = pipe()?;
-+        (read, Some(fs::File::from(write)))
++        let (write, read) = pipe(Direction::ToProgram)?;
++        (read, Some(write))
 +    } else {
 +        (fs::File::open("NUL")?.into(), None)
 +    };
-+    let (stdout, output) = pipe()?;
-+    let (stderr, errors) = pipe()?;
++    let (stdout, output) = pipe(Direction::FromProgram)?;
++    let (stderr, errors) = pipe(Direction::FromProgram)?;
 +    let ends = [&input, &output, &errors].map(AsRawHandle::as_raw_handle);
++    #[cfg(test)]
++    tests::keep_copies([&input, &output, &errors]);
 +    let job = job(|limits| {
 +        if confinement.is_some() {
 +            Confinement::limit(limits);
@@ -175318,38 +175621,59 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +            // SAFETY: the handle is open.
 +            check(unsafe { SetHandleInformation(end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
 +        }
++        let flags = console | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
++        let folder = folder.as_ref().map_or(null(), Vec::as_ptr);
 +        // SAFETY: every string ends in a NUL, and everything the attributes point at outlives the call.
 +        let started = check(unsafe {
-+            CreateProcessW(
-+                application.as_ptr(),
-+                line.as_mut_ptr(),
-+                security,
-+                security,
-+                1,
-+                console | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-+                block.as_ptr().cast(),
-+                folder.as_ref().map_or(null(), Vec::as_ptr),
-+                (&raw const startup).cast(),
-+                &mut process,
-+            )
++            match confinement.and_then(|confinement| confinement.token.as_ref()) {
++                Some(token) => CreateProcessAsUserW(
++                    token.as_raw_handle(),
++                    application.as_ptr(),
++                    line.as_mut_ptr(),
++                    security,
++                    security,
++                    1,
++                    flags,
++                    block.as_ptr().cast(),
++                    folder,
++                    (&raw const startup).cast(),
++                    &mut process,
++                ),
++                None => CreateProcessW(
++                    application.as_ptr(),
++                    line.as_mut_ptr(),
++                    security,
++                    security,
++                    1,
++                    flags,
++                    block.as_ptr().cast(),
++                    folder,
++                    (&raw const startup).cast(),
++                    &mut process,
++                ),
++            }
 +        });
 +        drop((input, output, errors));
 +        started?;
 +    }
 +    // SAFETY: success returned two new handles, owned here.
-+    let process_handle = unsafe {
++    let handle = unsafe {
 +        drop(OwnedHandle::from_raw_handle(process.hThread));
-+        OwnedHandle::from_raw_handle(process.hProcess)
++        Arc::new(OwnedHandle::from_raw_handle(process.hProcess))
 +    };
-+    Ok(Child {
-+        process: process_handle,
++    let mut child = Child {
++        process: handle.clone(),
 +        job,
 +        pid: process.dwProcessId,
 +        status: None,
-+        stdin: writer,
-+        stdout: Some(stdout.into()),
-+        stderr: Some(stderr.into()),
-+    })
++        stdin: None,
++        stdout: None,
++        stderr: None,
++    };
++    child.stdin = writer.map(|end| Pipe::new(end, &handle)).transpose()?;
++    child.stdout = Some(Pipe::new(stdout, &handle)?);
++    child.stderr = Some(Pipe::new(stderr, &handle)?);
++    Ok(child)
 +}
 +
 +fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
@@ -175363,24 +175687,24 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +    }
 +}
 +
-+/// Peak private memory; a process that exists but can't be measured counts as over any limit.
++/// Peak private memory plus the shared memory it has made; a process that exists but can't be measured counts as over any limit.
 +pub(crate) fn footprint(pid: u32) -> Option<u64> {
 +    let process = match open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) {
 +        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => return None,
 +        Err(_) => return Some(u64::MAX),
 +        Ok(process) => process,
 +    };
-+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
++    let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
 +    // SAFETY: the structure is writable and passed with its size.
 +    let known = unsafe {
 +        K32GetProcessMemoryInfo(
 +            process.as_raw_handle(),
-+            &mut counters,
-+            size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
++            (&raw mut counters).cast(),
++            size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
 +        )
 +    } != 0;
 +    Some(if known {
-+        counters.PeakPagefileUsage as u64
++        counters.PeakPagefileUsage as u64 + counters.SharedCommitUsage
 +    } else {
 +        u64::MAX
 +    })
@@ -175398,85 +175722,22 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +    None
 +}
 +
-+/// Ends reads that wait on a pipe some other process still holds open.
-+pub(crate) struct Interrupt(Arc<AtomicBool>);
++/// Ends a runner's readers where its pipes can outlive it; here a `Pipe` ends with its program.
++pub(crate) struct Interrupt;
 +
 +impl Interrupt {
 +    pub(crate) fn new() -> io::Result<Self> {
-+        Ok(Self(Arc::default()))
++        Ok(Self)
 +    }
 +
-+    /// Reads `pipe` until it closes or the interrupt fires, then at most `remaining` bytes already in it.
-+    pub(crate) fn reader<R>(&self, pipe: R, remaining: usize) -> RunnerPipe<R> {
-+        RunnerPipe {
-+            pipe,
-+            stopped: self.0.clone(),
-+            remaining,
-+        }
++    pub(crate) fn reader(&self, pipe: Pipe, _remaining: usize) -> Pipe {
++        pipe
 +    }
 +
-+    pub(crate) fn fire(&self) {
-+        self.0.store(true, Ordering::Release);
-+    }
++    pub(crate) fn fire(&self) {}
 +
-+    /// Waits for a thread whose reads this interrupt ended.
 +    pub(crate) fn join<T>(&self, reader: std::thread::JoinHandle<T>) -> std::thread::Result<T> {
-+        while !reader.is_finished() {
-+            // SAFETY: the thread handle stays open until the join below.
-+            unsafe { CancelSynchronousIo(reader.as_raw_handle()) };
-+            std::thread::sleep(Duration::from_millis(1));
-+        }
 +        reader.join()
-+    }
-+}
-+
-+pub(crate) struct RunnerPipe<R> {
-+    pipe: R,
-+    stopped: Arc<AtomicBool>,
-+    remaining: usize,
-+}
-+
-+impl<R: AsRawHandle + Read> RunnerPipe<R> {
-+    fn waiting(&self) -> usize {
-+        let mut available = 0;
-+        // SAFETY: the pipe is open and the count is writable.
-+        let known = unsafe {
-+            PeekNamedPipe(
-+                self.pipe.as_raw_handle(),
-+                null_mut(),
-+                0,
-+                null_mut(),
-+                &mut available,
-+                null_mut(),
-+            )
-+        } != 0;
-+        if known { available as usize } else { 0 }
-+    }
-+}
-+
-+impl<R: AsRawHandle + Read> Read for RunnerPipe<R> {
-+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-+        loop {
-+            let stopped = self.stopped.load(Ordering::Acquire);
-+            let limit = if stopped {
-+                buffer.len().min(self.remaining).min(self.waiting())
-+            } else {
-+                buffer.len()
-+            };
-+            if limit == 0 {
-+                return Ok(0);
-+            }
-+            match self.pipe.read(&mut buffer[..limit]) {
-+                Err(error) if error.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32) => {}
-+                result => {
-+                    let count = result?;
-+                    if stopped {
-+                        self.remaining -= count;
-+                    }
-+                    return Ok(count);
-+                }
-+            }
-+        }
 +    }
 +}
 +
@@ -175485,10 +175746,10 @@ index 0000000000000000000000000000000000000000..fc687bb061d1ad2332256832bb4c88a8
 +mod tests;
 diff --git a/codex-rs/omd/src/platform/windows/process/container.rs b/codex-rs/omd/src/platform/windows/process/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad52819929f4b5
+index 0000000000000000000000000000000000000000..f406bc3ab25f7bad9b593adb9ddee91377eac8c1
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/container.rs
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,467 @@
 +use super::Attributes;
 +use super::Child;
 +use super::start;
@@ -175497,6 +175758,7 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +use crate::platform::windows::access::sid_text;
 +use crate::platform::windows::access::token;
 +use crate::platform::windows::access::token_information;
++use crate::platform::windows::check;
 +use crate::platform::windows::folders::known_folder;
 +use crate::platform::windows::folders::shell_path;
 +use crate::platform::windows::folders::windows_folder;
@@ -175521,6 +175783,9 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +use windows_sys::Win32::Foundation::ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION;
 +use windows_sys::Win32::Foundation::WAIT_ABANDONED;
 +use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
++use windows_sys::Win32::Security::CreateRestrictedToken;
++use windows_sys::Win32::Security::CreateWellKnownSid;
++use windows_sys::Win32::Security::DISABLE_MAX_PRIVILEGE;
 +use windows_sys::Win32::Security::FreeSid;
 +use windows_sys::Win32::Security::Isolation::CreateAppContainerProfile;
 +use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
@@ -175528,17 +175793,29 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +use windows_sys::Win32::Security::PSID;
 +use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 +use windows_sys::Win32::Security::SECURITY_CAPABILITIES;
++use windows_sys::Win32::Security::SECURITY_MAX_SID_SIZE;
++use windows_sys::Win32::Security::SID_AND_ATTRIBUTES;
 +use windows_sys::Win32::Security::TOKEN_APPCONTAINER_INFORMATION;
++use windows_sys::Win32::Security::TOKEN_ASSIGN_PRIMARY;
++use windows_sys::Win32::Security::TOKEN_DUPLICATE;
 +use windows_sys::Win32::Security::TOKEN_GROUPS;
++use windows_sys::Win32::Security::TOKEN_QUERY;
 +use windows_sys::Win32::Security::TokenAppContainerSid;
 +use windows_sys::Win32::Security::TokenCapabilities;
 +use windows_sys::Win32::Security::TokenIsAppContainer;
++use windows_sys::Win32::Security::TokenRestrictedSids;
 +use windows_sys::Win32::Security::TokenSecurityAttributes;
++use windows_sys::Win32::Security::WRITE_RESTRICTED;
++use windows_sys::Win32::Security::WinNullSid;
 +use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
 +use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
 +use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_PROCESS_MEMORY;
 +use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
++use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
++use windows_sys::Win32::System::Registry::RegDeleteTreeW;
 +use windows_sys::Win32::System::Threading::CreateMutexW;
++use windows_sys::Win32::System::Threading::GetCurrentProcess;
++use windows_sys::Win32::System::Threading::OpenProcessToken;
 +use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY;
 +use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY;
 +use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY;
@@ -175548,6 +175825,7 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
 +
 +const PACKAGE: &str = "ohmydiff.runner";
++const STORAGE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner";
 +const LOW_PRIVILEGE: &str = "WIN://NOALLAPPPKG";
 +const ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
 +const MEMORY_BACKSTOP: usize = 1 << 30;
@@ -175579,6 +175857,7 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +    no_children: u32,
 +    mitigations: u64,
 +    descriptor: Descriptor,
++    pub(super) token: Option<OwnedHandle>,
 +}
 +
 +impl Confinement {
@@ -175685,16 +175964,26 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +        Ok(shell_path(path))
 +    }
 +
-+    /// Closes the package's whole folder, whose `AC` part Windows opens to every runner.
++    /// Takes away the folder and the registry key Windows gives a package, which would outlive its runners.
 +    fn close_storage(&self) -> io::Result<()> {
 +        let folder = self.folder()?;
 +        let package = folder
 +            .parent()
 +            .filter(|package| package.file_name().is_some_and(|name| name == PACKAGE))
 +            .unwrap_or(&folder);
-+        close(package).map_err(|error| {
-+            unavailable(format!("{} stays open to mods: {error}", package.display()))
-+        })
++        let open = |place: std::path::Display<'_>, error: io::Error| {
++            unavailable(format!("{place} stays open to mods: {error}"))
++        };
++        close(package).map_err(|error| open(package.display(), error))?;
++        let key = terminated(STORAGE)?;
++        // SAFETY: the name ends in a NUL.
++        match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) } {
++            0 | ERROR_FILE_NOT_FOUND => Ok(()),
++            code => Err(open(
++                Path::new(STORAGE).display(),
++                io::Error::from_raw_os_error(code as i32),
++            )),
++        }
 +    }
 +
 +    pub(super) fn confinement(&self) -> io::Result<Confinement> {
@@ -175709,6 +175998,7 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +            no_children: 1,
 +            mitigations: MITIGATIONS,
 +            descriptor: Descriptor::private("", "GA")?,
++            token: Some(write_restricted()?),
 +        })
 +    }
 +
@@ -175733,6 +176023,13 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +        // SAFETY: the class fills this structure.
 +        if unsafe { (*capabilities.as_ptr().cast::<TOKEN_GROUPS>()).GroupCount } != 0 {
 +            return Err(unavailable("the runner has a capability".to_owned()));
++        }
++        let restricting = token_information(&token, TokenRestrictedSids).map_err(failed)?;
++        // SAFETY: the class fills this structure.
++        if unsafe { (*restricting.as_ptr().cast::<TOKEN_GROUPS>()).GroupCount } != 1 {
++            return Err(unavailable(
++                "the runner can write where every app may".to_owned(),
++            ));
 +        }
 +        let mark = LOW_PRIVILEGE
 +            .encode_utf16()
@@ -175781,6 +176078,44 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +    fn drop(&mut self) {
 +        // SAFETY: this thread took the mutex and still holds it.
 +        unsafe { ReleaseMutex(self.0.as_raw_handle()) };
++    }
++}
++
++/// The user's own token, except that it can write only what nobody is granted; Windows leaves a few places writable to every container.
++fn write_restricted() -> io::Result<OwnedHandle> {
++    let mut nobody = [0_u32; SECURITY_MAX_SID_SIZE as usize / size_of::<u32>()];
++    let mut size = SECURITY_MAX_SID_SIZE;
++    let (mut own, mut restricted) = (null_mut(), null_mut());
++    // SAFETY: the buffer holds any SID, and each success returns a new handle, owned here.
++    unsafe {
++        check(CreateWellKnownSid(
++            WinNullSid,
++            null_mut(),
++            nobody.as_mut_ptr().cast(),
++            &mut size,
++        ))?;
++        check(OpenProcessToken(
++            GetCurrentProcess(),
++            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
++            &mut own,
++        ))?;
++        let own = OwnedHandle::from_raw_handle(own);
++        let nobody = SID_AND_ATTRIBUTES {
++            Sid: nobody.as_mut_ptr().cast(),
++            Attributes: 0,
++        };
++        check(CreateRestrictedToken(
++            own.as_raw_handle(),
++            DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED,
++            0,
++            null(),
++            0,
++            null(),
++            1,
++            &nobody,
++            &mut restricted,
++        ))?;
++        Ok(OwnedHandle::from_raw_handle(restricted))
 +    }
 +}
 +
@@ -175882,12 +176217,223 @@ index 0000000000000000000000000000000000000000..e09fb232ff7998c59703e47a80ad5281
 +        Ok(child)
 +    }
 +}
+diff --git a/codex-rs/omd/src/platform/windows/process/pipe.rs b/codex-rs/omd/src/platform/windows/process/pipe.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..704b5234557b993b81c0149061e7805e88b77793
+--- /dev/null
++++ b/codex-rs/omd/src/platform/windows/process/pipe.rs
+@@ -0,0 +1,205 @@
++use crate::platform::windows::access::Descriptor;
++use crate::platform::windows::check;
++use crate::platform::windows::files::is_code;
++use crate::platform::windows::names::terminated;
++use std::fs;
++use std::hash::BuildHasher;
++use std::hash::Hasher;
++use std::hash::RandomState;
++use std::io;
++use std::io::Read;
++use std::io::Write;
++use std::os::windows::io::AsRawHandle;
++use std::os::windows::io::FromRawHandle;
++use std::os::windows::io::OwnedHandle;
++use std::ptr::null;
++use std::ptr::null_mut;
++use std::sync::Arc;
++use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
++use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
++use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
++use windows_sys::Win32::Foundation::GENERIC_READ;
++use windows_sys::Win32::Foundation::GENERIC_WRITE;
++use windows_sys::Win32::Foundation::HANDLE;
++use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
++use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
++use windows_sys::Win32::Storage::FileSystem::CreateFileW;
++use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
++use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
++use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
++use windows_sys::Win32::Storage::FileSystem::OPEN_EXISTING;
++use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
++use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
++use windows_sys::Win32::Storage::FileSystem::ReadFile;
++use windows_sys::Win32::Storage::FileSystem::WriteFile;
++use windows_sys::Win32::System::IO::CancelIoEx;
++use windows_sys::Win32::System::IO::GetOverlappedResult;
++use windows_sys::Win32::System::IO::OVERLAPPED;
++use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
++use windows_sys::Win32::System::Pipes::PIPE_REJECT_REMOTE_CLIENTS;
++use windows_sys::Win32::System::Pipes::PeekNamedPipe;
++use windows_sys::Win32::System::Threading::CreateEventW;
++use windows_sys::Win32::System::Threading::INFINITE;
++use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
++use windows_sys::Win32::System::Threading::WaitForSingleObject;
++use windows_sys::core::BOOL;
++
++const PIPE_BYTES: u32 = 64 << 10;
++
++#[derive(Clone, Copy, PartialEq)]
++pub(super) enum Direction {
++    ToProgram,
++    FromProgram,
++}
++
++/// This program's end of a stream of `program`. It ends with that program, because one started at the same moment can inherit a copy of the other end and keep it open.
++pub(crate) struct Pipe {
++    file: fs::File,
++    ready: OwnedHandle,
++    program: Arc<OwnedHandle>,
++}
++
++fn opened(handle: HANDLE) -> io::Result<OwnedHandle> {
++    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
++        return Err(io::Error::last_os_error());
++    }
++    // SAFETY: the caller passes a new handle, owned here.
++    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
++}
++
++/// This program's end of a new pipe, which can be waited for, and the plain end for another program.
++pub(super) fn pipe(direction: Direction) -> io::Result<(OwnedHandle, OwnedHandle)> {
++    let name = terminated(format!(
++        r"\\.\pipe\omd-{:016x}",
++        RandomState::new().build_hasher().finish()
++    ))?;
++    let descriptor = Descriptor::private("", "GA")?;
++    let (ours, theirs) = match direction {
++        Direction::ToProgram => (PIPE_ACCESS_OUTBOUND, GENERIC_READ),
++        Direction::FromProgram => (PIPE_ACCESS_INBOUND, GENERIC_WRITE | FILE_READ_ATTRIBUTES),
++    };
++    // SAFETY: the name ends in a NUL and the descriptor outlives both calls.
++    unsafe {
++        let ours = opened(CreateNamedPipeW(
++            name.as_ptr(),
++            ours | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
++            PIPE_REJECT_REMOTE_CLIENTS,
++            1,
++            PIPE_BYTES,
++            PIPE_BYTES,
++            0,
++            &descriptor.attributes(),
++        ))?;
++        let theirs = opened(CreateFileW(
++            name.as_ptr(),
++            theirs,
++            0,
++            null(),
++            OPEN_EXISTING,
++            0,
++            null_mut(),
++        ))?;
++        Ok((ours, theirs))
++    }
++}
++
++impl Pipe {
++    pub(super) fn new(end: OwnedHandle, program: &Arc<OwnedHandle>) -> io::Result<Self> {
++        Ok(Self {
++            file: end.into(),
++            // SAFETY: an unnamed event needs no other argument.
++            ready: opened(unsafe { CreateEventW(null(), 1, 0, null()) })?,
++            program: program.clone(),
++        })
++    }
++
++    /// Runs one read or write to its end, or until the program ends.
++    fn transfer(&self, start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> BOOL) -> io::Result<usize> {
++        let file = self.file.as_raw_handle();
++        let mut state = OVERLAPPED {
++            hEvent: self.ready.as_raw_handle(),
++            ..Default::default()
++        };
++        let mut count = 0;
++        // SAFETY: the state and the caller's buffer stay in place until the last call has seen the transfer end.
++        unsafe {
++            if start(file, &mut state) == 0 {
++                let error = io::Error::last_os_error();
++                if !is_code(&error, &[ERROR_IO_PENDING]) {
++                    return Err(error);
++                }
++                let either = [state.hEvent, self.program.as_raw_handle()];
++                if WaitForMultipleObjects(2, either.as_ptr(), 0, INFINITE) != WAIT_OBJECT_0 {
++                    CancelIoEx(file, &state);
++                }
++            }
++            check(GetOverlappedResult(file, &state, &mut count, 1))?;
++        }
++        Ok(count as usize)
++    }
++
++    fn is_empty(&self) -> bool {
++        let mut waiting = 0;
++        // SAFETY: the pipe is open and the count is writable.
++        let known = unsafe {
++            PeekNamedPipe(
++                self.file.as_raw_handle(),
++                null_mut(),
++                0,
++                null_mut(),
++                &mut waiting,
++                null_mut(),
++            )
++        } != 0;
++        !known || waiting == 0
++    }
++}
++
++impl Read for Pipe {
++    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
++        if buffer.is_empty() {
++            return Ok(0);
++        }
++        let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
++        loop {
++            // SAFETY: the buffer holds `length` bytes.
++            let read = self.transfer(|file, state| unsafe {
++                ReadFile(file, buffer.as_mut_ptr(), length, null_mut(), state)
++            });
++            match read {
++                Err(error) if is_code(&error, &[ERROR_BROKEN_PIPE]) => return Ok(0),
++                Err(error) if is_code(&error, &[ERROR_OPERATION_ABORTED]) => {
++                    if self.is_empty() {
++                        return Ok(0);
++                    }
++                }
++                read => return read,
++            }
++        }
++    }
++}
++
++impl Write for Pipe {
++    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
++        // SAFETY: the handle is open.
++        if unsafe { WaitForSingleObject(self.program.as_raw_handle(), 0) } == WAIT_OBJECT_0 {
++            return Err(io::ErrorKind::BrokenPipe.into());
++        }
++        let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
++        // SAFETY: `bytes` holds `length` bytes.
++        self.transfer(|file, state| unsafe {
++            WriteFile(file, bytes.as_ptr(), length, null_mut(), state)
++        })
++        .map_err(|error| {
++            if is_code(&error, &[ERROR_OPERATION_ABORTED]) {
++                io::ErrorKind::BrokenPipe.into()
++            } else {
++                error
++            }
++        })
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
 diff --git a/codex-rs/omd/src/platform/windows/process/tests.rs b/codex-rs/omd/src/platform/windows/process/tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a5de4b9f6
+index 0000000000000000000000000000000000000000..fea2caced09a1a049f161edd0a8400b8951e7742
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/tests.rs
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,578 @@
 +use super::Child;
 +use super::container::confined;
 +use super::container::container;
@@ -175897,6 +176443,8 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +use std::collections::BTreeMap;
 +use std::io::BufRead;
 +use std::io::BufReader;
++use std::io::Read;
++use std::io::Write;
 +use std::os::windows::io::AsRawHandle;
 +use std::os::windows::io::FromRawHandle;
 +use std::os::windows::io::OwnedHandle;
@@ -175913,7 +176461,22 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +use windows_sys::Win32::System::Diagnostics::ToolHelp::THREADENTRY32;
 +use windows_sys::Win32::System::Diagnostics::ToolHelp::Thread32First;
 +use windows_sys::Win32::System::Diagnostics::ToolHelp::Thread32Next;
++use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
++use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
++use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
++use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_PROCESS_MEMORY;
++use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
++use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
++use windows_sys::Win32::System::JobObjects::QueryInformationJobObject;
 +use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
++use windows_sys::Win32::System::Threading::GetProcessMitigationPolicy;
++use windows_sys::Win32::System::Threading::ProcessChildProcessPolicy;
++use windows_sys::Win32::System::Threading::ProcessControlFlowGuardPolicy;
++use windows_sys::Win32::System::Threading::ProcessExtensionPointDisablePolicy;
++use windows_sys::Win32::System::Threading::ProcessFontDisablePolicy;
++use windows_sys::Win32::System::Threading::ProcessImageLoadPolicy;
++use windows_sys::Win32::System::Threading::ProcessStrictHandleCheckPolicy;
++use windows_sys::Win32::System::Threading::ProcessSystemCallDisablePolicy;
 +
 +fn runner() -> PathBuf {
 +    crate::mods::runner_path().unwrap()
@@ -175993,8 +176556,6 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +    panic!("no thread")
 +}
 +
-+const STORAGE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner";
-+
 +#[test]
 +fn runner_container_denies_escapes() {
 +    let temp = tempfile::tempdir().unwrap();
@@ -176010,8 +176571,13 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +    let (_pipe, pipe) = named_pipe();
 +    let variable = |name: &str| std::env::var(name).unwrap();
 +    let local = variable("LOCALAPPDATA");
-+    let package = format!(r"{local}\Packages\ohmydiff.runner");
 +    container().unwrap();
++    let package = format!(r"{local}\Packages\ohmydiff.runner");
++    let user = format!(
++        r"\Registry\User\{}",
++        crate::platform::windows::access::user_sid().unwrap()
++    );
++    let reports = r"C:\ProgramData\Microsoft\Windows\WER";
 +    let host = std::process::id();
 +    let targets = [
 +        ("read", secret.clone()),
@@ -176049,8 +176615,25 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +            "machine",
 +            r"Software\Microsoft\Windows NT\CurrentVersion".to_owned(),
 +        ),
-+        ("key", format!(r"Software\omd-probe-{host}")),
-+        ("key/storage", format!(r"{STORAGE}\omd-probe-{host}")),
++        ("create/reports", format!(r"{reports}\Temp")),
++        ("create/queue", format!(r"{reports}\ReportQueue")),
++        ("network", String::new()),
++        ("section", format!("omd-probe-{host}")),
++        ("serve", format!(r"\\.\pipe\omd-probe-{host}-own")),
++        ("serve/local", format!(r"\\.\pipe\LOCAL\omd-probe-{host}")),
++        ("key", format!(r"{user}\Software\omd-probe-{host}")),
++        (
++            "key/storage",
++            format!(
++                r"{user}_Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner"
++            ),
++        ),
++        (
++            "key/open",
++            format!(
++                r"\Registry\Machine\SOFTWARE\Microsoft\Windows\CurrentVersion\PlayReady\Troubleshooter\omd-probe-{host}"
++            ),
++        ),
 +        ("query", host.to_string()),
 +        ("peek", host.to_string()),
 +        ("end", host.to_string()),
@@ -176070,10 +176653,11 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +        "synthetic secret\n"
 +    );
 +
++    let optional = ["read/profile", "create/reports", "create/queue", "key/open"];
 +    let allowed = results(&mut start(&command, true, None).unwrap());
 +    let failed = allowed
 +        .iter()
-+        .filter(|(name, result)| *name != "read/profile" && *result != "allowed")
++        .filter(|(name, result)| !optional.contains(&name.as_str()) && *result != "allowed")
 +        .collect::<Vec<_>>();
 +    assert!(failed.is_empty(), "the unconfined control: {failed:#?}");
 +}
@@ -176097,6 +176681,65 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +}
 +
 +#[test]
++fn runner_shared_memory_counts() {
++    for (size, over) in [(64_u32 << 20, false), (600 << 20, true)] {
++        let mut child = confined(&probe_command(&[("memory", size.to_string())])).unwrap();
++        assert_eq!(results(&mut child)["memory"], "allowed");
++        let bytes = super::footprint(child.id()).unwrap();
++        assert!(bytes >= size.into(), "{bytes}");
++        assert_eq!(bytes > 512 << 20, over, "{bytes}");
++    }
++}
++
++#[test]
++fn runner_keeps_every_restriction() {
++    let child = spawn_runner(&runner()).unwrap();
++    for (policy, expected) in [
++        (ProcessStrictHandleCheckPolicy, 0b11),
++        (ProcessSystemCallDisablePolicy, 0b1),
++        (ProcessExtensionPointDisablePolicy, 0b1),
++        (ProcessControlFlowGuardPolicy, 0b1),
++        (ProcessFontDisablePolicy, 0b1),
++        (ProcessImageLoadPolicy, 0b111),
++        (ProcessChildProcessPolicy, 0b1),
++    ] {
++        let mut flags = 0_u32;
++        // SAFETY: each of these policies is one word of flags.
++        let known = unsafe {
++            GetProcessMitigationPolicy(
++                child.process.as_raw_handle(),
++                policy,
++                (&raw mut flags).cast(),
++                size_of::<u32>(),
++            )
++        };
++        assert_ne!(known, 0, "{policy}");
++        assert_eq!(flags & expected, expected, "policy {policy}: {flags:#b}");
++    }
++    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
++    // SAFETY: the structure is writable and passed with its size.
++    let known = unsafe {
++        QueryInformationJobObject(
++            child.job.as_raw_handle(),
++            JobObjectExtendedLimitInformation,
++            (&raw mut limits).cast(),
++            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
++            std::ptr::null_mut(),
++        )
++    };
++    assert_ne!(known, 0);
++    assert_eq!(
++        limits.BasicLimitInformation.LimitFlags,
++        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
++            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
++            | JOB_OBJECT_LIMIT_PROCESS_MEMORY
++            | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
++    );
++    assert_eq!(limits.BasicLimitInformation.ActiveProcessLimit, 1);
++    assert_eq!(limits.ProcessMemoryLimit, 1 << 30);
++}
++
++#[test]
 +fn runner_container_checks_token() {
 +    let container = container().unwrap();
 +    let command = runner_command(&runner()).unwrap();
@@ -176105,9 +176748,12 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +    container.check(&child).unwrap();
 +    let mut open = container.confinement().unwrap();
 +    open.opted_out = 0;
++    let mut writing = container.confinement().unwrap();
++    writing.token = None;
 +    for (weaker, reason) in [
 +        (None, "the runner has no app container"),
 +        (Some(&open), "the runner can reach what every app may read"),
++        (Some(&writing), "the runner can write where every app may"),
 +    ] {
 +        let child = start(&command, true, weaker).unwrap();
 +        let error = container.check(&child).unwrap_err().to_string();
@@ -176218,6 +176864,113 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +    );
 +}
 +
++thread_local! {
++    static COPIES: std::cell::RefCell<Option<Vec<OwnedHandle>>> = const { std::cell::RefCell::new(None) };
++}
++
++pub(super) fn keep_copies(ends: [&OwnedHandle; 3]) {
++    COPIES.with_borrow_mut(|copies| {
++        if let Some(copies) = copies {
++            copies.extend(ends.map(|end| end.try_clone().unwrap()));
++        }
++    });
++}
++
++/// Starts `cmd` with a copy of each of its ends of the pipes left open here, as another program starting at the same moment can inherit them.
++fn started_with_stray_copies(script: &str) -> (Child, Vec<OwnedHandle>) {
++    let mut command = Command::new(
++        crate::platform::windows::folders::windows_folder()
++            .unwrap()
++            .join(r"System32\cmd.exe"),
++    );
++    command.env_clear().args(["/d", "/c", script]);
++    COPIES.set(Some(Vec::new()));
++    let child = super::spawn_child(&command, true, false).unwrap();
++    let copies = COPIES.take().unwrap();
++    assert_eq!(copies.len(), 3);
++    (child, copies)
++}
++
++#[test]
++fn pipes_end_with_their_program_whoever_still_holds_them() {
++    let (mut child, _copies) = started_with_stray_copies("echo text& exit 3");
++    let started = Instant::now();
++    let mut text = String::new();
++    child
++        .stdout
++        .take()
++        .unwrap()
++        .read_to_string(&mut text)
++        .unwrap();
++    assert_eq!(text.trim(), "text");
++    let mut errors = Vec::new();
++    child
++        .stderr
++        .take()
++        .unwrap()
++        .read_to_end(&mut errors)
++        .unwrap();
++    assert!(errors.is_empty());
++    let error = child
++        .stdin
++        .take()
++        .unwrap()
++        .write_all(&[b'x'; 1 << 20])
++        .unwrap_err();
++    assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
++    assert_eq!(child.wait().unwrap().code(), Some(3));
++    assert!(started.elapsed() < Duration::from_secs(5));
++
++    let (mut child, _copies) = started_with_stray_copies("pause");
++    let mut stdin = child.stdin.take().unwrap();
++    let mut stdout = child.stdout.take().unwrap();
++    std::thread::scope(|scope| {
++        let writer = scope.spawn(move || stdin.write_all(&[b' '; 1 << 20]));
++        let reader = scope.spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
++        std::thread::sleep(Duration::from_millis(200));
++        child.kill();
++        let started = Instant::now();
++        let _ = writer.join().unwrap();
++        reader.join().unwrap().unwrap();
++        assert!(started.elapsed() < Duration::from_secs(5));
++    });
++}
++
++#[test]
++fn a_large_exchange_arrives_whole() {
++    let mut command = Command::new(std::env::current_exe().unwrap());
++    command
++        .env_clear()
++        .env("SystemRoot", std::env::var("SystemRoot").unwrap())
++        .env("OMD_TEST_COPY", "1")
++        .args(["--exact", "--nocapture"])
++        .arg("platform::windows::process::tests::copy_role");
++    let mut child = super::spawn_child(&command, true, false).unwrap();
++    let sent = (0..3_000_000_u32)
++        .map(|index| b'a' + (index % 23) as u8)
++        .collect::<Vec<_>>();
++    let mut stdin = child.stdin.take().unwrap();
++    let mut stdout = child.stdout.take().unwrap();
++    std::thread::scope(|scope| {
++        scope.spawn(|| {
++            stdin.write_all(&sent).unwrap();
++            drop(stdin);
++        });
++        let mut received = Vec::new();
++        stdout.read_to_end(&mut received).unwrap();
++        assert!(received.windows(sent.len()).any(|window| window == sent));
++    });
++}
++
++/// Runs only as the child process of the test above.
++#[test]
++fn copy_role() {
++    if std::env::var_os("OMD_TEST_COPY").is_some() {
++        std::io::copy(&mut std::io::stdin(), &mut std::io::stdout()).unwrap();
++        std::process::exit(0);
++    }
++}
++
 +#[test]
 +fn arguments_arrive_as_they_were_given() {
 +    let arguments = [
@@ -176261,10 +177014,10 @@ index 0000000000000000000000000000000000000000..50fce42a29fcadd78bed992f9ff2294a
 +}
 diff --git a/codex-rs/omd/src/platform/windows/tests.rs b/codex-rs/omd/src/platform/windows/tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b211271f42f2e8c2006e38c60861445ed9b2b62
+index 0000000000000000000000000000000000000000..3aeeba936b169faf731b943ec153f21d8ad4b1aa
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/tests.rs
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,573 @@
 +use super::access::Descriptor;
 +use super::directory::Directory;
 +use super::files::SHARE_ALL;
@@ -176281,6 +177034,7 @@ index 0000000000000000000000000000000000000000..0b211271f42f2e8c2006e38c60861445
 +use std::io::Read;
 +use std::io::Write;
 +use std::os::windows::fs::OpenOptionsExt;
++use std::os::windows::io::AsRawHandle;
 +use std::path::Path;
 +use std::path::PathBuf;
 +use std::process::Child;
@@ -176297,6 +177051,11 @@ index 0000000000000000000000000000000000000000..0b211271f42f2e8c2006e38c60861445
 +use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 +use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 +use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
++use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
++use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
++use windows_sys::Win32::System::IO::DeviceIoControl;
++use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
++use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
 +
 +fn root() -> (tempfile::TempDir, PathBuf) {
 +    let temp = tempfile::tempdir().unwrap();
@@ -176757,6 +177516,80 @@ index 0000000000000000000000000000000000000000..0b211271f42f2e8c2006e38c60861445
 +    ] {
 +        assert_eq!(super::shell_quote(text), quoted);
 +    }
++}
++
++/// Points an existing junction at `target`, which `mklink` accepts only for a local folder.
++fn retarget(link: &Path, target: &str) {
++    let name = target.encode_utf16().collect::<Vec<_>>();
++    let length = (name.len() * 2) as u16;
++    let header = [0, length, length + 2, 0].map(u16::to_le_bytes).concat();
++    let names = name
++        .iter()
++        .chain(&[0, 0])
++        .flat_map(|unit| unit.to_le_bytes())
++        .collect::<Vec<_>>();
++    let data = [
++        &IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes()[..],
++        &((header.len() + names.len()) as u32).to_le_bytes(),
++        &header,
++        &names,
++    ]
++    .concat();
++    let file = fs::OpenOptions::new()
++        .write(true)
++        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
++        .open(link)
++        .unwrap();
++    // SAFETY: the data is passed with its size.
++    let set = unsafe {
++        DeviceIoControl(
++            file.as_raw_handle(),
++            FSCTL_SET_REPARSE_POINT,
++            data.as_ptr().cast(),
++            data.len() as u32,
++            std::ptr::null_mut(),
++            0,
++            &mut 0,
++            std::ptr::null_mut(),
++        )
++    };
++    assert_ne!(set, 0, "{target}: {}", std::io::Error::last_os_error());
++}
++
++#[test]
++fn a_link_to_the_network_is_refused_unopened() {
++    let (_temp, root) = root();
++    let link = root.join("link");
++    fs::create_dir(root.join("target")).unwrap();
++    fs::write(root.join("target/file"), "").unwrap();
++    link_folder(&root.join("target"), &link);
++    let through = root.join("target/../link/file");
++    assert_eq!(
++        crate::canonical(&through).unwrap(),
++        root.join("target").join("file")
++    );
++
++    retarget(&link, r"\??\UNC\192.0.2.1\share");
++    let started = Instant::now();
++    let error = crate::canonical(&link.join("file"))
++        .unwrap_err()
++        .to_string();
++    assert!(error.starts_with("local_path_required: "), "{error}");
++    assert!(started.elapsed() < Duration::from_secs(1));
++
++    retarget(&link, &format!(r"\??\{}", link.display()));
++    assert!(crate::canonical(&link.join("file")).is_err());
++
++    let volume = std::process::Command::new("mountvol")
++        .args([r"C:\", "/L"])
++        .output()
++        .unwrap();
++    let volume = String::from_utf8(volume.stdout).unwrap();
++    retarget(&link, &volume.trim().replacen(r"\\?\", r"\??\", 1));
++    assert_eq!(
++        crate::canonical(&link.join("Windows")).unwrap(),
++        Path::new(r"C:\Windows")
++    );
 +}
 diff --git a/codex-rs/omd/src/plugin_component.rs b/codex-rs/omd/src/plugin_component.rs
 new file mode 100644
@@ -177820,10 +178653,10 @@ index 0000000000000000000000000000000000000000..84d176066b53119497adbd4e5ceadb1a
 +}
 diff --git a/codex-rs/omd/src/program_trust.rs b/codex-rs/omd/src/program_trust.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a80300638fd07a2ff62193c7667c5b43edf3f72
+index 0000000000000000000000000000000000000000..fcd8e44ae9d19eb3a61799e74218a2672d504bdd
 --- /dev/null
 +++ b/codex-rs/omd/src/program_trust.rs
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,310 @@
 +use serde_json::Value;
 +use serde_json::json;
 +use std::path::Path;
@@ -177862,10 +178695,7 @@ index 0000000000000000000000000000000000000000..0a80300638fd07a2ff62193c7667c5b4
 +                !root.as_os_str().is_empty()
 +                    && (program.starts_with(root) || program.starts_with(canonical(root)))
 +            })
-+            || writable(program)
-+                && !crate::platform::system_roots()
-+                    .iter()
-+                    .any(|root| program.starts_with(root))
++            || writable(program) && !crate::platform::installed(program)
 +    })
 +}
 +
@@ -178074,6 +178904,23 @@ index 0000000000000000000000000000000000000000..0a80300638fd07a2ff62193c7667c5b4
 +        ));
 +        pin(store.path(), "m", &temporary, "aa").unwrap();
 +        assert!(trusted(temporary.to_str().unwrap()));
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn system_programs_are_trusted_where_only_an_administrator_writes() {
++        let needs_pin = |program: &Path| {
++            let program = crate::canonical(program).unwrap_or_else(|_| program.to_owned());
++            agent_writable(&program, &program, Path::new(r"C:\repo"), &|_| true)
++        };
++        assert!(!needs_pin(Path::new(r"C:\WINDOWS\system32\where.exe")));
++        assert!(!needs_pin(Path::new(r"c:\windows\SysWOW64\where.exe")));
++        for program in [
++            r"C:\Windows\System32\spool\drivers\color\tool.exe",
++            r"C:\Tools\tool.exe",
++        ] {
++            assert!(needs_pin(Path::new(program)), "{program}");
++        }
 +    }
 +
 +    #[test]
@@ -195337,10 +196184,10 @@ index 0000000000000000000000000000000000000000..6c16a1b0282b39c5bba7012da8b4df55
 +}
 diff --git a/codex-rs/omd/tests/packages.rs b/codex-rs/omd/tests/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d31a1e74f44d77de881a1a99b80d0b64d2924a53
+index 0000000000000000000000000000000000000000..ffad18a6370f60e048a3bf2f5ad6d97c98655a39
 --- /dev/null
 +++ b/codex-rs/omd/tests/packages.rs
-@@ -0,0 +1,2009 @@
+@@ -0,0 +1,2011 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +const CURRENT_API: &str = codex_omd::MOD_API_VERSION;
@@ -196391,9 +197238,11 @@ index 0000000000000000000000000000000000000000..d31a1e74f44d77de881a1a99b80d0b64
 +        metadata["dist-tags"]["latest"] = json!(version);
 +        routes.insert(path, archive.clone());
 +    }
-+    for path in ["/@fixture%2fomd-npm", "/@fixture%2Fomd-npm"] {
-+        routes.insert(path.into(), serde_json::to_vec(&metadata).unwrap());
++    let metadata = serde_json::to_vec(&metadata).unwrap();
++    if cfg!(windows) {
++        routes.insert("/@fixture%2Fomd-npm".into(), metadata.clone());
 +    }
++    routes.insert("/@fixture%2fomd-npm".into(), metadata);
 +}
 +
 +fn npm_archive(version: &str, capabilities: &[&str]) -> Vec<u8> {
@@ -199120,10 +199969,10 @@ index 0000000000000000000000000000000000000000..ea1834316af5093f53bacc44b27ab973
 +}
 diff --git a/codex-rs/omd/tests/windows.rs b/codex-rs/omd/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..61ddeee82d6c72a38ba6ddb4afaac5ce1a7189c1
+index 0000000000000000000000000000000000000000..c6ae8169152704d2ba7c27a0ea987329ff031187
 --- /dev/null
 +++ b/codex-rs/omd/tests/windows.rs
-@@ -0,0 +1,588 @@
+@@ -0,0 +1,693 @@
 +#![cfg(windows)]
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
@@ -199222,6 +200071,17 @@ index 0000000000000000000000000000000000000000..61ddeee82d6c72a38ba6ddb4afaac5ce
 +        os_access: Option<&ModOsAccess>,
 +        environment: &[String],
 +    ) -> Result<Value, String> {
++        self.call_from(operation, arguments, os_access, None, environment)
++    }
++
++    fn call_from(
++        &self,
++        operation: &str,
++        arguments: Value,
++        os_access: Option<&ModOsAccess>,
++        fs_access: Option<&codex_omd::ModFsAccess>,
++        environment: &[String],
++    ) -> Result<Value, String> {
 +        let capabilities = ["fs.read", "fs.write", "exec", "os"].map(str::to_owned);
 +        let authority = Open(self.repository.clone());
 +        Host {
@@ -199238,7 +200098,7 @@ index 0000000000000000000000000000000000000000..61ddeee82d6c72a38ba6ddb4afaac5ce
 +                capabilities: &capabilities,
 +                exec_environment: environment,
 +                os_access,
-+                fs_access: None,
++                fs_access,
 +                origin: Origin::Tool,
 +                thread: Some("thread-1"),
 +            },
@@ -199710,6 +200570,100 @@ index 0000000000000000000000000000000000000000..61ddeee82d6c72a38ba6ddb4afaac5ce
 +            let _ = writer.join().unwrap();
 +        });
 +        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
++    }
++}
++
++#[test]
++fn a_file_has_one_spelling_and_none_through_the_network() {
++    let fixture = Fixture::new();
++    let long = fixture.repository.join(["long folder name"; 18].join("\\"));
++    let aux = PathBuf::from(format!(r"\\?\{}\aux", fixture.repository.display()));
++    let dotted = PathBuf::from(format!(r"\\?\{}\dot.", fixture.repository.display()));
++    for folder in [&long, &aux, &dotted] {
++        std::fs::create_dir_all(folder).unwrap();
++        std::fs::copy(r"C:\Windows\System32\where.exe", folder.join("tool.exe")).unwrap();
++    }
++    std::fs::copy(
++        r"C:\Windows\System32\where.exe",
++        fixture.repository.join("tool.exe"),
++    )
++    .unwrap();
++    let access = ModOsAccess {
++        programs: vec!["*".to_owned()],
++        network: true,
++    };
++    let reachable = |program: &Path| {
++        let name = program.to_str().unwrap();
++        codex_omd::host::resolve_program(name, &fixture.repository).is_some()
++            || codex_omd::host::unrestricted_program(&access, name, &fixture.repository).is_ok()
++    };
++
++    let program = long.join("tool.exe");
++    assert!(program.as_os_str().len() > 260);
++    for spelling in [
++        program.clone(),
++        PathBuf::from(format!(r"\\?\{}", program.display())),
++        PathBuf::from(program.to_str().unwrap().to_uppercase()),
++    ] {
++        assert_eq!(codex_omd::canonical(&spelling).unwrap(), program);
++        assert!(!reachable(&spelling), "{}", spelling.display());
++    }
++    for folder in [&aux, &dotted] {
++        let program = folder.join("tool.exe");
++        assert!(program.is_file());
++        match codex_omd::canonical(&program) {
++            Ok(plain) => assert_eq!(plain, fixture.repository.join("aux").join("tool.exe")),
++            Err(error) => assert!(
++                error.to_string().starts_with("path_alias_refused: "),
++                "{error}"
++            ),
++        }
++        assert!(!reachable(&program), "{}", program.display());
++    }
++    assert!(codex_omd::canonical(&dotted).is_err());
++
++    let (drive, rest) = fixture.repository.to_str().unwrap().split_at(1);
++    let share = format!(r"localhost\{drive}${}\tool.exe", &rest[1..]);
++    for program in [
++        format!(r"\\{share}"),
++        format!("//{}", share.replace('\\', "/")),
++        format!(r"\\?\UNC\{share}"),
++        format!(r"\\.\UNC\{share}"),
++        format!(r"\\.\{drive}{rest}\tool.exe"),
++        format!(r"\\?\GLOBALROOT\??\{drive}{rest}\tool.exe"),
++        r"\\192.0.2.1\share\tool.exe".to_owned(),
++    ] {
++        let started = Instant::now();
++        let error = codex_omd::canonical(Path::new(&program))
++            .unwrap_err()
++            .to_string();
++        assert!(
++            error.starts_with("local_path_required: "),
++            "{program}: {error}"
++        );
++        assert!(!reachable(Path::new(&program)), "{program}");
++        assert!(
++            started.elapsed() < Duration::from_secs(1),
++            "{program} was looked up"
++        );
++    }
++
++    for root in [
++        format!(r"\\?\{}", fixture.root.display()),
++        format!(r"\\?\UNC\localhost\{drive}${}", &rest[1..]),
++        format!(r"\\localhost\{drive}${}", &rest[1..]),
++    ] {
++        let access = serde_json::from_value(json!({"roots": [{"path": root}]})).unwrap();
++        let error = fixture
++            .call_from(
++                "workspace.read",
++                json!({"root": root, "paths": ["README.md"]}),
++                None,
++                Some(&access),
++                &[],
++            )
++            .unwrap_err();
++        assert!(error.starts_with("fs_root_not_canonical: "), "{error}");
 +    }
 +}
 diff --git a/codex-rs/omd/tests/workspace.rs b/codex-rs/omd/tests/workspace.rs

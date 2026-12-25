@@ -6,6 +6,7 @@ use crate::platform::windows::access::reclaim;
 use crate::platform::windows::access::sid_text;
 use crate::platform::windows::access::token;
 use crate::platform::windows::access::token_information;
+use crate::platform::windows::check;
 use crate::platform::windows::folders::known_folder;
 use crate::platform::windows::folders::shell_path;
 use crate::platform::windows::folders::windows_folder;
@@ -30,6 +31,9 @@ use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::Foundation::ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION;
 use windows_sys::Win32::Foundation::WAIT_ABANDONED;
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+use windows_sys::Win32::Security::CreateRestrictedToken;
+use windows_sys::Win32::Security::CreateWellKnownSid;
+use windows_sys::Win32::Security::DISABLE_MAX_PRIVILEGE;
 use windows_sys::Win32::Security::FreeSid;
 use windows_sys::Win32::Security::Isolation::CreateAppContainerProfile;
 use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
@@ -37,17 +41,29 @@ use windows_sys::Win32::Security::Isolation::GetAppContainerFolderPath;
 use windows_sys::Win32::Security::PSID;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Security::SECURITY_CAPABILITIES;
+use windows_sys::Win32::Security::SECURITY_MAX_SID_SIZE;
+use windows_sys::Win32::Security::SID_AND_ATTRIBUTES;
 use windows_sys::Win32::Security::TOKEN_APPCONTAINER_INFORMATION;
+use windows_sys::Win32::Security::TOKEN_ASSIGN_PRIMARY;
+use windows_sys::Win32::Security::TOKEN_DUPLICATE;
 use windows_sys::Win32::Security::TOKEN_GROUPS;
+use windows_sys::Win32::Security::TOKEN_QUERY;
 use windows_sys::Win32::Security::TokenAppContainerSid;
 use windows_sys::Win32::Security::TokenCapabilities;
 use windows_sys::Win32::Security::TokenIsAppContainer;
+use windows_sys::Win32::Security::TokenRestrictedSids;
 use windows_sys::Win32::Security::TokenSecurityAttributes;
+use windows_sys::Win32::Security::WRITE_RESTRICTED;
+use windows_sys::Win32::Security::WinNullSid;
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
 use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_PROCESS_MEMORY;
 use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION;
+use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows_sys::Win32::System::Registry::RegDeleteTreeW;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::OpenProcessToken;
 use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY;
 use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY;
 use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY;
@@ -57,6 +73,7 @@ use windows_sys::Win32::System::Threading::WaitForSingleObject;
 use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
 
 const PACKAGE: &str = "ohmydiff.runner";
+const STORAGE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner";
 const LOW_PRIVILEGE: &str = "WIN://NOALLAPPPKG";
 const ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
 const MEMORY_BACKSTOP: usize = 1 << 30;
@@ -88,6 +105,7 @@ pub(super) struct Confinement {
     no_children: u32,
     mitigations: u64,
     descriptor: Descriptor,
+    pub(super) token: Option<OwnedHandle>,
 }
 
 impl Confinement {
@@ -194,16 +212,26 @@ impl Container {
         Ok(shell_path(path))
     }
 
-    /// Closes the package's whole folder, whose `AC` part Windows opens to every runner.
+    /// Takes away the folder and the registry key Windows gives a package, which would outlive its runners.
     fn close_storage(&self) -> io::Result<()> {
         let folder = self.folder()?;
         let package = folder
             .parent()
             .filter(|package| package.file_name().is_some_and(|name| name == PACKAGE))
             .unwrap_or(&folder);
-        close(package).map_err(|error| {
-            unavailable(format!("{} stays open to mods: {error}", package.display()))
-        })
+        let open = |place: std::path::Display<'_>, error: io::Error| {
+            unavailable(format!("{place} stays open to mods: {error}"))
+        };
+        close(package).map_err(|error| open(package.display(), error))?;
+        let key = terminated(STORAGE)?;
+        // SAFETY: the name ends in a NUL.
+        match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) } {
+            0 | ERROR_FILE_NOT_FOUND => Ok(()),
+            code => Err(open(
+                Path::new(STORAGE).display(),
+                io::Error::from_raw_os_error(code as i32),
+            )),
+        }
     }
 
     pub(super) fn confinement(&self) -> io::Result<Confinement> {
@@ -218,6 +246,7 @@ impl Container {
             no_children: 1,
             mitigations: MITIGATIONS,
             descriptor: Descriptor::private("", "GA")?,
+            token: Some(write_restricted()?),
         })
     }
 
@@ -242,6 +271,13 @@ impl Container {
         // SAFETY: the class fills this structure.
         if unsafe { (*capabilities.as_ptr().cast::<TOKEN_GROUPS>()).GroupCount } != 0 {
             return Err(unavailable("the runner has a capability".to_owned()));
+        }
+        let restricting = token_information(&token, TokenRestrictedSids).map_err(failed)?;
+        // SAFETY: the class fills this structure.
+        if unsafe { (*restricting.as_ptr().cast::<TOKEN_GROUPS>()).GroupCount } != 1 {
+            return Err(unavailable(
+                "the runner can write where every app may".to_owned(),
+            ));
         }
         let mark = LOW_PRIVILEGE
             .encode_utf16()
@@ -290,6 +326,44 @@ impl Drop for Turn {
     fn drop(&mut self) {
         // SAFETY: this thread took the mutex and still holds it.
         unsafe { ReleaseMutex(self.0.as_raw_handle()) };
+    }
+}
+
+/// The user's own token, except that it can write only what nobody is granted; Windows leaves a few places writable to every container.
+fn write_restricted() -> io::Result<OwnedHandle> {
+    let mut nobody = [0_u32; SECURITY_MAX_SID_SIZE as usize / size_of::<u32>()];
+    let mut size = SECURITY_MAX_SID_SIZE;
+    let (mut own, mut restricted) = (null_mut(), null_mut());
+    // SAFETY: the buffer holds any SID, and each success returns a new handle, owned here.
+    unsafe {
+        check(CreateWellKnownSid(
+            WinNullSid,
+            null_mut(),
+            nobody.as_mut_ptr().cast(),
+            &mut size,
+        ))?;
+        check(OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
+            &mut own,
+        ))?;
+        let own = OwnedHandle::from_raw_handle(own);
+        let nobody = SID_AND_ATTRIBUTES {
+            Sid: nobody.as_mut_ptr().cast(),
+            Attributes: 0,
+        };
+        check(CreateRestrictedToken(
+            own.as_raw_handle(),
+            DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED,
+            0,
+            null(),
+            0,
+            null(),
+            1,
+            &nobody,
+            &mut restricted,
+        ))?;
+        Ok(OwnedHandle::from_raw_handle(restricted))
     }
 }
 

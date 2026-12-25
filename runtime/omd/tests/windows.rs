@@ -96,6 +96,17 @@ impl Fixture {
         os_access: Option<&ModOsAccess>,
         environment: &[String],
     ) -> Result<Value, String> {
+        self.call_from(operation, arguments, os_access, None, environment)
+    }
+
+    fn call_from(
+        &self,
+        operation: &str,
+        arguments: Value,
+        os_access: Option<&ModOsAccess>,
+        fs_access: Option<&codex_omd::ModFsAccess>,
+        environment: &[String],
+    ) -> Result<Value, String> {
         let capabilities = ["fs.read", "fs.write", "exec", "os"].map(str::to_owned);
         let authority = Open(self.repository.clone());
         Host {
@@ -112,7 +123,7 @@ impl Fixture {
                 capabilities: &capabilities,
                 exec_environment: environment,
                 os_access,
-                fs_access: None,
+                fs_access,
                 origin: Origin::Tool,
                 thread: Some("thread-1"),
             },
@@ -584,5 +595,99 @@ fn snapshots_never_follow_links() {
             let _ = writer.join().unwrap();
         });
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn a_file_has_one_spelling_and_none_through_the_network() {
+    let fixture = Fixture::new();
+    let long = fixture.repository.join(["long folder name"; 18].join("\\"));
+    let aux = PathBuf::from(format!(r"\\?\{}\aux", fixture.repository.display()));
+    let dotted = PathBuf::from(format!(r"\\?\{}\dot.", fixture.repository.display()));
+    for folder in [&long, &aux, &dotted] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::copy(r"C:\Windows\System32\where.exe", folder.join("tool.exe")).unwrap();
+    }
+    std::fs::copy(
+        r"C:\Windows\System32\where.exe",
+        fixture.repository.join("tool.exe"),
+    )
+    .unwrap();
+    let access = ModOsAccess {
+        programs: vec!["*".to_owned()],
+        network: true,
+    };
+    let reachable = |program: &Path| {
+        let name = program.to_str().unwrap();
+        codex_omd::host::resolve_program(name, &fixture.repository).is_some()
+            || codex_omd::host::unrestricted_program(&access, name, &fixture.repository).is_ok()
+    };
+
+    let program = long.join("tool.exe");
+    assert!(program.as_os_str().len() > 260);
+    for spelling in [
+        program.clone(),
+        PathBuf::from(format!(r"\\?\{}", program.display())),
+        PathBuf::from(program.to_str().unwrap().to_uppercase()),
+    ] {
+        assert_eq!(codex_omd::canonical(&spelling).unwrap(), program);
+        assert!(!reachable(&spelling), "{}", spelling.display());
+    }
+    for folder in [&aux, &dotted] {
+        let program = folder.join("tool.exe");
+        assert!(program.is_file());
+        match codex_omd::canonical(&program) {
+            Ok(plain) => assert_eq!(plain, fixture.repository.join("aux").join("tool.exe")),
+            Err(error) => assert!(
+                error.to_string().starts_with("path_alias_refused: "),
+                "{error}"
+            ),
+        }
+        assert!(!reachable(&program), "{}", program.display());
+    }
+    assert!(codex_omd::canonical(&dotted).is_err());
+
+    let (drive, rest) = fixture.repository.to_str().unwrap().split_at(1);
+    let share = format!(r"localhost\{drive}${}\tool.exe", &rest[1..]);
+    for program in [
+        format!(r"\\{share}"),
+        format!("//{}", share.replace('\\', "/")),
+        format!(r"\\?\UNC\{share}"),
+        format!(r"\\.\UNC\{share}"),
+        format!(r"\\.\{drive}{rest}\tool.exe"),
+        format!(r"\\?\GLOBALROOT\??\{drive}{rest}\tool.exe"),
+        r"\\192.0.2.1\share\tool.exe".to_owned(),
+    ] {
+        let started = Instant::now();
+        let error = codex_omd::canonical(Path::new(&program))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("local_path_required: "),
+            "{program}: {error}"
+        );
+        assert!(!reachable(Path::new(&program)), "{program}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{program} was looked up"
+        );
+    }
+
+    for root in [
+        format!(r"\\?\{}", fixture.root.display()),
+        format!(r"\\?\UNC\localhost\{drive}${}", &rest[1..]),
+        format!(r"\\localhost\{drive}${}", &rest[1..]),
+    ] {
+        let access = serde_json::from_value(json!({"roots": [{"path": root}]})).unwrap();
+        let error = fixture
+            .call_from(
+                "workspace.read",
+                json!({"root": root, "paths": ["README.md"]}),
+                None,
+                Some(&access),
+                &[],
+            )
+            .unwrap_err();
+        assert!(error.starts_with("fs_root_not_canonical: "), "{error}");
     }
 }

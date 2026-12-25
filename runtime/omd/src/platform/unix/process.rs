@@ -10,6 +10,8 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(crate) type Pipe = fs::File;
+
 pub(crate) struct Child {
     pid: libc::pid_t,
     session: bool,

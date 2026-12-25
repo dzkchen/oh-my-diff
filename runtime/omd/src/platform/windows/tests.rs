@@ -14,6 +14,7 @@ use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
@@ -30,6 +31,11 @@ use windows_sys::Win32::Security::Authorization::SDDL_REVISION_1;
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
 
 fn root() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
@@ -490,4 +496,78 @@ fn shell_quote_leaves_plain_paths_and_quotes_the_rest() {
     ] {
         assert_eq!(super::shell_quote(text), quoted);
     }
+}
+
+/// Points an existing junction at `target`, which `mklink` accepts only for a local folder.
+fn retarget(link: &Path, target: &str) {
+    let name = target.encode_utf16().collect::<Vec<_>>();
+    let length = (name.len() * 2) as u16;
+    let header = [0, length, length + 2, 0].map(u16::to_le_bytes).concat();
+    let names = name
+        .iter()
+        .chain(&[0, 0])
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect::<Vec<_>>();
+    let data = [
+        &IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes()[..],
+        &((header.len() + names.len()) as u32).to_le_bytes(),
+        &header,
+        &names,
+    ]
+    .concat();
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(link)
+        .unwrap();
+    // SAFETY: the data is passed with its size.
+    let set = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_REPARSE_POINT,
+            data.as_ptr().cast(),
+            data.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut 0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(set, 0, "{target}: {}", std::io::Error::last_os_error());
+}
+
+#[test]
+fn a_link_to_the_network_is_refused_unopened() {
+    let (_temp, root) = root();
+    let link = root.join("link");
+    fs::create_dir(root.join("target")).unwrap();
+    fs::write(root.join("target/file"), "").unwrap();
+    link_folder(&root.join("target"), &link);
+    let through = root.join("target/../link/file");
+    assert_eq!(
+        crate::canonical(&through).unwrap(),
+        root.join("target").join("file")
+    );
+
+    retarget(&link, r"\??\UNC\192.0.2.1\share");
+    let started = Instant::now();
+    let error = crate::canonical(&link.join("file"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("local_path_required: "), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    retarget(&link, &format!(r"\??\{}", link.display()));
+    assert!(crate::canonical(&link.join("file")).is_err());
+
+    let volume = std::process::Command::new("mountvol")
+        .args([r"C:\", "/L"])
+        .output()
+        .unwrap();
+    let volume = String::from_utf8(volume.stdout).unwrap();
+    retarget(&link, &volume.trim().replacen(r"\\?\", r"\??\", 1));
+    assert_eq!(
+        crate::canonical(&link.join("Windows")).unwrap(),
+        Path::new(r"C:\Windows")
+    );
 }
