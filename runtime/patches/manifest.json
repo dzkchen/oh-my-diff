@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "4554f8d0985fa0325007834dab30f597c53235cc7b00bd295ddc8d854ca05360"
+    "sha256": "42c69646324c4efc7fc0f5674d1d3c018a1dfeedfb5d4f6d88493ecd42bc8b5b"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -755,7 +755,7 @@
     },
     "codex-rs/core/src/session/rollout_reconstruction.rs": {
       "before": "daf5c506807e50c3f92fb843a3debd8afcef537e0eff2d244e90cc3474538b7d",
-      "after": "982e89f92bfa4c3595d1df9f131c8045180d6e51a167564700623ddac1fe3ffe"
+      "after": "b77573ea6ad23ebf2c33e4d7ec028e3a3c83f05f0776a7a6b7e64073a7365eae"
     },
     "codex-rs/core/src/session/rollout_reconstruction_tests.rs": {
       "before": "95b16cb53a7cd2779d18d4ac6a64a7f96a4bb1e44bab5e888fbf792a569e2c2d",
@@ -799,7 +799,7 @@
     },
     "codex-rs/core/src/session/turn.rs": {
       "before": "a9e38316acef4cc72f221bf1068795dc01e7291404058526571c53e1294bab54",
-      "after": "c8b11ac0785a930480eb2172a46f854c9e99cdd2ecc280b488c691d1c1e70c5d"
+      "after": "864f8b806747621c017b3f055703fe94fd6d3d2183f435a06275ee7ace844e99"
     },
     "codex-rs/core/src/session/turn_context.rs": {
       "before": "d97171ea5b4214b3e0928f70f5cb30d7e2f6e0ad61d509142afe05500bc5a8d6",
@@ -1147,7 +1147,7 @@
     },
     "codex-rs/core/tests/suite/provider_switch.rs": {
       "before": null,
-      "after": "a417096fae64183bcaec6476cc85e854c8d8c2fa390c307e32bbd7a4e2c66f71"
+      "after": "52940a253eb09a28bf42f43cd34c87285c4cb9e0d8949b5adf4094bc10b6cce2"
     },
     "codex-rs/core/tests/suite/realtime_conversation.rs": {
       "before": "3524909eea47e28185101ee7b64dfa0855d2e937357a83b9b1ed85fe507aa78e",
@@ -1651,7 +1651,7 @@
     },
     "codex-rs/omd/runner/src/crypto.rs": {
       "before": null,
-      "after": "625203b0cae3db50a805860159d07f9b54982ff98627c5d327b30e3336235692"
+      "after": "a0ebe3968be928855c4b22775705cd99b9b727b94c2f530fe6b405a7d93abad4"
     },
     "codex-rs/omd/runner/src/dispatch.js": {
       "before": null,
@@ -1659,11 +1659,15 @@
     },
     "codex-rs/omd/runner/src/main.rs": {
       "before": null,
-      "after": "be1a5d53e2ed6bbe1a7bf8c6a0cae2d0618d8fe49bb9f1fbe0418bb456512a74"
+      "after": "4d72615c3da6a2e17df82cd2826fbdbfa5fd204997e9d125f2951ed2a6ce532c"
     },
     "codex-rs/omd/runner/src/step.js": {
       "before": null,
       "after": "9c021867fcfc269b666d4f02a65f274f568662ad53034c9b7e0b522f33cedd16"
+    },
+    "codex-rs/omd/runner/src/wipe.rs": {
+      "before": null,
+      "after": "516646e15a6955f4605cd737f845c1be461be98c27dc47946062808bbad0e655"
     },
     "codex-rs/omd/sandbox/Cargo.toml": {
       "before": null,
@@ -1835,7 +1839,7 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "6c614d9f080f00d144b13a9ceeb74fec60f748df3a1e9b728a93834fb0968650"
+      "after": "32c1d54a0311d96e49d08c38fff0cd46ceebabe5811e2ec76b64d290dac87478"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
@@ -1843,7 +1847,7 @@
     },
     "codex-rs/omd/src/mods/bridge.rs": {
       "before": null,
-      "after": "5069a9e5d32f010cb90eb1cd15fb6ee2ca9841ee791b16369c251324ca742a14"
+      "after": "55e09d45902d591650c9a1e7ae8d43d712758db2c7b3eef7682caacb7b6786a4"
     },
     "codex-rs/omd/src/mods/chain.rs": {
       "before": null,
@@ -1871,7 +1875,7 @@
     },
     "codex-rs/omd/src/mods/package_manager.rs": {
       "before": null,
-      "after": "f6cb9566a195cd227b38d812a7fe97cfb7626da5da4a49a727fb55b6a1e3b432"
+      "after": "ff5716d40508e8500c84bd612ea9b8a813426434fd3b86284577d2c0af338f80"
     },
     "codex-rs/omd/src/mods/packages.rs": {
       "before": null,
@@ -1887,7 +1891,7 @@
     },
     "codex-rs/omd/src/mods/process_tests.rs": {
       "before": null,
-      "after": "c4443ba4ffeb021dc21e8f3978be2bb8c0505ad54d066225d10e952f7d02c336"
+      "after": "a5352455f84e6197b53f3f029d544401ba47d07765504f8a2b6a777b475e6b9d"
     },
     "codex-rs/omd/src/mods/reload_tests.rs": {
       "before": null,
@@ -1903,7 +1907,7 @@
     },
     "codex-rs/omd/src/mods/store.rs": {
       "before": null,
-      "after": "4165fd3d552ec2c01b318a70e285cfaf25a221a05e65b16623e96810031c6e05"
+      "after": "741f0a653ad2b317a3074fad2eb6d622b76b012169eebbf48078fea5e0bbca98"
     },
     "codex-rs/omd/src/mods/view.rs": {
       "before": null,
@@ -2039,11 +2043,11 @@
     },
     "codex-rs/omd/tests/mods.rs": {
       "before": null,
-      "after": "46a12e4f8c2ca6f2b40eb9d92f21bbb45817ad048a6fc350398d5b2235ced989"
+      "after": "08590c339b7cd1b3ad8d105af284b80a1fae11e0e4ae93cf048cf56032c44cc3"
     },
     "codex-rs/omd/tests/packages.rs": {
       "before": null,
-      "after": "e3e7787acf765adb8c505a0f4a94fc06499d7228b28561a1d23abe3f25966196"
+      "after": "c5b90864d095a1261041067d650881ff55b069aca2952d745673cc148299649b"
     },
     "codex-rs/omd/tests/review_bridge.rs": {
       "before": null,
@@ -2175,7 +2179,7 @@
     },
     "codex-rs/tui/src/app.rs": {
       "before": "a27552776bed9ce172df44ceda471f78237ab548718974b0bcdcb3308f542dc2",
-      "after": "6faea1a3e547c8d305e12b85b13e179a16f21b665c1af95057f429abdaf1c3c0"
+      "after": "6984ce8e452ebe775b1096a04a3547716c13cd1f83ea1f12e00b2d71c82c6fa8"
     },
     "codex-rs/tui/src/app/agent_center_tests.rs": {
       "before": "f27eedb56ff1e9b106df436bf4a9194f249c74986f3250c1b389d167d2454f95",
@@ -3219,7 +3223,7 @@
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,
-      "after": "1e5c19fc4cfe8da3277d07e294db6a7c5103cfb166b563fb17ddb6a61bae7cf2"
+      "after": "4ba9096eec6f11613e94ed62703743a38e87910349e1e127479f233809ffb2e6"
     },
     "codex-rs/tui/src/mod_surface_tests.rs": {
       "before": null,
@@ -3259,7 +3263,7 @@
     },
     "codex-rs/tui/src/omd.rs": {
       "before": null,
-      "after": "d50ac81dcb44fdef101b0b753a19f4f19952da17dc818a5df1c824bbf7b9d65a"
+      "after": "8f6b0add0e54ce504250372addb37f28d47869e84f7f4007eb0cdb8f2e7b8085"
     },
     "codex-rs/tui/src/pager_overlay/transcript.rs": {
       "before": "59ddb8a306ce0001be2e9a4dca6521394d88a58c784afb9334c1881c6ae65ffc",

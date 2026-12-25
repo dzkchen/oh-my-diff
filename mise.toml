@@ -5,7 +5,7 @@ git-cliff = "2.14.2"
 node = "24.22.1"
 
 [tasks."check:changed"]
-description = "Run portable checks and changed test files; --list previews, --base REF changes the comparison"
+description = "Run portable checks and the changed and related tests; --list previews, --base REF changes the comparison"
 run = "python3 scripts/check_changed.py"
 
 [tasks."dev:check"]
