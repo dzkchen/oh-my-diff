@@ -46,7 +46,7 @@ Change settings in `/mods`.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `secrets` | all 13 secret rules | Secret rules to apply (list below) |
+| `secrets` | all 21 secret rules | Secret rules to apply (list below) |
 | `pii` | `[]` | Personal data rules: `email`, `phone`, `ipv4`, `ipv6`, `card`, `us_ssn` |
 | `scopes` | `prompt`, `context`, `tools`, `replies` | Text to scan: your prompts, instructions and context, tool calls and output, earlier replies |
 | `paths` | `off` | When a shell command names a sensitive path: `ask`, `deny` or `off`. Secrets in its output are redacted either way |
@@ -55,7 +55,9 @@ Change settings in `/mods`.
 | `unscanned` | `allow` | `deny` refuses requests that carry images, audio or files, which are never scanned |
 
 The `secrets` rules: `private_key`, `aws_access_key`, `github_token`, `gitlab_token`, `slack_token`, `stripe_key`,
-`ai_api_key`, `google_api_key`, `npm_token`, `jwt`, `bearer_token`, `url_credentials`, `assigned_secret`.
+`ai_api_key`, `google_api_key`, `npm_token`, `huggingface_token`, `sendgrid_key`, `google_oauth_token`, `pypi_token`,
+`shopify_token`, `digitalocean_token`, `webhook_secret`, `twilio_key`, `jwt`, `bearer_token`, `url_credentials`,
+`assigned_secret`. If you saved your own `secrets` list, add the rules you want from this one.
 
 The default `sensitive_paths`: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_dsa*`,
 `id_ecdsa*`, `id_ed25519*`, `.ssh/`, `.gnupg/`, `.aws/credentials`, `.docker/config.json`, `.kube/config`,
@@ -72,8 +74,12 @@ The default `sensitive_paths`: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.p
   `TEST_PASSWORD`) or that start with one of those words. UUIDs and other real-looking values are still redacted.
 - It finds only what its rules match. It can miss secrets with no known prefix, split or encoded values and unquoted
   word-only passwords. Passwords passed as command flags, such as `curl -u user:pass` or `mysql -pPASS`, and quoted
-  passphrases with spaces aren't matched. Values that are file paths, such as `GOOGLE_APPLICATION_CREDENTIALS=/path/key.json`,
+  passphrases with spaces aren't matched. A name with a suffix after its keyword is matched only for `prod`, `production`,
+  `staging`, `dev`, `development`, `old`, `new` and Rails' `secret_key_base`, so `DB_PASSWORD_PROD=` is redacted and
+  settings such as `TOKEN_TTL_SECONDS=864000` are kept. Values that are file paths, such as `GOOGLE_APPLICATION_CREDENTIALS=/path/key.json`,
   are kept so the model can use the path. It can also redact harmless text, such as `1.2.3.4` with `ipv4` on.
+  In very long text sent in pieces, the rest of an unbroken URL-safe base64 run of more than 1,000 characters can be
+  removed as the tail of a Google token.
 - Images, audio and files are never scanned. With `unscanned` set to `deny`, requests carrying them are refused.
   The mod can't inspect provider-side tools, other mods' network calls or processes you already allowed.
 - The path check reads command text only. It misses paths built at run time. Globs and brace lists that could name a
