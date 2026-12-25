@@ -186,7 +186,7 @@ function load(api: ModAPI): State {
     : { batches: 0, absorbed: 0, deduplicated: 0, overflowed: 0, saved_bytes: 0, recent: [] };
 }
 
-const save = (api: ModAPI, state: State) => api.state.set(state as unknown as Json);
+const save = (api: ModAPI, state: State) => api.state.set(state);
 
 export default function activate(api: ModAPI) {
   api.replace('tool_batch', batch => {
@@ -199,7 +199,7 @@ export default function activate(api: ModAPI) {
       else groups.set(key, [call]);
     }
     const merge = [...groups.values()].filter(calls => calls.length >= 2).slice(0, MERGES)
-      .map(calls => ({ call_ids: calls.map(call => call.call_id), tool: 'batch', arguments: { batch: batch.batch_id, calls: calls as unknown as Json }, success_per_call: true }));
+      .map(calls => ({ call_ids: calls.map(call => call.call_id), tool: 'batch', arguments: { batch: batch.batch_id, calls: calls }, success_per_call: true }));
     return merge.length ? { merge } : null;
   });
 

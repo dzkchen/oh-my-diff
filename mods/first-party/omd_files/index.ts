@@ -1,4 +1,4 @@
-import type { CommandResult, Json, KeyContext, ModAPI, TerminalClient, TerminalComponent, TerminalPatch, TerminalSpan } from '../../api.d.ts';
+import type { CommandResult, KeyContext, ModAPI, TerminalClient, TerminalComponent, TerminalPatch, TerminalSpan } from '../../api.d.ts';
 
 type Entry = [string, boolean];
 type Tab = { dir: string; sel: Record<string, string> };
@@ -107,7 +107,7 @@ export default function activate(api: ModAPI) {
     const before = JSON.stringify(state);
     const result = change(state);
     if (state.view) fit(state.view);
-    if (JSON.stringify(state) !== before) api.state.set(state as unknown as Json);
+    if (JSON.stringify(state) !== before) api.state.set(state);
     return result;
   };
   const root = () => api.session().root;
@@ -283,7 +283,7 @@ export default function activate(api: ModAPI) {
 
   const ranked = (): { paths: string[]; error?: string } => {
     try {
-      const result = api.services.call('omd.frecency', 'rank', { query: '' }) as { paths?: string[] };
+      const result = api.services.call<{ paths?: string[] }>('omd.frecency', 'rank', { query: '' });
       return { paths: (result.paths ?? []).filter(item => typeof item === 'string').slice(0, RECENT) };
     } catch (error) {
       if (!(error instanceof Error)) throw error;
@@ -478,7 +478,7 @@ export default function activate(api: ModAPI) {
   const placed = () => {
     try {
       api.services.call('omd.workspace', 'register', { id: 'files', title: 'Files', site: SITE, order: 20 });
-      const listed = api.services.call('omd.workspace', 'panels', null) as { panels?: { id: string }[] };
+      const listed = api.services.call<{ panels?: { id: string }[] }>('omd.workspace', 'panels', null);
       return Boolean(listed.panels?.some(panel => panel.id === 'files'));
     } catch (error) {
       if (!(error instanceof Error)) throw error;

@@ -1,4 +1,4 @@
-import type { Json, ModAPI, RouteInfo, ToolSpec } from '../../api.d.ts';
+import type { Json, ModAPI, ToolSpec } from '../../api.d.ts';
 
 type Spec = { role: string; prompt: string; workspace?: 'read_only' | 'isolated_worktree'; tools?: string[]; route?: string };
 type Sections = { notes: Record<string, string>; memories: Record<string, string>; skills: Record<string, string>; agents: Record<string, Spec> };
@@ -209,13 +209,13 @@ export default function activate(api: ModAPI) {
   const publish = (update: Partial<Mirror>) => {
     const current = mirror();
     const id = thread();
-    api.state.set({ ...current, ...(current.thread === id ? {} : { version: 0, sections: empty(), vars: {} }), thread: id, ...update } as unknown as Json);
+    api.state.set({ ...current, ...(current.thread === id ? {} : { version: 0, sections: empty(), vars: {} }), thread: id, ...update });
   };
-  const save = (record: ReturnType<typeof harness>, value: Harness) => api.host.call('store.put', { key: 'harness', value: value as unknown as Exclude<Json, null>, expected_revision: record.revision, scope: 'thread' });
+  const save = (record: ReturnType<typeof harness>, value: Harness) => api.host.call('store.put', { key: 'harness', value: value, expected_revision: record.revision, scope: 'thread' });
 
   const commit = (record: ReturnType<typeof harness>, sections: Sections, entry: Harness['log'][number]) => {
     const stale = api.host.call('store.get', { key: `harness.v${entry.version}`, scope: 'thread' });
-    api.host.call('store.put', { key: `harness.v${entry.version}`, value: sections as unknown as Exclude<Json, null>, expected_revision: stale?.revision ?? null, scope: 'thread' });
+    api.host.call('store.put', { key: `harness.v${entry.version}`, value: sections, expected_revision: stale?.revision ?? null, scope: 'thread' });
     save(record, { version: entry.version, pending: null, log: [...record.value.log, entry].slice(-KEEP_VERSIONS) });
     const expired = api.host.call('store.get', { key: `harness.v${entry.version - KEEP_VERSIONS}`, scope: 'thread' });
     if (expired) api.host.call('store.delete', { key: `harness.v${entry.version - KEEP_VERSIONS}`, expected_revision: expired.revision, scope: 'thread' });
@@ -226,7 +226,7 @@ export default function activate(api: ModAPI) {
     return diff(effective(before), change);
   };
 
-  api.on('start', () => api.state.set({ base: merged(layer('user'), layer('repository')), thread: thread(), version: 0, sections: empty(), vars: {} } as unknown as Json));
+  api.on('start', () => api.state.set({ base: merged(layer('user'), layer('repository')), thread: thread(), version: 0, sections: empty(), vars: {} }));
   api.on('resume', () => {
     const record = harness();
     const vars = api.host.call('store.get', { key: 'vars', scope: 'thread' })?.value as unknown as Record<string, Kept> | undefined;
@@ -271,7 +271,7 @@ export default function activate(api: ModAPI) {
     const previous = api.host.call('store.get', { key, scope: 'thread' });
     if (!previous) api.host.call('store.put', { key, value: envelope, expected_revision: null, scope: 'thread' });
     else if (JSON.stringify(previous.value) !== encoded) throw new Error('variable_digest_mismatch');
-    const written = api.host.call('store.put', { key: 'vars', value: next as unknown as Exclude<Json, null>, expected_revision: registry?.revision ?? null, scope: 'thread' });
+    const written = api.host.call('store.put', { key: 'vars', value: next, expected_revision: registry?.revision ?? null, scope: 'thread' });
     publish({ vars: { ...vars, [value.name]: kept } });
     const revisionOf = (name: string) => {
       const listed = api.host.tryCall('store.list', { prefix: name, limit: 1, scope: 'thread' });
@@ -296,11 +296,11 @@ export default function activate(api: ModAPI) {
       || await sha256(envelope.value) !== indexed.sha256 || envelope.sha256 !== indexed.sha256
       || envelope.chars !== envelope.value.length || envelope.chars !== indexed.chars
       || JSON.stringify(envelope.sources) !== JSON.stringify(indexed.sources)) throw new Error(`variable_provenance_invalid: ${name}`);
-    return envelope as unknown as Json;
+    return envelope;
   });
 
   const route = (requested: unknown, role: 'worker') => {
-    const routes = api.host.call('routes.list', null) as RouteInfo[];
+    const routes = api.host.call('routes.list', null);
     const name = requested ?? api.settings.route;
     const selected = name ? routes.find(item => item.name === name) : routes.find(item => item.roles.includes(role) && item.available);
     if (!selected || !selected.available || !selected.roles.includes(role)) throw new Error(`route_unavailable: ${String(name ?? 'no available worker route')}`);
@@ -323,10 +323,10 @@ export default function activate(api: ModAPI) {
     if (!text(value.handle, 128)) throw new Error('agent_invalid: handle required');
     const handle = value.handle;
     switch (value.action) {
-      case 'wait': return api.host.call('agents.wait', { handle, consume: true }) as unknown as Json;
-      case 'result': return api.host.call('agents.result', { handle, consume: true }) as unknown as Json;
+      case 'wait': return api.host.call('agents.wait', { handle, consume: true });
+      case 'result': return api.host.call('agents.result', { handle, consume: true });
       case 'cancel': return api.host.call('agents.cancel', { handle });
-      case 'integrate': return api.host.call('workspace.integrate', { handle }) as unknown as Json;
+      case 'integrate': return api.host.call('workspace.integrate', { handle });
       case 'message':
         if (!text(value.message, 8000)) throw new Error('agent_invalid: message required');
         return api.host.call('agents.message', { handle, message: value.message });
@@ -341,8 +341,8 @@ export default function activate(api: ModAPI) {
 
   tool({ name: 'harness', description: 'Show the session harness: version, notes, memories, skills, agent specs, pending refinement and history.', parameters: schema({}) }, () => {
     const record = harness();
-    return { policy, version: record.value.version, sections: effective(snapshot(record.value.version)) as unknown as Json,
-      pending: record.value.pending as unknown as Json, log: record.value.log as unknown as Json };
+    return { policy, version: record.value.version, sections: effective(snapshot(record.value.version)),
+      pending: record.value.pending, log: record.value.log };
   });
 
   tool({ name: 'refine', description: 'Propose 1-4 session harness changes {section: notes|memories|skills|agents, name, value (null removes)} with a reason and evidence references. The user applies them unless the refine policy is auto.', parameters: schema({ changes: { type: 'array', maxItems: 4, items: { type: 'object' } }, reason: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' }, maxItems: 8 } }, ['changes', 'reason', 'evidence']) }, (value): Json => {
@@ -382,7 +382,7 @@ export default function activate(api: ModAPI) {
     if (action === 'promote' && (target === 'project' || target === 'personal')) {
       const scope = target === 'project' ? 'repository' : 'user';
       const session = snapshot(record.value.version);
-      const changes = SECTIONS.flatMap(section => Object.entries(session[section]).map(([name, value]) => ({ section, name, value }) as Change));
+      const changes = SECTIONS.flatMap(section => Object.entries(session[section]).map(([name, value]) => ({ section, name, value })));
       const current = api.host.call('store.get', { key: 'harness', scope });
       const stored = (current?.value as unknown as Sections | undefined) ?? empty();
       const next = merged(applied(stored, changes));
@@ -390,7 +390,7 @@ export default function activate(api: ModAPI) {
       if (!changed.length) return { display: `The ${target} harness already matches this session.` };
       const confirmed = api.host.call('terminal.prompt', { kind: 'confirm', title: `Promote the session harness to ${target} scope?`, message: `Future sessions ${target === 'project' ? 'in this repository' : 'for this user'} will receive these changes; other stored entries stay:\n${changed.join('\n')}`.slice(0, 2000) });
       if (confirmed.status !== 'accepted') return { display: 'Promotion declined.' };
-      api.host.call('store.put', { key: 'harness', value: next as unknown as Exclude<Json, null>, expected_revision: current?.revision ?? null, scope });
+      api.host.call('store.put', { key: 'harness', value: next, expected_revision: current?.revision ?? null, scope });
       publish({ base: merged(layer('user'), layer('repository')) });
       return { display: `Promoted session harness v${record.value.version} to ${target} scope. Remove it with omd store reset --mod omd_programmable_context --scope ${scope}.` };
     }

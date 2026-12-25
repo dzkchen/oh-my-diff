@@ -155,7 +155,7 @@ function load(api: ModAPI): State {
 function save(api: ModAPI, state: State, entry?: Entry) {
   const recent = entry ? [entry, ...state.recent].slice(0, RECENT) : state.recent;
   const loops = Object.fromEntries(Object.entries(state.loops).slice(-LOOP_KEYS));
-  api.state.set({ ...state, recent, loops } as unknown as Json);
+  api.state.set({ ...state, recent, loops });
 }
 
 function record(api: ModAPI, content: Record<string, Json>, tool: string) {
@@ -202,7 +202,7 @@ export default function activate(api: ModAPI) {
       return next(e);
     }
     const result = await next({ ...e, arguments: fix.value });
-    const evidence = record(api, { stage: 'schema', tool: e.tool, call_id: e.call_id, original: e.arguments, raw: e.raw_arguments, corrected: fix.value, changes: fix.changes as unknown as Json }, e.tool);
+    const evidence = record(api, { stage: 'schema', tool: e.tool, call_id: e.call_id, original: e.arguments, raw: e.raw_arguments, corrected: fix.value, changes: fix.changes }, e.tool);
     const outcome = result.success ? 'ran' : /^tool_arguments_invalid: /.test(result.output) ? 'rejected' : 'failed';
     const after = load(api);
     save(api, {

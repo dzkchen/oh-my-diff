@@ -120,7 +120,7 @@ export default function activate(api: ModAPI) {
   const spares = typeof api.settings.fallback_models === 'string' ? api.settings.fallback_models.split(',').map(query => query.trim()).filter(Boolean) : [];
   const retrying = api.settings.retry_after_limit === true;
   const current = () => api.state.get() as State | null ?? {};
-  const save = (state: State) => api.state.set(state as Json);
+  const save = (state: State) => api.state.set(state);
   const fallback = (text: string) => {
     api.host.tryCall('terminal.notice', { text, kind: 'warning', placement: 'toast', id: 'fallback' });
     api.host.tryCall('terminal.notice', { text, kind: 'warning', placement: 'transcript' });
@@ -158,7 +158,7 @@ export default function activate(api: ModAPI) {
     const now = Date.now();
     remember(value => {
       const known = value.windows?.[id];
-      return known && known.used === used && known.resets === resets && now - known.at < RECHECK_MS ? null : { ...value, windows: { ...value.windows, [id]: { used, resets, at: now } } };
+      return known?.used === used && known.resets === resets && now - known.at < RECHECK_MS ? null : { ...value, windows: { ...value.windows, [id]: { used, resets, at: now } } };
     });
   });
 
@@ -235,7 +235,7 @@ export default function activate(api: ModAPI) {
   const settle = (handle: string, outcome: Outcome, deliver = true) => {
     const state = current();
     const task = state.tasks?.[handle];
-    if (!task || task.status !== 'running' || outcome.status === 'running') return;
+    if (task?.status !== 'running' || outcome.status === 'running') return;
     let next: Task;
     if (outcome.status === 'completed') {
       const consumed = api.host.tryCall('agents.result', { handle, consume: true });
@@ -412,7 +412,7 @@ export default function activate(api: ModAPI) {
     if (!task?.held) return { status: 'refused', error: `${handle || 'No handle'} is not a finished worktree task waiting to be integrated` };
     const applied = api.host.tryCall('workspace.integrate', { handle });
     if (!applied.ok) return { status: 'refused', error: applied.error };
-    if (applied.value.status === 'refused') return { status: 'refused', error: 'The contract still lacks required receipts', missing: applied.value.missing as unknown as Json };
+    if (applied.value.status === 'refused') return { status: 'refused', error: 'The contract still lacks required receipts', missing: applied.value.missing };
     api.host.tryCall('agents.cancel', { handle });
     save({ ...state, tasks: { ...state.tasks, [handle]: { ...task, held: false } } });
     return { handle, status: 'integrated', changed_paths: applied.value.changed_paths, candidate_sha256: applied.value.candidate_sha256 };

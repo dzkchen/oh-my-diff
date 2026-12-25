@@ -83,7 +83,7 @@ const segments = (cmd: string) => cmd.split(/&&|\|\||;|\n/).map(part => part.tri
 export default function activate(api: ModAPI) {
   const cap = Math.min(Math.max(Math.round(Number(api.settings.max_continuations ?? 2)) || 0, 0), 2);
   const load = (): State => ({ ...fresh(), ...(api.state.get() as Partial<State> | null) });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
 
   const forget = (state: State, path: string) => {
     state.added = state.added.filter(entry => entry !== path);

@@ -35,7 +35,7 @@ const PLAIN: Record<string, string> = {
 };
 const labelOf = (name: string, property?: Property) => property?.title ?? name.replace(/_/g, ' ');
 const word = (value: string) => /^\S{1,128}$/.test(value);
-const strings = (value: Json | undefined) => Array.isArray(value) && value.every(entry => typeof entry === 'string') ? value as string[] : null;
+const strings = (value: Json | undefined) => Array.isArray(value) && value.every(entry => typeof entry === 'string') ? value : null;
 const SUPPORT: Record<string, string> = { experimental: 'Experimental', reviewed_candidate: 'Reviewed candidate' };
 const compare = (a: string, b: string) => {
   const [x, y] = [a.toLowerCase(), b.toLowerCase()];
@@ -70,7 +70,7 @@ const LISTED = { fields: [...FIELDS, 'overrides', 'maintainer', 'contributes'] a
 export default function activate(api: ModAPI) {
   let warmed: { [K in Warmed]?: HostTryResult<K> } = {};
   const take = <K extends Warmed>(operation: K) => {
-    const ready = warmed[operation] as HostTryResult<K> | undefined;
+    const ready = warmed[operation];
     delete warmed[operation];
     return ready;
   };
@@ -148,7 +148,7 @@ export default function activate(api: ModAPI) {
   const scoped = (state: Saved, item: Pick<PackageState, 'id' | 'scope'> & ({ own: boolean } | Pick<PackageState, 'overrides'>)) => state.only[key(item)] ?? ('own' in item ? item.own : owns(item)) ? { target: 'terminal' as const } : {};
   const newest = (entry: PackageCatalogEntry | undefined) => entry?.versions.find(item => !item.blocked)?.version ?? '';
   const find = (state: Saved, argument: string) => state.packages.find(matches(argument));
-  const parse = (property: Property, text: string, current: Json | undefined): Json | undefined => {
+  const parse = (property: Property, text: string): Json | undefined => {
     if (property.type === 'boolean') return text === 'true';
     if (property.type === 'number') return text.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined;
     if (property.type === 'array' && !/^[[{]/.test(text.trim())) return text.split(',').map(part => part.trim()).filter(Boolean);
@@ -166,7 +166,7 @@ export default function activate(api: ModAPI) {
     const property = item && properties(item).find(([entry]) => entry === name)?.[1];
     if (!item || !property) return { ...state, notice: 'That setting is unavailable' };
     const text = property.choices === 'routes' && rest.join(' ') === UNSET ? '' : rest.join(' ');
-    const value = parse(property, text, item.settings?.[name]);
+    const value = parse(property, text);
     const label = labelOf(name, property);
     if (value === undefined) return { ...state, notice: property.type === 'number' ? `Enter a number for ${label}, like 5` : `Enter JSON for ${label}, like ${property.type === 'array' ? '[]' : '{}'}` };
     const target = scoped(state, item);
@@ -435,7 +435,7 @@ export default function activate(api: ModAPI) {
     return shown.ok ? null : { display: `/mods is unavailable: ${shown.error}` };
   };
   const store = (state: Saved) => {
-    api.uiState.set({ ...state, packages: [] } as unknown as Json);
+    api.uiState.set({ ...state, packages: [] });
     return state;
   };
   const presenting = (target: PackageState, state: Saved) => show(details(target, store(state)));
@@ -530,8 +530,8 @@ export default function activate(api: ModAPI) {
     const area = input.client?.welcome;
     const card = welcome(input.identity, Math.min(56, area?.columns ?? input.client?.columns ?? 56), area === undefined ? Infinity : area?.rows ?? 0);
     const fits = card.length >= 2;
-    if (!done && phase === 'fresh' && fits !== Boolean(welcomed)) api.state.set({ ...remembered(), welcomed: fits } as Json);
-    if (!done && welcomed && phase && phase !== 'fresh') api.state.set({ ...remembered(), welcomed: false, onboarded: true } as Json);
+    if (!done && phase === 'fresh' && fits !== Boolean(welcomed)) api.state.set({ ...remembered(), welcomed: fits });
+    if (!done && welcomed && phase && phase !== 'fresh') api.state.set({ ...remembered(), welcomed: false, onboarded: true });
     if (done || phase !== 'fresh') return null;
     return { sites: { welcome: { mode: 'wrap', components: [{ type: 'slot' }, ...card] } } };
   });

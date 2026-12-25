@@ -89,7 +89,7 @@ export default function activate(api: ModAPI) {
     cache: null, continuation: null, masked: {}, kept: [], pinned: [], calls: {}, visible: [], advances: 0, continues: 0, hidden_bytes: 0, pending_bytes: 0, last_saved_bytes: 0,
     ...(api.state.get() as Partial<State> | null ?? {}),
   });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
   const lookup = (callId: string) => load().calls[callId] ?? null;
 
   const cold = (state: State) => {

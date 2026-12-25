@@ -29,7 +29,7 @@ export default function activate(api: ModAPI) {
   const fit = (text: string, max: number) => [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
   const store = (patch: Partial<Saved>) => {
     const next = { ...saved(), ...patch };
-    api.state.set(next as unknown as Json);
+    api.state.set(next);
     api.host.tryCall('events.publish', { channel: 'routes', data: { profiles: next.accounts.slice(0, MODELS).map(({ name, model, billing, available }) => ({ name, model, billing, available })), current: next.current, pending: next.pending, notice: next.notice } });
   };
   const shared = (key: string) => {
@@ -37,11 +37,11 @@ export default function activate(api: ModAPI) {
     return got.ok && got.value ? { value: got.value.value, revision: got.value.revision } : { value: null, revision: null };
   };
   const quotas = () => ({ quota: (shared('quota').value ?? {}) as unknown as Record<string, Quota> });
-  const update = <T,>(key: string, change: (value: T | null) => T) => {
+  const update = <T extends Exclude<Json, null>>(key: string, change: (value: T | null) => T) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const { value, revision } = shared(key);
       const next = change(value as T | null);
-      if (api.host.tryCall('store.put', { key, value: next as unknown as Exclude<Json, null>, expected_revision: revision, scope: 'user' }).ok) return next;
+      if (api.host.tryCall('store.put', { key, value: next, expected_revision: revision, scope: 'user' }).ok) return next;
     }
     return null;
   };
@@ -99,7 +99,7 @@ export default function activate(api: ModAPI) {
     if (provider !== PROVIDER) return null;
     const ours = routes.filter(route => route.provider === PROVIDER);
     const route = ours.find(route => route.model === model);
-    if (route) api.state.set({ ...saved(), current: route.name, ours: true } as unknown as Json);
+    if (route) api.state.set({ ...saved(), current: route.name, ours: true });
     return route ? { route: route.name } : null;
   });
   const publish = (only?: string) => {
@@ -120,7 +120,7 @@ export default function activate(api: ModAPI) {
         ...signed ? {} : { detail: `its sign-in is missing; run /profile refresh ${account.name}` } };
       if (api.host.tryCall('routes.status', { route: account.name, ...status }).ok) published.set(account.name, { ...status, checked_at: now });
     }
-    if (published.size) api.state.set({ ...saved(), accounts: saved().accounts.map(account => ({ ...account, status: published.get(account.name) ?? account.status })) } as unknown as Json);
+    if (published.size) api.state.set({ ...saved(), accounts: saved().accounts.map(account => ({ ...account, status: published.get(account.name) ?? account.status ?? null })) });
   };
   const load = () => {
     refresh();
@@ -171,7 +171,7 @@ export default function activate(api: ModAPI) {
     const key = JSON.stringify(seen);
     if (!seen.length || (last?.windows === key && last.profile !== current)) return;
     const quota = remember(all => { all[account.name] = { windows: seen, at: Date.now() }; });
-    api.state.set({ ...saved(), seen: { profile: account.name, windows: key }, ...quota ? { quota } : {} } as unknown as Json);
+    api.state.set({ ...saved(), seen: { profile: account.name, windows: key }, ...quota ? { quota } : {} });
     if (account.profile && last?.windows !== key) publish(account.name);
   });
   api.on('terminal', () => {

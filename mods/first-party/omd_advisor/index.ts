@@ -95,9 +95,9 @@ export default function activate(api: ModAPI) {
     const state = current();
     return object(state.reference) ? state as unknown as Receipt : null;
   };
-  const save = (receipt: Receipt) => api.state.set({ ...current(), ...receipt } as unknown as Json);
+  const save = (receipt: Receipt) => api.state.set({ ...current(), ...receipt });
   const watching = (): Observer => ({ status: 'idle', reason: '', handle: '', turn: '', candidate: '', sha256: '', excerpt: '', notes: [], seen: [], dropped: 0, cost: null, inspect: null, ...(object(current().observer) ? current().observer as Partial<Observer> : {}) });
-  const keep = (observer: Partial<Observer>) => api.state.set({ ...current(), observer: { ...watching(), ...observer } } as unknown as Json);
+  const keep = (observer: Partial<Observer>) => api.state.set({ ...current(), observer: { ...watching(), ...observer } });
   const sameModel = () => {
     if (!route || api.settings.skip_same_model === false) return null;
     const routes = api.host.tryCall('routes.list', null);
@@ -188,12 +188,12 @@ export default function activate(api: ModAPI) {
     if (!receipt) return { status: 'no_review', ...modes };
     const scoped = api.host.tryCall('evidence.read', { reference: receipt.reference, max_bytes: 1 });
     const { brief: _, watch: __, consulted: ___, observer: ____, ...shown } = receipt as Receipt & { watch?: Json; consulted?: Json; observer?: Json };
-    return scoped.ok ? { ...shown, ...modes } as unknown as Json : { status: 'unavailable_in_this_context', reason: scoped.error };
+    return scoped.ok ? { ...shown, ...modes } : { status: 'unavailable_in_this_context', reason: scoped.error };
   };
   api.tool({ name: 'status', description: 'Read typed advisor findings and exact review provenance for this thread. Advice does not constitute final approval.', parameters: { type: 'object', properties: {}, additionalProperties: false } }, visible);
   api.tool({ name: 'ask', description: 'Ask the independent advisor for a second opinion on a consequential decision, a stalled attempt or before declaring completion. Advice is advisory; you decide what to adopt.', parameters: { type: 'object', properties: { question: { type: 'string', maxLength: 2000 }, draft: { type: 'string', maxLength: 4000, description: 'Your plan or claimed result with its validation and remaining risks' }, files: { type: 'array', items: { type: 'string' }, maxItems: 4 } }, additionalProperties: false } }, value => {
     const input = object(value) ? value : {};
-    const text = (key: string) => typeof input[key] === 'string' ? input[key] as string : '';
+    const text = (key: string) => typeof input[key] === 'string' ? input[key] : '';
     const paths = Array.isArray(input.files) ? input.files.filter(relative).slice(0, 4) : [];
     return consult('ask', [['Question', text('question') || 'General review of the current task and direction.', 1200], ...(text('draft') ? [['Lead draft (unverified)', text('draft'), 1800] as Section] : []), ...(paths.length && share.has('files') ? [['Files', () => files(paths), 1500] as Section] : [])]);
   });
@@ -220,7 +220,7 @@ export default function activate(api: ModAPI) {
     if (trigger) { watch.repeats = 0; delete watch.failures[call]; }
     if (trigger && !cooling) { consulted[call] = now; watch.at = now; }
     watch.consulted = consulted;
-    api.state.set({ ...current(), watch } as unknown as Json);
+    api.state.set({ ...current(), watch });
     if (!trigger || cooling) return null;
     const advice = consult(trigger, [['Triggering tool call', `${event.tool} ${[...JSON.stringify(event.arguments)].slice(0, 400).join('')}\n${failed ? 'failed' : 'succeeded'}; output ends:\n${[...(event.tail ?? event.text)].slice(-1500).join('')}`, 2000]]);
     return { append: clip(`Independent advisor (${trigger}, advisory): ${advice}`, 4000) };
@@ -263,7 +263,7 @@ export default function activate(api: ModAPI) {
   };
   const reviewEnd = async (event: AgentEnd) => {
     const receipt = prior();
-    if (!receipt || receipt.status !== 'reviewing' || receipt.handle !== event.handle) return;
+    if (receipt?.status !== 'reviewing' || receipt.handle !== event.handle) return;
     if (event.status !== 'completed' || typeof event.text !== 'string' || typeof event.sha256 !== 'string') {
       receipt.status = 'incomplete'; receipt.reason = safe(event.error ?? event.status);
       api.host.tryCall('agents.cancel', { handle: event.handle });
@@ -289,7 +289,7 @@ export default function activate(api: ModAPI) {
     const submitted = api.host.tryCall('receipts.submit', { kind: 'advisor_review', candidate_sha256: receipt.candidate, agent: event.handle, evidence: { reference: `native-thread:${event.handle}`, sha256: event.sha256 }, outcome: receipt.findings.some(finding => finding.severity === 'blocking') ? 'fail' : 'pass', findings: receipt.findings.map(({ key: _, ...finding }) => finding) });
     receipt.status = submitted.ok ? 'recorded' : 'denied';
     receipt.reason = submitted.ok ? '' : safe(submitted.error);
-    receipt.ledger = submitted.ok ? submitted.value as unknown as Json : null;
+    receipt.ledger = submitted.ok ? submitted.value : null;
     receipt.present = api.host.tryCall('workspace.fingerprint', { expected: receipt.candidate }).ok;
     api.host.tryCall('agents.cancel', { handle: event.handle });
     save(receipt);

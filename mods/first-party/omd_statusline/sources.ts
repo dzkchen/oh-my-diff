@@ -109,7 +109,7 @@ export function ansi(output: string): TerminalSpan[] {
   let last = 0;
   for (const match of line.matchAll(pattern)) {
     text += line.slice(last, match.index);
-    last = match.index! + match[0].length;
+    last = match.index + match[0].length;
     if (match[1] !== undefined) {
       flush();
       const codes = match[1] === '' ? [0] : match[1].split(';').map(Number);

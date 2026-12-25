@@ -1,4 +1,4 @@
-import type { Json, ModAPI, ProviderModel, RouteStatus, RouteUsageWindow } from '../../api.d.ts';
+import type { ModAPI, ProviderModel, RouteStatus, RouteUsageWindow } from '../../api.d.ts';
 
 const service = 'claude_cli';
 const provider = 'omd_claude_cli';

@@ -146,7 +146,7 @@ export default function activate(api: ModAPI) {
         else if (live) finish(m, 'source lost', `no background session ${m.proc} is running: it already exited (exec_command reported its exit code) or the ID is wrong`, fires);
       }
       const p = found?.get(m.proc);
-      if (p && p.running === false) exited(m, p.exit_code, ' (from turn activity)', fires);
+      if (p?.running === false) exited(m, p.exit_code, ' (from turn activity)', fires);
       else if (restarted && found) finish(m, 'source lost', 'the session is gone (OMD restarted or it was closed) and no exit was seen', fires);
     }
     return found;

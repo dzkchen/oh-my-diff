@@ -39,7 +39,7 @@ const CHOICES: Record<string, string[]> = { checks: ['on', 'off'], auto: ['off',
 
 export default function activate(api: ModAPI) {
   const saved = (): Saved => ({ ...EMPTY, ...(api.state.get() as Partial<Saved> | null ?? {}) });
-  const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch } as unknown as Json);
+  const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch });
   const visible = (value: unknown, limit: number) => typeof value === 'string' ? [...value.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ')].slice(0, limit).join('') : '';
   const withdrawn = (info: Info | null) => info?.withdrawn
     ? `Oh My Diff ${visible(info.withdrawn.version, 40)} was withdrawn${info.withdrawn.run ? `; run ${visible(info.withdrawn.run, 40)} in a shell` : ''}.` : '';
@@ -73,7 +73,7 @@ export default function activate(api: ModAPI) {
     const row = env.ok ? env.value.values.OH_MY_DIFF_UPDATE?.value : null;
     try {
       const value = row ? JSON.parse(row) as unknown : null;
-      return value && typeof value === 'object' && !Array.isArray(value) ? value as Info : null;
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
     } catch {
       return null;
     }
@@ -168,7 +168,7 @@ export default function activate(api: ModAPI) {
   const lineAt = (width: number) => (id: string, label: string, value: string, tone: TerminalTone = 'normal', lines = 3): TerminalComponent =>
     ({ type: 'text', id: `omd_update_${id}`, label, text: wrap(value, lines, width), tone });
   const welcome = (entries: string[], width: number, limit: number): TerminalComponent[] => {
-    const rows = entries.flatMap((value, index) => wrapRows(value, width).map(text => ({ text, tone: index === entries.length - 1 ? 'accent' : 'muted' as TerminalTone })));
+    const rows = entries.flatMap((value, index) => wrapRows(value, width).map(text => ({ text, tone: index === entries.length - 1 ? 'accent' as const : 'muted' as const })));
     const cut = rows.length > limit;
     return (limit < 2 ? [] : [...rows.slice(0, cut ? limit - 1 : limit), ...cut ? [{ text: clip('… /update shows all', width), tone: 'muted' as TerminalTone }] : []])
       .map((row, index): TerminalComponent => ({ type: 'text', id: `omd_update_welcome_${index}`, label: 'Update', text: row.text, tone: row.tone }));

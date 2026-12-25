@@ -44,7 +44,7 @@ export default function activate(api: ModAPI) {
     const stored = api.state.get() as Partial<Snapshot> | null ?? {};
     return { ...EMPTY, ...stored, hud: { ...HUD, ...stored.hud } };
   };
-  const save = (state: Snapshot) => api.state.set(state as unknown as Json);
+  const save = (state: Snapshot) => api.state.set(state);
   const hud = (change: (hud: Hud) => void) => { const state = saved(); change(state.hud); save(state); };
   const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
   const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -76,7 +76,7 @@ export default function activate(api: ModAPI) {
     const entries = state.hud.entries.map(entry => {
       const settled = attempts.find(attempt => attempt.request === entry.billing);
       return entry.cost.basis === 'unsettled' && settled && number(settled.settled_microusd) !== null
-        ? { ...entry, cost: { microusd: settled.settled_microusd, basis: (settled.provider_billed === true ? 'provider_reported' : 'settled') as CostBasis }, revision: entry.revision + 1 } : entry;
+        ? { ...entry, cost: { microusd: settled.settled_microusd, basis: settled.provider_billed === true ? 'provider_reported' as const : 'settled' as const }, revision: entry.revision + 1 } : entry;
     });
     let shed = state.hud.shed;
     let leadShed = state.hud.leadShed;
@@ -208,7 +208,7 @@ export default function activate(api: ModAPI) {
       const resets = at === null ? null : at < 1e12 ? at * 1000 : at;
       const group = hud.samples.filter(sample => sample.scope === scope && sample.minutes === minutes);
       const latest = group.at(-1);
-      if (latest && latest.used === used && latest.resets === resets) latest.seen = now;
+      if (latest?.used === used && latest.resets === resets) latest.seen = now;
       else hud.samples.push({ scope, minutes, used, resets, at: now, seen: now });
     }
     const credits = object(snapshot.credits);

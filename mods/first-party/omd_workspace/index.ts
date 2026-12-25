@@ -1,5 +1,5 @@
 import type { CommandResult, Json, KeyAction, KeyContext, LayoutNode, ModAPI, TerminalComponent, TerminalPatch } from '../../api.d.ts';
-import { CHILDREN, ID, PANELS, REGISTERED, WAYS, at, clone, failed, groupsOf, insert, kids, leaves, locate, mirror, move, obj, orient, parseNode, place, problem, prune, set, signature, swap } from './tree.ts';
+import { CHILDREN, ID, PANELS, REGISTERED, WAYS, at, clone, failed, groupsOf, insert, kids, leaves, locate, mirror, move, obj, orient, parseNode, place, problem, prune, signature, swap } from './tree.ts';
 import type { Edge, Failure, Group, Node } from './tree.ts';
 
 type Tab = { title: string; site: string };
@@ -94,7 +94,7 @@ export default function activate(api: ModAPI) {
     const empty: State = { off: false, registered: [], arranged: null, saved: {}, ratios: {}, recent: [], tabs: {}, mode: null, threads: {}, arranging: null, restore: null, published: null };
     return Object.fromEntries(Object.entries(empty).map(([key, value]) => [key, own(stored, key) ?? value])) as State;
   };
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
   const shown = (state: State) => (state.off ? [] : panels(state).map(panel => panel.id));
   const changed = <T>(change: (state: State) => T): T => {
     const state = load();
@@ -249,7 +249,7 @@ export default function activate(api: ModAPI) {
     const pair = (other: Node, chat: number): Node => ({ split: 'horizontal', ratio: chatFirst ? [chat, 100 - chat] : [100 - chat, chat], children: chatFirst ? ['chat', other] : [other, 'chat'] });
     if (mode.target === 'chat') return mode.level === 'full' ? 'chat' : pair(rest, 75);
     const path = locate(tree, mode.target);
-    const holder = path && path.length ? at(tree, path.slice(0, -1)) : null;
+    const holder = path?.length ? at(tree, path.slice(0, -1)) : null;
     const other = !path ? rest : holder && typeof holder === 'object' && 'tabs' in holder ? holder : mode.target;
     if (mode.level === 'half') return pair(other, 50);
     const compact = Math.min(99, Math.max(1, Math.round(800 / rows)));
@@ -325,7 +325,7 @@ export default function activate(api: ModAPI) {
     const run = (args: string): KeyAction => ({ command: 'workspace', args });
     const groupOf = (id: string) => {
       const path = locate(tree, id);
-      const holder = path && path.length ? at(tree, path.slice(0, -1)) : null;
+      const holder = path?.length ? at(tree, path.slice(0, -1)) : null;
       return holder && typeof holder === 'object' && 'tabs' in holder ? holder : null;
     };
     const grouped = (id: string) => groupOf(id) !== null;
@@ -514,7 +514,7 @@ export default function activate(api: ModAPI) {
           const { session } = pty(panel)!;
           const read = api.host.tryCall('terminal.pty', { action: 'read', session });
           const gone = read.ok ? 'running' in read.value && !read.value.running : /^pty_(session_unknown|context_changed)/.test(read.error);
-          if (gone) touch(state, thread, { sessions: state.threads[thread].sessions!.filter(name => name !== session) });
+          if (gone) touch(state, thread, { sessions: state.threads[thread].sessions.filter(name => name !== session) });
         }
         return;
       }
@@ -772,7 +772,7 @@ export default function activate(api: ModAPI) {
       if (!title) return refuse('invalid title');
       if (!where || !SITE.test(where)) return refuse('site must be <mod>/<name>');
       const tabs = Array.isArray(raw.tabs) ? raw.tabs.map(item => ({ title: str(obj(item).title, 32), site: str(obj(item).site, 80) })) : undefined;
-      if (raw.tabs !== undefined && (!tabs || !tabs.length || tabs.length > 4 || tabs.some(tab => !tab.title || !tab.site || !SITE.test(tab.site)))) return refuse('invalid tabs');
+      if (raw.tabs !== undefined && (!tabs?.length || tabs.length > 4 || tabs.some(tab => !tab.title || !tab.site || !SITE.test(tab.site)))) return refuse('invalid tabs');
       const spot = obj(raw.placement);
       const share = spot.share;
       if (raw.placement !== undefined && (typeof spot.beside !== 'string' || (spot.beside !== 'chat' && !ID.test(spot.beside)) || spot.beside === id
@@ -802,7 +802,7 @@ export default function activate(api: ModAPI) {
     }),
     panels: () => {
       const state = load();
-      return { panels: (state.off ? [] : panels(state)).map(({ id, title, site: name, tabs, placement }) => ({ id, title, site: name, ...(tabs ? { tabs } : {}), ...(placement ? { placement } : {}) })) as unknown as Json };
+      return { panels: (state.off ? [] : panels(state)).map(({ id, title, site: name, tabs, placement }) => ({ id, title, site: name, ...(tabs ? { tabs } : {}), ...(placement ? { placement } : {}) })) };
     },
     arrange: input => changed(state => {
       if (state.arranged?.by === 'user' || (!state.arranged && settled)) return refuse('the user arranged the workspace; /workspace reset hands it back');

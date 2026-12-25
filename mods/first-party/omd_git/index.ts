@@ -1,4 +1,4 @@
-import type { CommandResult, Json, KeyContext, ModAPI, TerminalPatch } from '../../api.d.ts';
+import type { CommandResult, KeyContext, ModAPI, TerminalPatch } from '../../api.d.ts';
 import { AUTH, COMMITS, DIFF, DOING, OPERATIONS, READ, REJECTED, ROWS, cut, mention, operationOf, parseBranches, parseCommits, parseStash, parseStatus, quote, size, splitPatch, summary } from './git.ts';
 import type { Change } from './git.ts';
 import { LINE_BYTES, PANELS, SIGNIN, SITE, area, draw, rows, selected } from './view.ts';
@@ -37,7 +37,7 @@ export default function activate(api: ModAPI) {
     const state = load();
     const before = JSON.stringify(state);
     const result = change(state);
-    if (JSON.stringify(state) !== before) api.state.set(state as unknown as Json);
+    if (JSON.stringify(state) !== before) api.state.set(state);
     return result;
   };
   const cwd = () => api.session().cwd;
@@ -429,7 +429,7 @@ export default function activate(api: ModAPI) {
   const place = () => {
     try {
       api.services.call('omd.workspace', 'register', { id: 'git', title: 'Git', site: SITE, order: 10, replaces: 'changes' });
-      const shown = api.services.call('omd.workspace', 'panels', null) as { panels?: { id: string }[] };
+      const shown = api.services.call<{ panels?: { id: string }[] }>('omd.workspace', 'panels', null);
       return Boolean(shown.panels?.some(panel => panel.id === 'git'));
     } catch (error) {
       if (!(error instanceof Error)) throw error;

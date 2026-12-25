@@ -1,4 +1,4 @@
-import type { Json, ModAPI, ResourceRef } from '../../api.d.ts';
+import type { ModAPI } from '../../api.d.ts';
 
 type Repo = { top: string; gitdir: string };
 type Snap = { commit: string; tree: string };
@@ -55,7 +55,7 @@ const space = (r: Repo) => {
 
 export default function activate(api: ModAPI) {
   const load = (): State => ({ entries: [], pending: {}, error: null, ...api.state.get() as Partial<State> | null });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
 
   const here = (): { thread: string | null; cwd?: string } => {
     try {
@@ -93,7 +93,7 @@ export default function activate(api: ModAPI) {
     let text = '';
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: { ok: true; value: { text: string; cursor: number | null } } | { ok: false; error: string } = api.host.tryCall('exec.output_page', { artifact: result.output_artifact as ResourceRef, cursor, max_bytes: PAGE_BYTES });
+      const page: { ok: true; value: { text: string; cursor: number | null } } | { ok: false; error: string } = api.host.tryCall('exec.output_page', { artifact: result.output_artifact, cursor, max_bytes: PAGE_BYTES });
       if (!page.ok) throw new Error(`reading git ${argv[0]} output failed: ${page.error}`);
       const next: number | null = page.value.cursor;
       text += page.value.text;

@@ -121,7 +121,7 @@ export const place = (root: Node, id: string, beside: string, edge: Edge, share?
 export const move = (root: Node, id: string, way: string): Node | Failure => {
   const tree = clone(root);
   const path = locate(tree, id);
-  if (!path || !path.length) return fail(`${id} is not shown`);
+  if (!path?.length) return fail(`${id} is not shown`);
   const parent = at(tree, path.slice(0, -1)) as Fork | Group;
   const index = path[path.length - 1];
   if (way === 'tab') {

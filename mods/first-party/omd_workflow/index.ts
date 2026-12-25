@@ -188,7 +188,7 @@ export default function activate(api: ModAPI) {
     return op.entry;
   };
   const save = (op: Op, value: Checkpoint) => {
-    op.entry = { revision: api.host.call('store.put', { ...TASK, expected_revision: op.entry?.revision ?? op.unreadable ?? null, value: value as unknown as Exclude<Json, null> }).revision, value };
+    op.entry = { revision: api.host.call('store.put', { ...TASK, expected_revision: op.entry?.revision ?? op.unreadable ?? null, value: value }).revision, value };
   };
   const commit = (op: Op, value: Checkpoint, result: Record<string, Json>, unacknowledged = false): Json => {
     const revision = (op.entry?.value.revision ?? 0) + 1;
@@ -210,7 +210,7 @@ export default function activate(api: ModAPI) {
     const evidence = api.host.call('evidence.write', { media_type: 'application/json', label: 'Workflow checkpoint', content: output });
     api.host.call('receipts.submit', { kind: 'checkpoint', candidate_sha256: candidate.candidate_sha256, acceptance_sha256: entry.value.acceptance.sha256, outcome: 'pass', evidence });
     api.host.tryCall('store.put', { ...TASK, expected_revision: entry.revision, value: { ...entry.value,
-      operations: entry.value.operations.map(item => item.id === op.id ? { id: item.id, binding: item.binding, result: item.result } : item) } as unknown as Exclude<Json, null> });
+      operations: entry.value.operations.map(item => item.id === op.id ? { id: item.id, binding: item.binding, result: item.result } : item) } });
   };
   const operate = (name: string, handler: (op: Op, input: Record<string, Json>) => Json) => refusing(async input => {
     if (!object(input) || typeof input.operation_id !== 'string' || !OPERATION_ID.test(input.operation_id)
@@ -220,7 +220,7 @@ export default function activate(api: ModAPI) {
     const binding = await digest({ operation: name, thread, cwd, arguments: args, expected_revision: expected });
     const stored = api.host.call('store.get', TASK);
     const value = parseCheckpoint(stored?.value);
-    const op: Op = { id: id as string, binding, thread, entry: stored && value ? { revision: stored.revision, value } : null, unreadable: stored && !value ? stored.revision : undefined };
+    const op: Op = { id: id, binding, thread, entry: stored && value ? { revision: stored.revision, value } : null, unreadable: stored && !value ? stored.revision : undefined };
     const prior = value?.operations.find(item => item.id === id);
     if (prior) {
       if (prior.binding !== binding) throw new Error('operation_id_conflict');
@@ -251,7 +251,7 @@ export default function activate(api: ModAPI) {
     return object(state) && object(state[thread]) ? state[thread] : null;
   };
   const route = (setting: string, fallback: string) => {
-    const name = typeof api.settings[setting] === 'string' ? api.settings[setting] as string : fallback;
+    const name = typeof api.settings[setting] === 'string' ? api.settings[setting] : fallback;
     const available = api.host.call('routes.list', null);
     let found: RouteInfo | undefined;
     if (name === 'opposite_lead') {
@@ -277,8 +277,8 @@ export default function activate(api: ModAPI) {
         outcome: pass ? 'pass' : 'fail', evidence, ...(agent ? { agent } : {}), findings: verdict.findings,
         ...(verdict.resolves?.length ? { resolves: verdict.resolves } : {}) });
     return { submitted, value: decide(checkpoint, { operation: kind, candidate, acceptance_sha256: checkpoint.acceptance.sha256, outcome: submitted.outcome, evidence,
-      findings: verdict.findings as unknown as Json, ...(verdict.resolves?.length ? { resolves: verdict.resolves } : {}),
-      ...(challenges ? { challenges: challenges as unknown as Json } : {}) }, pass ? 'active' : 'needs_repair') };
+      findings: verdict.findings, ...(verdict.resolves?.length ? { resolves: verdict.resolves } : {}),
+      ...(challenges ? { challenges: challenges } : {}) }, pass ? 'active' : 'needs_repair') };
   };
   const currentRoute = (selected: RouteInfo) => {
     const current = api.host.call('routes.list', null).find(value => value.name === selected.name && value.available && value.roles.includes('worker'));
@@ -388,7 +388,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       const entry = api.host.call('store.get', TASK);
       if (!entry && object(api.settings.initial_task) && Object.keys(api.settings.initial_task).length && workflowContract(api.host.call('contract.status', null))) {
         try {
-          begin({ id: null, binding: '', thread, entry: null }, api.settings.initial_task!);
+          begin({ id: null, binding: '', thread, entry: null }, api.settings.initial_task);
         } catch (error) {
           if (!(error instanceof Error)) throw error;
         }
@@ -399,7 +399,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
   if (typeof noProgressLimit === 'number' && noProgressLimit > 0) {
     api.on('tool_result', event => {
       if (!object(event) || event.agent_id !== null || typeof event.thread_id !== 'string'
-          || !sha256(event.call_sha256) || !sha256(event.result_sha256) || event.result_complete !== true
+          || !sha256(event.call_sha256) || !sha256(event.result_sha256) || !event.result_complete
           || event.outcome !== 'succeeded'
           || ['wait_agent', 'write_stdin', 'wait'].includes(String(event.tool))) return;
       const entry = api.host.call('store.get', TASK);
@@ -415,7 +415,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       const saved = api.host.tryCall('store.put', { ...TASK, expected_revision: entry.revision,
         value: { ...task, calls, status, decisions: count >= noProgressLimit
           ? recent([...task.decisions, { operation: 'no_progress', call_sha256: event.call_sha256,
-              unchanged_calls: count, decision: status === 'paused' ? 'paused' : 'reassess' }]) : task.decisions } as unknown as Exclude<Json, null> });
+              unchanged_calls: count, decision: status === 'paused' ? 'paused' : 'reassess' }]) : task.decisions } });
       if (saved.ok && status === 'paused') setPaused(event.thread_id, true);
     });
     api.intercept('tool', { required: true }, (e, next) => {
@@ -437,7 +437,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const target = route('worker_route', 'contributor');
     const reviewer = route('review_route', 'reviewer');
     if (target.provider === reviewer.provider && target.model === reviewer.model) throw new Error('separate_review_model_required');
-    const delegation: Delegation = { brief: input.brief, parent_history: input.parent_history === true, outage_action: input.outage_action === 'opposite_lead' ? 'opposite_lead' : 'pause',
+    const delegation: Delegation = { brief: input.brief, parent_history: input.parent_history, outage_action: input.outage_action === 'opposite_lead' ? 'opposite_lead' : 'pause',
       route: target, reviewer, base_sha256: api.host.call('workspace.fingerprint', {}).candidate_sha256 };
     if (delegation.outage_action === 'opposite_lead') {
       const state = api.state.get();
@@ -452,7 +452,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       delegation.original_lead = original;
     }
     return spawnClaimed(op, entry.value, { kind: 'implementation', delegation }, { role: 'implementation', route: target.name, prompt: input.brief,
-      workspace: 'isolated_worktree', evidence: entry.value.acceptance, parent_history: input.parent_history === true }, handle => ({ status: 'running', handle, next: 'advance' }));
+      workspace: 'isolated_worktree', evidence: entry.value.acceptance, parent_history: input.parent_history }, handle => ({ status: 'running', handle, next: 'advance' }));
   };
   const recoverOutage = (op: Op, pending: Pending, failure?: AgentFailure | null): Json | null => {
     const value = need(op).value;
@@ -466,7 +466,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     currentRoute(next.reviewer);
     api.host.call('workspace.fingerprint', { expected: previous.base_sha256 });
     api.host.call('agents.cancel', { handle: pending.handle });
-    const reserved = { ...decide(value, { operation: retry ? 'outage_retry' : 'outage_fallback', failure: failure as unknown as Json, from: previous.route.name, to: next.route.name }, 'active'),
+    const reserved = { ...decide(value, { operation: retry ? 'outage_retry' : 'outage_fallback', failure: failure, from: previous.route.name, to: next.route.name }, 'active'),
       outage_retries: 1, outage_fallbacks: retry ? (value.outage_fallbacks ?? 0) : 1 };
     return spawnClaimed(op, reserved, { kind: 'implementation', delegation: next }, { role: retry ? 'implementation' : 'fallback_implementation', route: next.route.name,
       prompt: next.brief, workspace: 'isolated_worktree', evidence: value.acceptance, parent_history: next.parent_history },
@@ -480,7 +480,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     let reviewing = false;
     try {
       const integrated = pending.worker && contract.receipts.find(value => value.kind === 'workspace_integration' && value.evidence.reference === `native-integration:${pending.worker}`);
-      if (integrated) return finish(op, { ...entry.value, pending: null, status: 'active' }, { status: 'integrated', receipt: integrated as unknown as Json }, [pending.handle, pending.worker]);
+      if (integrated) return finish(op, { ...entry.value, pending: null, status: 'active' }, { status: 'integrated', receipt: integrated }, [pending.handle, pending.worker]);
       const result = api.host.call('agents.wait', { handle: pending.handle });
       if (result.status === 'running') return { status: 'running', handle: pending.handle, next: 'advance' };
       if (result.status === 'failed') {
@@ -493,7 +493,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
         const snapshot = api.host.call('workspace.snapshot', { agent: pending.handle, expected: result.candidate_sha256 }).snapshot;
         reviewing = true;
         const checked = checkSnapshot('contribution_checks', snapshot, entry.value);
-        if (checked.outcome !== 'pass') return finish(op, { ...entry.value, pending: null, status: 'needs_repair' }, { status: 'needs_repair', receipt: checked as unknown as Json }, [pending.handle], pending.handle);
+        if (checked.outcome !== 'pass') return finish(op, { ...entry.value, pending: null, status: 'needs_repair' }, { status: 'needs_repair', receipt: checked }, [pending.handle], pending.handle);
         const plan = reviewPlan('contribution_review', snapshot, entry.value, pending.delegation?.reviewer);
         const started = spawnClaimed(op, entry.value, { kind: 'contribution_review', snapshot, worker: pending.handle, delegation: pending.delegation, eligible_resolutions: plan.eligible_resolutions }, plan.request,
           handle => ({ status: 'running', handle, next: 'advance' }));
@@ -533,15 +533,15 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
         const challenges = pending.kind === 'adversarial_verification' ? (verdict as AdversarialReview).challenges : undefined;
         const status = challenges?.some(item => item.verdict === 'blocked') ? 'blocked'
           : challenges?.some(item => item.verdict === 'unverified') ? 'unverified' : 'needs_repair';
-        return finish(op, { ...value, pending: null, status }, { status, receipt: submitted as unknown as Json, ...(challenges ? { challenges: challenges as unknown as Json } : {}) },
+        return finish(op, { ...value, pending: null, status }, { status, receipt: submitted, ...(challenges ? { challenges: challenges } : {}) },
           [pending.handle, pending.worker], pending.handle);
       }
       if (pending.kind === 'contribution_review' && pending.worker) {
         const merged = api.host.call('workspace.integrate', { handle: pending.worker, acceptance_sha256: entry.value.acceptance.sha256 });
-        return finish(op, { ...value, pending: null, status: merged.status === 'integrated' ? 'active' : 'needs_repair' }, merged as unknown as Record<string, Json>,
+        return finish(op, { ...value, pending: null, status: merged.status === 'integrated' ? 'active' : 'needs_repair' }, merged,
           [pending.handle, pending.worker], pending.handle);
       }
-      return finish(op, { ...value, pending: null }, { status: 'recorded', receipt: submitted as unknown as Json }, [pending.handle], pending.handle);
+      return finish(op, { ...value, pending: null }, { status: 'recorded', receipt: submitted }, [pending.handle], pending.handle);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (reviewing) throw error;
@@ -556,7 +556,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const value = parseCheckpoint(api.host.call('store.get', TASK)?.value);
     if (!value) throw new Error('begin_task_first');
     const { operations: _operations, calls: _calls, ...task } = value;
-    return { ...task, contract: selected() } as unknown as Json;
+    return { ...task, contract: selected() };
   }), checkpoint: operate('checkpoint', checkpoint), delegate: operate('delegate', delegate) });
   api.tool({ name: 'begin', description: 'Record the task objective and immutable acceptance criteria under the user-selected workflow contract',
     parameters: mutation({ objective: { type: 'string' }, acceptance_criteria: { type: 'array', items: { type: 'string' } } }, ['objective', 'acceptance_criteria']) }, operate('begin', begin));
@@ -570,7 +570,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const verdict = review(input.review, entry.value.acceptance_criteria);
     if (verdict.assessments.some(item => item.verdict !== 'pass') || verdict.findings.some(item => item.severity === 'blocking')) throw new Error('acceptance_not_complete');
     const snapshot = api.host.call('workspace.fingerprint', { expected: input.candidate_sha256 });
-    const evidence = api.host.call('evidence.write', { media_type: 'application/json', label: 'Acceptance assessments', content: verdict as unknown as Json });
+    const evidence = api.host.call('evidence.write', { media_type: 'application/json', label: 'Acceptance assessments', content: verdict });
     const value = { ...entry.value, completed_acceptance: { candidate_sha256: snapshot.candidate_sha256, assessments: verdict.assessments, evidence } };
     return commit(op, value, { ...summary(value), candidate_sha256: snapshot.candidate_sha256 });
   }));
@@ -587,7 +587,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const handles = pending.operation ? [] : [...new Set([pending.handle, pending.worker].filter((value): value is string => !!value))];
     const results = handles.map(handle => ({ handle, result: api.host.tryCall('agents.cancel', { handle }) }));
     if (entry.value.status === 'paused') setPaused(op.thread, false);
-    return commit(op, { ...entry.value, pending: null, status: 'cancelled' }, { status: 'cancelled', agents: results as unknown as Json });
+    return commit(op, { ...entry.value, pending: null, status: 'cancelled' }, { status: 'cancelled', agents: results });
   }));
   api.tool({ name: 'check', description: 'Run the configured executable checks and bind the result to the unchanged candidate and task acceptance',
     parameters: mutation() }, operate('check', op => {
@@ -596,7 +596,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const before = api.host.call('workspace.snapshot', {});
     const submitted = checkSnapshot('checks', before.snapshot, entry.value);
     return commit(op, decide(entry.value, { operation: 'checks', candidate: before.candidate_sha256, outcome: submitted.outcome, evidence: submitted.evidence },
-      submitted.outcome === 'pass' ? 'active' : 'needs_repair'), submitted as unknown as Record<string, Json>);
+      submitted.outcome === 'pass' ? 'active' : 'needs_repair'), submitted);
   }));
   api.tool({ name: 'review', description: 'Record a milestone, final review or adversarial verification against a frozen candidate through a configured independent route',
     parameters: mutation({ kind: { type: 'string', enum: ['milestone_review', 'final_review', 'adversarial_verification'] } }, ['kind']) }, operate('review', (op, input) => {
@@ -615,9 +615,9 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const entry = need(op);
     const candidate = api.host.call('workspace.fingerprint', { expected: input.candidate_sha256 });
     const verdict = review(input.review, entry.value.acceptance_criteria);
-    const evidence = api.host.call('evidence.write', { media_type: 'application/json', label: String(input.kind), content: verdict as unknown as Json });
+    const evidence = api.host.call('evidence.write', { media_type: 'application/json', label: String(input.kind), content: verdict });
     const { submitted, value } = receipt(contract, String(input.kind), candidate.candidate_sha256, entry.value, evidence, verdict);
-    return commit(op, value, submitted as unknown as Record<string, Json>);
+    return commit(op, value, submitted);
   }));
   api.tool({ name: 'complete', description: 'Request host completion only after all selected contract receipts cover the current candidate and acceptance',
     parameters: mutation() }, operate('complete', op => {
@@ -626,7 +626,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const candidate = api.host.call('workspace.fingerprint', {});
     if (entry.value.completed_acceptance?.candidate_sha256 !== candidate.candidate_sha256) throw new Error('record_current_acceptance_assessments_first');
     const result = api.host.call('task.complete', { candidate_sha256: candidate.candidate_sha256, acceptance_sha256: entry.value.acceptance.sha256 });
-    if (result.status !== 'completed') return result as unknown as Json;
+    if (result.status !== 'completed') return result;
     return commit(op, { ...entry.value, status: 'completed', remaining_work: [] }, { status: 'completed', candidate_sha256: candidate.candidate_sha256, receipts: result.receipts.map(item => item.kind) });
   }));
   api.command('contract', value => {

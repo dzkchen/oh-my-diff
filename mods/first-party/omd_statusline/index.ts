@@ -1,6 +1,6 @@
 import type { Json, ModAPI, TerminalComponent, TerminalPanel, TerminalPanelItem, TerminalPatch, TerminalRenderSite } from '../../api.d.ts';
 import { DEFAULTS, EMPTY, LABELS, SEGMENTS, charge, fromCodex, githubKey, layout, preview, render, scripts, settings, visible } from './segments.ts';
-import type { Charge, Data, Settings } from './segments.ts';
+import type { Data, Settings } from './segments.ts';
 import { GITHUB_ORIGIN, GITHUB_QUERY, GIT_SEGMENTS, ansi, gitScript, parseGit, parseGithub, payload } from './sources.ts';
 
 type Editor = { draft: Settings; base: string; notice: string | null };
@@ -31,7 +31,7 @@ export default function activate(api: ModAPI) {
     const data = saved();
     const before = JSON.stringify(data);
     change(data);
-    if (JSON.stringify(data) !== before) api.state.set(data as unknown as Json);
+    if (JSON.stringify(data) !== before) api.state.set(data);
   };
 
   const refreshGit = () => {
@@ -249,7 +249,7 @@ export default function activate(api: ModAPI) {
       const [kind, amount] = charge(response.cost.basis, response.cost.microusd,
         number(reported.usd) !== null && typeof reported.basis === 'string' ? { usd: reported.usd, basis: reported.basis } : null);
       const key = `${response.request_id}#${response.attempt}`;
-      const entry: Seen = [tokens?.input ?? 0, tokens?.output ?? 0, tokens?.reasoning ?? 0, tokens?.cached ?? 0, tokens?.cache_write ?? 0, kind as Charge, amount];
+      const entry: Seen = [tokens?.input ?? 0, tokens?.output ?? 0, tokens?.reasoning ?? 0, tokens?.cached ?? 0, tokens?.cache_write ?? 0, kind, amount];
       if (data.seen[key]) apply(data, data.seen[key], -1);
       apply(data, entry, 1);
       delete data.seen[key];
@@ -457,7 +457,7 @@ export default function activate(api: ModAPI) {
       return { display: asked.ok ? 'Status line refreshing' : `Status line refresh unavailable: ${asked.error}` };
     }
     const show = (next: Editor) => {
-      api.uiState.set(next as unknown as Json);
+      api.uiState.set(next);
       const shown = api.host.tryCall('terminal.panel', panel(next));
       return shown.ok ? null : { display: `The status line editor is unavailable: ${shown.error}` };
     };
@@ -484,10 +484,10 @@ export default function activate(api: ModAPI) {
     api.host.tryCall('events.publish', { channel: 'refresh', data: { pending: { from: [...superseded, JSON.stringify(config)].slice(-8), to: state.draft } } });
     const written = api.host.tryCall('settings.write', { values });
     if (written.ok) {
-      api.uiState.set({ draft: state.draft, base: JSON.stringify(state.draft), notice: 'Status line saved' } as unknown as Json);
+      api.uiState.set({ draft: state.draft, base: JSON.stringify(state.draft), notice: 'Status line saved' });
       return null;
     }
-    api.host.tryCall('events.publish', { channel: 'refresh', data: { pending: data.pending } as unknown as Json });
+    api.host.tryCall('events.publish', { channel: 'refresh', data: { pending: data.pending } });
     return show({ ...state, notice: `Not saved: ${written.error}` });
   },{ description: 'Edit the status line: placement, preset, segments and order with a live preview', args_hint: '[github|refresh]' });
 
@@ -510,7 +510,7 @@ export default function activate(api: ModAPI) {
     const mods = input.identity?.mods ?? data.mods;
     const changed = JSON.stringify([viewport, mods]) !== JSON.stringify([data.viewport, data.mods]);
     Object.assign(data, { viewport, mods });
-    if (changed && input.ledger?.thread_id) api.state.set(data as unknown as Json);
+    if (changed && input.ledger?.thread_id) api.state.set(data);
     const settled = number(object(input.ledger?.cost).settled_task_charge_microusd);
     return contribution(data, number(input.client?.chat?.columns) ?? columns, input.ledger?.cwd ?? data.cwd, settled === null ? null : settled / 1e6);
   });

@@ -36,7 +36,7 @@ const hex = (n: number): `#${string}` => `#${n.toString(16).padStart(6, '0')}`;
 const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
 const money = (usd: number) => '$' + (usd > 0 && usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2));
 const compare = (usd: number, index: number) => {
-  const thing = THINGS[((index % THINGS.length) + THINGS.length) % THINGS.length]!;
+  const thing = THINGS[((index % THINGS.length) + THINGS.length) % THINGS.length];
   const count = usd / thing.usd;
   const shown = count >= 10 ? count.toFixed(0) : count >= 1 ? count.toFixed(1) : count.toFixed(2);
   return `= ${shown} ${shown === '1.0' || shown === '1' ? thing.one : thing.many}`;
@@ -103,18 +103,18 @@ const fireCells = (columns: number, rows: number, h: number, t: number): Cell[][
   const flameRows = rows - 1;
   for (let x = 0; x < columns; x++) {
     if (x >= filled) {
-      grid[rows - 1]![x] = { g: '░', fg: EMPTY_BAR };
+      grid[rows - 1][x] = { g: '░', fg: EMPTY_BAR };
       continue;
     }
-    grid[rows - 1]![x] = { g: '█', fg: flame(h) };
+    grid[rows - 1][x] = { g: '█', fg: flame(h) };
     const lead = 1 - Math.min(1, (filled - 1 - x) / Math.max(4, filled * 0.6));
     const height = flameRows * 8 * Math.min(1, (0.35 + 0.4 * h + 0.45 * lead) * (0.35 + 0.9 * wobble(x, t)));
     for (let y = 0; y < flameRows; y++) {
       const fromBottom = flameRows - 1 - y;
       const eighths = Math.max(0, Math.min(8, Math.round(height - fromBottom * 8)));
-      if (eighths > 0) grid[y]![x] = { g: EIGHTHS[eighths]!, fg: flameAt(fromBottom / flameRows + eighths / (8 * flameRows), h) };
+      if (eighths > 0) grid[y][x] = { g: EIGHTHS[eighths], fg: flameAt(fromBottom / flameRows + eighths / (8 * flameRows), h) };
     }
-    if (height < 9 && wobble(x * 3.1, t * 1.7) > 0.86) grid[0]![x] = { g: Math.floor(t * 10 + x) % 2 ? '·' : '*', fg: mix(YELLOW, ORANGE, h) };
+    if (height < 9 && wobble(x * 3.1, t * 1.7) > 0.86) grid[0][x] = { g: Math.floor(t * 10 + x) % 2 ? '·' : '*', fg: mix(YELLOW, ORANGE, h) };
   }
   return grid;
 };
@@ -135,7 +135,7 @@ const tint = (level: number): `#${string}` => hex(level > 0.75 ? RED : level > 0
 
 export default function activate(api: ModAPI) {
   const saved = (): State => ({ ...EMPTY, ...object(api.state.get()) });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
   const open = () => object(api.uiState.get()).open === true;
 
   const toast = (top: number) => api.host.tryCall('terminal.notice', {
@@ -182,7 +182,7 @@ export default function activate(api: ModAPI) {
         const goal = aim(s);
         const hits = s.demo !== null ? crossed(s.aim, goal, s.fired) : [];
         const over = s.demo !== null && Date.now() - s.demo >= DEMO_MS + DEMO_HOLD_MS;
-        if (hits.length) ui.post({ notice: hits[hits.length - 1]! });
+        if (hits.length) ui.post({ notice: hits[hits.length - 1] });
         else if (over && !s.done) ui.post({ done: true });
         return { ...s, aim: goal, shown: ui.props.reduced ? goal : tween(s.shown, goal), frame: ui.props.reduced ? s.frame : s.frame + 1,
           fired: [...s.fired, ...hits], done: s.done || over };
@@ -229,7 +229,7 @@ export default function activate(api: ModAPI) {
     const hits = crossed(state.spend.micro / 1e6, spend.micro / 1e6, state.fired);
     const lifetime = priced && microusd > 0 ? addLifetime(microusd) : null;
     save({ ...state, spend, models, seen: [...state.seen, key].slice(-SEEN_KEPT), fired: [...state.fired, ...hits], lifetime: lifetime ?? state.lifetime, from: state.spend.micro / 1e6, rev: state.rev + 1 });
-    if (hits.length) toast(hits[hits.length - 1]!);
+    if (hits.length) toast(hits[hits.length - 1]);
   });
 
   api.on('turn_start', () => save({ ...saved(), mark: saved().spend }));
@@ -307,7 +307,7 @@ export default function activate(api: ModAPI) {
     const top = Math.max(0.01, ...state.turns.map(t => t.usd));
     const dollars = state.spend.micro / 1e6;
     const level = state.demo === null && state.limits[0] ? Math.max(0.02, clamp(state.limits[0].used / 100)) : heat(dollars);
-    const windowLabel = (l: Limit) => l.minutes === 300 ? '5 hour  ' : l.minutes === 10080 ? 'weekly  ' : `${l.name}`.padEnd(8);
+    const windowLabel = (l: Limit) => l.minutes === 300 ? '5 hour  ' : l.minutes === 10080 ? 'weekly  ' : (l.name).padEnd(8);
     const limitRow = (l: Limit, i: number): TerminalComponent => ({ type: 'line', id: `burn_dialog_limit_${i}`, label: 'Plan limit', spans: [
       { text: windowLabel(l), tone: 'muted' }, { text: barText(meter, l.used / 100), fg: hex(l.used > 75 ? RED : GOLD) },
       { text: ` ${Math.round(l.used)}% ` }, { text: resetsIn(l.resets, now), tone: 'muted' }] });

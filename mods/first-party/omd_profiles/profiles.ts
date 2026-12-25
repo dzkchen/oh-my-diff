@@ -46,7 +46,7 @@ export function routeFor(profile: Profile): HostRoute {
   const [input, output] = (profile.paid ?? [0, 0]).map(usd => Math.round(usd * 1_000_000));
   const reservation = profile.paid ? Math.ceil((window * input + profile.max_output * output) / 1_000_000) : 0;
   return { name: profile.name, roles: ['lead'], provider: PROVIDER, model: profile.name, reasoning_effort: profile.effort ?? 'medium',
-    responses_url: `${profile.router}/responses`, data: profile as unknown as Json,
+    responses_url: `${profile.router}/responses`, data: profile,
     rates: { input_microusd_per_million: input, cached_microusd_per_million: input, output_microusd_per_million: output,
       reservation_microusd: reservation, max_output_tokens: profile.max_output, input_token_ceiling: window, included_subscription: !profile.paid } };
 }

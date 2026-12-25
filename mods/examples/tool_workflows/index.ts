@@ -1,4 +1,4 @@
-import type { Json, ModAPI } from '@oh-my-diff/mod-api';
+import type { ModAPI } from '@oh-my-diff/mod-api';
 
 type Cache = Record<string, string>;
 
@@ -8,7 +8,7 @@ export default function activate(api: ModAPI) {
     const cache = (api.state.get() as Cache | null) ?? {};
     if (cache[key]) return { output: cache[key], success: true };
     const result = await next(e);
-    if (result.success && !result.truncated) api.state.set({ ...cache, [key]: result.output } as Json);
+    if (result.success && !result.truncated) api.state.set({ ...cache, [key]: result.output });
     return result;
   });
 

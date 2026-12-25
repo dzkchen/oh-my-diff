@@ -78,7 +78,7 @@ const label = (args: Json) => {
 };
 
 export default function activate(api: ModAPI) {
-  api.on('turn_start', () => api.state.set({ held: [], ...(api.state.get() as Partial<State> | null), calls: {} } as unknown as Json));
+  api.on('turn_start', () => api.state.set({ held: [], ...(api.state.get() as Partial<State> | null), calls: {} }));
   api.intercept('tool', async (e, next) => {
     const result = await next(e);
     const caller = next.origin?.caller;
@@ -86,20 +86,20 @@ export default function activate(api: ModAPI) {
     const state: State = { calls: {}, held: [], ...(api.state.get() as Partial<State> | null) };
     if (SKIP.test(e.tool)) {
       if (caller !== 'model' || !state.held.length) return result;
-      api.state.set({ ...state, held: [] } as unknown as Json);
+      api.state.set({ ...state, held: [] });
       return { ...result, output: `${result.output}\n\n${state.held.join('\n')}` };
     }
     const key = 'k' + hash(`${e.tool}\n${JSON.stringify(e.arguments).replace(/\s+/g, ' ')}`);
     const sig = `${result.success ? 'ok' : 'failed'}:${signature(result.output)}`;
     const seen = state.calls[key]?.sig === sig ? { sig, count: state.calls[key].count + 1 } : { sig, count: 1 };
-    const { [key]: _, ...rest } = edits(e.tool, e.arguments) ? {} as State['calls'] : state.calls;
+    const { [key]: _, ...rest } = edits(e.tool, e.arguments) ? {} : state.calls;
     const calls = Object.fromEntries([...Object.entries(rest), [key, seen]].slice(-KEYS));
     const limit = result.success ? SAME_AFTER : FAILED_AFTER;
     const notes = seen.count === limit
       ? [`[omd_loop_guard] \`${label(e.arguments)}\` has now returned the same ${result.success ? 'output' : 'error'} ${seen.count} times. ${result.success ? 'If you are waiting for it to change, wait longer between checks; otherwise change' : 'Repeating it will not change the result: change'} the command or the approach.`]
       : [];
     const all = caller === 'model' ? [...state.held, ...notes] : [];
-    api.state.set({ calls, held: caller === 'code_mode' ? [...state.held, ...notes].slice(-HELD) : [] } as unknown as Json);
+    api.state.set({ calls, held: caller === 'code_mode' ? [...state.held, ...notes].slice(-HELD) : [] });
     return all.length ? { ...result, output: `${result.output}\n\n${all.join('\n')}` } : result;
   });
 }
