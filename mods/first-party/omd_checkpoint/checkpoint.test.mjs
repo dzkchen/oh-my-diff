@@ -217,7 +217,10 @@ test('turns step back one at a time, redo survives a later turn, and a running t
   const root = repo();
   try {
     const s = session(root);
-    s.turn('t-0', () => {});
+    s.start('t-0');
+    const objects = sh(root, 'count-objects');
+    s.end('t-0');
+    assert.equal(sh(root, 'count-objects'), objects, 'a turn that changed nothing writes no commit');
     assert.match(s.command('undo'), /No turn with file changes recorded in this repository/);
     s.turn('t-1', () => write(root, 'a.txt', 'two\n'));
     s.turn('t-2', () => write(root, 'a.txt', 'three\n'));

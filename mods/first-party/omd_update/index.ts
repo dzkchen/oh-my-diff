@@ -35,11 +35,21 @@ const clip = (text: string, max: number) => {
   }
   return `${kept}…`;
 };
+const CHANGES: [keyof Changes, string][] = [
+  ['retired', 'Retired and turned off'],
+  ['left_off', 'New default mods, left off (turn them on in /mods)'],
+  ['capabilities', 'New permissions'],
+  ['catalog_updated', 'Updated mods you installed from the catalog'],
+  ['needs_review', 'These installed mods need your review before they update; run omd mods update ID for each'],
+  ['added', 'New mods, off until you install them (omd install ID or /mods)'],
+  ['kept', 'Kept the new mods you installed from this update'],
+  ['refused', 'These mods need a newer Oh My Diff and wait for the next release'],
+];
 const CHOICES: Record<string, string[]> = { checks: ['on', 'off'], auto: ['off', 'on'], channel: ['stable', 'prerelease', 'nightly'], cadence: ['daily', 'weekly'] };
 
 export default function activate(api: ModAPI) {
   const saved = (): Saved => ({ ...EMPTY, ...(api.state.get() as Partial<Saved> | null ?? {}) });
-  const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch } as unknown as Json);
+  const save = (patch: Partial<Saved>) => api.state.set({ ...saved(), ...patch });
   const visible = (value: unknown, limit: number) => typeof value === 'string' ? [...value.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ')].slice(0, limit).join('') : '';
   const withdrawn = (info: Info | null) => info?.withdrawn
     ? `Oh My Diff ${visible(info.withdrawn.version, 40)} was withdrawn${info.withdrawn.run ? `; run ${visible(info.withdrawn.run, 40)} in a shell` : ''}.` : '';
@@ -48,16 +58,12 @@ export default function activate(api: ModAPI) {
     ? 'the next time OMD starts with no other session open, because it changes the mod API'
     : 'the next time OMD starts; its first-party mod changes apply at the first start with no other session open';
   const names = (list: string[] | undefined) => (list ?? []).map(name => visible(name, 64)).join(', ');
-  const changes = (value: Changes | null | undefined) => [
-    ...(value?.retired?.length ? [`Retired and turned off: ${names(value.retired)}.`] : []),
-    ...(value?.left_off?.length ? [`New default mods, left off (turn them on in /mods): ${names(value.left_off)}.`] : []),
-    ...(Object.keys(value?.capabilities ?? {}).length ? [`New permissions: ${Object.entries(value?.capabilities ?? {}).map(([name, added]) => `${visible(name, 64)} (${names(added)})`).join('; ')}.`] : []),
-    ...(value?.catalog_updated?.length ? [`Updated mods you installed from the catalog: ${names(value.catalog_updated)}.`] : []),
-    ...(value?.needs_review?.length ? [`These installed mods need your review before they update; run omd mods update ID for each: ${names(value.needs_review)}.`] : []),
-    ...(value?.added?.length ? [`New mods, off until you install them (omd install ID or /mods): ${names(value.added)}.`] : []),
-    ...(value?.kept?.length ? [`Kept the new mods you installed from this update: ${names(value.kept)}.`] : []),
-    ...(value?.refused?.length ? [`These mods need a newer Oh My Diff and wait for the next release: ${names(value.refused)}.`] : []),
-  ].join(' ');
+  const changes = (value: Changes | null | undefined) => CHANGES.flatMap(([field, text]) => {
+    const entries = field === 'capabilities'
+      ? Object.entries(value?.capabilities ?? {}).map(([name, added]) => `${visible(name, 64)} (${names(added)})`)
+      : (value?.[field] ?? []).map(name => visible(name, 64));
+    return entries.length ? [`${text}: ${entries.join(field === 'capabilities' ? '; ' : ', ')}.`] : [];
+  }).join(' ');
   const out = (mods: Mods | null | undefined) => {
     const updates = (mods?.changed ?? []).filter(name => !(mods?.added ?? []).includes(name));
     return [...(updates.length ? [`Updates to first-party mods are out: ${names(updates)}.`] : []),
@@ -73,7 +79,7 @@ export default function activate(api: ModAPI) {
     const row = env.ok ? env.value.values.OH_MY_DIFF_UPDATE?.value : null;
     try {
       const value = row ? JSON.parse(row) as unknown : null;
-      return value && typeof value === 'object' && !Array.isArray(value) ? value as Info : null;
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
     } catch {
       return null;
     }
@@ -139,8 +145,7 @@ export default function activate(api: ModAPI) {
   api.command('update', input => {
     const [verb = '', value = ''] = String(input ?? '').trim().split(/\s+/);
     if (verb === 'close') { save({ open: false, notice: null }); return null; }
-    const state = saved();
-    save({ ...act(state, verb, value), open: true });
+    save({ ...act(saved(), verb, value), open: true });
     return null;
   }, { description: 'See whether a newer Oh My Diff is out and change update checks and automatic updates' });
   api.on('component_event', event => {
@@ -168,7 +173,7 @@ export default function activate(api: ModAPI) {
   const lineAt = (width: number) => (id: string, label: string, value: string, tone: TerminalTone = 'normal', lines = 3): TerminalComponent =>
     ({ type: 'text', id: `omd_update_${id}`, label, text: wrap(value, lines, width), tone });
   const welcome = (entries: string[], width: number, limit: number): TerminalComponent[] => {
-    const rows = entries.flatMap((value, index) => wrapRows(value, width).map(text => ({ text, tone: index === entries.length - 1 ? 'accent' : 'muted' as TerminalTone })));
+    const rows = entries.flatMap((value, index) => wrapRows(value, width).map(text => ({ text, tone: index === entries.length - 1 ? 'accent' as const : 'muted' as const })));
     const cut = rows.length > limit;
     return (limit < 2 ? [] : [...rows.slice(0, cut ? limit - 1 : limit), ...cut ? [{ text: clip('… /update shows all', width), tone: 'muted' as TerminalTone }] : []])
       .map((row, index): TerminalComponent => ({ type: 'text', id: `omd_update_welcome_${index}`, label: 'Update', text: row.text, tone: row.tone }));

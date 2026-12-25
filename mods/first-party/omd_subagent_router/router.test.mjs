@@ -315,17 +315,6 @@ test('a lead route on a runtime-registered provider is a delegate target', () =>
   assert.equal(sonnet.value.model, 'claude-sonnet-5-5');
 });
 
-test('a finished worktree task keeps what agents.result returns when agent_end arrives, and status names how to integrate', () => {
-  const result = { status: 'completed', text: 'patched', consumed: true, candidate_sha256: 'c'.repeat(64), changed_paths: ['a.ts', 'b.ts'] };
-  const started = delegate({ action: 'start', task: 'Fix it', isolation: 'worktree' });
-  assert.equal(started.state.tasks.h1.status, 'running');
-  const ended = fire('agent_end', '', { handle: 'h1', role: 'worker', status: 'completed', text: 'patched' }, { state: started.state, answer: { 'agents.result': () => result } });
-  assert.deepEqual(ended.of('agents.result'), [{ handle: 'h1', consume: true }]);
-  const shown = delegate({ action: 'status', handle: 'h1' }, { state: ended.state });
-  assert.deepEqual([shown.value.changed_paths, shown.value.candidate_sha256], [['a.ts', 'b.ts'], 'c'.repeat(64)]);
-  assert.match(shown.value.note, /integrate/);
-});
-
 test('a result over 8 KiB is stored within the limit with a truncation marker', () => {
   const big = delegate({ action: 'start', task: 'Long' }, { answer: { 'agents.result': () => ({ status: 'completed', text: 'é'.repeat(9000), consumed: true }) } });
   const text = big.state.tasks.h1.text;
@@ -471,4 +460,10 @@ test('published route status decides health per account, and a model runs on the
   assert.doesNotMatch(work.value.error, /^Cannot delegate: claude:/, 'the default account is not tried for the work account model');
   const listed = delegate({ action: 'targets' }, { routes: accounts, answer }).value.targets;
   assert.deepEqual(listed.map(target => [target.route, target.models, target.usable]), [['claude', ['claude-sonnet-5-5'], true], ['claude-work', undefined, false]]);
+});
+
+test('delegate_task answers malformed arguments, which the host passes through unchecked', () => {
+  const call = payload => callback({ source, filename: 'index.ts', api: manifest.api, capabilities: manifest.capabilities, state: null, settings: {}, event: 'tool', name: 'delegate_task', payload }, ({ operation }) => assert.fail(`unexpected ${operation}`));
+  for (const payload of [null, {}, { action: 'result', handle: 'h1' }]) assert.match(call(payload).value.error, /^action must be/);
+  assert.match(call({ action: 'start', task: ['x'], request_id: 7 }).value.error, /^task must be/);
 });

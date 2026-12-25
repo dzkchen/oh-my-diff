@@ -381,6 +381,8 @@ struct ResolvedPackage {
     package: ModPackage,
 }
 
+type ResolvedRequest = (String, BTreeMap<String, ResolvedPackage>);
+
 impl ModStore {
     pub fn package_lock(&self) -> Result<ModPackageLock> {
         let _guard = self.transaction()?;
@@ -388,7 +390,10 @@ impl ModStore {
     }
 
     pub(super) fn read_package_lock(&self) -> Result<ModPackageLock> {
-        match store::read(&self.root.join("packages.lock.json"), 524_288) {
+        match store::read(
+            &self.root.join("packages.lock.json"),
+            store::PACKAGE_LOCK_LIMIT as u64,
+        ) {
             Ok(bytes) => {
                 let lock: ModPackageLock = serde_json::from_slice(&bytes).map_err(|error| {
                     failure(format!(
@@ -470,31 +475,33 @@ impl ModStore {
                 "package_plan_action_invalid: use install or update; remove, rollback, enable and disable have their own commands",
             ));
         }
+        let resolved = self.resolve_packages(&request, false)?;
         let _guard = self.transaction()?;
-        self.package_plan_locked(request, false)
+        self.package_plan_locked(&request, resolved)
     }
 
     pub fn package_requirements(&self, request: ModInstallRequest) -> Result<ModPackagePlan> {
+        let resolved = self.resolve_packages(&request, true)?;
         let _guard = self.transaction()?;
-        self.package_plan_locked(request, true)
+        self.package_plan_locked(&request, resolved)
     }
 
-    fn package_plan_locked(
+    /// Downloads and caches without the store lock, so a slow source never blocks other sessions.
+    fn resolve_packages(
         &self,
-        request: ModInstallRequest,
+        request: &ModInstallRequest,
         inspect: bool,
-    ) -> Result<ModPackagePlan> {
+    ) -> Result<ResolvedRequest> {
         if !MOD_SCOPES.contains(&request.scope.as_str()) {
             return Err(failure("unsupported_scope: user or project"));
         }
-        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
+        let existing = self.package_lock()?;
         let mut resolved = BTreeMap::new();
         let mut visiting = Vec::new();
-        let mut handlers = BTreeSet::new();
         let root = self.resolve_requested(
             &request.source,
             None,
-            &request,
+            request,
             &existing,
             &mut resolved,
             &mut visiting,
@@ -502,6 +509,16 @@ impl ModStore {
         )?;
         let root_id = root.package.id.clone();
         resolved.insert(root_id.clone(), root);
+        Ok((root_id, resolved))
+    }
+
+    fn package_plan_locked(
+        &self,
+        request: &ModInstallRequest,
+        (root_id, resolved): ResolvedRequest,
+    ) -> Result<ModPackagePlan> {
+        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
+        let mut handlers = BTreeSet::new();
         let mut packages = resolved
             .into_values()
             .map(|mut resolved| {
@@ -591,9 +608,11 @@ impl ModStore {
         request: ModInstallRequest,
         confirmation: &str,
     ) -> Result<ModPackageLock> {
+        let resolved = self.resolve_packages(&request, false);
         let _guard = self.transaction()?;
         let source = redacted_source(&request.source);
-        let result = self.package_apply_locked(request, confirmation);
+        let result = resolved
+            .and_then(|resolved| self.package_apply_locked(&request, resolved, confirmation));
         if let Err(error) = &result {
             let _ = self.record_security_event(
                 "package_refused",
@@ -605,17 +624,23 @@ impl ModStore {
 
     fn package_apply_locked(
         &self,
-        request: ModInstallRequest,
+        request: &ModInstallRequest,
+        resolved: ResolvedRequest,
         confirmation: &str,
     ) -> Result<ModPackageLock> {
-        let scope = request.scope.clone();
-        let plan = self.package_plan_locked(request, false)?;
-        if plan.confirmation != confirmation {
+        let plan = self.package_plan_locked(request, resolved)?;
+        // Another session may have pruned the cached copy before this one took the lock.
+        if plan.confirmation != confirmation
+            || plan.packages.iter().any(|package| {
+                !store::package(&package.cache_path)
+                    .is_ok_and(|(_, _, integrity)| integrity == package.integrity)
+            })
+        {
             return Err(failure("package_plan_changed: preview again"));
         }
         let mut lock = self.read_package_lock()?;
         let mut config = self.configuration()?;
-        require_migration_handlers(&plan, &scope)?;
+        require_migration_handlers(&plan, &request.scope)?;
         let mut selection_ids = config
             .mods
             .iter()
@@ -1089,6 +1114,7 @@ impl ModStore {
         detail: Value,
         settings: Option<(&str, &[u8])>,
     ) -> Result<ModPackageLock> {
+        let (lock, evicted) = fit_package_lock(lock)?;
         let old_lock = serde_json::to_value(self.read_package_lock()?)?;
         let mut old_config = serde_json::to_value(self.configuration()?)?;
         let old_epochs: Vec<Value> = old_config["mods"]
@@ -1127,6 +1153,7 @@ impl ModStore {
             self.recover_package_transaction()?;
         }
         let lock = result?;
+        self.prune_evicted_local_snapshots(&lock, &evicted);
         let _ = self.record_security_event(event, detail);
         Ok(lock)
     }
@@ -1665,11 +1692,7 @@ impl ModStore {
             if npm_integrity(&archive) != expected {
                 return Err(failure("npm_tarball_integrity_failure"));
             }
-            let archive_path = self.root.join(format!(
-                ".npm-{}.{}.tgz",
-                &crate::sha256_hex(expected.as_bytes())[..12],
-                std::process::id()
-            ));
+            let archive_path = staging.join(".archive.tgz");
             std::fs::write(&archive_path, &archive)?;
             let files = npm_archive_files(&archive_path);
             let _ = std::fs::remove_file(&archive_path);
@@ -1768,7 +1791,13 @@ impl ModStore {
             if store::package(&staging.canonicalize()?)?.2 != integrity {
                 return Err(failure("package_integrity_changed_during_copy"));
             }
-            std::fs::rename(&staging, &destination)?;
+            if let Err(error) = std::fs::rename(&staging, &destination) {
+                // Another session may have cached the same package first.
+                if !store::package(&destination).is_ok_and(|(_, _, cached)| cached == integrity) {
+                    return Err(error);
+                }
+                std::fs::remove_dir_all(&staging)?;
+            }
             std::fs::File::open(&base)?.sync_all()?;
             destination.canonicalize()
         })();
@@ -1878,9 +1907,13 @@ fn repository_view(
     revision: &str,
     offline: bool,
 ) -> Result<tempfile::TempDir> {
+    sweep_staging(repositories);
     std::fs::create_dir_all(cached.join("objects"))?;
     let fresh = || -> Result<tempfile::TempDir> {
-        let view = tempfile::tempdir_in(repositories)?;
+        let view = tempfile::Builder::new()
+            .prefix(".view.")
+            .suffix(".tmp")
+            .tempdir_in(repositories)?;
         git(
             repositories,
             &[
@@ -1897,7 +1930,7 @@ fn repository_view(
     std::os::unix::fs::symlink(cached.join("objects"), view.path().join("objects"))?;
     if !offline {
         let fetched = fresh()?;
-        // A stalled transfer under the store lock gives up after 30 s below 1 byte/s.
+        // A stalled transfer gives up after 30 s below 1 byte/s.
         git(
             fetched.path(),
             &[
@@ -2347,6 +2380,23 @@ fn push_history(
     (history.len() > PACKAGE_HISTORY_LIMIT).then(|| history.remove(0))
 }
 
+/// Drops the oldest entries of the longest histories until the lock fits, keeping one per package for rollback.
+fn fit_package_lock(mut lock: ModPackageLock) -> Result<(ModPackageLock, Vec<ModLockedPackage>)> {
+    let mut evicted = Vec::new();
+    while serde_json::to_vec_pretty(&lock)?.len() > store::PACKAGE_LOCK_LIMIT {
+        let history = lock
+            .history
+            .values_mut()
+            .filter(|history| history.len() > 1)
+            .max_by_key(|history| history.len())
+            .ok_or_else(|| {
+                failure("package_lock_limit: packages.lock.json is full; remove mods you don't use with omd mods remove ID")
+            })?;
+        evicted.push(history.remove(0));
+    }
+    Ok((lock, evicted))
+}
+
 pub(super) fn validate_locked_graph(packages: &BTreeMap<String, ModLockedPackage>) -> Result<()> {
     for package in packages.values() {
         for dependency in &package.dependencies {
@@ -2509,6 +2559,38 @@ mod repository_tests {
     }
 
     #[test]
+    fn a_paused_download_leaves_the_store_writable() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("store");
+        let store = ModStore::create(root.clone()).unwrap();
+        let registry = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let request: ModInstallRequest = serde_json::from_value(json!({
+            "source": {"kind": "npm", "package": "fixture", "version": "", "integrity": "",
+                "registry": format!("http://{}", registry.local_addr().unwrap())},
+            "scope": "user",
+        }))
+        .unwrap();
+        for (id, apply) in [("planning", false), ("applying", true)] {
+            let (root, request) = (root.clone(), request.clone());
+            let install = std::thread::spawn(move || {
+                let store = ModStore::open(root).unwrap();
+                if apply {
+                    store.package_apply(request, "").map(|_| ())
+                } else {
+                    store.package_plan(request).map(|_| ())
+                }
+            });
+            let paused = registry.accept().unwrap();
+            store
+                .write_state(id, "user", 1, &Value::Null, &json!(1))
+                .unwrap();
+            drop(paused);
+            let error = install.join().unwrap().unwrap_err().to_string();
+            assert!(error.starts_with("npm_fetch_failed"), "{error}");
+        }
+    }
+
+    #[test]
     fn online_repository_content_does_not_trust_cached_objects_or_origins() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -2589,8 +2671,26 @@ mod repository_tests {
             )
             .is_err()
         );
+        let leftover = |name: &str, age: u64| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::File::open(&path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
+                .unwrap();
+            path
+        };
+        let old = leftover(".view.old.tmp", 7200);
+        let running = leftover(".view.running.tmp", 0);
         let online =
             repository_view(&root, &cached, origin.to_str().unwrap(), &revision, false).unwrap();
+        assert!(!old.exists());
+        assert!(running.exists());
+        let name = online.path().file_name().unwrap().to_str().unwrap();
+        assert!(
+            name.starts_with(".view.") && name.ends_with(".tmp"),
+            "{name}"
+        );
         assert_eq!(
             git_bytes(online.path(), &["show", &format!("{revision}:value")]).unwrap(),
             b"good"
