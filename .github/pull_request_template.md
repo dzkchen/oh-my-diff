@@ -18,7 +18,7 @@ Fixes #
 For a terminal change, include before and after screenshots or a recording, the terminal, viewport size and
 settings. Otherwise write "N/A" and why. Scenario traces do not prove rendering or keyboard delivery. -->
 
-- [ ] `mise run check:changed` after the last edit, plus related tests and any native or terminal checks (list them)
+- [ ] `mise run check:changed` after the last edit, plus related tests it did not select and any native or terminal checks (list them)
 - [ ] A new test catches behavior existing tests miss, or existing coverage is sufficient (explain briefly)
 - [ ] Docs updated for any user-facing change (`docs/`, the mod's README or `mods/reference/`)
 - [ ] New features are mods, plugins, skills or hooks; `runtime/` only gets general building blocks that several

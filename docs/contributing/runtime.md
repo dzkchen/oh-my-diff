@@ -285,26 +285,7 @@ Rebuild the image after you change the checkout. Docker's default seccomp profil
 namespaces, so sandbox tests that need them run the sandbox's fallback, described in
 [Running commands](../../mods/reference/running-commands.md#the-sandbox-on-linux).
 
-## build.py commands
-
-| Command | Does |
-| --- | --- |
-| `setup NAME` | Creates the scratch tree at the pin, tags the normalized source as `normalized<version>` and applies the patch |
-| `dev-setup NAME` | Creates the scratch tree and fetches its verified V8 prebuilt |
-| `v8 NAME` | Downloads and verifies the V8 prebuilt |
-| `cargo NAME LOG ARGS` | Runs cargo in the tree, full log to `LOG` |
-| `cargo --skip-runner NAME LOG ARGS` | Skips runner preparation for host-independent tests |
-| `dev-check NAME CRATE [CRATE...]` | Checks selected crates without test targets; log and timing report |
-| `dev-build NAME` | Builds the debug app, runner, code-mode host and mod engine; log and timing report |
-| `dev-refresh NAME` | Replaces an unedited tree's patch with the checkout's, in place |
-| `dev-run NAME [--enable ID] [-- ARGS]` | Refreshes and builds the tree, then runs it on the checkout's first-party mods and reloads them as they change |
-| `dev-mods NAME` | Builds only the debug mod engine and runner; log and timing report |
-| `storage` | Lists each scratch tree's target disk usage |
-| `clean NAME [NAME...]` | Deletes only the selected targets; preserves sources and logs |
-| `check NAME` | Runs `cargo check --tests` of the crates a pull request compiles |
-| `sync NAME` | Writes the patch, manifest, copies and crate notices back and verifies the replay |
-| `locks` | Regenerates the source locks |
-| `artifacts NAME` | Builds, signs and packs the release binaries (used by CI) |
+`python3 .github/scripts/build.py --help` lists every command.
 
 ## See also
 
