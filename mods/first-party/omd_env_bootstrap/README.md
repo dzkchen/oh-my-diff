@@ -41,7 +41,9 @@ affect.
   pyenv shims) show `?` instead of a version.
 - A failed or empty snapshot is retried on the next request, then not again in that thread; the request that first
   gets one adds it and changes the cached prefix once. A snapshot that runs out of time keeps the lines it printed.
-- Each subagent thread takes its own snapshot.
+- Each subagent thread takes its own snapshot. Mod worker requests (`model.complete`, `model.fork`) arrive with the
+  subagent scope and a fresh thread, so each worker call also runs the snapshot (up to 3 s) and adds it (up to
+  1.5 KB) to the worker's prompt.
 - A thread that already had requests before the mod was turned on gets the snapshot from its next request, which
   changes its cached prefix once.
 
