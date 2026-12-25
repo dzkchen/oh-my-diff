@@ -226,7 +226,16 @@ pub(in crate::mods) fn output_replaced(
     });
 }
 
-pub(in crate::mods) const MAX_CHANGES: usize = 128;
+const MAX_CHANGES: usize = 128;
+const MAX_CHANGE_BYTES: usize = 16_000;
+pub(in crate::mods) const BATCH_LIMIT: &str = "workspace_change_batch_limit";
+
+pub(in crate::mods) fn over_batch_limit<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    let (count, bytes) = paths.into_iter().fold((0, 0), |(count, bytes), path| {
+        (count + 1, bytes + path.len())
+    });
+    count > MAX_CHANGES || bytes > MAX_CHANGE_BYTES
+}
 
 pub(in crate::mods) fn visible_paths(
     root: &std::path::Path,
@@ -239,7 +248,7 @@ pub(in crate::mods) fn visible_paths(
         .into_iter()
         .filter(|path| include_ignored || !filter.ignored(root, path))
         .filter(|path| readable(&root.join(path)))
-        .take(MAX_CHANGES)
+        .take(MAX_CHANGES + 1)
         .collect()
 }
 
@@ -257,30 +266,45 @@ pub(in crate::mods) fn file_hash(root: &std::path::Path, path: &str) -> Option<S
 pub(in crate::mods) async fn external_changes(
     core: &Core,
     lead: &Lead,
-    paths: &[String],
+    git: Vec<String>,
+    paths: Vec<String>,
     include_ignored: bool,
-) -> Vec<Value> {
-    let Ok(authority) = crate::workspace_operations::WorkspaceAuthority::for_lead(lead).await
-    else {
-        return Vec::new();
+) -> Result<Vec<Value>, &'static str> {
+    let authority = if paths.is_empty() {
+        None
+    } else {
+        crate::workspace_operations::WorkspaceAuthority::for_lead(lead)
+            .await
+            .ok()
     };
     let root = lead.host.repository.clone();
-    let paths = paths.to_vec();
-    let changes = tokio::task::spawn_blocking(move || {
-        visible_paths(&root, paths, include_ignored, |path| {
-            authority.readable(path)
-        })
-        .into_iter()
-        .map(|path| {
-            let after = file_hash(&root, &path);
+    let (mut changes, external) = tokio::task::spawn_blocking(move || {
+        let visible = authority.map_or_else(Vec::new, |authority| {
+            visible_paths(&root, paths, include_ignored, |path| {
+                authority.readable(path)
+            })
+        });
+        if over_batch_limit(git.iter().chain(&visible).map(String::as_str)) {
+            return Err(BATCH_LIMIT);
+        }
+        let change = |path: String, after: Option<String>| {
             json!({"path": path, "before": null, "after": after})
-        })
-        .collect::<Vec<_>>()
+        };
+        let external = visible
+            .into_iter()
+            .map(|path| {
+                let after = file_hash(&root, &path);
+                change(path, after)
+            })
+            .collect::<Vec<_>>();
+        let git = git.into_iter().map(|path| change(path, None));
+        Ok((git.collect::<Vec<_>>(), external))
     })
     .await
-    .unwrap_or_default();
-    files(core, lead, &changes, "external");
-    changes
+    .unwrap_or_else(|_| Ok(Default::default()))?;
+    files(core, lead, &external, "external");
+    changes.extend(external);
+    Ok(changes)
 }
 
 pub(in crate::mods) async fn read(

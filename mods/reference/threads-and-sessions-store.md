@@ -66,7 +66,8 @@ turn has:
 | `truncated` | The turn's lists were cut |
 
 - File changes come from the same workspace observer as `workspace_change`, which rereads only files whose size,
-  ctime or inode changed.
+  ctime or inode changed. A batch over the [`workspace_change` limits](workspace-files.md#workspace_change-delivery)
+  is not listed.
 - Commands record their exit code when they finish, including commands that outlive their tool call.
 - The log is removed when the thread is deleted.
 
