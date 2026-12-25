@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "091539a7a8255693d967b7a81fca76b18047d6d7a544bf68eb9e54ab1b4abb9c"
+    "sha256": "298d9c33fcade339215fd387baf303b4f65f7ae1a192b16b82e63a367b4a1539"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1371,7 +1371,7 @@
     },
     "codex-rs/ext/omd/src/lib.rs": {
       "before": null,
-      "after": "7e75d288be931249520505ad733e1ea3d546d48c65252706f5eeb4dcfa380a45"
+      "after": "058c259f061d3c2dd3838a0367e841dbb6ac7c623925ca44eba08a8edf97a4a6"
     },
     "codex-rs/ext/omd/src/managed_process.rs": {
       "before": null,
@@ -1383,7 +1383,7 @@
     },
     "codex-rs/ext/omd/src/mods.rs": {
       "before": null,
-      "after": "46687d474289890428e332b62ac8788bf9635e75a2fc4e18657d0be95806fdb9"
+      "after": "5abc8e756bfb50291696118a791918e901327b66898ecdae1aebbe0233163420"
     },
     "codex-rs/ext/omd/src/mods/access.rs": {
       "before": null,
@@ -1411,11 +1411,11 @@
     },
     "codex-rs/ext/omd/src/mods/expansion.rs": {
       "before": null,
-      "after": "ea43b9aa97f6d095fe536a853845e292cc5fd9e34d9215454800ba8b4248a789"
+      "after": "13c9aa640091501a81d0e5476977980611096b3d9de699dd30cd948f573c6b86"
     },
     "codex-rs/ext/omd/src/mods/expansion/activity.rs": {
       "before": null,
-      "after": "ee0997be3fbce3bebf8cd65418032d5870669830eeddfda0de30ecd9afb4951e"
+      "after": "499a452dea6a3254ed839a3a2710e6dd3590b73cbe88997639eb1b0eecacf8e9"
     },
     "codex-rs/ext/omd/src/mods/expansion/approvals.rs": {
       "before": null,
@@ -1423,7 +1423,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion/delivery.rs": {
       "before": null,
-      "after": "5591c2cd26bd47119c3e2ce13011f2a0d2b4144d7103cd9effba9e6d28204bbe"
+      "after": "74dad1d0284db8cc62fe430885b4c7b1ce8e606116d3b734ee02d8989fc8a301"
     },
     "codex-rs/ext/omd/src/mods/expansion/tool_batch.rs": {
       "before": null,
@@ -1439,7 +1439,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion_tests.rs": {
       "before": null,
-      "after": "e9fc2121aea6f29d353369b8afd6abb2b1315083a35b73b3a69723205e81092f"
+      "after": "b6a2c622e4131315df5d5ebf09ca5f0a4e66b3364096bfde72645cb872ed3c15"
     },
     "codex-rs/ext/omd/src/mods/intercept.rs": {
       "before": null,
@@ -1507,11 +1507,11 @@
     },
     "codex-rs/ext/omd/src/workspace_watch.rs": {
       "before": null,
-      "after": "92d6452d92c7cdf18fb157a01d2fb453ca3dadde253d28f8ff33b14ad2d3b608"
+      "after": "5db410ad2b97df9db7543f49bcc866b7c21484f22ae907a1569a8e044e54def4"
     },
     "codex-rs/ext/omd/src/workspace_watch_tests.rs": {
       "before": null,
-      "after": "9c115e13126bf2aab0a6e2ae6fe23b50578294d33aaa0b65dcb8a050b61a6304"
+      "after": "0b1bb36e1d0ccecd29229caf47ad6f7ca571842cc9a997f58afe668c9e7ea9d9"
     },
     "codex-rs/ext/omd/tests/omd_mod_cli.rs": {
       "before": null,
@@ -2011,7 +2011,7 @@
     },
     "codex-rs/omd/src/workspace.rs": {
       "before": null,
-      "after": "f30b1aa4e613efad9b3e9445f4d333f7542e9a2d9b2e92f6da1e6c8a1c271e8e"
+      "after": "a80f8538aa4e2f4e90bc0d93bce8f816f167826f3c7bd1f09267bce1870fb980"
     },
     "codex-rs/omd/src/workspace_lease.rs": {
       "before": null,
