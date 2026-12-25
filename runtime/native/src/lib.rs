@@ -610,10 +610,15 @@ impl Host {
             .by_thread
             .lock()
             .map_err(|_| "account lock poisoned")?;
-        if accounts.insert(thread.to_string(), account).is_some() {
-            return Err("duplicate native thread enrollment".into());
+        match accounts.entry(thread.to_string()) {
+            std::collections::btree_map::Entry::Occupied(_) => {
+                Err("duplicate native thread enrollment".into())
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(account);
+                Ok(())
+            }
         }
-        Ok(())
     }
 }
 

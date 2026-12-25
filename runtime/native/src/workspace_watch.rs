@@ -17,6 +17,7 @@ pub(crate) type ChangeSink = Arc<dyn Fn(&str, Vec<String>) + Send + Sync>;
 
 struct Watch {
     source: String,
+    thread: String,
     key: Option<(String, String)>,
     _registration: WatchRegistration,
     task: tokio::task::JoinHandle<()>,
@@ -155,6 +156,7 @@ impl WorkspaceWatches {
         &self,
         owner: &str,
         source: &str,
+        thread: &str,
         paths: &[String],
         recursive: bool,
         git: bool,
@@ -258,6 +260,7 @@ impl WorkspaceWatches {
             (owner.to_owned(), id.clone()),
             Watch {
                 source: source.to_owned(),
+                thread: thread.to_owned(),
                 key: key.map(|(key, shape)| (key.to_owned(), shape.to_owned())),
                 _registration: registration,
                 task,
@@ -282,6 +285,12 @@ impl WorkspaceWatches {
     pub(crate) fn retain_sources(&self, sources: &BTreeMap<String, String>) {
         if let Ok(mut watches) = self.watches.lock() {
             watches.retain(|(owner, _), watch| sources.get(owner) == Some(&watch.source));
+        }
+    }
+
+    pub(crate) fn release_thread(&self, thread: &str) {
+        if let Ok(mut watches) = self.watches.lock() {
+            watches.retain(|_, watch| watch.thread != thread);
         }
     }
 
