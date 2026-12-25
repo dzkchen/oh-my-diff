@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "a59912e30d9d06929e570718c71b1594e1f391476a2bb7bc002f82c6be6a899c"
+    "sha256": "6ac38c98a22e93799801596b081a65cc2ef0519857dc4c133929498bbb1ff2d5"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1335,7 +1335,7 @@
     },
     "codex-rs/ext/omd/src/clients_tests.rs": {
       "before": null,
-      "after": "0b0cdb8b525365309da2c39e87c26580796a0c76873705b53e4a31f5bbb25f85"
+      "after": "353e67db3b0cc7d91abefd23b1c78354e25c2a2f00903aa3fc33bf1d6cc6a3a1"
     },
     "codex-rs/ext/omd/src/config.rs": {
       "before": null,
@@ -1439,7 +1439,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion_tests.rs": {
       "before": null,
-      "after": "b6a2c622e4131315df5d5ebf09ca5f0a4e66b3364096bfde72645cb872ed3c15"
+      "after": "3ffc4813c8151470dd72d0b1bed49dee7178e46d965575cf3876d9a9ad485e75"
     },
     "codex-rs/ext/omd/src/mods/intercept.rs": {
       "before": null,
@@ -1727,7 +1727,7 @@
     },
     "codex-rs/omd/src/bin/omd.rs": {
       "before": null,
-      "after": "d66140a8b430477571de458840368713f8928266886b2dd5dff7c953ba273dd5"
+      "after": "e75e48fdfd7c3234aa383aaf6de2305d137deab5214848e069ee4e64967fef9c"
     },
     "codex-rs/omd/src/blob_store.rs": {
       "before": null,
@@ -1843,7 +1843,7 @@
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
-      "after": "e68dcc0281ddf34ab0e6e957520903e631afc0f207c40f54ab2c7bd6cabfeebe"
+      "after": "e74f2cc9e09583fb7d25adc5900cd83fcf8f6c1e5acb9f86b40e338fe02a6697"
     },
     "codex-rs/omd/src/mods/bridge.rs": {
       "before": null,
@@ -2015,7 +2015,7 @@
     },
     "codex-rs/omd/src/workspace.rs": {
       "before": null,
-      "after": "68e13d1b7806a2439dbf65cbc7b67e1c1098d56daebf3eb1f1d6f9edeb0706bc"
+      "after": "f2270a11c2b184cf6e17f2284286432bfb1bbc601dccf0078f4ec6fa4c11c5c4"
     },
     "codex-rs/omd/src/workspace_lease.rs": {
       "before": null,
@@ -3155,11 +3155,11 @@
     },
     "codex-rs/tui/src/mod_client.rs": {
       "before": null,
-      "after": "34d0b7dc965d5278f7c8b884ac6661902de3ac14664a9f6922e6d4bcdc8881de"
+      "after": "9e94ec149c35b5e7f8aaef20c927233afa4e1fa0b2f5507039a9081ccbcb286b"
     },
     "codex-rs/tui/src/mod_client_tests.rs": {
       "before": null,
-      "after": "fe827ac1b286a4668d98822a222a4335bcc1b077c6ec15c8b274490a44b3645f"
+      "after": "4ff3c4b8983e29f61963f96740c50a16a1f30f2c451b332b3604999c4cc213b5"
     },
     "codex-rs/tui/src/mod_components.rs": {
       "before": null,
@@ -3211,15 +3211,15 @@
     },
     "codex-rs/tui/src/mod_render_tests.rs": {
       "before": null,
-      "after": "0e94cb13bd8985345c82ffdc76d4804b5f8689b67945cb2b0379d6640c1bc161"
+      "after": "7389f44b3a6a41fb380835a48527d0a8ca15ff1b5b0d5a95c62700770c199b86"
     },
     "codex-rs/tui/src/mod_runtime.rs": {
       "before": null,
-      "after": "6452ea518c59b58c4a3ce66a30b0c4092dc8ed42c4e5b35ea855a22db662dc76"
+      "after": "03d51fccd3e01d0341c3fde566831613cf8da368595e41b279ef0fdaa4359dc1"
     },
     "codex-rs/tui/src/mod_runtime_tests.rs": {
       "before": null,
-      "after": "60aac2b1562909778be076d64819245ac7f97cb95e020a99e58479282555f9f5"
+      "after": "52d4d90d5a821ff0dd8bc8a4b46defcbf8973567a129edc99110be7a5d6a3bb4"
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,
@@ -3227,7 +3227,7 @@
     },
     "codex-rs/tui/src/mod_surface_tests.rs": {
       "before": null,
-      "after": "c167b6d17d3c441c12b68044b8dae6bfde9850d07ea4ac5c068559aafb52e310"
+      "after": "20b770d9f2d9bb0c7ca415e295a6059ed4e2fc58ad582e5db3628a8978ae0eb9"
     },
     "codex-rs/tui/src/mod_ui.rs": {
       "before": null,
@@ -3239,7 +3239,7 @@
     },
     "codex-rs/tui/src/mod_ui_tests.rs": {
       "before": null,
-      "after": "00a52d93e498d5d180ba08b527a3539eda331d3e49d83ed06689e7a4c77d83a2"
+      "after": "33f7339b5cd39acea8bccfdef3def9a9cfb62d401b3fc2bdb7602775f526096e"
     },
     "codex-rs/tui/src/model_catalog.rs": {
       "before": "8fc197c18b85f5308837b74e1f77397c93b1dbaf5eb31516a39f7e6bc09e68a2",

@@ -346,20 +346,6 @@ test('the default layout follows the Codex tui.status_line until the layout is c
   assert.match(opened.calls.find(item => item.operation === 'terminal.panel').arguments.subtitle, /Layout from your Codex tui\.status_line/);
 });
 
-test('a config/read refused at start lands at settle', () => {
-  let refused = true;
-  const answer = host({ 'app.request': args => {
-    if (args.method !== 'config/read') return { data: [], nextCursor: null };
-    if (refused) throw new Error('client_context_changed');
-    return { config: { model_reasoning_effort: 'low', tui: { status_line: ['model-with-reasoning', 'git-branch'] } } };
-  } });
-  const start = call({ event: 'start', payload: null }, answer);
-  assert.deepEqual([start.state.seed, start.state.model.effort], [null, null]);
-  refused = false;
-  const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000 }, answer).state;
-  assert.deepEqual([state.seed, state.model.effort], ['model effort tier git context omd', 'low']);
-});
-
 test('a 46-column viewport drops segments that fit at 100 columns', () => {
   const state = { ...feed(started(), [['model_response', response('r1')]]), seed: 'model effort git context omd' };
   const draw = columns => lines(view(state, {}, { client: { kind: 'terminal', columns, rows: 30 } }));

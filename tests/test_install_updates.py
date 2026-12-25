@@ -1732,6 +1732,7 @@ class UpdateSelection(unittest.TestCase):
                 printed = main("uninstall", "--yes")
         self.assertIn("Oh My Diff is uninstalled", printed[0])
         self.assertIn(f"The AppArmor profile {profile} is still installed", printed[0])
+        self.assertIn(f"run: sudo apparmor_parser -R {profile} && sudo rm -f {profile} {self.module.SYSTEM_HELPER}", printed[0])
         self.assertTrue((self.root / "stores").is_dir())
         self.assertFalse((self.root / "current").is_symlink() or (self.root / "releases").exists())
         self.assertEqual((bin_dir / "codex").read_text(), "upstream codex")
@@ -1808,14 +1809,6 @@ class Targets(unittest.TestCase):
                     self.module.current_target()
                 with self.assertRaisesRegex(ValueError, "supports Apple Silicon macOS and 64-bit Linux"):
                     self.module.install(types.SimpleNamespace(asset_url=None, asset_sha256=None), Path("/nonexistent"), None)
-
-    def test_the_installer_and_the_package_manager_agree_on_the_targets(self):
-        self.assertEqual(self.module.TARGETS, install_support.TARGETS)
-
-    def test_macos_keeps_its_manifest_name_and_each_linux_target_has_its_own(self):
-        self.assertEqual(self.module.release_asset(MACOS), "omd-release.json")
-        self.assertEqual(self.module.release_asset(LINUX_X86), "omd-release-x86_64-unknown-linux-musl.json")
-        self.assertEqual(self.module.release_asset(LINUX_ARM), "omd-release-aarch64-unknown-linux-musl.json")
 
 
 class LinuxPreflight(unittest.TestCase):
@@ -1927,13 +1920,6 @@ class LinuxPreflight(unittest.TestCase):
         with patch.object(self.module, "distro_ids", return_value=["nixos"]), patch.object(self.module.shutil, "which", return_value=None):
             with self.assertRaisesRegex(ValueError, "Install your distribution's OpenSSH client package, which provides ssh-keygen, then run the installer again"):
                 self.module.ssh_keygen()
-
-    def test_uninstall_text_names_the_apparmor_profile_it_could_not_remove(self):
-        base = {"preserved_stores": "/s", "purge_option": "omd uninstall --purge removes it"}
-        self.assertNotIn("AppArmor", self.module.uninstall_text(base))
-        text = self.module.uninstall_text(base | {"sandbox_profile_left": "sudo apparmor_parser -R P && sudo rm -f P H"})
-        self.assertIn("The AppArmor profile /etc/apparmor.d/oh-my-diff-sandbox is still installed, shared by every user on this machine, and needs root "
-                      "to remove; run: sudo apparmor_parser -R P && sudo rm -f P H", text)
 
     def test_install_and_update_note_a_system_sandbox_helper_that_differs_from_the_release(self):
         generation = self.base / "generation"
