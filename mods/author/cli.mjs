@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
-import { checkProject, checkSyntax, command, compileJsx, copyDeclarations, engine, engineJson, fail, jsxSources, runScenarioObject, trustPackage } from './project.mjs';
+import { checkProject, checkSyntax, command, compileJsx, copyDeclarations, engine, engineJson, fail, jsxSources, pnpm, runScenarioObject, trustPackage } from './project.mjs';
 
 const sdkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Installed generations are pruned after updates, so projects depend on the SDK through the installer's current link.
@@ -107,7 +107,8 @@ async function writeProjectFiles(directory, name, scenarios) {
 
 // A file: SDK installs without the network; any other spec needs it once to record the archive's integrity.
 function lock(directory) {
-  const result = spawnSync('pnpm', ['install', ...sdkSpec.startsWith('file:') ? ['--offline'] : [], '--silent'], { cwd: directory, encoding: 'utf8' });
+  const [program, args, env] = pnpm(['install', ...sdkSpec.startsWith('file:') ? ['--offline'] : [], '--silent']);
+  const result = spawnSync(program, args, { cwd: directory, encoding: 'utf8', env });
   if (result.status !== 0) process.stderr.write(`Run pnpm install in ${directory} to finish linking the SDK.\n`);
   return result.status === 0;
 }
