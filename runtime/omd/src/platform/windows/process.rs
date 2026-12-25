@@ -23,6 +23,7 @@ use std::sync::PoisonError;
 use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
+use windows_sys::Win32::Foundation::MAX_PATH;
 use windows_sys::Win32::Foundation::SetHandleInformation;
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
@@ -42,6 +43,7 @@ use windows_sys::Win32::System::Threading::CreateProcessW;
 use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
 use windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList;
 use windows_sys::Win32::System::Threading::EXTENDED_STARTUPINFO_PRESENT;
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::Threading::GetExitCodeProcess;
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::System::Threading::InitializeProcThreadAttributeList;
@@ -279,6 +281,14 @@ fn start(command: &Command, stdin: bool, confinement: Option<&Confinement>) -> i
     line.push(0);
     let block = environment(command)?;
     let folder = command.get_current_dir().map(terminated_path).transpose()?;
+    if folder
+        .as_ref()
+        .is_some_and(|folder| folder.len() > MAX_PATH as usize - 1)
+    {
+        return Err(io::Error::other(
+            "the working folder's path is longer than 258 characters, which Windows doesn't allow",
+        ));
+    }
 
     let (input, writer) = if stdin {
         let (write, read) = pipe(Direction::ToProgram)?;
@@ -413,6 +423,20 @@ pub(crate) fn footprint(pid: u32) -> Option<u64> {
     } else {
         u64::MAX
     })
+}
+
+/// Whether Windows reports shared memory, which it does since the updates of late 2023; before, the field stays zero.
+fn counts_shared_memory() -> bool {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
+    // SAFETY: the structure is writable and passed with its size; this process always has private pages in memory.
+    let known = unsafe {
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&raw mut counters).cast(),
+            size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        )
+    } != 0;
+    known && counters.PrivateWorkingSetSize > 0
 }
 
 /// Ends a runner by pid; the caller guarantees it isn't reaped yet.

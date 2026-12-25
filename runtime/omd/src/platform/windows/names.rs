@@ -37,9 +37,9 @@ fn unlinked(path: &Path, links: &mut usize) -> io::Result<PathBuf> {
         }
         let target = fs::read_link(&real)?;
         if target
-            .as_os_str()
-            .as_encoded_bytes()
-            .starts_with(VERBATIM_VOLUME.as_bytes())
+            .to_str()
+            .and_then(|target| target.strip_prefix(VERBATIM_VOLUME)?.split_once(r"}\"))
+            .is_some_and(|(_, inside)| inside.is_empty())
         {
             continue;
         }
@@ -50,6 +50,12 @@ fn unlinked(path: &Path, links: &mut usize) -> io::Result<PathBuf> {
         real = unlinked(&real.join(target), links)?;
     }
     Ok(real)
+}
+
+/// Refuses a path that leads to another computer, itself or through a link, without opening it there.
+pub(crate) fn stays_local(path: &Path) -> io::Result<()> {
+    let mut links = LINKS;
+    unlinked(path, &mut links).map(drop)
 }
 
 /// `path` made absolute, refusing any but a local drive by its text, because just opening a network path sends the user's sign-in to its server.

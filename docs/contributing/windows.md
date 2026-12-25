@@ -84,7 +84,8 @@ those from the rest of the crate and keep `cfg(windows)` out of it where you can
 - Compare and check paths after `canonical`, which returns the name Windows stores, always as `C:\folder`. A folder has
   other names too: 8.3 short names, other letter case, junctions and `\\?\` forms.
 - Never open a path a mod or repository gave before `canonical` accepted it. Only opening `\\server\share` already sends
-  the user's sign-in there, so `canonical` refuses everything that isn't on a local drive.
+  the user's sign-in there, so `canonical` refuses everything that isn't on a local drive. Where a path is opened without
+  it, call `stays_local` first.
 - Keep names that are stored, hashed or given to mods with `/`, as on macOS and Linux.
 - Link folders with junctions in tests (`tests/support/files.rs`). Symbolic links need a privilege most users don't have.
 

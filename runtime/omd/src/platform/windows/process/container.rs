@@ -155,6 +155,12 @@ impl Container {
 
     /// Creates the package on first use and takes away the storage Windows gives it.
     pub(super) fn prepared() -> io::Result<Self> {
+        if !super::counts_shared_memory() {
+            return Err(unavailable(
+                "this version of Windows doesn't report shared memory; install its updates"
+                    .to_owned(),
+            ));
+        }
         let container = Self::derive()?;
         let _turn = Turn::take()?;
         if !container.folder().is_ok_and(|folder| folder.is_dir()) {
@@ -417,7 +423,9 @@ pub(super) fn container() -> io::Result<Arc<Container>> {
 
 pub(super) fn confined(command: &Command) -> io::Result<Child> {
     let container = container()?;
-    let confinement = container.confinement()?;
+    let confinement = container
+        .confinement()
+        .map_err(|error| unavailable(format!("the container can't be set up: {error}")))?;
     match container.launch(command, Some(&confinement)) {
         Err(error)
             if error.kind() == io::ErrorKind::NotFound

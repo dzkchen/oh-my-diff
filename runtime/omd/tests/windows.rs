@@ -2,7 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use codex_omd::File;
+use codex_omd::ModInstallRequest;
 use codex_omd::ModOsAccess;
+use codex_omd::ModPackageSource;
+use codex_omd::ModPackageTrust;
 use codex_omd::ModStore;
 use codex_omd::Snapshot;
 use codex_omd::data_store::Origin;
@@ -12,6 +15,7 @@ use codex_omd::host::ExecAccess;
 use codex_omd::host::Host;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -689,5 +693,39 @@ fn a_file_has_one_spelling_and_none_through_the_network() {
             )
             .unwrap_err();
         assert!(error.starts_with("fs_root_not_canonical: "), "{error}");
+    }
+}
+
+#[test]
+fn packages_are_never_looked_up_through_the_network() {
+    let fixture = Fixture::new();
+    let store = ModStore::create(fixture.root.join("packages")).unwrap();
+    for share in [r"\\192.0.2.1\share", "//192.0.2.1/share"] {
+        let started = Instant::now();
+        let index = Path::new(share).join("index.json");
+        let error = store.package_index_entries(&index, "", 0, 10).unwrap_err();
+        assert!(
+            error.to_string().starts_with("local_path_required: "),
+            "{error}"
+        );
+        let request = ModInstallRequest {
+            action: None,
+            source: ModPackageSource::Repository {
+                repository: share.to_owned(),
+                revision: "main".to_owned(),
+                subdirectory: String::new(),
+            },
+            index: None,
+            scope: "user".to_owned(),
+            offline: false,
+            trust: ModPackageTrust::default(),
+            settings: BTreeMap::new(),
+        };
+        let error = store.package_plan(request).unwrap_err();
+        assert_eq!(error.to_string(), "remote_repository_requires_https");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{share} was looked up"
+        );
     }
 }

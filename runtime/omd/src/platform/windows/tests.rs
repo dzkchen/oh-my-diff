@@ -565,7 +565,14 @@ fn a_link_to_the_network_is_refused_unopened() {
         .output()
         .unwrap();
     let volume = String::from_utf8(volume.stdout).unwrap();
-    retarget(&link, &volume.trim().replacen(r"\\?\", r"\??\", 1));
+    let volume = volume.trim().replacen(r"\\?\", r"\??\", 1);
+    retarget(&link, &format!("{volume}Windows"));
+    let error = crate::canonical(&link.join("System32")).unwrap_err();
+    assert!(
+        error.to_string().starts_with("local_path_required: "),
+        "{error}"
+    );
+    retarget(&link, &volume);
     assert_eq!(
         crate::canonical(&link.join("Windows")).unwrap(),
         Path::new(r"C:\Windows")

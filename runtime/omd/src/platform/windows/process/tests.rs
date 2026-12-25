@@ -485,13 +485,14 @@ fn pipes_end_with_their_program_whoever_still_holds_them() {
     assert_eq!(child.wait().unwrap().code(), Some(3));
     assert!(started.elapsed() < Duration::from_secs(5));
 
-    let (mut child, _copies) = started_with_stray_copies("pause");
+    let (mut child, _copies) = started_with_stray_copies("for /L %i in (1,0,2) do @rem");
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap();
     std::thread::scope(|scope| {
         let writer = scope.spawn(move || stdin.write_all(&[b' '; 1 << 20]));
         let reader = scope.spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
         std::thread::sleep(Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none());
         child.kill();
         let started = Instant::now();
         let _ = writer.join().unwrap();
@@ -575,4 +576,25 @@ fn echo_role() {
             .collect::<Vec<_>>();
         println!("\necho {}", serde_json::to_string(&arguments).unwrap());
     }
+}
+
+#[test]
+fn a_working_folder_too_long_for_windows_is_named() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = crate::canonical(directory.path()).unwrap();
+    let start = |length: usize| {
+        let mut folder = root.join("a".repeat(100));
+        folder.push("b".repeat(length - folder.as_os_str().len() - 1));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut command = Command::new(
+            crate::platform::windows::folders::windows_folder()
+                .unwrap()
+                .join(r"System32\where.exe"),
+        );
+        command.current_dir(&folder);
+        super::spawn_child(&command, false, false).map(|mut child| child.wait().unwrap())
+    };
+    start(258).unwrap();
+    let error = start(259).err().unwrap().to_string();
+    assert!(error.contains("longer than 258 characters"), "{error}");
 }

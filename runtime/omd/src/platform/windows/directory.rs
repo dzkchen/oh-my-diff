@@ -384,7 +384,10 @@ fn link_target(data: &[u8]) -> Option<Vec<u8>> {
         .map(|pair| u16::from_le_bytes(*pair))
         .collect::<Vec<_>>();
     let text = String::from_utf16(&text).ok()?;
-    let text = text.strip_prefix(r"\??\").unwrap_or(&text);
+    let text = match text.strip_prefix(r"\??\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\??\").unwrap_or(&text).to_owned(),
+    };
     Some(text.replace('\\', "/").into())
 }
 
@@ -405,5 +408,41 @@ fn single(name: &OsStr) -> io::Result<Vec<u16>> {
         Ok(units(name))
     } else {
         Err(alias_refused())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link_target;
+    use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
+
+    #[test]
+    fn a_link_leads_where_windows_follows_it() {
+        let link = |real: &str, shown: &str| {
+            let text = |text: &str| {
+                text.encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>()
+            };
+            let (shown, real) = (text(shown), text(real));
+            let mut data = IO_REPARSE_TAG_SYMLINK.to_le_bytes().to_vec();
+            for field in [
+                12 + shown.len() + real.len(),
+                0,
+                shown.len(),
+                real.len(),
+                0,
+                shown.len(),
+            ] {
+                data.extend((field as u16).to_le_bytes());
+            }
+            data.extend([0; 4]);
+            data.extend(shown);
+            data.extend(real);
+            String::from_utf8(link_target(&data).unwrap()).unwrap()
+        };
+        assert_eq!(link(r"..\docs", "README.md"), "../docs");
+        assert_eq!(link(r"\??\C:\docs", "README.md"), "C:/docs");
+        assert_eq!(link(r"\??\UNC\server\share", "README.md"), "//server/share");
     }
 }

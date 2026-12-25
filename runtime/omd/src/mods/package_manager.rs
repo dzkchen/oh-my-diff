@@ -360,6 +360,7 @@ struct IndexRelease {
 }
 
 fn read_index(path: &Path) -> Result<PackageIndex> {
+    crate::platform::stays_local(path)?;
     let index: PackageIndex = serde_json::from_slice(&store::read(path, 524_288)?)?;
     if index.schema != 1 {
         return Err(failure("unsupported_package_index_schema"));
@@ -1386,7 +1387,8 @@ impl ModStore {
                     return Err(failure("repository_reference_invalid"));
                 }
                 let local = PathBuf::from(repository);
-                let (repository_path, repository_source, _repository_view) = if local.exists() {
+                let on_disk = crate::platform::stays_local(&local).is_ok() && local.exists();
+                let (repository_path, repository_source, _repository_view) = if on_disk {
                     let path = crate::canonical(&local)?;
                     let source = path.display().to_string();
                     (path, source, None)
@@ -1424,7 +1426,7 @@ impl ModStore {
                 let revision = if commit {
                     revision.to_lowercase()
                 } else {
-                    let target = if local.exists() {
+                    let target = if on_disk {
                         format!("{revision}^{{commit}}")
                     } else {
                         "FETCH_HEAD^{commit}".to_owned()

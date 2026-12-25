@@ -392,6 +392,11 @@ pub(crate) fn temporary_roots() -> Vec<PathBuf> {
     .collect()
 }
 
+/// Refuses a path whose opening alone would sign the user in to another computer; only Windows does that.
+pub(crate) fn stays_local(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Whether `program` is where only an administrator or a package manager puts programs.
 pub(crate) fn installed(program: &Path) -> bool {
     system_roots().iter().any(|root| program.starts_with(root))

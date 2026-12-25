@@ -243,7 +243,7 @@ pub(crate) fn open_no_follow(path: &Path) -> io::Result<fs::File> {
         fs::OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)?,
+            .open(local(path)?)?,
     )
 }
 

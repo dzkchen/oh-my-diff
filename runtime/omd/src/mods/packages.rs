@@ -247,7 +247,7 @@ impl ModStore {
             }
             paths.sort();
             for path in paths {
-                if !path.is_dir() {
+                if crate::platform::stays_local(&path).is_err() || !path.is_dir() {
                     continue;
                 }
                 let result = crate::canonical(&path).and_then(|path| Self::inspect_package(&path));

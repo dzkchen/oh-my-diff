@@ -141478,10 +141478,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cfb59be764f419235c5e1594c4cb25a433852f6
+index 0000000000000000000000000000000000000000..de27cbe008056701553c6f344806563ff99cce15
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2187 @@
+@@ -0,0 +1,2192 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -142132,6 +142132,11 @@ index 0000000000000000000000000000000000000000..0cfb59be764f419235c5e1594c4cb25a
 +    platform::program_names(name).iter().find_map(|name| {
 +        std::env::split_paths(&folders)
 +            .filter(|directory| directory.is_absolute())
++            .filter(|directory| {
++                !cfg!(windows)
++                    || crate::canonical(directory)
++                        .is_ok_and(|directory| directory.join(name).symlink_metadata().is_ok())
++            })
 +            .find_map(|directory| launchable(&directory.join(name)))
 +    })
 +}
@@ -159216,10 +159221,10 @@ index 0000000000000000000000000000000000000000..e25e0ed2ff1e1bb787435731d9ca471e
 +}
 diff --git a/codex-rs/omd/src/mods/package_manager.rs b/codex-rs/omd/src/mods/package_manager.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1955fa85ae1d56aa8850411437c01e5efbe076af
+index 0000000000000000000000000000000000000000..5de957892788eb3a7b3a8058610bd15d9cca8057
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/package_manager.rs
-@@ -0,0 +1,2616 @@
+@@ -0,0 +1,2618 @@
 +use super::*;
 +use serde_json::Map;
 +use std::io::Read;
@@ -159582,6 +159587,7 @@ index 0000000000000000000000000000000000000000..1955fa85ae1d56aa8850411437c01e5e
 +}
 +
 +fn read_index(path: &Path) -> Result<PackageIndex> {
++    crate::platform::stays_local(path)?;
 +    let index: PackageIndex = serde_json::from_slice(&store::read(path, 524_288)?)?;
 +    if index.schema != 1 {
 +        return Err(failure("unsupported_package_index_schema"));
@@ -160608,7 +160614,8 @@ index 0000000000000000000000000000000000000000..1955fa85ae1d56aa8850411437c01e5e
 +                    return Err(failure("repository_reference_invalid"));
 +                }
 +                let local = PathBuf::from(repository);
-+                let (repository_path, repository_source, _repository_view) = if local.exists() {
++                let on_disk = crate::platform::stays_local(&local).is_ok() && local.exists();
++                let (repository_path, repository_source, _repository_view) = if on_disk {
 +                    let path = crate::canonical(&local)?;
 +                    let source = path.display().to_string();
 +                    (path, source, None)
@@ -160646,7 +160653,7 @@ index 0000000000000000000000000000000000000000..1955fa85ae1d56aa8850411437c01e5e
 +                let revision = if commit {
 +                    revision.to_lowercase()
 +                } else {
-+                    let target = if local.exists() {
++                    let target = if on_disk {
 +                        format!("{revision}^{{commit}}")
 +                    } else {
 +                        "FETCH_HEAD^{commit}".to_owned()
@@ -161838,7 +161845,7 @@ index 0000000000000000000000000000000000000000..1955fa85ae1d56aa8850411437c01e5e
 +}
 diff --git a/codex-rs/omd/src/mods/packages.rs b/codex-rs/omd/src/mods/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e914b7b5760497b45eefd5b91c47e5a79ccf5fee
+index 0000000000000000000000000000000000000000..3586ad8250332a592074bf46cb4526571d1fa29c
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/packages.rs
 @@ -0,0 +1,760 @@
@@ -162091,7 +162098,7 @@ index 0000000000000000000000000000000000000000..e914b7b5760497b45eefd5b91c47e5a7
 +            }
 +            paths.sort();
 +            for path in paths {
-+                if !path.is_dir() {
++                if crate::platform::stays_local(&path).is_err() || !path.is_dir() {
 +                    continue;
 +                }
 +                let result = crate::canonical(&path).and_then(|path| Self::inspect_package(&path));
@@ -162804,10 +162811,10 @@ index 0000000000000000000000000000000000000000..4f571927509ae8cb978e1c889db34c1d
 +}
 diff --git a/codex-rs/omd/src/mods/process.rs b/codex-rs/omd/src/mods/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3f4de9e80b935ede25f7d63baf72e5e532f4458f
+index 0000000000000000000000000000000000000000..03f2a166452587cdc088711fc18ad0d59a1d286b
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process.rs
-@@ -0,0 +1,1113 @@
+@@ -0,0 +1,1123 @@
 +use super::Result;
 +use super::code_cache::CacheRoot;
 +use super::code_cache::CodeCache;
@@ -162868,6 +162875,8 @@ index 0000000000000000000000000000000000000000..3f4de9e80b935ede25f7d63baf72e5e5
 +
 +const MEMORY_LIMIT: u64 = 512 << 20;
 +const MEMORY_POLL: Duration = Duration::from_millis(50);
++/// On Windows a runner taken over through a V8 bug can claim shared memory, which no job limit counts, without a conversation.
++const IDLE_MEMORY_POLL: Duration = Duration::from_secs(1);
 +/// Live runner pids `(exceeded, reaped)`; signals and reaps both happen under this lock, so a reused pid is never killed.
 +static TRACKED: Mutex<BTreeMap<u32, (bool, bool)>> = Mutex::new(BTreeMap::new());
 +static IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -162932,11 +162941,19 @@ index 0000000000000000000000000000000000000000..3f4de9e80b935ede25f7d63baf72e5e5
 +    WATCHDOG.get_or_init(|| {
 +        std::thread::spawn(|| {
 +            loop {
-+                if IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) == 0 {
++                if IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) > 0 {
++                    std::thread::sleep(MEMORY_POLL);
++                } else if cfg!(windows)
++                    && !TRACKED
++                        .lock()
++                        .unwrap_or_else(PoisonError::into_inner)
++                        .is_empty()
++                {
++                    std::thread::park_timeout(IDLE_MEMORY_POLL);
++                } else {
 +                    std::thread::park();
 +                    continue;
 +                }
-+                std::thread::sleep(MEMORY_POLL);
 +                let mut tracked = TRACKED.lock().unwrap_or_else(PoisonError::into_inner);
 +                for (pid, (exceeded, _)) in tracked
 +                    .iter_mut()
@@ -163923,10 +163940,10 @@ index 0000000000000000000000000000000000000000..3f4de9e80b935ede25f7d63baf72e5e5
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7ab20fbfa3799a70fa3c8e82840e2a984dfc1c5
+index 0000000000000000000000000000000000000000..6f4dfca59474b692bfe7109da4bf4cbec10d58b2
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,683 @@
+@@ -0,0 +1,717 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use serde_json::json;
@@ -164609,6 +164626,40 @@ index 0000000000000000000000000000000000000000..a7ab20fbfa3799a70fa3c8e82840e2a9
 +        probe(std::process::Command::new("/bin/bash")),
 +        "started\nread=allowed\nwrite=allowed\nnetwork=allowed\nchild=allowed\n"
 +    );
++}
++
++#[cfg(windows)]
++#[test]
++fn an_idle_runner_over_the_limit_is_stopped() {
++    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
++    command
++        .env_clear()
++        .env("SystemRoot", std::env::var("SystemRoot").unwrap())
++        .env("OMD_TEST_GROW", "1")
++        .args(["--exact", "--nocapture", "mods::process::tests::grow_role"]);
++    let mut child = crate::platform::spawn_child(&command, true, false).unwrap();
++    super::track(&child);
++    drop(super::InFlight::enter());
++    std::thread::sleep(Duration::from_millis(200));
++    drop(child.stdin.take());
++    let started = std::time::Instant::now();
++    while !super::exited(&mut child) {
++        assert!(started.elapsed() < Duration::from_secs(10));
++        std::thread::sleep(Duration::from_millis(20));
++    }
++    assert!(super::untrack(child.id()));
++}
++
++/// Runs only as the child process of the test above.
++#[cfg(windows)]
++#[test]
++fn grow_role() {
++    if std::env::var_os("OMD_TEST_GROW").is_some() {
++        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
++        let grown = vec![1_u8; 600 << 20];
++        std::thread::sleep(Duration::from_secs(20));
++        drop(grown);
++    }
 +}
 diff --git a/codex-rs/omd/src/mods/reload_tests.rs b/codex-rs/omd/src/mods/reload_tests.rs
 new file mode 100644
@@ -172314,10 +172365,10 @@ index 0000000000000000000000000000000000000000..79105bedb67ad348ab3c5a158b87d278
 +}
 diff --git a/codex-rs/omd/src/platform/unix.rs b/codex-rs/omd/src/platform/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3f0e8a848e435d6d07088cde86bf973e11b033e8
+index 0000000000000000000000000000000000000000..ff2acac53296b48ca071b9e3ad542969ccd853a6
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/unix.rs
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,545 @@
 +use super::FileStatus;
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
@@ -172710,6 +172761,11 @@ index 0000000000000000000000000000000000000000..3f0e8a848e435d6d07088cde86bf973e
 +    .into_iter()
 +    .chain(std::env::var_os("TMPDIR").map(PathBuf::from))
 +    .collect()
++}
++
++/// Refuses a path whose opening alone would sign the user in to another computer; only Windows does that.
++pub(crate) fn stays_local(_path: &Path) -> io::Result<()> {
++    Ok(())
 +}
 +
 +/// Whether `program` is where only an administrator or a package manager puts programs.
@@ -173740,10 +173796,10 @@ index 0000000000000000000000000000000000000000..393a804d0e69dc5541e18d8041512039
 +}
 diff --git a/codex-rs/omd/src/platform/windows/directory.rs b/codex-rs/omd/src/platform/windows/directory.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c64274f17195b4cc47a7683debb16f81bbb62c62
+index 0000000000000000000000000000000000000000..1deee805d9300cf269c0a4a70761a84219a7d012
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/directory.rs
-@@ -0,0 +1,409 @@
+@@ -0,0 +1,448 @@
 +use super::access::Descriptor;
 +use super::access::WRITE_ACCESS;
 +use super::check;
@@ -174130,7 +174186,10 @@ index 0000000000000000000000000000000000000000..c64274f17195b4cc47a7683debb16f81
 +        .map(|pair| u16::from_le_bytes(*pair))
 +        .collect::<Vec<_>>();
 +    let text = String::from_utf16(&text).ok()?;
-+    let text = text.strip_prefix(r"\??\").unwrap_or(&text);
++    let text = match text.strip_prefix(r"\??\UNC\") {
++        Some(share) => format!(r"\\{share}"),
++        None => text.strip_prefix(r"\??\").unwrap_or(&text).to_owned(),
++    };
 +    Some(text.replace('\\', "/").into())
 +}
 +
@@ -174153,9 +174212,45 @@ index 0000000000000000000000000000000000000000..c64274f17195b4cc47a7683debb16f81
 +        Err(alias_refused())
 +    }
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::link_target;
++    use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
++
++    #[test]
++    fn a_link_leads_where_windows_follows_it() {
++        let link = |real: &str, shown: &str| {
++            let text = |text: &str| {
++                text.encode_utf16()
++                    .flat_map(u16::to_le_bytes)
++                    .collect::<Vec<_>>()
++            };
++            let (shown, real) = (text(shown), text(real));
++            let mut data = IO_REPARSE_TAG_SYMLINK.to_le_bytes().to_vec();
++            for field in [
++                12 + shown.len() + real.len(),
++                0,
++                shown.len(),
++                real.len(),
++                0,
++                shown.len(),
++            ] {
++                data.extend((field as u16).to_le_bytes());
++            }
++            data.extend([0; 4]);
++            data.extend(shown);
++            data.extend(real);
++            String::from_utf8(link_target(&data).unwrap()).unwrap()
++        };
++        assert_eq!(link(r"..\docs", "README.md"), "../docs");
++        assert_eq!(link(r"\??\C:\docs", "README.md"), "C:/docs");
++        assert_eq!(link(r"\??\UNC\server\share", "README.md"), "//server/share");
++    }
++}
 diff --git a/codex-rs/omd/src/platform/windows/files.rs b/codex-rs/omd/src/platform/windows/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3319b646d1e92a19b9ee6a0d4028cb4ff844803a
+index 0000000000000000000000000000000000000000..a38077a2951c3f81c6ec2ff7e8c9407bf2745497
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/files.rs
 @@ -0,0 +1,431 @@
@@ -174404,7 +174499,7 @@ index 0000000000000000000000000000000000000000..3319b646d1e92a19b9ee6a0d4028cb4f
 +        fs::OpenOptions::new()
 +            .read(true)
 +            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-+            .open(path)?,
++            .open(local(path)?)?,
 +    )
 +}
 +
@@ -174938,10 +175033,10 @@ index 0000000000000000000000000000000000000000..b514f65293c33b6e72c88ce273c85cba
 +}
 diff --git a/codex-rs/omd/src/platform/windows/names.rs b/codex-rs/omd/src/platform/windows/names.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cb738968caf28998f1fc4b74d1f451a87e1e070
+index 0000000000000000000000000000000000000000..d087754d75e6af2062034811d5dcc8706efddb98
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/names.rs
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,351 @@
 +use super::files::alias_refused;
 +use std::ffi::OsStr;
 +use std::ffi::OsString;
@@ -174981,9 +175076,9 @@ index 0000000000000000000000000000000000000000..6cb738968caf28998f1fc4b74d1f451a
 +        }
 +        let target = fs::read_link(&real)?;
 +        if target
-+            .as_os_str()
-+            .as_encoded_bytes()
-+            .starts_with(VERBATIM_VOLUME.as_bytes())
++            .to_str()
++            .and_then(|target| target.strip_prefix(VERBATIM_VOLUME)?.split_once(r"}\"))
++            .is_some_and(|(_, inside)| inside.is_empty())
 +        {
 +            continue;
 +        }
@@ -174994,6 +175089,12 @@ index 0000000000000000000000000000000000000000..6cb738968caf28998f1fc4b74d1f451a
 +        real = unlinked(&real.join(target), links)?;
 +    }
 +    Ok(real)
++}
++
++/// Refuses a path that leads to another computer, itself or through a link, without opening it there.
++pub(crate) fn stays_local(path: &Path) -> io::Result<()> {
++    let mut links = LINKS;
++    unlinked(path, &mut links).map(drop)
 +}
 +
 +/// `path` made absolute, refusing any but a local drive by its text, because just opening a network path sends the user's sign-in to its server.
@@ -175289,10 +175390,10 @@ index 0000000000000000000000000000000000000000..6cb738968caf28998f1fc4b74d1f451a
 +];
 diff --git a/codex-rs/omd/src/platform/windows/process.rs b/codex-rs/omd/src/platform/windows/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae7287c0fd47
+index 0000000000000000000000000000000000000000..2b0ef60787b8cf205196ac7dfc9349d2bb252322
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process.rs
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,475 @@
 +use super::check;
 +use super::names::startable;
 +use super::names::terminated_path;
@@ -175318,6 +175419,7 @@ index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae72
 +use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
 +use windows_sys::Win32::Foundation::HANDLE;
 +use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
++use windows_sys::Win32::Foundation::MAX_PATH;
 +use windows_sys::Win32::Foundation::SetHandleInformation;
 +use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 +use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
@@ -175337,6 +175439,7 @@ index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae72
 +use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
 +use windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList;
 +use windows_sys::Win32::System::Threading::EXTENDED_STARTUPINFO_PRESENT;
++use windows_sys::Win32::System::Threading::GetCurrentProcess;
 +use windows_sys::Win32::System::Threading::GetExitCodeProcess;
 +use windows_sys::Win32::System::Threading::INFINITE;
 +use windows_sys::Win32::System::Threading::InitializeProcThreadAttributeList;
@@ -175574,6 +175677,14 @@ index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae72
 +    line.push(0);
 +    let block = environment(command)?;
 +    let folder = command.get_current_dir().map(terminated_path).transpose()?;
++    if folder
++        .as_ref()
++        .is_some_and(|folder| folder.len() > MAX_PATH as usize - 1)
++    {
++        return Err(io::Error::other(
++            "the working folder's path is longer than 258 characters, which Windows doesn't allow",
++        ));
++    }
 +
 +    let (input, writer) = if stdin {
 +        let (write, read) = pipe(Direction::ToProgram)?;
@@ -175710,6 +175821,20 @@ index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae72
 +    })
 +}
 +
++/// Whether Windows reports shared memory, which it does since the updates of late 2023; before, the field stays zero.
++fn counts_shared_memory() -> bool {
++    let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
++    // SAFETY: the structure is writable and passed with its size; this process always has private pages in memory.
++    let known = unsafe {
++        K32GetProcessMemoryInfo(
++            GetCurrentProcess(),
++            (&raw mut counters).cast(),
++            size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
++        )
++    } != 0;
++    known && counters.PrivateWorkingSetSize > 0
++}
++
 +/// Ends a runner by pid; the caller guarantees it isn't reaped yet.
 +pub(crate) fn terminate(pid: u32) {
 +    if let Ok(process) = open_process(pid, PROCESS_TERMINATE) {
@@ -175746,10 +175871,10 @@ index 0000000000000000000000000000000000000000..4b10e7e2f96698e327b823329f4eae72
 +mod tests;
 diff --git a/codex-rs/omd/src/platform/windows/process/container.rs b/codex-rs/omd/src/platform/windows/process/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f406bc3ab25f7bad9b593adb9ddee91377eac8c1
+index 0000000000000000000000000000000000000000..187b8faa90d10f42f4038765c57db1c9e15cbfaf
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/container.rs
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,475 @@
 +use super::Attributes;
 +use super::Child;
 +use super::start;
@@ -175907,6 +176032,12 @@ index 0000000000000000000000000000000000000000..f406bc3ab25f7bad9b593adb9ddee913
 +
 +    /// Creates the package on first use and takes away the storage Windows gives it.
 +    pub(super) fn prepared() -> io::Result<Self> {
++        if !super::counts_shared_memory() {
++            return Err(unavailable(
++                "this version of Windows doesn't report shared memory; install its updates"
++                    .to_owned(),
++            ));
++        }
 +        let container = Self::derive()?;
 +        let _turn = Turn::take()?;
 +        if !container.folder().is_ok_and(|folder| folder.is_dir()) {
@@ -176169,7 +176300,9 @@ index 0000000000000000000000000000000000000000..f406bc3ab25f7bad9b593adb9ddee913
 +
 +pub(super) fn confined(command: &Command) -> io::Result<Child> {
 +    let container = container()?;
-+    let confinement = container.confinement()?;
++    let confinement = container
++        .confinement()
++        .map_err(|error| unavailable(format!("the container can't be set up: {error}")))?;
 +    match container.launch(command, Some(&confinement)) {
 +        Err(error)
 +            if error.kind() == io::ErrorKind::NotFound
@@ -176430,10 +176563,10 @@ index 0000000000000000000000000000000000000000..704b5234557b993b81c0149061e7805e
 +}
 diff --git a/codex-rs/omd/src/platform/windows/process/tests.rs b/codex-rs/omd/src/platform/windows/process/tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fea2caced09a1a049f161edd0a8400b8951e7742
+index 0000000000000000000000000000000000000000..414ac9ff912e57b1afef4d24ea00fa01b545e08f
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/tests.rs
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,600 @@
 +use super::Child;
 +use super::container::confined;
 +use super::container::container;
@@ -176921,13 +177054,14 @@ index 0000000000000000000000000000000000000000..fea2caced09a1a049f161edd0a8400b8
 +    assert_eq!(child.wait().unwrap().code(), Some(3));
 +    assert!(started.elapsed() < Duration::from_secs(5));
 +
-+    let (mut child, _copies) = started_with_stray_copies("pause");
++    let (mut child, _copies) = started_with_stray_copies("for /L %i in (1,0,2) do @rem");
 +    let mut stdin = child.stdin.take().unwrap();
 +    let mut stdout = child.stdout.take().unwrap();
 +    std::thread::scope(|scope| {
 +        let writer = scope.spawn(move || stdin.write_all(&[b' '; 1 << 20]));
 +        let reader = scope.spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
 +        std::thread::sleep(Duration::from_millis(200));
++        assert!(child.try_wait().unwrap().is_none());
 +        child.kill();
 +        let started = Instant::now();
 +        let _ = writer.join().unwrap();
@@ -177012,12 +177146,33 @@ index 0000000000000000000000000000000000000000..fea2caced09a1a049f161edd0a8400b8
 +        println!("\necho {}", serde_json::to_string(&arguments).unwrap());
 +    }
 +}
++
++#[test]
++fn a_working_folder_too_long_for_windows_is_named() {
++    let directory = tempfile::tempdir().unwrap();
++    let root = crate::canonical(directory.path()).unwrap();
++    let start = |length: usize| {
++        let mut folder = root.join("a".repeat(100));
++        folder.push("b".repeat(length - folder.as_os_str().len() - 1));
++        std::fs::create_dir_all(&folder).unwrap();
++        let mut command = Command::new(
++            crate::platform::windows::folders::windows_folder()
++                .unwrap()
++                .join(r"System32\where.exe"),
++        );
++        command.current_dir(&folder);
++        super::spawn_child(&command, false, false).map(|mut child| child.wait().unwrap())
++    };
++    start(258).unwrap();
++    let error = start(259).err().unwrap().to_string();
++    assert!(error.contains("longer than 258 characters"), "{error}");
++}
 diff --git a/codex-rs/omd/src/platform/windows/tests.rs b/codex-rs/omd/src/platform/windows/tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3aeeba936b169faf731b943ec153f21d8ad4b1aa
+index 0000000000000000000000000000000000000000..2a8b8d418993d33615ca75a6b3f8971e5576bc0b
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/tests.rs
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,580 @@
 +use super::access::Descriptor;
 +use super::directory::Directory;
 +use super::files::SHARE_ALL;
@@ -177585,7 +177740,14 @@ index 0000000000000000000000000000000000000000..3aeeba936b169faf731b943ec153f21d
 +        .output()
 +        .unwrap();
 +    let volume = String::from_utf8(volume.stdout).unwrap();
-+    retarget(&link, &volume.trim().replacen(r"\\?\", r"\??\", 1));
++    let volume = volume.trim().replacen(r"\\?\", r"\??\", 1);
++    retarget(&link, &format!("{volume}Windows"));
++    let error = crate::canonical(&link.join("System32")).unwrap_err();
++    assert!(
++        error.to_string().starts_with("local_path_required: "),
++        "{error}"
++    );
++    retarget(&link, &volume);
 +    assert_eq!(
 +        crate::canonical(&link.join("Windows")).unwrap(),
 +        Path::new(r"C:\Windows")
@@ -185018,10 +185180,10 @@ index 0000000000000000000000000000000000000000..19fc4ef9738bf119ca4f74ded1596d41
 +]
 diff --git a/codex-rs/omd/tests/generic_host.rs b/codex-rs/omd/tests/generic_host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bcd4065bb4759a6553b75b5c681bab8311bbc679
+index 0000000000000000000000000000000000000000..2807c07fea01e5d5ff352ed9770272ccc00b0fc4
 --- /dev/null
 +++ b/codex-rs/omd/tests/generic_host.rs
-@@ -0,0 +1,2498 @@
+@@ -0,0 +1,2500 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::BuiltinControls;
@@ -186033,7 +186195,9 @@ index 0000000000000000000000000000000000000000..bcd4065bb4759a6553b75b5c681bab83
 +            json!({"program":"sh","argv":["-c","perl -e 'setpgrp(0,0); sleep 5' & sleep 0.1; exit 0"],"timeout_ms":300}),
 +        )
 +        .unwrap();
-+    assert_eq!(detached["timed_out"], true);
++    if cfg!(unix) {
++        assert_eq!(detached["timed_out"], true);
++    }
 +    assert!(started.elapsed() < std::time::Duration::from_secs(3));
 +    let wide = host
 +        .call(
@@ -199969,15 +200133,18 @@ index 0000000000000000000000000000000000000000..ea1834316af5093f53bacc44b27ab973
 +}
 diff --git a/codex-rs/omd/tests/windows.rs b/codex-rs/omd/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c6ae8169152704d2ba7c27a0ea987329ff031187
+index 0000000000000000000000000000000000000000..527ad9b32e850cab47655a610910a11ed200c7d6
 --- /dev/null
 +++ b/codex-rs/omd/tests/windows.rs
-@@ -0,0 +1,693 @@
+@@ -0,0 +1,731 @@
 +#![cfg(windows)]
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::File;
++use codex_omd::ModInstallRequest;
 +use codex_omd::ModOsAccess;
++use codex_omd::ModPackageSource;
++use codex_omd::ModPackageTrust;
 +use codex_omd::ModStore;
 +use codex_omd::Snapshot;
 +use codex_omd::data_store::Origin;
@@ -199987,6 +200154,7 @@ index 0000000000000000000000000000000000000000..c6ae8169152704d2ba7c27a0ea987329
 +use codex_omd::host::Host;
 +use serde_json::Value;
 +use serde_json::json;
++use std::collections::BTreeMap;
 +use std::collections::BTreeSet;
 +use std::path::Path;
 +use std::path::PathBuf;
@@ -200664,6 +200832,40 @@ index 0000000000000000000000000000000000000000..c6ae8169152704d2ba7c27a0ea987329
 +            )
 +            .unwrap_err();
 +        assert!(error.starts_with("fs_root_not_canonical: "), "{error}");
++    }
++}
++
++#[test]
++fn packages_are_never_looked_up_through_the_network() {
++    let fixture = Fixture::new();
++    let store = ModStore::create(fixture.root.join("packages")).unwrap();
++    for share in [r"\\192.0.2.1\share", "//192.0.2.1/share"] {
++        let started = Instant::now();
++        let index = Path::new(share).join("index.json");
++        let error = store.package_index_entries(&index, "", 0, 10).unwrap_err();
++        assert!(
++            error.to_string().starts_with("local_path_required: "),
++            "{error}"
++        );
++        let request = ModInstallRequest {
++            action: None,
++            source: ModPackageSource::Repository {
++                repository: share.to_owned(),
++                revision: "main".to_owned(),
++                subdirectory: String::new(),
++            },
++            index: None,
++            scope: "user".to_owned(),
++            offline: false,
++            trust: ModPackageTrust::default(),
++            settings: BTreeMap::new(),
++        };
++        let error = store.package_plan(request).unwrap_err();
++        assert_eq!(error.to_string(), "remote_repository_requires_https");
++        assert!(
++            started.elapsed() < Duration::from_secs(1),
++            "{share} was looked up"
++        );
 +    }
 +}
 diff --git a/codex-rs/omd/tests/workspace.rs b/codex-rs/omd/tests/workspace.rs

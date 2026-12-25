@@ -681,3 +681,37 @@ fn os_sandbox_denies_host_files_network_and_children() {
         "started\nread=allowed\nwrite=allowed\nnetwork=allowed\nchild=allowed\n"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn an_idle_runner_over_the_limit_is_stopped() {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .env_clear()
+        .env("SystemRoot", std::env::var("SystemRoot").unwrap())
+        .env("OMD_TEST_GROW", "1")
+        .args(["--exact", "--nocapture", "mods::process::tests::grow_role"]);
+    let mut child = crate::platform::spawn_child(&command, true, false).unwrap();
+    super::track(&child);
+    drop(super::InFlight::enter());
+    std::thread::sleep(Duration::from_millis(200));
+    drop(child.stdin.take());
+    let started = std::time::Instant::now();
+    while !super::exited(&mut child) {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(super::untrack(child.id()));
+}
+
+/// Runs only as the child process of the test above.
+#[cfg(windows)]
+#[test]
+fn grow_role() {
+    if std::env::var_os("OMD_TEST_GROW").is_some() {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        let grown = vec![1_u8; 600 << 20];
+        std::thread::sleep(Duration::from_secs(20));
+        drop(grown);
+    }
+}

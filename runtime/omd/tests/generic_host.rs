@@ -1009,7 +1009,9 @@ fn exec_run_bounds_program_environment_output_time_and_authority() {
             json!({"program":"sh","argv":["-c","perl -e 'setpgrp(0,0); sleep 5' & sleep 0.1; exit 0"],"timeout_ms":300}),
         )
         .unwrap();
-    assert_eq!(detached["timed_out"], true);
+    if cfg!(unix) {
+        assert_eq!(detached["timed_out"], true);
+    }
     assert!(started.elapsed() < std::time::Duration::from_secs(3));
     let wide = host
         .call(

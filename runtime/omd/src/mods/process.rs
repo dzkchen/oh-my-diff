@@ -58,6 +58,8 @@ fn stop(mut child: Child) -> bool {
 
 const MEMORY_LIMIT: u64 = 512 << 20;
 const MEMORY_POLL: Duration = Duration::from_millis(50);
+/// On Windows a runner taken over through a V8 bug can claim shared memory, which no job limit counts, without a conversation.
+const IDLE_MEMORY_POLL: Duration = Duration::from_secs(1);
 /// Live runner pids `(exceeded, reaped)`; signals and reaps both happen under this lock, so a reused pid is never killed.
 static TRACKED: Mutex<BTreeMap<u32, (bool, bool)>> = Mutex::new(BTreeMap::new());
 static IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -122,11 +124,19 @@ fn track(child: &Child) {
     WATCHDOG.get_or_init(|| {
         std::thread::spawn(|| {
             loop {
-                if IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                if IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) > 0 {
+                    std::thread::sleep(MEMORY_POLL);
+                } else if cfg!(windows)
+                    && !TRACKED
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_empty()
+                {
+                    std::thread::park_timeout(IDLE_MEMORY_POLL);
+                } else {
                     std::thread::park();
                     continue;
                 }
-                std::thread::sleep(MEMORY_POLL);
                 let mut tracked = TRACKED.lock().unwrap_or_else(PoisonError::into_inner);
                 for (pid, (exceeded, _)) in tracked
                     .iter_mut()

@@ -648,6 +648,11 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     platform::program_names(name).iter().find_map(|name| {
         std::env::split_paths(&folders)
             .filter(|directory| directory.is_absolute())
+            .filter(|directory| {
+                !cfg!(windows)
+                    || crate::canonical(directory)
+                        .is_ok_and(|directory| directory.join(name).symlink_metadata().is_ok())
+            })
             .find_map(|directory| launchable(&directory.join(name)))
     })
 }
