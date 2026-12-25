@@ -1,5 +1,5 @@
 import type { CommandResult, Json, KeyAction, KeyContext, LayoutNode, ModAPI, TerminalComponent, TerminalPatch } from '../../api.d.ts';
-import { CHILDREN, ID, PANELS, REGISTERED, WAYS, at, clone, failed, groupsOf, insert, kids, leaves, locate, mirror, move, obj, orient, parseNode, place, problem, prune, signature, swap } from './tree.ts';
+import { CHILDREN, ID, PANELS, REGISTERED, WAYS, at, clone, failed, groupOf, groupsOf, insert, kids, leaves, locate, mirror, move, obj, orient, parseNode, place, problem, prune, signature, swap } from './tree.ts';
 import type { Edge, Failure, Group, Node } from './tree.ts';
 
 type Tab = { title: string; site: string };
@@ -94,7 +94,6 @@ export default function activate(api: ModAPI) {
     const empty: State = { off: false, registered: [], arranged: null, saved: {}, ratios: {}, recent: [], tabs: {}, mode: null, threads: {}, arranging: null, restore: null, published: null };
     return Object.fromEntries(Object.entries(empty).map(([key, value]) => [key, own(stored, key) ?? value])) as State;
   };
-  const save = (state: State) => api.state.set(state);
   const shown = (state: State) => (state.off ? [] : panels(state).map(panel => panel.id));
   const changed = <T>(change: (state: State) => T): T => {
     const state = load();
@@ -103,8 +102,13 @@ export default function activate(api: ModAPI) {
     const result = change(state);
     const now = shown(state);
     if (now.join() !== was && api.host.tryCall('events.publish', { channel: 'panels', data: { panels: now } }).ok) state.published = now;
-    if (JSON.stringify(state) !== before) save(state);
+    if (JSON.stringify(state) !== before) api.state.set(state);
     return result;
+  };
+  const remember = (state: State, key: string, ratio: number[]) => {
+    delete state.ratios[key];
+    state.ratios[key] = ratio;
+    for (const old of Object.keys(state.ratios).slice(0, -RATIOS)) delete state.ratios[old];
   };
   const touch = (state: State, thread: string, patch: Thread) => {
     const next = { ...state.threads[thread], ...patch };
@@ -248,9 +252,7 @@ export default function activate(api: ModAPI) {
     const chatFirst = leaves(tree)[0] === 'chat';
     const pair = (other: Node, chat: number): Node => ({ split: 'horizontal', ratio: chatFirst ? [chat, 100 - chat] : [100 - chat, chat], children: chatFirst ? ['chat', other] : [other, 'chat'] });
     if (mode.target === 'chat') return mode.level === 'full' ? 'chat' : pair(rest, 75);
-    const path = locate(tree, mode.target);
-    const holder = path?.length ? at(tree, path.slice(0, -1)) : null;
-    const other = !path ? rest : holder && typeof holder === 'object' && 'tabs' in holder ? holder : mode.target;
+    const other = locate(tree, mode.target) ? groupOf(tree, mode.target) ?? mode.target : rest;
     if (mode.level === 'half') return pair(other, 50);
     const compact = Math.min(99, Math.max(1, Math.round(800 / rows)));
     return { split: 'vertical', ratio: [100 - compact, compact], children: [other, 'chat'] };
@@ -286,17 +288,14 @@ export default function activate(api: ModAPI) {
     const dock = preset('dock', list.map(panel => panel.id));
     return { tree: dock, layout: expand(state, list, dock, narrow), refused };
   };
-  const check = (state: State, tree: Node): string | null => {
-    const list = panels(state);
-    const visible = new Set(['chat', ...list.map(panel => panel.id)]);
-    const kept = prune(clone(tree), id => visible.has(id));
-    return kept ? problem(expand(state, list, kept, false)) : null;
-  };
   const commit = (state: State, tree: Node | Failure, by: 'user' | 'mod' = 'user'): string | null => {
     if (failed(tree)) return tree.error;
     const parsed = parseNode(tree);
     if (failed(parsed)) return parsed.error;
-    const refused = check(state, parsed);
+    const list = panels(state);
+    const visible = new Set(['chat', ...list.map(panel => panel.id)]);
+    const kept = prune(clone(parsed), id => visible.has(id));
+    const refused = kept ? problem(expand(state, list, kept, false)) : null;
     if (refused) return refused;
     state.arranged = { by, tree: parsed };
     state.mode = null;
@@ -323,16 +322,10 @@ export default function activate(api: ModAPI) {
       if (key) picks.push({ rank, panel, key, action: run, label });
     };
     const run = (args: string): KeyAction => ({ command: 'workspace', args });
-    const groupOf = (id: string) => {
-      const path = locate(tree, id);
-      const holder = path?.length ? at(tree, path.slice(0, -1)) : null;
-      return holder && typeof holder === 'object' && 'tabs' in holder ? holder : null;
-    };
-    const grouped = (id: string) => groupOf(id) !== null;
     all.forEach((panel, index) => {
       if (!list.includes(panel)) return;
       const site = (panel.tabs ? panel.tabs[ownTab(state, panel)].site : panel.site) as `${string}/${string}`;
-      const group = groupOf(panel.id);
+      const group = groupOf(tree, panel.id);
       const hidden = group !== null && group.tabs[activeOf(state, group)] !== panel.id;
       bind(1, `panel_${index + 1}`, hidden ? run(`tab ${index + 1}`) : { region: site }, `${hidden ? 'Show' : 'Focus'} ${panel.title}`);
     });
@@ -355,7 +348,7 @@ export default function activate(api: ModAPI) {
     }
     for (const [region, label] of REGIONS) bind(4, region, { region }, label);
     bind(4, 'help', { help: true }, 'Show keys');
-    if (list.some(panel => grouped(panel.id))) {
+    if (list.some(panel => groupOf(tree, panel.id) !== null)) {
       bind(5, 'tab_previous', run('tab previous'), 'Previous tab');
       bind(5, 'tab_next', run('tab next'), 'Next tab');
     }
@@ -507,11 +500,10 @@ export default function activate(api: ModAPI) {
     const thread = event.thread_id ?? '';
     changed(state => {
       if (event.kind === 'focus') {
-        const panel = [...BUILTIN, ...commands].find(item => pty(item)?.component === event.component);
+        const session = [...BUILTIN, ...commands].map(pty).find(item => item?.component === event.component)?.session;
         const loaded = state.threads[thread]?.changes;
         if ((event.component === LIST && !(loaded?.at && Date.now() - loaded.at < FRESH_MS)) || (event.component === REFRESH && !loaded)) refresh(state, thread);
-        else if (panel && state.threads[thread]?.sessions?.includes(pty(panel)!.session)) {
-          const { session } = pty(panel)!;
+        else if (session && state.threads[thread]?.sessions?.includes(session)) {
           const read = api.host.tryCall('terminal.pty', { action: 'read', session });
           const gone = read.ok ? 'running' in read.value && !read.value.running : /^pty_(session_unknown|context_changed)/.test(read.error);
           if (gone) touch(state, thread, { sessions: state.threads[thread].sessions.filter(name => name !== session) });
@@ -524,9 +516,7 @@ export default function activate(api: ModAPI) {
       const node = locateEvent(tree, event.component);
       if (event.kind === 'resize' && event.ratio && !state.mode) {
         if (node === null || typeof node !== 'object' || !('split' in node) || node.children.length !== event.ratio.length) return;
-        delete state.ratios[signature(node)];
-        state.ratios[signature(node)] = event.ratio;
-        for (const old of Object.keys(state.ratios).slice(0, -RATIOS)) delete state.ratios[old];
+        remember(state, signature(node), event.ratio);
       } else if (event.kind === 'select' && event.index !== undefined) {
         if (node && typeof node === 'object' && 'tabs' in node && node.tabs[event.index]) front(state, node.tabs[event.index]);
         else if (typeof node === 'string' && list.find(panel => panel.id === node)?.tabs?.[event.index]) state.tabs[node] = event.index;
@@ -622,9 +612,7 @@ export default function activate(api: ModAPI) {
           const total = ratio.reduce((sum, weight) => sum + weight, 0);
           const share = Math.round(ratio[index] * 100 / total);
           const next = change > 0 ? Math.max(share, Math.min(85, share + change)) : Math.min(share, Math.max(15, share + change));
-          delete state.ratios[signature(node)];
-          state.ratios[signature(node)] = ratio.map((weight, slot) => (slot === index ? next : Math.max(1, Math.round(weight * (100 - next) / (total - ratio[index])))));
-          for (const old of Object.keys(state.ratios).slice(0, -RATIOS)) delete state.ratios[old];
+          remember(state, signature(node), ratio.map((weight, slot) => (slot === index ? next : Math.max(1, Math.round(weight * (100 - next) / (total - ratio[index]))))));
           return null;
         }
         return null;
@@ -794,9 +782,10 @@ export default function activate(api: ModAPI) {
       });
     },
     unregister: input => changed(state => {
-      const kept = state.registered.filter(panel => panel.id !== obj(input).id);
+      const { id } = obj(input);
+      const kept = state.registered.filter(panel => panel.id !== id);
       const removed = kept.length < state.registered.length;
-      if (removed) forget(state, [obj(input).id as string]);
+      if (removed && typeof id === 'string') forget(state, [id]);
       state.registered = kept;
       return { removed };
     }),

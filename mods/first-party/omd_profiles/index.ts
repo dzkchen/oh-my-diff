@@ -18,13 +18,16 @@ const NODE_MISSING = 'Node.js was not found on PATH. Install it with your packag
 const PANEL = { command: 'omd_profiles:profile', args: 'panel' };
 const utf8 = new TextEncoder();
 const clip = (text: string, max: number) => text.slice(0, utf8.encodeInto(text, new Uint8Array(max)).read);
-const PROVIDERS: Record<string, { label: string; family: string; prefix: string }> = {
-  omd_claude_cli: { label: 'Claude', family: 'claude', prefix: 'claude' },
-  omd_cursor: { label: 'Cursor', family: 'cursor', prefix: 'cursor' },
+const PROVIDERS: Record<string, { label: string; prefix: 'claude' | 'cursor' }> = {
+  omd_claude_cli: { label: 'Claude', prefix: 'claude' },
+  omd_cursor: { label: 'Cursor', prefix: 'cursor' },
 };
+const shown = (result: Json) => (result as { display?: string } | null)?.display;
+const short = (name: string, prefix: string) => name === prefix ? 'default' : name.slice(prefix.length + 1);
+type Limit = { usedPercent?: number; resetsAt?: number; windowDurationMins?: number } | null;
 
 export default function activate(api: ModAPI) {
-  const saved = (): Saved => ({ accounts: [], current: null, notice: null, pending: null, ours: false, seen: null, quota: {}, ...api.state.get() as unknown as Saved | null });
+  const saved = (): Saved => ({ accounts: [], current: null, notice: null, pending: null, ours: false, seen: null, quota: {}, ...api.state.get() as Saved | null });
   const owned = (accounts: Account[]) => accounts.flatMap(account => account.profile ? [account.profile] : []);
   const fit = (text: string, max: number) => [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
   const store = (patch: Partial<Saved>) => {
@@ -36,7 +39,7 @@ export default function activate(api: ModAPI) {
     const got = api.host.tryCall('store.get', { key, scope: 'user' });
     return got.ok && got.value ? { value: got.value.value, revision: got.value.revision } : { value: null, revision: null };
   };
-  const quotas = () => ({ quota: (shared('quota').value ?? {}) as unknown as Record<string, Quota> });
+  const quotas = () => (shared('quota').value ?? {}) as Record<string, Quota>;
   const update = <T extends Exclude<Json, null>>(key: string, change: (value: T | null) => T) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const { value, revision } = shared(key);
@@ -63,7 +66,7 @@ export default function activate(api: ModAPI) {
     const mod = listed?.ok ? listed.value.packages.find(item => item.id === PROVIDER)?.path : undefined;
     const selections = shared('selection').value as Record<string, string> | null;
     const pending = selections?.[process_id] ?? (saved().pending_process === process_id ? saved().pending : null);
-    store({ accounts, provider, quota: quotas().quota, pending, pending_process: process_id, ours: accounts.some(account => account.provider === provider), current: on?.name ?? null, ...mod ? { mod } : {} });
+    store({ accounts, provider, quota: quotas(), pending, pending_process: process_id, ours: accounts.some(account => account.provider === provider), current: on?.name ?? null, ...mod ? { mod } : {} });
   };
   const ensure = () => {
     const status = api.host.tryCall('sidecars.status', { id: PROVIDER });
@@ -104,7 +107,7 @@ export default function activate(api: ModAPI) {
   });
   const publish = (only?: string) => {
     const { accounts, quota } = saved();
-    const owned = accounts.filter(account => account.profile && account.profile.kind !== 'ollama' && (!only || account.name === only));
+    const owned = accounts.filter((account): account is Account & { profile: Profile } => !!account.profile && account.profile.kind !== 'ollama' && (!only || account.name === only));
     if (!owned.length) return;
     const credentials = api.host.tryCall('credentials.list', null);
     if (!credentials.ok) return;
@@ -112,7 +115,6 @@ export default function activate(api: ModAPI) {
     const now = Date.now();
     const published = new Map<string, RouteStatus>();
     for (const account of owned) {
-      if (!account.profile) continue;
       const signed = ready.has(account.profile.credential);
       const usage = (quota[account.name]?.windows ?? []).filter(slot => slot.resets !== null && slot.resets > now).slice(0, 4)
         .map(slot => ({ label: windowName(slot.minutes), used_percent: Math.min(100, Math.max(0, slot.used)), window_minutes: slot.minutes, resets_at: slot.resets }));
@@ -162,10 +164,10 @@ export default function activate(api: ModAPI) {
     const { accounts, current, seen: last } = saved();
     const account = accounts.find(item => item.name === current);
     if (method !== 'account/rateLimits/updated' || !account) return;
-    const limits = (params as Record<string, any> | null)?.rateLimits ?? {};
+    const limits = (params as { rateLimits?: { primary?: Limit; secondary?: Limit; limitId?: string } } | null)?.rateLimits ?? {};
     const family = account.profile ? account.profile.kind === 'chatgpt' ? 'codex' : null : PROVIDERS[account.provider] ? account.name.replace(/-/g, '_') : 'codex';
     if ((limits.limitId ?? 'codex') !== family) return;
-    const seen: Window[] = ['primary', 'secondary'].map(name => limits[name]).filter(slot => typeof slot?.usedPercent === 'number')
+    const seen: Window[] = [limits.primary, limits.secondary].filter((slot): slot is Limit & { usedPercent: number } => typeof slot?.usedPercent === 'number')
       .map(slot => ({ minutes: typeof slot.windowDurationMins === 'number' ? slot.windowDurationMins : null, used: Math.round(slot.usedPercent),
         resets: typeof slot.resetsAt === 'number' ? (slot.resetsAt < 1e12 ? slot.resetsAt * 1000 : slot.resetsAt) : null }));
     const key = JSON.stringify(seen);
@@ -255,8 +257,7 @@ export default function activate(api: ModAPI) {
   };
   const listModels = () => {
     const listed = api.host.tryCall('app.request', { method: 'model/list', params: {} });
-    const data = listed.ok && listed.value !== null && typeof listed.value === 'object' && 'data' in listed.value ? listed.value.data as unknown as Listed[] : [];
-    return data.filter(item => !item.hidden && item.modelProvider !== PROVIDER);
+    return ((listed.ok ? (listed.value as { data?: Listed[] } | null)?.data : null) ?? []).filter(item => !item.hidden && item.modelProvider !== PROVIDER);
   };
   const resizeModel = (slug: string, models: Listed[]) => {
     const read = api.host.tryCall('models.context_window', { model: slug });
@@ -429,13 +430,13 @@ export default function activate(api: ModAPI) {
   const subscription = (kindName: string, name: string) => {
     if (!ACCOUNT.test(name) || name === 'api') return 'Account names start with a letter and use lowercase letters, digits, _ or - (at most 24).';
     const claude = kindName === 'claude';
-    const known = saved().accounts.filter(account => account.provider === (claude ? 'omd_claude_cli' : 'omd_cursor')).map(account => account.name);
+    const id = claude ? 'omd_claude_cli' : 'omd_cursor';
+    const known = saved().accounts.filter(account => account.provider === id).map(account => account.name);
     const billing = claude ? choose('Claude billing', 'Use your Claude plan or Console API credits', [['plan', 'Claude plan (Pro, Max, Team or Enterprise)'], ['api', 'Console API credits']]) : 'plan';
     if (!billing) return 'Cancelled.';
     const command = claude ? { command: 'omd_claude_cli:claude', args: `login ${billing === 'api' ? 'api ' : ''}${name}` } : { command: 'omd_cursor:cursor', args: `setup ${name}` };
     let invoked = api.host.tryCall('commands.invoke', command);
     if (!invoked.ok && /command_unknown|unknown_command/.test(invoked.error)) {
-      const id = claude ? 'omd_claude_cli' : 'omd_cursor';
       const listed = api.host.tryCall('packages.list', { fields: ['id', 'enabled'] });
       if (listed.ok && listed.value.packages.some(item => item.id === id)) {
         const enabled = api.host.tryCall('packages.apply', { action: 'enable', id, scope: 'user', expected_generation: listed.value.generation });
@@ -444,11 +445,10 @@ export default function activate(api: ModAPI) {
         invoked = api.host.tryCall('commands.invoke', command);
       }
     }
-    if (!invoked.ok) return `${claude ? 'Claude' : 'Cursor'} sign-in did not start: ${invoked.error}. Turn on ${claude ? 'omd_claude_cli' : 'omd_cursor'} in /mods first.`;
+    if (!invoked.ok) return `${claude ? 'Claude' : 'Cursor'} sign-in did not start: ${invoked.error}. Turn on ${id} in /mods first.`;
     if ('status' in invoked.value) return 'Cancelled.';
-    api.host.tryCall('events.publish', { channel: 'added', data: { watch: claude ? 'omd_claude_cli' : 'omd_cursor', known } });
-    const display = (invoked.value.result as { display?: string } | null)?.display;
-    return `${display ?? 'Sign-in started.'} When it finishes, select the account in /profile, then run /new.`;
+    api.host.tryCall('events.publish', { channel: 'added', data: { watch: id, known } });
+    return `${shown(invoked.value.result) ?? 'Sign-in started.'} When it finishes, select the account in /profile, then run /new.`;
   };
   const begin = (kindName?: string, given?: string, url?: string) => {
     const kind = kindName || choose('Add an account', 'What to add', KINDS);
@@ -474,9 +474,9 @@ export default function activate(api: ModAPI) {
     if (foreign) {
       const from = PROVIDERS[foreign.provider];
       if (!from) return `${name} comes from ${foreign.provider}; remove it with that provider.`;
-      const removed = api.host.tryCall('commands.invoke', { command: `${foreign.provider}:${from.family === 'claude' ? 'claude' : 'cursor'}`, args: `remove ${name === from.prefix ? 'default' : name.slice(from.prefix.length + 1)}` });
+      const removed = api.host.tryCall('commands.invoke', { command: `${foreign.provider}:${from.prefix}`, args: `remove ${short(name, from.prefix)}` });
       if (!removed.ok) return `Account not removed: ${removed.error}`;
-      return 'status' in removed.value ? 'Account kept.' : (removed.value.result as { display?: string } | null)?.display ?? `Removing ${name}.`;
+      return 'status' in removed.value ? 'Account kept.' : shown(removed.value.result) ?? `Removing ${name}.`;
     }
     const profile = profiles.find(item => item.name === name);
     const credential = profile?.credential ?? (() => {
@@ -511,11 +511,11 @@ export default function activate(api: ModAPI) {
     const account = saved().accounts.find(item => item.name === name);
     const from = account && PROVIDERS[account.provider];
     if (account && from) {
-      const label = name === from.prefix ? 'default' : name.slice(from.prefix.length + 1);
-      const invoked = api.host.tryCall('commands.invoke', { command: `${account.provider}:${from.family === 'claude' ? 'claude' : 'cursor'}`,
-        args: from.family === 'claude' ? `login ${account.billing === 'included_subscription' ? '' : 'api '}${label}` : `setup ${label}` });
+      const label = short(name, from.prefix);
+      const invoked = api.host.tryCall('commands.invoke', { command: `${account.provider}:${from.prefix}`,
+        args: from.prefix === 'claude' ? `login ${account.billing === 'included_subscription' ? '' : 'api '}${label}` : `setup ${label}` });
       return !invoked.ok ? `Sign-in did not start: ${invoked.error}` : 'status' in invoked.value ? 'Cancelled.'
-        : (invoked.value.result as { display?: string } | null)?.display ?? 'Sign-in started.';
+        : shown(invoked.value.result) ?? 'Sign-in started.';
     }
     const credentials = api.host.tryCall('credentials.list', null);
     const credential = (credentials.ok ? credentials.value : []).find(item => item.id === account?.profile?.credential || item.label === name || item.id === name);
@@ -525,7 +525,7 @@ export default function activate(api: ModAPI) {
   };
   const panel = (result?: string) => {
     const { accounts, current, pending } = saved();
-    const { quota } = quotas();
+    const quota = quotas();
     const now = Date.now();
     const items: TerminalPanelItem[] = [
       ...accounts.map(account => ({ id: `account:${account.name}`, kind: 'action' as const,
@@ -554,7 +554,7 @@ export default function activate(api: ModAPI) {
       const display = action === 'account' ? (() => {
         const account = named(target);
         if (!account) return `Account ${target} is no longer available.`;
-        const picked = choose(target, describe(account, quotas().quota, Date.now()), [
+        const picked = choose(target, describe(account, quotas(), Date.now()), [
           ['use', 'Use for new threads (/new)'], ['refresh', 'Sign in again / replace key'], ['remove', 'Remove account']]);
         return picked === 'use' ? use(account, target) : picked === 'refresh' ? reconnect(target) : picked === 'remove' ? remove(target) : 'Cancelled.';
       })() : action === 'use' ? use(named(target), target)
@@ -568,7 +568,7 @@ export default function activate(api: ModAPI) {
     }
     if (op === 'list') {
       if (!accounts.length) return { display: 'No profiles yet. Add one with /profile add.' };
-      const { quota } = quotas();
+      const quota = quotas();
       return { display: [...notice ? [`Account notice: ${notice}`] : [], ...accounts.map(account =>
         `${account.name === (pending ?? current) ? '●' : '○'} ${account.name} · ${describe(account, quota, Date.now())}${account.available ? '' : ' · unavailable'}`)].join('\n') };
     }

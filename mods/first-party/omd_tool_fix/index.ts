@@ -22,6 +22,8 @@ const pointer = (path: string, name: string | number) => `${path}/${String(name)
 const normal = (name: string) => name.toLowerCase().replace(/[_-]/g, '');
 const unmodeled = (schema: Json): boolean => Array.isArray(schema) ? schema.some(unmodeled)
   : isObject(schema) && Object.entries(schema).some(([key, value]) => ['oneOf', 'allOf', '$ref'].includes(key) || unmodeled(value));
+const unchanged = (value: Json, ambiguous: string[] = []): Repair => ({ value, changes: [], ambiguous });
+const distinct = <T extends { value: Json }>(items: T[]) => items.filter((item, index) => items.findIndex(other => same(other.value, item.value)) === index);
 const show = (value: Json) => { const text = JSON.stringify(value); return text.length > 60 ? `${text.slice(0, 57)}...` : text; };
 
 function valid(schema: Json, value: Json): boolean {
@@ -60,7 +62,7 @@ function candidates(schema: Schema, value: string): { value: Json; rule: string 
     const matches = schema.enum.filter(item => typeof item === 'string' && item.toLowerCase() === value.toLowerCase());
     for (const item of matches) found.push({ value: item, rule: 'enum_case' });
   }
-  return found.filter((entry, index) => found.findIndex(other => same(other.value, entry.value)) === index);
+  return distinct(found);
 }
 
 function repairObject(schema: Schema, value: Schema, path: string): Repair {
@@ -81,7 +83,7 @@ function repairObject(schema: Schema, value: Schema, path: string): Repair {
     const target = renamed.get(name) ?? name;
     if (renamed.has(name)) changes.push({ path: pointer(path, name), rule: 'key_name', from: name, to: target });
     const nested = Object.hasOwn(known, target) ? known[target] : isObject(schema.additionalProperties) ? schema.additionalProperties : null;
-    const inner = nested === null ? { value: member, changes: [], ambiguous: [] } : repair(nested, member, pointer(path, target));
+    const inner = nested === null ? unchanged(member) : repair(nested, member, pointer(path, target));
     out.push([target, inner.value]);
     changes.push(...inner.changes);
     ambiguous.push(...inner.ambiguous);
@@ -90,16 +92,16 @@ function repairObject(schema: Schema, value: Schema, path: string): Repair {
 }
 
 function repair(schema: Json, value: Json, path = ''): Repair {
-  if (!isObject(schema) || valid(schema, value)) return { value, changes: [], ambiguous: [] };
+  if (!isObject(schema) || valid(schema, value)) return unchanged(value);
   if (Array.isArray(schema.anyOf)) {
     const options = schema.anyOf.map(variant => repair(variant, value, path)).filter(option => !option.ambiguous.length && option.changes.length && valid(schema, option.value));
-    const distinct = options.filter((option, index) => options.findIndex(other => same(other.value, option.value)) === index);
-    if (distinct.length === 1) return distinct[0];
-    if (distinct.length > 1) return { value, changes: [], ambiguous: [`${path || '/'}: ${show(value)} fits ${distinct.length} anyOf variants`] };
+    const fits = distinct(options);
+    if (fits.length === 1) return fits[0];
+    if (fits.length > 1) return unchanged(value, [`${path || '/'}: ${show(value)} fits ${fits.length} anyOf variants`]);
   }
   if (typeof value === 'string') {
     const found = candidates(schema, value);
-    if (found.length > 1) return { value, changes: [], ambiguous: [`${path || '/'}: ${show(value)} could be ${found.map(entry => show(entry.value)).join(' or ')}`] };
+    if (found.length > 1) return unchanged(value, [`${path || '/'}: ${show(value)} could be ${found.map(entry => show(entry.value)).join(' or ')}`]);
     if (found.length === 1) {
       const inner = repair(schema, found[0].value, path);
       return { value: inner.value, changes: [{ path: path || '/', rule: found[0].rule, from: value, to: found[0].value }, ...inner.changes], ambiguous: inner.ambiguous };
@@ -110,7 +112,7 @@ function repair(schema: Json, value: Json, path = ''): Repair {
     const items = value.map((member, index) => repair(schema.items, member, pointer(path, index)));
     return { value: items.map(item => item.value), changes: items.flatMap(item => item.changes), ambiguous: items.flatMap(item => item.ambiguous) };
   }
-  return { value, changes: [], ambiguous: [] };
+  return unchanged(value);
 }
 
 function repairJson(text: string): { text: string; rules: string[] } | null {
@@ -148,7 +150,7 @@ function repairJson(text: string): { text: string; rules: string[] } | null {
 
 function load(api: ModAPI): State {
   const state = api.state.get();
-  return isObject(state) ? state as unknown as State
+  return isObject(state) ? state as State
     : { corrected: 0, json: 0, ambiguous: 0, ran: 0, failed: 0, rejected: 0, unrepaired: 0, released: 0, loops: {}, recent: [] };
 }
 

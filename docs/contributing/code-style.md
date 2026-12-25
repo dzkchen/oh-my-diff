@@ -22,7 +22,7 @@ how they communicate.
 
 | Code | Convention and check |
 | --- | --- |
-| TypeScript mods | Two-space indentation, single quotes, semicolons and `import type` for types. Keep strict checking on; use the types in `mods/api.d.ts`. Run `mise run mods:check`. |
+| TypeScript mods | Two-space indentation, single quotes, semicolons and `import type` for types. Keep strict checking on; use the types in `mods/api.d.ts`. `mise run mods:check` type-checks and lints them with the rules in `mods/.oxlintrc.json`. Don't delete a lookup guard such as `map[key]?.x`: indexed types omit `undefined`. |
 | Node tools and tests | ES modules in `.mjs`, `node:` imports for built-ins, two spaces, single quotes and semicolons. Use the built-in test runner and `node:assert/strict`. |
 | Python scripts | Four spaces, `snake_case` functions and `pathlib.Path` for paths. Use argument lists with `subprocess`, check exit status and avoid shell interpolation. Tests use `unittest`. |
 | Rust | Follow the scratch tree's Rustfmt and workspace Clippy lints. The OMD crates deny `unwrap` and `expect` outside tests. Use the [runtime workflow](runtime.md) to edit, check and sync. |

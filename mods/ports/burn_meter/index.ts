@@ -33,7 +33,7 @@ const EIGHTHS = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 const hex = (n: number): `#${string}` => `#${n.toString(16).padStart(6, '0')}`;
-const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
+const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const money = (usd: number) => '$' + (usd > 0 && usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2));
 const compare = (usd: number, index: number) => {
   const thing = THINGS[((index % THINGS.length) + THINGS.length) % THINGS.length];
@@ -134,9 +134,10 @@ const fireLine = (id: string, row: Cell[]): TerminalComponent => {
 const tint = (level: number): `#${string}` => hex(level > 0.75 ? RED : level > 0.45 ? ORANGE : GOLD);
 
 export default function activate(api: ModAPI) {
-  const saved = (): State => ({ ...EMPTY, ...object(api.state.get()) });
+  const saved = (): State => ({ ...EMPTY, ...api.state.get() as Partial<State> | null });
   const save = (state: State) => api.state.set(state);
-  const open = () => object(api.uiState.get()).open === true;
+  const endDemo = (state: State): State => ({ ...state, demo: null, from: 0, rev: state.rev + 1 });
+  const planLevel = (state: State) => state.demo === null && state.limits[0] ? Math.max(0.02, clamp(state.limits[0].used / 100)) : null;
 
   const toast = (top: number) => api.host.tryCall('terminal.notice', {
     text: `${money(top)} burned this session ${compare(top, top)}`, kind: 'info', placement: 'toast', ttl_ms: 6000, id: 'burn_meter_threshold',
@@ -146,7 +147,7 @@ export default function activate(api: ModAPI) {
     const read = api.usage.rateLimits();
     const stored = api.host.tryCall('store.get', { key: 'lifetime', scope: 'user' });
     const state = saved();
-    save({ ...state, ...(clear && state.demo !== null ? { demo: null, from: 0, rev: state.rev + 1 } : {}), limits: read.available ? windows(read.value) : state.limits,
+    save({ ...clear && state.demo !== null ? endDemo(state) : state, limits: read.available ? windows(read.value) : state.limits,
       lifetime: stored.ok && stored.value ? Number(stored.value.value) || 0 : state.lifetime });
   };
 
@@ -166,14 +167,14 @@ export default function activate(api: ModAPI) {
 
   const props = (state: State, id: string, rows: number, reduced: boolean): Props => ({
     id, rows, reduced, extra: extra(state.spend), from: state.from, goal: state.spend.micro / 1e6, demo: state.demo,
-    level: state.demo === null && state.limits[0] ? Math.max(0.02, clamp(state.limits[0].used / 100)) : null,
+    level: planLevel(state),
     text: state.demo === null && !state.spend.priced ? note(state.spend) : null,
   });
 
-  const aim = (s: Fire) => s.demo !== null ? demoUsd(Date.now() - s.demo) : s.goal;
+  const aim = (s: Pick<Fire, 'demo' | 'goal'>) => s.demo !== null ? demoUsd(Date.now() - s.demo) : s.goal;
   api.component<Fire, Props>('fire', {
     init: p => {
-      const start = p.demo !== null ? demoUsd(Date.now() - p.demo) : p.goal;
+      const start = aim(p);
       return { shown: p.demo !== null ? start : p.from, goal: p.goal, demo: p.demo, aim: start, frame: 0, fired: [], done: false };
     },
     every: {
@@ -208,7 +209,7 @@ export default function activate(api: ModAPI) {
   api.on('component_post', ({ data }) => {
     const post = object(data);
     if (typeof post.notice === 'number') toast(post.notice);
-    if (post.done === true) save({ ...saved(), demo: null, from: 0, rev: saved().rev + 1 });
+    if (post.done === true) save(endDemo(saved()));
   });
 
   api.on('model_response', response => {
@@ -244,12 +245,6 @@ export default function activate(api: ModAPI) {
   api.on('start', () => refresh(true));
   api.on('resume', () => refresh(true));
 
-  const summary = (state: State) => {
-    const limits = state.limits.length ? state.limits.map(l => `${l.name === 'wk' ? 'week' : l.name} ${Math.round(l.used)}%`).join(', ') : '5h --, week --';
-    const used = modelsLine(state.models, 6);
-    return `This session: ${spendText(state.spend)}. ${limits}. Lifetime: ${money(state.lifetime / 1e6)}.${used ? `\nModels: ${used}` : ''}`;
-  };
-
   api.command('burn', value => {
     const [arg = '', quiet] = String(value ?? '').trim().toLowerCase().split(/\s+/);
     const state = saved();
@@ -270,14 +265,16 @@ export default function activate(api: ModAPI) {
     save({ ...state, hidden: false });
     if (arg === 'show' && quiet) return null;
     if (arg === '' || arg === 'panel') api.uiState.set({ open: true });
-    return { display: summary(saved()) };
+    const limits = state.limits.length ? state.limits.map(l => `${l.name === 'wk' ? 'week' : l.name} ${Math.round(l.used)}%`).join(', ') : '5h --, week --';
+    const used = modelsLine(state.models, 6);
+    return { display: `This session: ${spendText(state.spend)}. ${limits}. Lifetime: ${money(state.lifetime / 1e6)}.${used ? `\nModels: ${used}` : ''}` };
   }, { description: 'Burn meter: /burn opens the panel; [panel|show|hide|demo|lifetime]', args_hint: '[panel|show|hide|demo|lifetime]' });
 
   const button = (id: string, label: string, args: string): TerminalComponent => ({ type: 'button', id, label, text: label, action: { command: 'burn_meter:burn', args } });
 
   const band = (state: State, reduced: boolean, columns: number): TerminalComponent => {
     const now = Date.now();
-    const level = state.demo === null && state.limits[0] ? Math.max(0.02, clamp(state.limits[0].used / 100)) : heat(state.spend.micro / 1e6);
+    const level = planLevel(state) ?? heat(state.spend.micro / 1e6);
     const color = tint(level);
     const left: TerminalSpan[][] = [
       [{ text: state.demo !== null ? 'DEMO' : 'BURN', bold: true, fg: color }],
@@ -306,7 +303,7 @@ export default function activate(api: ModAPI) {
     const turnBar = Math.max(8, Math.min(36, width - 22));
     const top = Math.max(0.01, ...state.turns.map(t => t.usd));
     const dollars = state.spend.micro / 1e6;
-    const level = state.demo === null && state.limits[0] ? Math.max(0.02, clamp(state.limits[0].used / 100)) : heat(dollars);
+    const level = planLevel(state) ?? heat(dollars);
     const windowLabel = (l: Limit) => l.minutes === 300 ? '5 hour  ' : l.minutes === 10080 ? 'weekly  ' : (l.name).padEnd(8);
     const limitRow = (l: Limit, i: number): TerminalComponent => ({ type: 'line', id: `burn_dialog_limit_${i}`, label: 'Plan limit', spans: [
       { text: windowLabel(l), tone: 'muted' }, { text: barText(meter, l.used / 100), fg: hex(l.used > 75 ? RED : GOLD) },
@@ -338,7 +335,7 @@ export default function activate(api: ModAPI) {
     const seen = state.spend.priced + state.spend.included + state.spend.unknown > 0 || state.limits.length > 0 || state.demo !== null;
     const sites: NonNullable<TerminalView['sites']> = {};
     if (seen && !state.hidden) sites.above_composer = { mode: 'wrap', components: [{ type: 'slot' }, band(state, reduced, input.client?.columns ?? 80)] };
-    if (open()) sites.dialog = { mode: 'replace', components: [dialog(state, reduced, input.client?.columns ?? 80)] };
+    if (object(api.uiState.get()).open === true) sites.dialog = { mode: 'replace', components: [dialog(state, reduced, input.client?.columns ?? 80)] };
     return { sites };
   });
 }

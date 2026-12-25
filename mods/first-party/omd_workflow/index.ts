@@ -67,14 +67,11 @@ required: [...required, 'operation_id', 'expected_revision'], additionalProperti
 const canonical = (value: Json): Json => Array.isArray(value) ? value.map(canonical)
   : object(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const digest = async (value: Json) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(canonical(value)))))].map(byte => byte.toString(16).padStart(2, '0')).join('');
-const recent = (decisions: Json[]) => {
+const newest = <T>(items: T[], count: number, limit: number) => {
   let bytes = 0;
-  return decisions.slice(-24).reverse().filter((item, index) => (bytes += JSON.stringify(item).length) <= 16384 || !index).reverse();
+  return items.slice(-count).reverse().filter((item, index) => (bytes += JSON.stringify(item).length) <= limit || !index).reverse();
 };
-const retain = (operations: Operation[]) => {
-  let bytes = 0;
-  return operations.slice(-16).reverse().filter((item, index) => (bytes += JSON.stringify(item).length) <= 32768 || !index).reverse();
-};
+const recent = (decisions: Json[]) => newest(decisions, 24, 16384);
 const requirement = (receipt: string, producer: ContractRequirement['producer'] = 'lead', bind: ContractRequirement['bind'] = ['candidate', 'acceptance']): ContractRequirement => ({ receipt, producer, bind, blocking_findings: 'reject' });
 const REVIEWED: ContractDocument = {
   schema: 2, id: 'reviewed_omd', version: 1, description: 'Delegated integration, checkpoint, milestone review, exact-candidate checks, independent final review and adversarial verification',
@@ -162,27 +159,27 @@ function adversarialReview(value: unknown, criteria: string[], candidate: string
 export default function activate(api: ModAPI) {
   api.contract(REVIEWED);
   api.contract(SOLO);
+  const leads = () => {
+    const state = api.state.get();
+    return object(state) ? state : {};
+  };
+  const lead = (thread: string) => {
+    const existing = leads()[thread];
+    return object(existing) ? existing : null;
+  };
   api.intercept('model_request', { match: { scope: { kind: 'main' } } }, async (event, next) => {
     const result = await next(event);
     const route = event.routes.find(item => item.name === result.route) ?? event.original;
-    const state = api.state.get();
-    const leads = object(state) ? state : {};
-    const existing = leads[event.scope.thread_id];
-    if (object(existing) && existing.model === route.model && existing.provider === route.provider) return result;
-    api.state.set(Object.fromEntries([...Object.entries(leads).filter(([thread]) => thread !== event.scope.thread_id).slice(-127),
-      [event.scope.thread_id, { ...(object(existing) ? existing : {}),
-        model: route.model, provider: route.provider }]]));
+    const existing = lead(event.scope.thread_id);
+    if (existing?.model === route.model && existing.provider === route.provider) return result;
+    api.state.set(Object.fromEntries([...Object.entries(leads()).filter(([thread]) => thread !== event.scope.thread_id).slice(-127),
+      [event.scope.thread_id, { ...existing, model: route.model, provider: route.provider }]]));
     return result;
   });
   const TASK = { key: 'task', scope: 'thread' as const };
   type Entry = { revision: number; value: Checkpoint };
   type Op = { id: string | null; binding: string; thread: string; entry: Entry | null; unreadable?: number };
-  const setPaused = (thread: string, paused: boolean) => {
-    const state = api.state.get();
-    const leads = object(state) ? state : {};
-    const existing = leads[thread];
-    api.state.set({ ...leads, [thread]: { ...(object(existing) ? existing : {}), no_progress_paused: paused } });
-  };
+  const setPaused = (thread: string, paused: boolean) => api.state.set({ ...leads(), [thread]: { ...lead(thread), no_progress_paused: paused } });
   const need = (op: Op) => {
     if (!op.entry) throw new Error('begin_task_first');
     return op.entry;
@@ -193,7 +190,7 @@ export default function activate(api: ModAPI) {
   const commit = (op: Op, value: Checkpoint, result: Record<string, Json>, unacknowledged = false): Json => {
     const revision = (op.entry?.value.revision ?? 0) + 1;
     const output = { ...result, revision };
-    save(op, { ...value, revision, operations: op.id ? retain([...value.operations, { id: op.id, binding: op.binding, result: output, ...(unacknowledged ? { unacknowledged } : {}) }]) : value.operations });
+    save(op, { ...value, revision, operations: op.id ? newest([...value.operations, { id: op.id, binding: op.binding, result: output, ...(unacknowledged ? { unacknowledged } : {}) }], 16, 32768) : value.operations });
     return output;
   };
   const decide = (value: Checkpoint, decision: Json, status = value.status): Checkpoint => ({ ...value, status, decisions: recent([...value.decisions, decision]) });
@@ -245,19 +242,15 @@ export default function activate(api: ModAPI) {
     if (!object(contract.finding_ledger)) throw new Error('finding_ledger_required');
     return contract;
   };
-  const observedLead = () => {
-    const thread = api.host.call('task.status', null).ledger.thread_id;
-    const state = api.state.get();
-    return object(state) && object(state[thread]) ? state[thread] : null;
-  };
+  const observedLead = () => lead(api.host.call('task.status', null).ledger.thread_id);
+  const leadRoute = (routes: RouteInfo[], observed: Record<string, Json> | null) => routes.find(value => value.available && value.roles.includes('lead')
+    && value.roles.includes('worker') && value.model === observed?.model && value.provider === observed.provider);
   const route = (setting: string, fallback: string) => {
     const name = typeof api.settings[setting] === 'string' ? api.settings[setting] : fallback;
     const available = api.host.call('routes.list', null);
     let found: RouteInfo | undefined;
     if (name === 'opposite_lead') {
-      const observed = observedLead();
-      const original = available.find(value => value.available && value.roles.includes('lead') && value.roles.includes('worker')
-        && value.model === observed?.model && value.provider === observed?.provider);
+      const original = leadRoute(available, observedLead());
       found = original && available.find(value => value.available && value.roles.includes('lead') && value.roles.includes('worker')
         && (value.model !== original.model || value.provider !== original.provider) && value.billing === original.billing);
     } else {
@@ -268,7 +261,6 @@ export default function activate(api: ModAPI) {
   };
   const receipt = (contract: ContractStatus, kind: string, candidate: string, checkpoint: Checkpoint, evidence: ResourceRef, verdict: Review | AdversarialReview, agent?: string) => {
     const challenges = kind === 'adversarial_verification' ? (verdict as AdversarialReview).challenges : undefined;
-    if (kind === 'adversarial_verification' && !challenges) throw new Error('adversarial_categories_required_exactly_once');
     const pass = verdict.assessments.every(value => value.verdict === 'pass') && !verdict.findings.some(value => value.severity === 'blocking')
       && (!challenges || challenges.every(value => value.verdict === 'passed'));
     if (verdict.resolves?.length && (!agent || !pass)) throw new Error('review_resolution_requires_passing_agent');
@@ -276,7 +268,7 @@ export default function activate(api: ModAPI) {
       ?? api.host.call('receipts.submit', { kind, candidate_sha256: candidate, acceptance_sha256: checkpoint.acceptance.sha256,
         outcome: pass ? 'pass' : 'fail', evidence, ...(agent ? { agent } : {}), findings: verdict.findings,
         ...(verdict.resolves?.length ? { resolves: verdict.resolves } : {}) });
-    return { submitted, value: decide(checkpoint, { operation: kind, candidate, acceptance_sha256: checkpoint.acceptance.sha256, outcome: submitted.outcome, evidence,
+    return { submitted, challenges, value: decide(checkpoint, { operation: kind, candidate, acceptance_sha256: checkpoint.acceptance.sha256, outcome: submitted.outcome, evidence,
       findings: verdict.findings, ...(verdict.resolves?.length ? { resolves: verdict.resolves } : {}),
       ...(challenges ? { challenges: challenges } : {}) }, pass ? 'active' : 'needs_repair') };
   };
@@ -316,7 +308,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       ...(shown.length ? { resolution_context: { acceptance_sha256: checkpoint.acceptance.sha256, findings: shown.map(value => value.fingerprint) } } : {}) };
     return { request, eligible_resolutions: shown.map(value => value.fingerprint) };
   };
-  const spawnClaimed = (op: Op, value: Checkpoint, pending: Omit<Pending, 'handle' | 'operation'>, request: HostOperations['agents.spawn']['arguments'], result: (handle: string) => Record<string, Json>): Json => {
+  const spawnClaimed = (op: Op, value: Checkpoint, pending: Omit<Pending, 'handle' | 'operation'>, request: HostOperations['agents.spawn']['arguments'], extra: Record<string, Json> = {}): Json => {
     save(op, { ...value, pending: { ...pending, handle: '', operation: op.id! } });
     const spawned = api.host.tryCall('agents.spawn', request);
     if (!spawned.ok) {
@@ -324,7 +316,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       throw new Error(spawned.error);
     }
     try {
-      return commit(op, { ...value, pending: { ...pending, handle: spawned.value.handle } }, result(spawned.value.handle));
+      return commit(op, { ...value, pending: { ...pending, handle: spawned.value.handle } }, { status: 'running', ...extra, handle: spawned.value.handle, next: 'advance' });
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       api.host.tryCall('agents.cancel', { handle: spawned.value.handle });
@@ -361,7 +353,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
   };
   const checkpoint = (op: Op, input: Json): Json => {
     if (!object(input) || Object.keys(input).some(name => !['remaining_work', 'failed_hypotheses'].includes(name))) throw new Error('checkpoint_fields_invalid');
-    const contract = selected();
+    selected();
     const entry = need(op);
     for (const field of ['remaining_work', 'failed_hypotheses']) if (input[field] !== undefined && !strings(input[field], 32, 512)) throw new Error('checkpoint_field_limit');
     const remaining_work = input.remaining_work ?? entry.value.remaining_work;
@@ -371,32 +363,32 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     if (!changed && entry.value.status === 'paused') throw new Error('checkpoint_progress_required_to_resume');
     const value = { ...entry.value, ...input, status: changed && entry.value.status === 'paused' ? 'active' : entry.value.status,
       progress_revision: (entry.value.progress_revision ?? 1) + Number(changed), calls: changed ? {} : entry.value.calls } as Checkpoint;
-    const audited = ['reviewed_omd', 'solo_evidence'].includes(contract.active?.id ?? '');
-    const output = commit(op, value, summary(value), audited);
+    const output = commit(op, value, summary(value), true);
     if (changed && entry.value.status === 'paused') setPaused(op.thread, false);
-    if (audited) acknowledge(op, output);
+    acknowledge(op, output);
     return output;
   };
   const noProgressLimit = api.settings.max_no_progress_calls;
   if (noProgressLimit !== undefined && (typeof noProgressLimit !== 'number' || !Number.isInteger(noProgressLimit)
       || noProgressLimit < 0 || noProgressLimit > 32)) throw new Error('invalid_no_progress_limit');
-  if (object(api.settings.initial_task) && Object.keys(api.settings.initial_task).length) taskInput(api.settings.initial_task);
-  if (object(api.settings.initial_task) && Object.keys(api.settings.initial_task).length
-      || typeof noProgressLimit === 'number' && noProgressLimit > 0) {
+  const pauseAfter = typeof noProgressLimit === 'number' ? noProgressLimit : 0;
+  const initialTask = object(api.settings.initial_task) && Object.keys(api.settings.initial_task).length ? api.settings.initial_task : null;
+  if (initialTask) taskInput(initialTask);
+  if (initialTask || pauseAfter > 0) {
     api.on('turn_start', () => {
       const thread = api.host.call('task.status', null).ledger.thread_id;
       const entry = api.host.call('store.get', TASK);
-      if (!entry && object(api.settings.initial_task) && Object.keys(api.settings.initial_task).length && workflowContract(api.host.call('contract.status', null))) {
+      if (!entry && initialTask && workflowContract(api.host.call('contract.status', null))) {
         try {
-          begin({ id: null, binding: '', thread, entry: null }, api.settings.initial_task);
+          begin({ id: null, binding: '', thread, entry: null }, initialTask);
         } catch (error) {
           if (!(error instanceof Error)) throw error;
         }
       }
-      if (typeof noProgressLimit === 'number' && noProgressLimit > 0) setPaused(thread, object(entry?.value) && entry.value.status === 'paused');
+      if (pauseAfter > 0) setPaused(thread, object(entry?.value) && entry.value.status === 'paused');
     });
   }
-  if (typeof noProgressLimit === 'number' && noProgressLimit > 0) {
+  if (pauseAfter > 0) {
     api.on('tool_result', event => {
       if (!object(event) || event.agent_id !== null || typeof event.thread_id !== 'string'
           || !sha256(event.call_sha256) || !sha256(event.result_sha256) || !event.result_complete
@@ -411,9 +403,9 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       const retained = Object.entries(task.calls ?? {}).filter(([call]) => call !== event.call_sha256).slice(-127);
       const calls = Object.fromEntries([...retained, [event.call_sha256, { result_sha256: event.result_sha256,
         progress_revision: task.progress_revision ?? 1, unchanged_calls: count }]]);
-      const status = count > noProgressLimit ? 'paused' : task.status;
+      const status = count > pauseAfter ? 'paused' : task.status;
       const saved = api.host.tryCall('store.put', { ...TASK, expected_revision: entry.revision,
-        value: { ...task, calls, status, decisions: count >= noProgressLimit
+        value: { ...task, calls, status, decisions: count >= pauseAfter
           ? recent([...task.decisions, { operation: 'no_progress', call_sha256: event.call_sha256,
               unchanged_calls: count, decision: status === 'paused' ? 'paused' : 'reassess' }]) : task.decisions } });
       if (saved.ok && status === 'paused') setPaused(event.thread_id, true);
@@ -440,11 +432,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     const delegation: Delegation = { brief: input.brief, parent_history: input.parent_history, outage_action: input.outage_action === 'opposite_lead' ? 'opposite_lead' : 'pause',
       route: target, reviewer, base_sha256: api.host.call('workspace.fingerprint', {}).candidate_sha256 };
     if (delegation.outage_action === 'opposite_lead') {
-      const state = api.state.get();
-      const lead = object(state) ? state[op.thread] : null;
-      const observed = object(lead) ? lead : null;
-      const routes = api.host.call('routes.list', null);
-      const original = routes.find(value => value.roles.includes('lead') && value.roles.includes('worker') && value.available && value.model === observed?.model && value.provider === observed?.provider);
+      const original = leadRoute(api.host.call('routes.list', null), lead(op.thread));
       const fallback = api.settings.fallback_route ? route('fallback_route', '') : null;
       if (!original || !fallback || fallback.model === original.model && fallback.provider === original.provider || fallback.model === target.model && fallback.provider === target.provider
           || fallback.billing !== target.billing || original.billing !== reviewer.billing) throw new Error('explicit_opposite_lead_same_billing_required');
@@ -452,7 +440,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       delegation.original_lead = original;
     }
     return spawnClaimed(op, entry.value, { kind: 'implementation', delegation }, { role: 'implementation', route: target.name, prompt: input.brief,
-      workspace: 'isolated_worktree', evidence: entry.value.acceptance, parent_history: input.parent_history }, handle => ({ status: 'running', handle, next: 'advance' }));
+      workspace: 'isolated_worktree', evidence: entry.value.acceptance, parent_history: input.parent_history });
   };
   const recoverOutage = (op: Op, pending: Pending, failure?: AgentFailure | null): Json | null => {
     const value = need(op).value;
@@ -470,7 +458,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
       outage_retries: 1, outage_fallbacks: retry ? (value.outage_fallbacks ?? 0) : 1 };
     return spawnClaimed(op, reserved, { kind: 'implementation', delegation: next }, { role: retry ? 'implementation' : 'fallback_implementation', route: next.route.name,
       prompt: next.brief, workspace: 'isolated_worktree', evidence: value.acceptance, parent_history: next.parent_history },
-    handle => ({ status: 'running', recovery: retry ? 'same_route_retry' : 'opposite_lead_fallback', handle, next: 'advance' }));
+    { recovery: retry ? 'same_route_retry' : 'opposite_lead_fallback' });
   };
   const advance = (op: Op): Json => {
     const contract = selected();
@@ -495,8 +483,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
         const checked = checkSnapshot('contribution_checks', snapshot, entry.value);
         if (checked.outcome !== 'pass') return finish(op, { ...entry.value, pending: null, status: 'needs_repair' }, { status: 'needs_repair', receipt: checked }, [pending.handle], pending.handle);
         const plan = reviewPlan('contribution_review', snapshot, entry.value, pending.delegation?.reviewer);
-        const started = spawnClaimed(op, entry.value, { kind: 'contribution_review', snapshot, worker: pending.handle, delegation: pending.delegation, eligible_resolutions: plan.eligible_resolutions }, plan.request,
-          handle => ({ status: 'running', handle, next: 'advance' }));
+        const started = spawnClaimed(op, entry.value, { kind: 'contribution_review', snapshot, worker: pending.handle, delegation: pending.delegation, eligible_resolutions: plan.eligible_resolutions }, plan.request);
         api.host.tryCall('agents.result', { handle: pending.handle, consume: true });
         return started;
       }
@@ -517,8 +504,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
         if (!pending.review_retries) {
           const plan = reviewPlan(pending.kind, pending.snapshot, entry.value, pending.delegation?.reviewer);
           const { handle: _handle, operation: _operation, ...kept } = pending;
-          const retried = spawnClaimed(op, entry.value, { ...kept, eligible_resolutions: plan.eligible_resolutions, review_retries: 1 }, plan.request,
-            handle => ({ status: 'running', recovery: 'review_retry', handle, next: 'advance' }));
+          const retried = spawnClaimed(op, entry.value, { ...kept, eligible_resolutions: plan.eligible_resolutions, review_retries: 1 }, plan.request, { recovery: 'review_retry' });
           api.host.tryCall('agents.result', { handle: pending.handle, consume: true });
           api.host.tryCall('agents.cancel', { handle: pending.handle });
           return retried;
@@ -528,9 +514,8 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
           [pending.handle, pending.worker], pending.handle);
       }
       if (verdict.resolves?.some(fingerprint => !pending.eligible_resolutions?.includes(fingerprint))) throw new Error('review_resolution_not_offered');
-      const { submitted, value } = receipt(contract, pending.kind, pending.snapshot.sha256, entry.value, result.evidence, verdict, pending.handle);
+      const { submitted, value, challenges } = receipt(contract, pending.kind, pending.snapshot.sha256, entry.value, result.evidence, verdict, pending.handle);
       if (submitted.outcome !== 'pass') {
-        const challenges = pending.kind === 'adversarial_verification' ? (verdict as AdversarialReview).challenges : undefined;
         const status = challenges?.some(item => item.verdict === 'blocked') ? 'blocked'
           : challenges?.some(item => item.verdict === 'unverified') ? 'unverified' : 'needs_repair';
         return finish(op, { ...value, pending: null, status }, { status, receipt: submitted, ...(challenges ? { challenges: challenges } : {}) },
@@ -605,8 +590,7 @@ ${JSON.stringify({ objective: checkpoint.objective, criteria: checkpoint.accepta
     if (entry.value.pending) throw new Error('workflow_operation_running');
     const snapshot = api.host.call('workspace.snapshot', {}).snapshot;
     const plan = reviewPlan(String(input.kind), snapshot, entry.value);
-    return spawnClaimed(op, entry.value, { kind: String(input.kind), snapshot, eligible_resolutions: plan.eligible_resolutions }, plan.request,
-      handle => ({ status: 'running', handle, next: 'advance' }));
+    return spawnClaimed(op, entry.value, { kind: String(input.kind), snapshot, eligible_resolutions: plan.eligible_resolutions }, plan.request);
   }));
   api.tool({ name: 'self_verify', description: 'Record evidence-backed self-review or self-verification; this never claims independent verification',
     parameters: mutation({ kind: { type: 'string', enum: ['self_review', 'self_verification'] }, candidate_sha256: { type: 'string' }, review: REVIEW_SCHEMA }, ['kind', 'candidate_sha256', 'review']) }, operate('self_verify', (op, input) => {

@@ -165,18 +165,16 @@ function describe(sections: Sections) {
   });
 }
 
-const owned = (mirror: Mirror, thread: string) => mirror.thread === thread;
-
 // Index 0 changes only when the harness does, so the provider prefix cache survives keeps.
 function render(mirror: Mirror, thread: string) {
-  const own = owned(mirror, thread);
+  const own = mirror.thread === thread;
   return [`Programmable context (omd_programmable_context), session harness v${own ? mirror.version : 0}. It is supplemental and lower priority than user, project and system instructions.`,
     `Use it only when a task needs a large intermediate result to outlive compaction or a kernel restart, or needs child agents; otherwise ignore it and these tools. Then, in a code-mode python kernel cell, run exec(tool("${TOOL}_python_api", {})["source"]) once and use rlm.load, rlm.keep, rlm.vars, rlm.restore, rlm.spawn, rlm.map, rlm.complete, rlm.harness and rlm.refine.`,
     ...describe(merged(mirror.base, own ? mirror.sections : empty()))].join('\n');
 }
 
 function renderVars(mirror: Mirror, thread: string) {
-  const vars = Object.entries(owned(mirror, thread) ? mirror.vars : {});
+  const vars = Object.entries(mirror.thread === thread ? mirror.vars : {});
   return vars.length ? ['Kept variables (restore by name; rlm.vars() lists their sources):', ...vars.map(([name, kept]) => `- ${name}: ${kept.chars} characters, sha256 ${kept.sha256.slice(0, 12)}`)].join('\n') : null;
 }
 
@@ -203,8 +201,9 @@ export default function activate(api: ModAPI) {
     const record = api.host.call('store.get', { key: 'harness', scope: 'thread' });
     return { revision: record?.revision ?? null, value: (record?.value ?? { version: 0, pending: null, log: [] }) as unknown as Harness };
   };
-  const snapshot = (version: number): Sections => version ? api.host.call('store.get', { key: `harness.v${version}`, scope: 'thread' })?.value as unknown as Sections ?? empty() : empty();
-  const layer = (scope: 'user' | 'repository'): Sections => (api.host.call('store.get', { key: 'harness', scope })?.value as unknown as Sections | undefined) ?? empty();
+  const stored = (key: string, scope: 'thread' | 'user' | 'repository') => (api.host.call('store.get', { key, scope })?.value as unknown as Sections | undefined) ?? empty();
+  const snapshot = (version: number) => version ? stored(`harness.v${version}`, 'thread') : empty();
+  const base = () => merged(stored('harness', 'user'), stored('harness', 'repository'));
   const effective = (sections: Sections) => merged(mirror().base, sections);
   const publish = (update: Partial<Mirror>) => {
     const current = mirror();
@@ -226,11 +225,11 @@ export default function activate(api: ModAPI) {
     return diff(effective(before), change);
   };
 
-  api.on('start', () => api.state.set({ base: merged(layer('user'), layer('repository')), thread: thread(), version: 0, sections: empty(), vars: {} }));
+  api.on('start', () => api.state.set({ base: base(), thread: thread(), version: 0, sections: empty(), vars: {} }));
   api.on('resume', () => {
     const record = harness();
     const vars = api.host.call('store.get', { key: 'vars', scope: 'thread' })?.value as unknown as Record<string, Kept> | undefined;
-    publish({ base: merged(layer('user'), layer('repository')), version: record.value.version, sections: snapshot(record.value.version), vars: vars ?? {} });
+    publish({ base: base(), version: record.value.version, sections: snapshot(record.value.version), vars: vars ?? {} });
   });
   api.replace('history', event => {
     if (event.agent_id) return null;
@@ -375,7 +374,8 @@ export default function activate(api: ModAPI) {
     }
     if (action === 'rollback') {
       const version = target === undefined ? record.value.version - 1 : Number(target.replace(/^v/, ''));
-      if (!Number.isInteger(version) || version < Math.max(0, record.value.version - KEEP_VERSIONS + 1) || version >= record.value.version) return { display: `Choose a version from v${Math.max(0, record.value.version - KEEP_VERSIONS + 1)} to v${record.value.version - 1}.` };
+      const oldest = Math.max(0, record.value.version - KEEP_VERSIONS + 1);
+      if (!Number.isInteger(version) || version < oldest || version >= record.value.version) return { display: `Choose a version from v${oldest} to v${record.value.version - 1}.` };
       commit(record, snapshot(version), { version: record.value.version + 1, kind: 'rollback', reason: `restore v${version}`, evidence: [`harness.v${version}`] });
       return { display: `Session harness v${record.value.version + 1} restores v${version}.` };
     }
@@ -384,14 +384,14 @@ export default function activate(api: ModAPI) {
       const session = snapshot(record.value.version);
       const changes = SECTIONS.flatMap(section => Object.entries(session[section]).map(([name, value]) => ({ section, name, value })));
       const current = api.host.call('store.get', { key: 'harness', scope });
-      const stored = (current?.value as unknown as Sections | undefined) ?? empty();
-      const next = merged(applied(stored, changes));
-      const changed = lines(stored, changes);
+      const promoted = (current?.value as unknown as Sections | undefined) ?? empty();
+      const next = merged(applied(promoted, changes));
+      const changed = lines(promoted, changes);
       if (!changed.length) return { display: `The ${target} harness already matches this session.` };
       const confirmed = api.host.call('terminal.prompt', { kind: 'confirm', title: `Promote the session harness to ${target} scope?`, message: `Future sessions ${target === 'project' ? 'in this repository' : 'for this user'} will receive these changes; other stored entries stay:\n${changed.join('\n')}`.slice(0, 2000) });
       if (confirmed.status !== 'accepted') return { display: 'Promotion declined.' };
       api.host.call('store.put', { key: 'harness', value: next, expected_revision: current?.revision ?? null, scope });
-      publish({ base: merged(layer('user'), layer('repository')) });
+      publish({ base: base() });
       return { display: `Promoted session harness v${record.value.version} to ${target} scope. Remove it with omd store reset --mod omd_programmable_context --scope ${scope}.` };
     }
     return { display: 'Usage: /refine [show | apply | reject | rollback [vN] | promote project|personal]' };

@@ -43,13 +43,13 @@ export default function activate(api: ModAPI) {
   const cwd = () => api.session().cwd;
   let wrote = false;
 
+  const fail = (err: string): Run => ({ ok: false, out: '', err, truncated: false });
   const git = (top: string, argv: string[], timeout_ms = GIT_MS): Run => {
     if (argv[0] !== READ[0]) wrote = true;
     const run = api.host.tryCall('exec.run', { program: 'git', argv: ['--no-pager', '--literal-pathspecs', '-C', top, '-c', 'color.ui=false', ...argv], sandbox: 'none', timeout_ms });
-    if (!run.ok) return { ok: false, out: '', err: run.error, truncated: false };
+    if (!run.ok) return fail(run.error);
     return { ok: run.value.exit_code === 0, out: run.value.stdout, err: (run.value.stderr || run.value.stdout).trim(), truncated: Boolean(run.value.stdout_preview_truncated) };
   };
-  const fail = (err: string): Run => ({ ok: false, out: '', err, truncated: false });
   const apply = (top: string, patch: string, argv: string[]) => {
     wrote = true;
     const run = api.host.tryCall('exec.run', { program: 'git', argv: ['--literal-pathspecs', '-C', top, 'apply', ...argv, '-'], stdin: patch, sandbox: 'none', timeout_ms: GIT_MS });
@@ -96,7 +96,6 @@ export default function activate(api: ModAPI) {
     else if (panel === 3) r.commits = parseCommits(git(r.top, [...READ, 'log', '--no-color', `-n${COMMITS}`, '--format=%h%x00%s%x00%an%x00%at']).out);
     else if (panel === 4) r.stash = parseStash(git(r.top, [...READ, 'stash', 'list', '--no-color', `--max-count=${ROWS}`, '--format=%gd%x00%s']).out);
   };
-  const file = (r: Repo) => (r.panel === 1 ? r.files[selected(r)] : undefined);
   const relative = (r: Repo, path: string) => {
     const here = `${cwd()}/`;
     const prefix = here.slice(r.top.length + 1);
@@ -137,7 +136,7 @@ export default function activate(api: ModAPI) {
     const at = selected(r);
     if (r.hunks) {
       r.scroll = r.hunks.list[r.hunk]?.line ?? 0;
-      return;
+      return null;
     }
     r.scroll = 0;
     const graph = (...refs: string[]) => git(r.top, [...READ, 'log', '--no-color', '--graph', '--oneline', '--decorate', '-n60', ...refs]).out;
@@ -155,6 +154,7 @@ export default function activate(api: ModAPI) {
     else if (r.panel === 3 && r.commits[at]) text = git(r.top, [...READ, 'show', '--no-color', '--stat', '--patch', '--format=fuller', r.commits[at].sha]).out;
     else if (r.panel === 4 && r.stash[at]) text = git(r.top, [...READ, 'stash', 'show', '--no-color', '--stat', '--patch', r.stash[at].ref]).out;
     r.main = clip(text || (r.panel === 1 ? 'Working tree clean' : ''));
+    return null;
   };
   const closeSignin = (r: Repo) => {
     const read = api.host.tryCall('terminal.pty', { action: 'read', session: 'signin' });
@@ -240,27 +240,24 @@ export default function activate(api: ModAPI) {
   const actions = (r: Repo): Record<string, Action> => {
     if (!r.top) return {};
     const at = selected(r);
-    const change = file(r);
+    const change = r.panel === 1 ? r.files[at] : undefined;
     const branch = r.panel === 2 ? r.branches[at] : undefined;
     const commit = r.panel === 3 ? r.commits[at] : undefined;
     const stash = r.panel === 4 ? r.stash[at] : undefined;
     const back = () => {
       r.hunks = null;
-      view(r);
-      return null;
+      return view(r);
     };
     const move = (step: number) => () => {
       if (r.hunks) r.hunk = Math.max(0, Math.min(r.hunks.list.length - 1, r.hunk + step));
       else r.sel[r.panel] = Math.max(0, Math.min(rows(r).length - 1, at + step));
-      view(r);
-      return null;
+      return view(r);
     };
     const panel = (index: number) => () => {
       r.panel = (index + PANELS.length) % PANELS.length;
       r.hunks = null;
       list(r, r.panel);
-      view(r);
-      return null;
+      return view(r);
     };
     const common: Record<string, Action> = {
       j: ['Next item', move(1)],

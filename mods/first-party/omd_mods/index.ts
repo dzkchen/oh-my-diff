@@ -2,8 +2,8 @@ import type { HostTryResult, Json, ModAPI, PackageCatalogEntry, PackageContribut
 
 type Review = { request: PackageRequest; label: string; changes: Json; added: string[]; grants: string[]; warning?: string; from: string; generation: number; lines?: string[] };
 type Scope = 'user' | 'project';
-const FIELDS = ['id', 'scope', 'description', 'installed', 'enabled', 'required', 'effective', 'pending', 'failed', 'needs_approval', 'blocked', 'compatible', 'conflicts'] as const;
-type Listed = Pick<PackageState, typeof FIELDS[number]> & { own: boolean };
+const FIELDS = ['id', 'scope', 'description', 'installed', 'enabled', 'required', 'effective', 'pending', 'failed', 'needs_approval', 'blocked', 'compatible', 'conflicts', 'overrides'] as const;
+type Listed = Pick<PackageState, typeof FIELDS[number]>;
 type Choice = { model: string; label: string; efforts: string[]; effort: string; window: number };
 type Choosing = { from: string; name: string; models: Choice[]; lead: string | null };
 type Saved = { generation: number; packages: Listed[]; reloadError: string | null; review: Review | null; notice: string | null;
@@ -65,7 +65,7 @@ const TABS = [{ id: 'installed', title: 'All' }, { id: 'settings', title: 'Setti
 const GROUPS = ['Needs attention', 'On', 'Off'];
 
 type Warmed = 'packages.list' | 'packages.index' | 'commands.list' | 'plugins.components';
-const LISTED = { fields: [...FIELDS, 'overrides', 'maintainer', 'contributes'] as (keyof PackageState)[] };
+const LISTED = { fields: [...FIELDS, 'maintainer', 'contributes'] as (keyof PackageState)[] };
 
 export default function activate(api: ModAPI) {
   let warmed: { [K in Warmed]?: HostTryResult<K> } = {};
@@ -101,8 +101,7 @@ export default function activate(api: ModAPI) {
     const listed = take('packages.list') ?? api.host.tryCall('packages.list', LISTED);
     fresh = listed.ok ? new Map(listed.value.packages.map(item => [key(item), item])) : null;
     if (!listed.ok) return { ...state, packages: [], notice: `The mod list is unavailable (${listed.error})` };
-    const packages = unique(ordered(listed.value.packages.map(entry => ({ ...Object.fromEntries(FIELDS.map(field => [field, entry[field]])), own: owns(entry) }) as Listed)));
-    return { ...state, packages, generation: listed.value.generation, reloadError: listed.value.reload_error, notice };
+    return { ...state, packages: unique(ordered(listed.value.packages)), generation: listed.value.generation, reloadError: listed.value.reload_error, notice };
   };
   const unique = (packages: Listed[]) => packages.filter((item, index) => !packages.some((other, at) => at !== index && key(other) === key(item) && (Number(other.enabled) - Number(item.enabled) || index - at) > 0));
   const ordered = (packages: Listed[]) => packages.sort((a, b) => Number(!a.failed) - Number(!b.failed) || compare(friendly(a.id), friendly(b.id)) || compare(a.scope, b.scope));
@@ -125,9 +124,10 @@ export default function activate(api: ModAPI) {
     if (!result.ok || result.value.status === 'declined') return refresh({ ...state, review: null }, result.ok ? `${label} was declined` : `${label} failed: ${plain(result.error)}`);
     const name = friendly(request.id ?? '');
     if (result.value.enabled === false) return refresh({ ...state, review: null }, `${label}: installed but still off (${plain(result.value.reason ?? 'unknown')})`);
-    store({ ...state, review: null, notice: request.action === 'enable' || request.action === 'disable' ? `${name} is ${request.action === 'enable' ? 'on' : 'off'}${request.target === 'terminal' ? ' in this terminal until you close it' : ''}.`
-      : request.action === 'reset' ? `${name} uses your saved settings again.` : request.action === 'save-defaults' ? `${name} keeps these choices in every terminal.`
-        : `${label} ${request.action === 'install' ? request.enable ? 'done; it is on from your next message' : 'installed and off; turn it on to use it' : 'done; it applies from your next message'}` });
+    const where = request.target === 'terminal' ? ' in this terminal until you close it' : '';
+    const done: Partial<Record<PackageRequest['action'], string>> = { enable: `${name} is on${where}.`, disable: `${name} is off${where}.`, reset: `${name} uses your saved settings again.`,
+      'save-defaults': `${name} keeps these choices in every terminal.`, install: `${label} ${request.enable ? 'done; it is on from your next message' : 'installed and off; turn it on to use it'}` };
+    store({ ...state, review: null, notice: done[request.action] ?? `${label} done; it applies from your next message` });
     return null;
   };
   const differences = (changes: Json, item?: PackageState) => {
@@ -145,7 +145,7 @@ export default function activate(api: ModAPI) {
       ? { ...state, review: { request: { ...request, id: result.value.id }, label, changes: result.value.changes, added: result.value.grants_added, grants: result.value.phrases?.map(phrase => phrase.phrase) ?? result.value.grants_added, warning: result.value.identity_warning ?? undefined, from, generation: state.generation, lines }, notice: null }
       : { ...state, review: null, notice: `${label} is unavailable (${plain(result.error)})` };
   };
-  const scoped = (state: Saved, item: Pick<PackageState, 'id' | 'scope'> & ({ own: boolean } | Pick<PackageState, 'overrides'>)) => state.only[key(item)] ?? ('own' in item ? item.own : owns(item)) ? { target: 'terminal' as const } : {};
+  const scoped = (state: Saved, item: Pick<PackageState, 'id' | 'scope' | 'overrides'>) => state.only[key(item)] ?? owns(item) ? { target: 'terminal' as const } : {};
   const newest = (entry: PackageCatalogEntry | undefined) => entry?.versions.find(item => !item.blocked)?.version ?? '';
   const find = (state: Saved, argument: string) => state.packages.find(matches(argument));
   const parse = (property: Property, text: string): Json | undefined => {
@@ -241,13 +241,15 @@ export default function activate(api: ModAPI) {
     if (kept(target) && (verb === 'disable' || verb === 'remove' || (verb === 'toggle' && target.enabled)))
       return { ...state, notice: `${friendly(target.id)} stays on because Oh My Diff needs it; turn it off from a shell with omd mods disable ${target.id}` };
     const request = { id: target.id, scope: target.scope as Scope };
-    if (verb === 'toggle') return apply(state, { action: target.enabled ? 'disable' : 'enable', ...request, ...scoped(state, target) }, `${target.enabled ? 'Turning off' : 'Turning on'} ${friendly(target.id)}`);
     if (verb === 'reset' || verb === 'save-defaults') {
       const label = verb === 'reset' ? `Use saved settings for ${friendly(target.id)}` : `Keep ${friendly(target.id)}'s choices for every terminal`;
       const next = review(state, { action: verb, ...request }, label, from, item);
       return next.review && !next.review.warning && !next.review.added.length && !configured(next.review.changes).length ? apply(next, next.review.request, label, next.review.generation) : next;
     }
-    if (verb === 'enable' || verb === 'disable') return apply(state, { action: verb, ...request, ...scoped(state, target) }, `${verb === 'enable' ? 'Turning on' : 'Turning off'} ${friendly(target.id)}`);
+    if (verb === 'toggle' || verb === 'enable' || verb === 'disable') {
+      const on = verb === 'toggle' ? !target.enabled : verb === 'enable';
+      return apply(state, { action: on ? 'enable' : 'disable', ...request, ...scoped(state, target) }, `${on ? 'Turning on' : 'Turning off'} ${friendly(target.id)}`);
+    }
     if (REVIEWED.includes(verb)) return review(state, { action: verb as PackageRequest['action'], ...request }, `${verb} ${friendly(target.id)}`, from);
     return { ...state, notice: `Unknown action ${verb}` };
   };
@@ -280,18 +282,18 @@ export default function activate(api: ModAPI) {
     for (const [owner, names] of owned) owned.set(owner, names.filter(name => !(name.startsWith(`/${owner}:`) && names.includes(`/${name.slice(owner.length + 2)}`))));
     return owned;
   };
-  const extras = (): Map<string, Pick<PackageState, 'maintainer' | 'contributes'>> => {
-    if (fresh) return fresh;
-    const listed = api.host.tryCall('packages.list', { fields: ['id', 'scope', 'maintainer', 'contributes'] });
-    return new Map(listed.ok ? listed.value.packages.map(item => [key(item), item]) : []);
-  };
   const usage = (names: string[], contributes?: PackageContributes) => {
     const commands = names.length ? names : (contributes?.commands ?? []).map(command => `/${command.name}`);
     const keys = (contributes?.keys ?? []).map(binding => binding.key);
     return [commands.length > 0 && `Commands: ${commands.join(' ')}`, keys.length > 0 && `Keys: ${keys.join(' ')}`];
   };
+  const extras = (): Map<string, Pick<PackageState, 'maintainer' | 'contributes'>> => {
+    if (fresh) return fresh;
+    const listed = api.host.tryCall('packages.list', { fields: ['id', 'scope', 'maintainer', 'contributes'] });
+    return new Map(listed.ok ? listed.value.packages.map(item => [key(item), item]) : []);
+  };
   const supportOf = (state: Saved, id: string) => SUPPORT[state.catalog.find(entry => entry.id === id)?.support ?? ''];
-  const status = (item: Omit<Listed, 'own'>) =>
+  const status = (item: Listed) =>
     !item.installed ? 'removed' : item.blocked ? 'blocked' : item.needs_approval ? 'needs approval' : item.failed ? 'failed' : item.pending ? item.effective ? 'turning off at your next message' : 'starting at your next message'
       : item.effective ? 'on' : item.enabled ? 'overridden by another copy' : 'off';
   const subtitle = (lines: (string | null | undefined | false)[]) => clip(lines.filter(Boolean).join('\n'), 2000);
@@ -318,7 +320,7 @@ export default function activate(api: ModAPI) {
       const declared = more.get(key(item));
       const flag = supportOf(state, item.id);
       return entry({ id: key(item), tab: 'installed', group: group(item), label: friendly(item.id), ...fixed ? { kind: 'action' } : { kind: 'toggle', value: item.enabled },
-        description: [fixed ? 'always on' : extra, flag?.toLowerCase(), item.scope === 'project' ? 'this project' : null, item.own ? 'only this terminal' : null, item.description].filter(Boolean).join(' · '),
+        description: [fixed ? 'always on' : extra, flag?.toLowerCase(), item.scope === 'project' ? 'this project' : null, owns(item) ? 'only this terminal' : null, item.description].filter(Boolean).join(' · '),
         keywords: clip([item.id, ...names, ...(declared?.contributes.commands ?? []).map(command => `/${command.name}`)].join(' '), 256),
         detail: clip([`${word} · ${item.scope === 'project' ? 'this project' : 'every project'}`, ...usage(names, declared?.contributes), declared?.maintainer && `By ${declared.maintainer}`,
           item.needs_approval ? approval(item) : item.failed && `Why it failed: ${plain(item.failed)}`, item.blocked && `Blocked (quarantined): ${item.blocked}`, !item.compatible && 'Needs a newer Oh My Diff',
@@ -472,11 +474,11 @@ export default function activate(api: ModAPI) {
       const scoped: Saved = { ...lost || !item ? search(state) : state, scope: scope === 'project' ? 'project' : 'user' };
       const target = /^(open|update):/.test(item) ? describe(item.slice(item.indexOf(':') + 1)) : null;
       if (target) return presenting(target, { ...scoped, review: null, choosing: null, notice: null });
+      const [, kind = '', name = ''] = /^(get|plugin):(.*)$/s.exec(item) ?? [];
       const next = !item ? { ...scoped, notice: current.notice }
-        : item === 'apply' || item === 'cancel' || item === 'scope' || item === 'directory' ? act(scoped, item, text)
+        : ['apply', 'cancel', 'scope', 'directory'].includes(item) ? act(scoped, item, text)
           : item === 'source' ? act(scoped, 'install', text)
-            : item.startsWith('get:') ? act(scoped, 'get', item.slice(4))
-              : item.startsWith('plugin:') ? act(scoped, 'plugin', item.slice(7))
+            : kind ? act(scoped, kind, name)
               : act(scoped, text === 'true' ? 'enable' : 'disable', item);
       return next && show(listing(store(next)));
     }
@@ -487,15 +489,14 @@ export default function activate(api: ModAPI) {
       if (!target) return show(gone(rest[0] ?? '', store({ ...state, notice: current.notice })));
       const [, , item, text] = words(raw, 3);
       const id = key(target);
+      const [, kind = '', name = ''] = /^(setting|route|choose|pick|do):(.*)$/s.exec(item) ?? [];
       const next = !item ? { ...state, notice: current.notice }
         : item === 'apply' || item === 'cancel' ? act(state, item, '', id, target)
           : item === 'target' ? { ...state, only: { ...state.only, [id]: text === 'terminal' }, notice: null }
-          : item === 'enabled' ? act(state, text === 'true' ? 'enable' : 'disable', id, id, target)
-            : item.startsWith('setting:') ? act(state, 'set', `${item.slice(8)} ${text}`, id, target)
-              : item.startsWith('route:') ? act(state, 'route', item.slice(6), id, target)
-                : item.startsWith('choose:') ? act(state, 'choose', item.slice(7), id, target)
-                  : item.startsWith('pick:') ? act(state, 'pick', item.slice(5), id, target)
-                    : item.startsWith('do:') ? act(state, item.slice(3), id, id, target) : { ...state, notice: `Unknown action ${item}` };
+            : item === 'enabled' ? act(state, text === 'true' ? 'enable' : 'disable', id, id, target)
+              : kind === 'setting' ? act(state, 'set', `${name} ${text}`, id, target)
+                : kind === 'do' ? act(state, name, id, id, target)
+                  : kind ? act(state, kind, name, id, target) : { ...state, notice: `Unknown action ${item}` };
       return next && presenting(target, next);
     }
     if (target) return presenting(target, { ...state, review: null, choosing: null, notice: null });

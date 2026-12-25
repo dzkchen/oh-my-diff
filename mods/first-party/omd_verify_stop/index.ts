@@ -153,12 +153,8 @@ export default function activate(api: ModAPI) {
   const runners = (files: string[]) => {
     const stat = api.host.tryCall('workspace.stat', { paths: [...new Set(RUNNERS.map(([, marker]) => marker))] });
     if (!stat.ok) return [];
-    const seen = new Set<string>();
-    return RUNNERS.filter(([lang, marker]) => {
-      if (!stat.value.files[marker] || !files.some(file => lang.test(file)) || seen.has(lang.source)) return false;
-      seen.add(lang.source);
-      return true;
-    }).map(([, , runner]) => runner);
+    const found = RUNNERS.filter(([lang, marker]) => stat.value.files[marker] && files.some(file => lang.test(file)));
+    return found.filter(([lang], index) => found.findIndex(([other]) => other.source === lang.source) === index).map(([, , runner]) => runner);
   };
 
   const checklist = (state: State) => {

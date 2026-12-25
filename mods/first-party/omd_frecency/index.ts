@@ -74,8 +74,7 @@ function fuzzyScorer(query: string): (path: string) => number | null {
 const unquote = (quoted: string) => {
   try {
     return JSON.parse(`"${quoted}"`) as string;
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
+  } catch {
     return quoted;
   }
 };
@@ -86,7 +85,7 @@ const mentioned = (text: string) => [...new Set([...text.matchAll(/@?"((?:[^"\\\
 export default function activate(api: ModAPI) {
   const load = () => {
     const stored = api.host.tryCall('store.get', { key: 'files', scope: 'repository' });
-    const value = stored.ok && stored.value ? stored.value.value as unknown as Files : null;
+    const value = stored.ok && stored.value ? stored.value.value as Files : null;
     return { files: value?.files ? value : { tick: 0, files: {} }, revision: stored.ok && stored.value ? stored.value.revision : null };
   };
   const save = (files: Files, revision: number | null) => api.host.tryCall('store.put', { key: 'files', value: files, expected_revision: revision, scope: 'repository' });
@@ -98,7 +97,8 @@ export default function activate(api: ModAPI) {
   // Git status walks the worktree, so one result serves every query typed within STATUS_TTL_MS; the commit log reruns only when HEAD moves.
   const git = (): Status => {
     const cached = api.host.tryCall('store.get', { key: 'status', scope: 'repository' });
-    const entry = cached.ok && cached.value ? cached.value.value as unknown as Status : null;
+    const entry = cached.ok && cached.value ? cached.value.value as Status : null;
+    const revision = cached.ok && cached.value ? cached.value.revision : null;
     const age = entry ? Date.now() - entry.at : -1;
     if (entry && age >= 0 && age < STATUS_TTL_MS) return entry;
     const exec = (argv: string[], max: number, timeout_ms = 3000) => {
@@ -108,7 +108,7 @@ export default function activate(api: ModAPI) {
     const status = exec(['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], STATUS_BYTES);
     if (!status) {
       const failed: Status = { at: Date.now(), boosts: [] };
-      api.host.tryCall('store.put', { key: 'status', value: failed, expected_revision: cached.ok && cached.value ? cached.value.revision : null, scope: 'repository' });
+      api.host.tryCall('store.put', { key: 'status', value: failed, expected_revision: revision, scope: 'repository' });
       return failed;
     }
     const prefix = entry?.prefix ?? exec(['rev-parse', '--show-prefix'], 4096)?.stdout.replace(/\n$/, '');
@@ -151,7 +151,7 @@ export default function activate(api: ModAPI) {
     });
     const value: Status = { at: Date.now(), prefix, head: recent ? head : undefined, boosts: fit(boosts, ENTRY_BYTES * 3 / 4), recent: [] };
     value.recent = fit(recent ?? [], ENTRY_BYTES - serializedBytes(value));
-    api.host.tryCall('store.put', { key: 'status', value: value, expected_revision: cached.ok && cached.value ? cached.value.revision : null, scope: 'repository' });
+    api.host.tryCall('store.put', { key: 'status', value, expected_revision: revision, scope: 'repository' });
     return value;
   };
 

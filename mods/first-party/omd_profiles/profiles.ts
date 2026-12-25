@@ -58,4 +58,4 @@ export const serviceFor = (profiles: Profile[]): ServiceGrantUpdate[] => profile
   ? [{ id: PROVIDER, credentials: [...new Set(profiles.map(profile => profile.credential).filter(Boolean))], route: { ...routeFor(profiles[0]), data: undefined } }] : [];
 
 export const profilesOf = (routes: { provider: string; data?: Json }[]): Profile[] =>
-  routes.filter(route => route.provider === PROVIDER && route.data && typeof route.data === 'object').map(route => route.data as unknown as Profile);
+  routes.filter(route => route.provider === PROVIDER && route.data && typeof route.data === 'object').map(route => route.data as Profile);

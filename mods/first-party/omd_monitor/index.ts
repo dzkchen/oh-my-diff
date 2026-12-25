@@ -1,6 +1,5 @@
-import type { Json, ModAPI } from '../../api.d.ts';
+import type { Json, ModAPI, TurnActivity } from '../../api.d.ts';
 
-type Row = Record<string, any>;
 type Source = 'process' | 'files' | 'github';
 type Base = { id: string; until: string; thread: string; created: number; deadline: number; last_seq: number; label?: string; status: 'active' | 'done';
   outcome?: string; summary?: string; delivered?: string; watching?: boolean; excerpt?: string; recheck?: number };
@@ -10,6 +9,11 @@ type GitHub = Base & { source: 'github'; repo: string; kind: 'run' | 'deployment
 type Mon = Proc | Files | GitHub;
 type Fail = { message: string; revoked: boolean };
 type State = { n: number; mons: Mon[]; due?: number };
+type Item = { id: string; type?: string; processId?: string | number | null; status?: string | null; exitCode?: number | null; durationMs?: number | null; aggregatedOutput?: unknown; tail?: unknown };
+type Seen = Pick<TurnActivity['processes'][number], 'running' | 'exit_code'>;
+type Line = { seq: number; head?: string; check_sha?: string; url?: string; state?: string; reason?: string; terminal?: boolean; conclusion?: string };
+type Result = { error: string } | { id: string; status: 'done'; outcome: string; detail: string } | { id: string; status: 'watching'; expires_in_s: number; note: string };
+type Args = { source?: Source; until?: string; label?: string; timeout_s?: unknown; session_id?: string; paths?: string[]; debounce_ms?: unknown; repo?: string; pr_number?: string; run_id?: string; deployment_id?: string };
 
 const SOURCES: Record<Source, string[]> = { process: ['exit', 'success', 'failure'], files: ['change', 'exists', 'absent'], github: ['completed', 'success', 'failure'] };
 const MESSAGE_BYTES = 2048;
@@ -26,6 +30,7 @@ const TIMER = 'deadline';
 const LOST = 'the GitHub adapter exited without a result';
 const QUEUED = { queued: 'queued for the next turn', duplicate: 'already queued for the next turn' };
 const MAX_PATHS = 8;
+const GITHUB_IDS = { pr: 'pr_number', run: 'run_id', deployment: 'deployment_id' } as const;
 const KEEP_DONE = 8;
 const REPO = /^(?!\.+\/)[\w.-]+\/(?!\.+$)[\w.-]+$/;
 const REVOKED = new Set(['grant_expired', 'os_access_denied']);
@@ -71,8 +76,11 @@ export default function activate(api: ModAPI) {
   };
   const tag = (m: Mon) => `${m.thread}_${m.id}`;
   const session = (m: Mon) => `mon_${tag(m)}`;
-  const describe = (m: Mon): string => m.label ? `${m.label}: ${describe({ ...m, label: undefined })}` : m.source === 'process' ? `process ${m.proc}` : m.source === 'files' ? `files ${m.paths.join(', ')}` : `github ${m.repo} ${m.kind} ${m.remote}`;
-  const ends = (m: Proc, item: Row) => m.proc === item.id || (item.processId != null && m.proc === String(item.processId));
+  const describe = (m: Mon) => {
+    const what = m.source === 'process' ? `process ${m.proc}` : m.source === 'files' ? `files ${m.paths.join(', ')}` : `github ${m.repo} ${m.kind} ${m.remote}`;
+    return m.label ? `${m.label}: ${what}` : what;
+  };
+  const ends = (m: Proc, item: Item) => m.proc === item.id || (item.processId != null && m.proc === String(item.processId));
 
   const teardown = (m: Mon) => {
     if (m.source === 'github') api.host.tryCall('process.stop', { session: session(m) });
@@ -99,11 +107,11 @@ export default function activate(api: ModAPI) {
     const text = `${PREFIX}${fires.map(entry).join('\n')}`;
     const thread = api.host.tryCall('session.info', null);
     const turns = api.host.tryCall('turns.activity', { last: 2 });
-    const turn = turns.ok ? (turns.value.turns as Row[]).find(item => item.outcome === 'running')?.turn_id : undefined;
+    const turn = turns.ok ? turns.value.turns.find(item => item.outcome === 'running')?.turn_id : undefined;
     let how = '';
     if (turn && thread.ok) {
       const steered = api.host.tryCall('app.request', { method: 'turn/steer', params: { threadId: thread.value.thread_id, expectedTurnId: turn, input: [{ type: 'text', text }] } });
-      if (steered.ok && (steered.value as Row | null)?.status !== 'declined') how = 'steered into the running turn';
+      if (steered.ok && (steered.value as { status?: string } | null)?.status !== 'declined') how = 'steered into the running turn';
     }
     if (!how) {
       const queued = api.host.tryCall('turns.queue', { prompt: text, key: fires.map(m => m.id).join('.').slice(0, 64) });
@@ -122,8 +130,8 @@ export default function activate(api: ModAPI) {
   const activity = () => {
     const read = api.host.tryCall('turns.activity', { last: 4 });
     if (!read.ok) return null;
-    const found = new Map<string, Row>();
-    for (const turn of read.value.turns as Row[]) for (const p of turn.processes as Row[]) found.set(String(p.id), p);
+    const found = new Map<string, Seen>();
+    for (const turn of read.value.turns) for (const p of turn.processes) found.set(p.id, p);
     return found;
   };
 
@@ -132,17 +140,17 @@ export default function activate(api: ModAPI) {
 
   const terminals = (thread: string) => {
     const listed = api.host.tryCall('app.request', { method: 'thread/backgroundTerminals/list', params: { threadId: thread, limit: 100 } });
-    return listed.ok ? (listed.value as Row).data as Row[] : null;
+    return listed.ok ? (listed.value as { data: { processId?: string; itemId?: string }[] }).data : null;
   };
 
   const reconcile = (mons: Mon[], restarted: boolean, fires: Mon[]) => {
     const procs = only(mons, 'process').filter(m => m.status === 'active');
     const found = procs.length ? activity() : null;
-    let live: Row[] | null | undefined;
+    let live: ReturnType<typeof terminals> | undefined;
     for (const m of procs) {
       if (found && !restarted && !found.has(m.proc)) {
         if (live === undefined) live = terminals(m.thread);
-        if (live?.some(t => t.processId === m.proc || t.itemId === m.proc)) found.set(m.proc, { running: true });
+        if (live?.some(t => t.processId === m.proc || t.itemId === m.proc)) found.set(m.proc, { running: true, exit_code: null });
         else if (live) finish(m, 'source lost', `no background session ${m.proc} is running: it already exited (exec_command reported its exit code) or the ID is wrong`, fires);
       }
       const p = found?.get(m.proc);
@@ -162,7 +170,7 @@ export default function activate(api: ModAPI) {
   const armFiles = (m: Files, fires: Mon[]) => {
     const stat = api.host.tryCall('workspace.stat', { paths: m.paths });
     if (!stat.ok) return fail(`cannot read the paths: ${stat.error}`, stat.error);
-    const files = stat.value.files as Record<string, Row | null>;
+    const files = stat.value.files;
     let paths = m.paths;
     const gone = paths.filter(path => !files[path]);
     if (m.until === 'change') {
@@ -193,8 +201,8 @@ export default function activate(api: ModAPI) {
   const armGithub = (m: GitHub): Fail | null => {
     if (api.host.tryCall('process.status', { session: session(m) }).ok) return null;
     const found = api.host.tryCall('process.which', { names: ['node'], sandbox: 'none' });
-    const node = found.ok ? found.value.found[0] : null;
     if (!found.ok) return fail(`cannot discover node: ${found.error}`, found.error);
+    const node = found.value.found[0];
     if (!node) return fail('node could not be resolved as an allowed executable (maximum 128 MiB); put a real Node binary on OMD’s launch PATH');
     const left = Math.max(1, Math.round((m.deadline - Date.now()) / 1000));
     const every = Math.max(pollSeconds, Math.ceil(left / (MAX_POLLS - 1)));
@@ -219,13 +227,13 @@ export default function activate(api: ModAPI) {
     for (let reads = 0; reads < 4; reads++) {
       const polled = api.host.tryCall('process.exchange', { session: session(m), wait_ms: 0 });
       if (!polled.ok) return polled.error.includes('process_stopped');
-      const lines = polled.value.messages as Row[];
+      const lines = polled.value.messages as Line[];
       for (const line of lines) {
         if (m.status !== 'active' || !(line.seq > m.last_seq)) continue;
         m.last_seq = line.seq;
         if (m.kind === 'pr' && /^[a-f0-9]{40}$/i.test(line.head ?? '')) m.head = line.head;
         if (m.kind === 'pr' && /^[a-f0-9]{40}$/i.test(line.check_sha ?? '')) m.check_sha = line.check_sha;
-        const link = /^https:\/\/[^\s`]+$/.test(line.url) ? ` - ${line.url}` : '';
+        const link = /^https:\/\/[^\s`]+$/.test(line.url ?? '') ? ` - ${line.url}` : '';
         if (line.state === 'stopped') finish(m, line.reason === 'timeout' || line.reason === 'poll limit' ? 'timeout' : 'source lost', `the GitHub adapter stopped: ${line.reason}`, fires);
         else if (line.terminal) finish(m, verdict(m, line.conclusion === 'success'), `${m.kind} ${line.state}${line.conclusion ? ` (${line.conclusion})` : ''}${m.kind === 'pr' ? '; verify the PR head and merge gate before merging' : ''}${link}`, fires);
       }
@@ -233,8 +241,6 @@ export default function activate(api: ModAPI) {
     }
     return false;
   };
-
-  const watch = (input: Json): Json => createWatch(input);
 
   api.tool({ name: 'watch', label: 'Watch for an event',
     description: 'Subscribe ONCE to be told when something happens, then keep working on other things. Never sleep, poll or re-check: when the condition is met, it fails or timeout_s passes, a message starting with [omd_monitor] arrives (inside the running turn, or as a queued turn when idle) with the monitor id, the outcome and a short excerpt. This only watches; it never starts a build, process or deployment. source "process": a background exec_command session you started (session_id is the session ID it printed, or its call id); push-based, no polling. source "files": workspace-relative paths (until change, exists or absent); push-based, no polling. source "github": a pull request and its checks (pr_number), a GitHub Actions run (run_id) or a deployment (deployment_id) through the user’s gh login; GitHub has no push, so a read-only gh adapter polls GET endpoints every 30 s (setting, at least 15 s; slower when timeout_s needs more than 720 polls) until timeout_s. At most the max_monitors setting (default 6) monitors are active per thread.',
@@ -250,10 +256,9 @@ export default function activate(api: ModAPI) {
       pr_number: { type: 'string', description: 'github: pull request number. Watches reported checks on the test merge commit when present, otherwise the head; reports if the head or check source changes. Completion does not imply merge readiness.' },
       run_id: { type: 'string', description: 'github: Actions run id.' },
       deployment_id: { type: 'string', description: 'github: deployment id.' } },
-    required: ['source', 'timeout_s'], additionalProperties: false } }, watch);
+    required: ['source', 'timeout_s'], additionalProperties: false } }, input => createWatch((input ?? {}) as Args));
 
-  const createWatch = (input: Json, notify = false): Json => {
-    const a = (input ?? {}) as Row;
+  const createWatch = (a: Args, notify = false): Result => {
     const source = a.source as Source;
     const kinds = SOURCES[source];
     if (!kinds) return { error: 'source must be process, files or github' };
@@ -304,7 +309,7 @@ export default function activate(api: ModAPI) {
     parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false } },
   (input): Json => {
     const s = load();
-    if (!cancel(s, String((input as Row)?.id ?? ''), 'cancelled by the model', [])) return { error: 'no active monitor with that id' };
+    if (!cancel(s, String((input as { id?: Json } | null)?.id ?? ''), 'cancelled by the model', [])) return { error: 'no active monitor with that id' };
     save(s);
     return { cancelled: true };
   });
@@ -313,29 +318,29 @@ export default function activate(api: ModAPI) {
     const procs = only(active(load()), 'process').filter(m => !thread_id || m.thread === thread_id);
     if (!procs.length) return;
     if (dropped > 0) api.host.tryCall('events.publish', { channel: 'recheck', data: null });
-    const item = method === 'item/completed' ? (params as Row | null)?.item as Row | undefined : undefined;
+    const item = method === 'item/completed' ? (params as { item?: Item } | null)?.item : undefined;
     if (item?.type !== 'commandExecution' || item.status === 'inProgress' || !procs.some(m => ends(m, item))) return;
-    api.host.tryCall('events.publish', { channel: 'exit', data: { item: { id: item.id, processId: item.processId ?? null, status: item.status, exitCode: item.exitCode ?? null, durationMs: item.durationMs ?? null, tail: tail(item.aggregatedOutput) } } });
+    api.host.tryCall('events.publish', { channel: 'exit', data: { item: { id: item.id, processId: item.processId ?? null, status: item.status ?? null, exitCode: item.exitCode ?? null, durationMs: item.durationMs ?? null, tail: tail(item.aggregatedOutput) } } });
   });
 
   api.on('channel', ({ channel, data, dropped }) => {
     if (channel === 'omd_monitor/watch') {
-      const result = createWatch(data, true) as Row;
-      api.host.tryCall('terminal.notice', { text: clip(result.error ? `Could not monitor: ${result.error}` : `${result.id}: ${result.status}${result.detail ? ` — ${result.detail}` : '; the agent will receive the result'}`, 512), kind: result.error ? 'error' : 'info', placement: 'transcript' });
+      const result = createWatch((data ?? {}) as Args, true);
+      const failed = 'error' in result;
+      api.host.tryCall('terminal.notice', { text: clip(failed ? `Could not monitor: ${result.error}` : `${result.id}: ${result.status}${'detail' in result ? ` — ${result.detail}` : '; the agent will receive the result'}`, 512), kind: failed ? 'error' : 'info', placement: 'transcript' });
       return;
     }
     const s = load();
-    const body = (data ?? {}) as Row;
+    const { item, id } = (data ?? {}) as { item: Item; id: string };
     const fires: Mon[] = [];
     if (channel === 'omd_monitor/exit') {
-      const item = body.item as Row;
       for (const m of only(active(s), 'process')) {
         if (!ends(m, item)) continue;
         const seconds = typeof item.durationMs === 'number' ? ` after ${Math.round(item.durationMs / 1000)} s` : '';
-        exited(m, item.status === 'declined' ? null : item.exitCode ?? null, seconds, fires, tail(item.tail), String(item.status ?? ''));
+        exited(m, item.status === 'declined' ? null : item.exitCode ?? null, seconds, fires, tail(item.tail), item.status ?? '');
       }
     } else if (channel === 'omd_monitor/cancel') {
-      cancel(s, String(body.id), 'the user cancelled this monitor', fires);
+      cancel(s, id, 'the user cancelled this monitor', fires);
     }
     if (dropped > 0 || channel === 'omd_monitor/recheck') reconcile(active(s), false, fires);
     commit(s, fires);
@@ -420,11 +425,11 @@ export default function activate(api: ModAPI) {
   api.command('monitor', (input): Json => {
     const [verb = '', arg = '', number = '', ...rest] = String(input ?? '').trim().split(/\s+/).filter(Boolean);
     if (['pr', 'run', 'deployment', 'process', 'files'].includes(verb)) {
-      let args: Row;
-      if (verb === 'process') args = { source: 'process', session_id: arg, until: number || 'exit', timeout_s: rest[0] ?? 86400 };
-      else if (verb === 'files') args = { source: 'files', until: arg, paths: [number, ...rest].filter(Boolean), timeout_s: 86400 };
-      else args = { source: 'github', repo: arg, [verb === 'pr' ? 'pr_number' : verb === 'run' ? 'run_id' : 'deployment_id']: number, until: 'success', timeout_s: rest[0] ?? 86400 };
-      if ((verb === 'process' && rest.length > 1) || (['pr', 'run', 'deployment'].includes(verb) && rest.length > 1)) return { display: `Usage: ${USAGE}` };
+      if (verb !== 'files' && rest.length > 1) return { display: `Usage: ${USAGE}` };
+      const timeout_s = rest[0] ?? MAX_TIMEOUT_S;
+      const args: Record<string, Json> = verb === 'process' ? { source: 'process', session_id: arg, until: number || 'exit', timeout_s }
+        : verb === 'files' ? { source: 'files', until: arg, paths: [number, ...rest].filter(Boolean), timeout_s: MAX_TIMEOUT_S }
+        : { source: 'github', repo: arg, [GITHUB_IDS[verb as keyof typeof GITHUB_IDS]]: number, until: 'success', timeout_s };
       const sent = api.host.tryCall('events.publish', { channel: 'watch', data: args });
       return { display: sent.ok && sent.value.delivered ? `Requested monitor for ${arg} ${verb === 'pr' ? `PR #${number}` : verb}. Setup and results follow in this thread.` : 'Could not request a monitor; run it again' };
     }

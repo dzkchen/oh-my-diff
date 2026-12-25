@@ -133,8 +133,6 @@ function relative(path: string, root: string, cwd: string): string | null {
   return cwd.startsWith(`${root}/`) ? `${cwd.slice(root.length + 1)}/${path.replace(/^\.\//, '')}` : null;
 }
 
-const finished = (value: Json) => isObject(value) && value.exit_code === 0;
-
 function fnv(text: string, seed: number) {
   let hash = seed;
   for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
@@ -182,11 +180,8 @@ function share(api: ModAPI, id: string, full: string): { output: string; value: 
 
 function load(api: ModAPI): State {
   const state = api.state.get();
-  return isObject(state) ? state as unknown as State
-    : { batches: 0, absorbed: 0, deduplicated: 0, overflowed: 0, saved_bytes: 0, recent: [] };
+  return isObject(state) ? state as State : { batches: 0, absorbed: 0, deduplicated: 0, overflowed: 0, saved_bytes: 0, recent: [] };
 }
-
-const save = (api: ModAPI, state: State) => api.state.set(state);
 
 export default function activate(api: ModAPI) {
   api.replace('tool_batch', batch => {
@@ -248,7 +243,7 @@ export default function activate(api: ModAPI) {
       }
     }
     const state = load(api);
-    save(api, {
+    api.state.set({
       ...state, batches: state.batches + 1, absorbed: state.absorbed + calls.length, deduplicated: state.deduplicated + deduplicated,
       overflowed: state.overflowed + overflowed, saved_bytes: state.saved_bytes + saved,
       recent: [{ batch: String(request.batch ?? ''), calls: calls.length, ran: Object.keys(invoked).length, invoked }, ...state.recent].slice(0, RECENT),
@@ -261,9 +256,8 @@ export default function activate(api: ModAPI) {
     if (!named) return next(e);
     const session = api.host.tryCall('session.info', null);
     if (!session.ok || session.value.thread_id !== next.origin.thread_id) return next(e);
-    const files = named.map(path => relative(path, session.value.root, session.value.cwd));
-    if (files.some(path => path === null)) return next(e);
-    const paths = files as string[];
+    const paths = named.map(path => relative(path, session.value.root, session.value.cwd)).filter(path => path !== null);
+    if (paths.length < named.length) return next(e);
     const sizes = api.host.tryCall('workspace.stat', { paths });
     if (!sizes.ok || paths.some(path => sizes.value.files[path]?.kind !== 'file' || (sizes.value.files[path]?.size ?? Infinity) > HASH_BYTES)) return next(e);
     const stat = api.host.tryCall('workspace.stat', { paths, hash: true });
@@ -287,21 +281,17 @@ export default function activate(api: ModAPI) {
       }
       return next(e);
     }
-    let published = false;
-    let suspended = false;
+    const release = () => api.host.tryCall('store.delete', { key: id, expected_revision: claim.value.revision, scope });
     try {
       const result = await next(e);
-      const done = result.success && !result.truncated && result.value !== undefined && finished(result.value) && bytes(result.output) <= OUTPUT_BYTES;
+      const done = result.success && !result.truncated && isObject(result.value) && result.value.exit_code === 0 && bytes(result.output) <= OUTPUT_BYTES;
       const after = done ? api.host.tryCall('workspace.stat', { paths, hash: true }) : null;
-      if (after?.ok && paths.every((path, index) => after.value.files[path]?.sha256 === revision[index])) {
-        published = api.host.tryCall('store.put', { key: id, value: { key: full, status: 'done', output: result.output, value: result.value ?? null }, expected_revision: claim.value.revision, scope }).ok;
-      }
+      const same = after?.ok && paths.every((path, index) => after.value.files[path]?.sha256 === revision[index]);
+      if (!same || !api.host.tryCall('store.put', { key: id, value: { key: full, status: 'done', output: result.output, value: result.value ?? null }, expected_revision: claim.value.revision, scope }).ok) release();
       return result;
     } catch (error) {
-      suspended = !(error instanceof Error);
+      if (error instanceof Error) release();
       throw error;
-    } finally {
-      if (!published && !suspended) api.host.tryCall('store.delete', { key: id, expected_revision: claim.value.revision, scope });
     }
   });
 
