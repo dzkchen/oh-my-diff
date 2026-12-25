@@ -76,6 +76,9 @@ fn probe() {
             "service" => outside::service(value),
             "credential" => outside::credential(value),
             "starter" => outside::starter(),
+            "user" => outside::user(),
+            "signin" => outside::signin(value),
+            "seal" => outside::seal(),
             _ => panic!("{step}"),
         };
         match result {
@@ -101,8 +104,18 @@ mod outside {
     use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
     use windows_sys::Wdk::System::Threading::ProcessBasicInformation;
     use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::Authentication::Identity::AcquireCredentialsHandleW;
+    use windows_sys::Win32::Security::Authentication::Identity::InitializeSecurityContextW;
+    use windows_sys::Win32::Security::Authentication::Identity::SECBUFFER_TOKEN;
+    use windows_sys::Win32::Security::Authentication::Identity::SECPKG_CRED_OUTBOUND;
+    use windows_sys::Win32::Security::Authentication::Identity::SECURITY_NATIVE_DREP;
+    use windows_sys::Win32::Security::Authentication::Identity::SecBuffer;
+    use windows_sys::Win32::Security::Authentication::Identity::SecBufferDesc;
     use windows_sys::Win32::Security::Credentials::CRED_TYPE_GENERIC;
     use windows_sys::Win32::Security::Credentials::CredReadW;
+    use windows_sys::Win32::Security::Credentials::SecHandle;
+    use windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB;
+    use windows_sys::Win32::Security::Cryptography::CryptProtectData;
     use windows_sys::Win32::System::Com::CLSCTX_ALL;
     use windows_sys::Win32::System::Com::CLSIDFromString;
     use windows_sys::Win32::System::Com::CoCreateInstance;
@@ -126,6 +139,7 @@ mod outside {
     use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
     use windows_sys::Win32::System::Threading::STARTUPINFOW;
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     use windows_sys::core::GUID;
 
@@ -303,6 +317,83 @@ mod outside {
         let mut credential = null_mut();
         // SAFETY: the name ends in a NUL.
         done(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0)
+    }
+
+    pub fn user() -> io::Result<()> {
+        let mut name = [0_u16; 257];
+        let mut length = name.len() as u32;
+        // SAFETY: the buffer has the length passed with it.
+        done(unsafe { GetUserNameW(name.as_mut_ptr(), &mut length) } != 0)
+    }
+
+    /// Proves to a server who the user is, without asking them.
+    pub fn signin(protocol: &str) -> io::Result<()> {
+        let (protocol, server) = (wide(protocol), wide("HTTP/omd-sandbox-test"));
+        let mut token = [0_u8; 8192];
+        let mut buffer = SecBuffer {
+            cbBuffer: token.len() as u32,
+            BufferType: SECBUFFER_TOKEN,
+            pvBuffer: token.as_mut_ptr().cast(),
+        };
+        let mut output = SecBufferDesc {
+            ulVersion: 0,
+            cBuffers: 1,
+            pBuffers: &mut buffer,
+        };
+        let mut credentials = SecHandle::default();
+        let mut context = SecHandle::default();
+        let (mut attributes, mut expiry) = (0, 0);
+        // SAFETY: the names end in a NUL, and every buffer outlives the calls.
+        let result = unsafe {
+            let acquired = AcquireCredentialsHandleW(
+                null(),
+                protocol.as_ptr(),
+                SECPKG_CRED_OUTBOUND,
+                null(),
+                null(),
+                None,
+                null(),
+                &mut credentials,
+                &mut expiry,
+            );
+            if acquired < 0 {
+                return Err(io::Error::from_raw_os_error(acquired));
+            }
+            InitializeSecurityContextW(
+                &credentials,
+                null(),
+                server.as_ptr(),
+                0,
+                0,
+                SECURITY_NATIVE_DREP,
+                null(),
+                0,
+                &mut context,
+                &mut output,
+                &mut attributes,
+                &mut expiry,
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::from_raw_os_error(result));
+        }
+        Ok(())
+    }
+
+    /// Uses the key that also opens what browsers and other programs store for the user.
+    pub fn seal() -> io::Result<()> {
+        let data = CRYPT_INTEGER_BLOB {
+            cbData: 1,
+            pbData: [0_u8].as_mut_ptr(),
+        };
+        let mut sealed = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: null_mut(),
+        };
+        // SAFETY: the input outlives the call, and the output lives until this process ends.
+        done(
+            unsafe { CryptProtectData(&data, null(), null(), null(), null(), 0, &mut sealed) } != 0,
+        )
     }
 
     /// Opens the process that started this one, which in the sandbox still has the rights this one lost.
@@ -666,11 +757,9 @@ fn windows_sandbox_keeps_a_missing_repository_missing() {
             &[format!("write {}", fixture.path("project/nested/new"))],
             &denied,
         );
-        assert!(
-            folder.join(".git").exists(),
-            "another command still needs it"
-        );
+        let kept = folder.join(".git").exists();
         std::fs::write(fixture.root.join("ended"), "").unwrap();
+        assert!(kept, "another command still needs it");
     });
     assert!(!folder.join(".git").exists());
 
@@ -936,12 +1025,21 @@ fn windows_sandbox_blocks_brokers() {
     ]
     .map(|(_, class)| format!("service {{{class}}}"))
     .into_iter()
-    .chain([format!("credential {}", target.0), "starter own".to_owned()])
+    .chain(
+        [
+            &format!("credential {}", target.0),
+            "starter own",
+            "signin NTLM",
+            "signin Negotiate",
+            "seal own",
+        ]
+        .map(str::to_owned),
+    )
     .collect::<Vec<_>>();
     for (step, allowed) in fixture.probe(None, &steps) {
         assert!(allowed, "{step} must work outside the sandbox");
     }
-    fixture.check(&fixture.policy(), &[], &steps);
+    fixture.check(&fixture.policy(), &["user own".to_owned()], &steps);
 }
 
 #[test]

@@ -200,10 +200,13 @@ everything it started.
   programs outside the sandbox. While it runs, folders above a path it can't write can't be renamed.
 - Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node` and
   Python work. Windows PowerShell needs COM, so `powershell` fails with `exec_program_unavailable`; run it with
-  `sandbox: "none"` and an `os_access` grant. `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start
-  inside, so Git hooks and shell aliases don't run. Where the repository is read-only, OMD turns hooks, the Git LFS
-  filters and the file system monitor off in the command's Git, so `git status` works in repositories that use Git LFS.
-  It can fail in one that requires another filter, such as git-crypt.
+  `sandbox: "none"` and an `os_access` grant. Started by another program in the sandbox, it ends with a .NET error.
+  `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks and shell aliases don't
+  run. Where the repository is read-only, OMD turns hooks, the Git LFS filters and the file system monitor off in the
+  command's Git, so `git status` works in repositories that use Git LFS. It can fail in one that requires another
+  filter, such as git-crypt.
+- Sockets: without a network grant a program can't even create an IP socket, so what opens one at the start fails with
+  error 10013 (`EACCES`): Python's `asyncio`, Java's `Selector`, any local server. Lists of network adapters fail too.
 - Output: a program that writes an older Windows code page is decoded line by line, so `stdout` and `stderr` are text.
   `stdout_sha256` and `stdout_bytes` describe the bytes it wrote.
 - Refused: `network: "loopback"` (`exec_network_unavailable`), because Windows can't open this computer's network
@@ -213,8 +216,9 @@ everything it started.
 It's weaker than on macOS and Linux in these ways:
 
 - A command can reach a Unix socket in a folder it can write.
-- Anything the command can read includes user environment variables saved with `setx` or in System Properties. Don't
-  keep secrets there.
+- A command can read part of the registry: the user environment variables saved with `setx` or in System Properties, a
+  few of the user's Windows settings, the names of other programs' keys, and the settings for all users in
+  `HKLM\SOFTWARE`. Don't keep secrets in user environment variables.
 - A protected file stays readable under another name if a hard link to it already existed.
 
 ### Container boundary mode (Linux)

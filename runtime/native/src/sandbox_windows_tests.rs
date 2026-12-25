@@ -1112,6 +1112,10 @@ fn windows_sandboxed_git_ignores_hooks_filters_fsmonitor() {
         (&["diff", "--stat"][..], "big.bin"),
         (&["diff", "HEAD"][..], "changed as well"),
         (&["ls-files"][..], "big.bin"),
+        (
+            &["hook", "run", "--ignore-missing", "post-index-change"][..],
+            "",
+        ),
     ] {
         let result = run(arguments);
         assert_eq!(result["exit_code"], 0, "{arguments:?} {result}");

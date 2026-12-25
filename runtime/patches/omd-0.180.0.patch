@@ -43017,7 +43017,7 @@ index 681d2a77f5b632c23f5af2ae252949ca54edb0b5..2eb6327869001bb5a64b61973f4127ac
  #[derive(Debug)]
  pub struct PreparedFork {
 diff --git a/codex-rs/tui/Cargo.toml b/codex-rs/tui/Cargo.toml
-index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..27f60b6c4ad26bb9cb5ca0d4581b52a25d1df278 100644
+index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..eff9fc4adbb6b35ef700642923fa25c6a99e5111 100644
 --- a/codex-rs/tui/Cargo.toml
 +++ b/codex-rs/tui/Cargo.toml
 @@ -22,6 +22,8 @@ doctest = false
@@ -43039,7 +43039,15 @@ index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..27f60b6c4ad26bb9cb5ca0d4581b52a2
  codex-otel = { workspace = true }
  codex-plugin = { workspace = true }
  codex-protocol = { workspace = true }
-@@ -214,6 +219,5 @@ rand = { workspace = true }
+@@ -189,6 +194,7 @@ windows-sys = { workspace = true, features = [
+     "Win32_System_Pipes",
+     "Win32_System_Power",
+     "Win32_System_Threading",
++    "Win32_UI_Input_KeyboardAndMouse",
+     "Win32_UI_WindowsAndMessaging",
+ ] }
+ winsplit = "0.1"
+@@ -214,6 +220,5 @@ rand = { workspace = true }
  serial_test = { workspace = true }
  tokio-tungstenite = { workspace = true }
  ts-rs = { workspace = true }
@@ -118052,10 +118060,10 @@ index 0000000000000000000000000000000000000000..f6613ec93d8910a63b2b7d6046486336
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b994403ea3c0e4fc2ecee0dfc79578f23dc376f0
+index 0000000000000000000000000000000000000000..bebd69d27b8e8c7a63c2c2709d519170ab9f25b1
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1144 @@
+@@ -0,0 +1,1148 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -119170,6 +119178,10 @@ index 0000000000000000000000000000000000000000..b994403ea3c0e4fc2ecee0dfc79578f2
 +        (&["diff", "--stat"][..], "big.bin"),
 +        (&["diff", "HEAD"][..], "changed as well"),
 +        (&["ls-files"][..], "big.bin"),
++        (
++            &["hook", "run", "--ignore-missing", "post-index-change"][..],
++            "",
++        ),
 +    ] {
 +        let result = run(arguments);
 +        assert_eq!(result["exit_code"], 0, "{arguments:?} {result}");
@@ -126572,10 +126584,10 @@ index 0000000000000000000000000000000000000000..4f8e1b8e8c864f425f50c55d109f5330
 +}
 diff --git a/codex-rs/omd/sandbox/Cargo.toml b/codex-rs/omd/sandbox/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d549f5296c91a8e6ee6c544504444fda8b98e87
+index 0000000000000000000000000000000000000000..69edfdcb8182fd9612ed49aa9739a57bb117d85b
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/Cargo.toml
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,51 @@
 +[package]
 +name = "codex-omd-sandbox"
 +version = "1.7.0"
@@ -126617,7 +126629,9 @@ index 0000000000000000000000000000000000000000..3d549f5296c91a8e6ee6c544504444fd
 +
 +[target.'cfg(windows)'.dev-dependencies]
 +windows-sys = { workspace = true, features = [
++    "Win32_Security_Authentication_Identity",
 +    "Win32_Security_Credentials",
++    "Win32_Security_Cryptography",
 +    "Win32_System_Kernel",
 +    "Win32_System_SystemServices",
 +    "Win32_UI_WindowsAndMessaging",
@@ -126627,10 +126641,10 @@ index 0000000000000000000000000000000000000000..3d549f5296c91a8e6ee6c544504444fd
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/container.rs b/codex-rs/omd/sandbox/src/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..16ab631a7741ec834cd04ef4189fc4a949bd2853
+index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c8601ae9d873
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/container.rs
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,632 @@
 +//! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 +//! The host starts this helper in a job that ends it and everything it started.
 +
@@ -126683,6 +126697,9 @@ index 0000000000000000000000000000000000000000..16ab631a7741ec834cd04ef4189fc4a9
 +const USAGE: &str = "usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]";
 +/// The launch takes about 1.5 ms longer for each denied path.
 +const DENIED: usize = 1024;
++/// Winsock and most runtimes start by reading the registry. The second lets a program look up its user, without the
++/// user's sign-in or stored credentials.
++const CAPABILITIES: [&str; 2] = ["registryRead", "lpacIdentityServices"];
 +const REDIRECTED: [&str; 3] = ["TEMP", "TMP", "LOCALAPPDATA"];
 +const SPARE: usize = 4 * 1024 * 1024;
 +const OUT_OF_MEMORY: [&str; 6] = [
@@ -126873,7 +126890,7 @@ index 0000000000000000000000000000000000000000..16ab631a7741ec834cd04ef4189fc4a9
 +        ..Default::default()
 +    };
 +    let mut container = ProcessContainerConfig::default();
-+    container.capabilities = vec!["registryRead".into()];
++    container.capabilities = CAPABILITIES.map(str::to_owned).into();
 +    let mut ui = ProcessContainerUi::default();
 +    ui.isolation = if policy.confine_files {
 +        ProcessContainerUiIsolation::Container
@@ -126978,8 +126995,6 @@ index 0000000000000000000000000000000000000000..16ab631a7741ec834cd04ef4189fc4a9
 +    if read_only {
 +        settings.extend([
 +            ("core.hooksPath", "/dev/null"),
-+            ("filter.lfs.clean", ""),
-+            ("filter.lfs.smudge", ""),
 +            ("filter.lfs.process", ""),
 +            ("filter.lfs.required", "false"),
 +        ]);
@@ -131786,10 +131801,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815efd65f42
+index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace4653b62f
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,1011 @@
+@@ -0,0 +1,1109 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -131868,6 +131883,9 @@ index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815
 +            "service" => outside::service(value),
 +            "credential" => outside::credential(value),
 +            "starter" => outside::starter(),
++            "user" => outside::user(),
++            "signin" => outside::signin(value),
++            "seal" => outside::seal(),
 +            _ => panic!("{step}"),
 +        };
 +        match result {
@@ -131893,8 +131911,18 @@ index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815
 +    use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
 +    use windows_sys::Wdk::System::Threading::ProcessBasicInformation;
 +    use windows_sys::Win32::Foundation::CloseHandle;
++    use windows_sys::Win32::Security::Authentication::Identity::AcquireCredentialsHandleW;
++    use windows_sys::Win32::Security::Authentication::Identity::InitializeSecurityContextW;
++    use windows_sys::Win32::Security::Authentication::Identity::SECBUFFER_TOKEN;
++    use windows_sys::Win32::Security::Authentication::Identity::SECPKG_CRED_OUTBOUND;
++    use windows_sys::Win32::Security::Authentication::Identity::SECURITY_NATIVE_DREP;
++    use windows_sys::Win32::Security::Authentication::Identity::SecBuffer;
++    use windows_sys::Win32::Security::Authentication::Identity::SecBufferDesc;
 +    use windows_sys::Win32::Security::Credentials::CRED_TYPE_GENERIC;
 +    use windows_sys::Win32::Security::Credentials::CredReadW;
++    use windows_sys::Win32::Security::Credentials::SecHandle;
++    use windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB;
++    use windows_sys::Win32::Security::Cryptography::CryptProtectData;
 +    use windows_sys::Win32::System::Com::CLSCTX_ALL;
 +    use windows_sys::Win32::System::Com::CLSIDFromString;
 +    use windows_sys::Win32::System::Com::CoCreateInstance;
@@ -131918,6 +131946,7 @@ index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815
 +    use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
 +    use windows_sys::Win32::System::Threading::STARTUPINFOW;
 +    use windows_sys::Win32::System::Threading::WaitForSingleObject;
++    use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
 +    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 +    use windows_sys::core::GUID;
 +
@@ -132095,6 +132124,83 @@ index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815
 +        let mut credential = null_mut();
 +        // SAFETY: the name ends in a NUL.
 +        done(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0)
++    }
++
++    pub fn user() -> io::Result<()> {
++        let mut name = [0_u16; 257];
++        let mut length = name.len() as u32;
++        // SAFETY: the buffer has the length passed with it.
++        done(unsafe { GetUserNameW(name.as_mut_ptr(), &mut length) } != 0)
++    }
++
++    /// Proves to a server who the user is, without asking them.
++    pub fn signin(protocol: &str) -> io::Result<()> {
++        let (protocol, server) = (wide(protocol), wide("HTTP/omd-sandbox-test"));
++        let mut token = [0_u8; 8192];
++        let mut buffer = SecBuffer {
++            cbBuffer: token.len() as u32,
++            BufferType: SECBUFFER_TOKEN,
++            pvBuffer: token.as_mut_ptr().cast(),
++        };
++        let mut output = SecBufferDesc {
++            ulVersion: 0,
++            cBuffers: 1,
++            pBuffers: &mut buffer,
++        };
++        let mut credentials = SecHandle::default();
++        let mut context = SecHandle::default();
++        let (mut attributes, mut expiry) = (0, 0);
++        // SAFETY: the names end in a NUL, and every buffer outlives the calls.
++        let result = unsafe {
++            let acquired = AcquireCredentialsHandleW(
++                null(),
++                protocol.as_ptr(),
++                SECPKG_CRED_OUTBOUND,
++                null(),
++                null(),
++                None,
++                null(),
++                &mut credentials,
++                &mut expiry,
++            );
++            if acquired < 0 {
++                return Err(io::Error::from_raw_os_error(acquired));
++            }
++            InitializeSecurityContextW(
++                &credentials,
++                null(),
++                server.as_ptr(),
++                0,
++                0,
++                SECURITY_NATIVE_DREP,
++                null(),
++                0,
++                &mut context,
++                &mut output,
++                &mut attributes,
++                &mut expiry,
++            )
++        };
++        if result < 0 {
++            return Err(io::Error::from_raw_os_error(result));
++        }
++        Ok(())
++    }
++
++    /// Uses the key that also opens what browsers and other programs store for the user.
++    pub fn seal() -> io::Result<()> {
++        let data = CRYPT_INTEGER_BLOB {
++            cbData: 1,
++            pbData: [0_u8].as_mut_ptr(),
++        };
++        let mut sealed = CRYPT_INTEGER_BLOB {
++            cbData: 0,
++            pbData: null_mut(),
++        };
++        // SAFETY: the input outlives the call, and the output lives until this process ends.
++        done(
++            unsafe { CryptProtectData(&data, null(), null(), null(), null(), 0, &mut sealed) } != 0,
++        )
 +    }
 +
 +    /// Opens the process that started this one, which in the sandbox still has the rights this one lost.
@@ -132458,11 +132564,9 @@ index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815
 +            &[format!("write {}", fixture.path("project/nested/new"))],
 +            &denied,
 +        );
-+        assert!(
-+            folder.join(".git").exists(),
-+            "another command still needs it"
-+        );
++        let kept = folder.join(".git").exists();
 +        std::fs::write(fixture.root.join("ended"), "").unwrap();
++        assert!(kept, "another command still needs it");
 +    });
 +    assert!(!folder.join(".git").exists());
 +
@@ -132728,12 +132832,21 @@ index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815
 +    ]
 +    .map(|(_, class)| format!("service {{{class}}}"))
 +    .into_iter()
-+    .chain([format!("credential {}", target.0), "starter own".to_owned()])
++    .chain(
++        [
++            &format!("credential {}", target.0),
++            "starter own",
++            "signin NTLM",
++            "signin Negotiate",
++            "seal own",
++        ]
++        .map(str::to_owned),
++    )
 +    .collect::<Vec<_>>();
 +    for (step, allowed) in fixture.probe(None, &steps) {
 +        assert!(allowed, "{step} must work outside the sandbox");
 +    }
-+    fixture.check(&fixture.policy(), &[], &steps);
++    fixture.check(&fixture.policy(), &["user own".to_owned()], &steps);
 +}
 +
 +#[test]
@@ -221728,10 +221841,10 @@ index 0000000000000000000000000000000000000000..a451dd673b42f559096e07f0bc8fa69f
 +}
 diff --git a/codex-rs/tui/src/mod_pty.rs b/codex-rs/tui/src/mod_pty.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..31c5482b177402616d283b0183f5c2e8e39da7a2
+index 0000000000000000000000000000000000000000..d0013bbe1166a4c50a9931bb07a71a14028dffb0
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty.rs
-@@ -0,0 +1,1927 @@
+@@ -0,0 +1,1932 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
 +use crate::terminal_palette::StdoutColorLevel;
@@ -222145,7 +222258,7 @@ index 0000000000000000000000000000000000000000..31c5482b177402616d283b0183f5c2e8
 +        if !arguments["argv"].is_null() || !arguments["sha256"].is_null() {
 +            return Err("pty_program_required".into());
 +        }
-+        return Ok(platform::default_shell());
++        return Ok(platform::default_shell(arguments["sandbox"] == "none"));
 +    };
 +    let args = match &arguments["argv"] {
 +        Value::Null => Vec::new(),
@@ -222393,7 +222506,12 @@ index 0000000000000000000000000000000000000000..31c5482b177402616d283b0183f5c2e8
 +    } else {
 +        codex_omd::HOME_NAMES
 +    };
-+    for name in homes {
++    let temporary: &[&str] = if unrestricted {
++        &[]
++    } else {
++        platform::TEMPORARY_NAMES
++    };
++    for name in homes.iter().chain(temporary) {
 +        environment.insert((*name).to_owned(), home.to_string_lossy().into_owned());
 +    }
 +    if crate::terminal_palette::effective_stdout_color_level() == StdoutColorLevel::TrueColor {
@@ -223661,10 +223779,10 @@ index 0000000000000000000000000000000000000000..31c5482b177402616d283b0183f5c2e8
 +}
 diff --git a/codex-rs/tui/src/mod_pty/unix.rs b/codex-rs/tui/src/mod_pty/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..afae84d63cd74344a611b2b1a876458186ecfad4
+index 0000000000000000000000000000000000000000..d8f58a46b585f6dc062ffb10a5872d1ccb22365f
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty/unix.rs
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +use std::fs::File;
 +use std::os::fd::AsRawFd;
 +use std::os::fd::FromRawFd;
@@ -223711,24 +223829,28 @@ index 0000000000000000000000000000000000000000..afae84d63cd74344a611b2b1a8764581
 +    })
 +}
 +
-+pub(super) fn default_shell() -> Vec<String> {
++pub(super) fn default_shell(_unrestricted: bool) -> Vec<String> {
 +    vec![
 +        std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned()),
 +        "-i".to_owned(),
 +    ]
 +}
 +
++/// The sandbox gives a terminal its temporary folder.
++pub(super) const TEMPORARY_NAMES: &[&str] = &[];
++
 +/// What a sandboxed terminal keeps of the host's environment.
 +pub(super) const ENVIRONMENT: &[&str] = &["PATH", "LANG", "USER", "SHELL"];
 diff --git a/codex-rs/tui/src/mod_pty/windows.rs b/codex-rs/tui/src/mod_pty/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ce21436f051a0a9124ad15ad2948bf880c952ef
+index 0000000000000000000000000000000000000000..efcb99773a4c8bbe5de972fa5e96a99d55249759
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty/windows.rs
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,42 @@
 +use std::fs::File;
 +use std::path::Path;
 +
++pub(super) use codex_omd::TEMPORARY_NAMES;
 +pub(super) use codex_omd::process_gone;
 +
 +/// An open session folder; the files in it are opened without following a link.
@@ -223757,8 +223879,12 @@ index 0000000000000000000000000000000000000000..5ce21436f051a0a9124ad15ad2948bf8
 +}
 +
 +/// PowerShell needs COM services that a sandboxed program can't use.
-+pub(super) fn default_shell() -> Vec<String> {
-+    vec!["cmd.exe".to_owned()]
++pub(super) fn default_shell(unrestricted: bool) -> Vec<String> {
++    if !unrestricted {
++        return vec!["cmd.exe".to_owned()];
++    }
++    let shell = codex_shell_command::shell_detect::default_user_shell();
++    vec![shell.shell_path.to_string_lossy().into_owned()]
 +}
 +
 +/// What a sandboxed terminal keeps of the host's environment, besides what every sandboxed program does.
@@ -234645,10 +234771,10 @@ index 0000000000000000000000000000000000000000..e059915a1228868493ce3ea5f0e20cc9
 +}
 diff --git a/codex-rs/tui/src/mod_ui.rs b/codex-rs/tui/src/mod_ui.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a43236c5ba3f8f540db6c5e9a458b75b3a8d85f9
+index 0000000000000000000000000000000000000000..61e437ebaa74fd46944056e12c9a2cd217f14812
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui.rs
-@@ -0,0 +1,6274 @@
+@@ -0,0 +1,6299 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::HyperlinkLine;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
@@ -238899,10 +239025,35 @@ index 0000000000000000000000000000000000000000..a43236c5ba3f8f540db6c5e9a458b75b
 +    Some(name)
 +}
 +
-+/// Windows reports AltGr as Ctrl+Alt, but no keyboard needs it for a plain letter or digit, so those stay shortcuts.
++/// Windows reports AltGr as Ctrl+Alt. Few keyboards need it for a plain letter or digit, which is a shortcut on the others.
 +pub(crate) fn typed_with_altgr(key: KeyEvent) -> bool {
-+    matches!(key.code, KeyCode::Char(character) if !character.is_ascii_alphanumeric())
-+        && crate::key_hint::is_altgr(key.modifiers)
++    matches!(key.code, KeyCode::Char(character)
++        if crate::key_hint::is_altgr(key.modifiers)
++            && (!character.is_ascii_alphanumeric() || needs_altgr(layout_keys(character))))
++}
++
++/// Whether the keys that type a character, as `VkKeyScanExW` gives them, include Ctrl and Alt.
++fn needs_altgr(keys: i16) -> bool {
++    keys != -1 && keys >> 8 & 6 == 6
++}
++
++/// Asks the keyboard layout of the window that has the focus, which is the terminal's.
++#[cfg(windows)]
++fn layout_keys(character: char) -> i16 {
++    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
++    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VkKeyScanExW;
++    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
++    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
++    // SAFETY: the calls take values, and a missing window or thread gives this thread's layout.
++    unsafe {
++        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
++        VkKeyScanExW(character as u16, GetKeyboardLayout(thread))
++    }
++}
++
++#[cfg(not(windows))]
++fn layout_keys(_character: char) -> i16 {
++    -1
 +}
 +
 +fn shortcut(key: KeyEvent) -> bool {
@@ -241192,10 +241343,10 @@ index 0000000000000000000000000000000000000000..db9882f2468090380f949e1c1e144114
 +}
 diff --git a/codex-rs/tui/src/mod_ui_tests.rs b/codex-rs/tui/src/mod_ui_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..98975102a3075b59bc4e223a603f8b858bf4ca60
+index 0000000000000000000000000000000000000000..25b627d61bd21e514c7ac350c0d715686022ecd0
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui_tests.rs
-@@ -0,0 +1,3083 @@
+@@ -0,0 +1,3090 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +
@@ -242700,6 +242851,13 @@ index 0000000000000000000000000000000000000000..98975102a3075b59bc4e223a603f8b85
 +        Some(ModInput::Binding(_, ModKeyAction::Command { command, .. })) if command == "fixture:go"
 +    ));
 +    preview(ModViewSnapshot::default());
++}
++
++#[test]
++fn altgr_types_a_letter_or_digit_only_where_the_layout_needs_it() {
++    let [us_g, lithuanian_5, latvian_capital_q, missing] = [0x0047, 0x0635, 0x0751, -1];
++    assert!(needs_altgr(lithuanian_5) && needs_altgr(latvian_capital_q));
++    assert!(!needs_altgr(us_g) && !needs_altgr(missing));
 +}
 +
 +#[test]

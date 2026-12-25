@@ -50,6 +50,9 @@ use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 const USAGE: &str = "usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]";
 /// The launch takes about 1.5 ms longer for each denied path.
 const DENIED: usize = 1024;
+/// Winsock and most runtimes start by reading the registry. The second lets a program look up its user, without the
+/// user's sign-in or stored credentials.
+const CAPABILITIES: [&str; 2] = ["registryRead", "lpacIdentityServices"];
 const REDIRECTED: [&str; 3] = ["TEMP", "TMP", "LOCALAPPDATA"];
 const SPARE: usize = 4 * 1024 * 1024;
 const OUT_OF_MEMORY: [&str; 6] = [
@@ -240,7 +243,7 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
         ..Default::default()
     };
     let mut container = ProcessContainerConfig::default();
-    container.capabilities = vec!["registryRead".into()];
+    container.capabilities = CAPABILITIES.map(str::to_owned).into();
     let mut ui = ProcessContainerUi::default();
     ui.isolation = if policy.confine_files {
         ProcessContainerUiIsolation::Container
@@ -345,8 +348,6 @@ fn git_settings(policy: &Policy, environment: &mut Vec<(String, String)>) {
     if read_only {
         settings.extend([
             ("core.hooksPath", "/dev/null"),
-            ("filter.lfs.clean", ""),
-            ("filter.lfs.smudge", ""),
             ("filter.lfs.process", ""),
             ("filter.lfs.required", "false"),
         ]);

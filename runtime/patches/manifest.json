@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "a951ae9b5a1414d75ae2e82ac6d338a1e75eacb371614d8a054c082f52cf355e"
+    "sha256": "427a4eb3107d147f8a7a1da84a4d5f4e9811beb768a1a5a19e9ff68cd640fa37"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1523,7 +1523,7 @@
     },
     "codex-rs/ext/omd/src/sandbox_windows_tests.rs": {
       "before": null,
-      "after": "13a9e4aa808e1a80ad7378f7cb281b3dcba5c90bd06d418ba816ff7e545d1ed0"
+      "after": "801c8eb93d88749ca5072a017af0489dca6d817e97fd8d807dbb33ad1b0afc0a"
     },
     "codex-rs/ext/omd/src/test_programs.rs": {
       "before": null,
@@ -1703,11 +1703,11 @@
     },
     "codex-rs/omd/sandbox/Cargo.toml": {
       "before": null,
-      "after": "fd5eb1255c2f5bf2cf5a4787415473b35d1e53da6c71a2cd103ac85e40cd42e0"
+      "after": "a8e9de4069a04ee8c81508bb2635658a9a42c81770e4cb5d8b8ec4b749afce27"
     },
     "codex-rs/omd/sandbox/src/container.rs": {
       "before": null,
-      "after": "b8a0799bdb1a57533bab03f6b631bba63661a0f2bba07573600070eb5e455873"
+      "after": "ed3be99931425f71a2a34898442ebf9aec724539e259cc5bb5613a0dd152a1d0"
     },
     "codex-rs/omd/sandbox/src/desktop.rs": {
       "before": null,
@@ -1755,7 +1755,7 @@
     },
     "codex-rs/omd/sandbox/tests/windows.rs": {
       "before": null,
-      "after": "67cfe88a6f86113a21c589dceb1920df93f85cf5e40fc23c32249d84a4fad640"
+      "after": "0113665a370de493229a7dc32fbeced3eab805dd614da9c300b63e9de724d652"
     },
     "codex-rs/omd/src/admission.rs": {
       "before": null,
@@ -2299,7 +2299,7 @@
     },
     "codex-rs/tui/Cargo.toml": {
       "before": "e6b5a47daa05409cc6d45ee35dd3c88855b3b99a1a474b7edf7f55e3e42821a3",
-      "after": "8457fede65a6189862c64bbb7d0d0f85612527c89eac411d5b7a62f266b35499"
+      "after": "4b8d421184fc84b9a5ac88408ca3eddd36c31edeecef225de1c4fbe3c4604e94"
     },
     "codex-rs/tui/src/app.rs": {
       "before": "a27552776bed9ce172df44ceda471f78237ab548718974b0bcdcb3308f542dc2",
@@ -3319,15 +3319,15 @@
     },
     "codex-rs/tui/src/mod_pty.rs": {
       "before": null,
-      "after": "cb4cc88b8c2fc658d80370bdb4fb37caf1f62e60474fc9a891b49443ab628b84"
+      "after": "6e9c6c120363690152b0913e70eb0b29199a3c0a056f7c40525903999d8b05ac"
     },
     "codex-rs/tui/src/mod_pty/unix.rs": {
       "before": null,
-      "after": "550b14e6590f861164b89a87538a8f935012dea4e0284d3baa6e3026ded0e6cf"
+      "after": "631967d9bef29a61f44930a759941afeafce6a74c4d816c17172c6f82aaabac5"
     },
     "codex-rs/tui/src/mod_pty/windows.rs": {
       "before": null,
-      "after": "2a7a9347e26d231ec51566d5bc92db48ffa097b803ce89c68a76a29dd4e14184"
+      "after": "f735b44441cc2b02a61cd525520089e58c3c5da386fc403a54b36dcde9264db4"
     },
     "codex-rs/tui/src/mod_raster.rs": {
       "before": null,
@@ -3363,7 +3363,7 @@
     },
     "codex-rs/tui/src/mod_ui.rs": {
       "before": null,
-      "after": "a84f2e6d71ff6e7b608a124cc105d9e0b480d07f7dad6b94938afb5a3491e2fb"
+      "after": "0b37924fe41c23365794afe3b30901c9afc5b9c2fa4748b1934718db8310a009"
     },
     "codex-rs/tui/src/mod_ui/footer.rs": {
       "before": null,
@@ -3371,7 +3371,7 @@
     },
     "codex-rs/tui/src/mod_ui_tests.rs": {
       "before": null,
-      "after": "8c415c6cf27d0ff5b6b70cfe401b33a8d7e936d8a4706283f4c38eab4582f05a"
+      "after": "b23c48cc42ba6d2bdd3cb9b742673ac8e5c3f755774f696aaf2fed93c660e952"
     },
     "codex-rs/tui/src/model_catalog.rs": {
       "before": "8fc197c18b85f5308837b74e1f77397c93b1dbaf5eb31516a39f7e6bc09e68a2",
