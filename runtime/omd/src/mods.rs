@@ -6317,6 +6317,7 @@ impl ModHost {
                 let message = error.to_string();
                 if ![
                     "state_conflict",
+                    "store_busy",
                     "state_thread_unavailable",
                     "state_checkout_unavailable",
                     "callback_cancelled",

@@ -342,8 +342,8 @@ count, and any successful callback resets the count.
 
 These failures don't count:
 
-- errors starting `state_conflict`, `state_thread_unavailable`, `state_checkout_unavailable`, `callback_cancelled`,
-  `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
+- errors starting `state_conflict`, `store_busy`, `state_thread_unavailable`, `state_checkout_unavailable`,
+  `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
 - an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back.
 
@@ -6311,7 +6311,8 @@ compacts it.
 - Codex replays an item id to the next provider only when the id contains `_`. Give items ids without `_`, and mark
   plaintext function arguments with `encrypted_function_args: []`.
 - A compaction checkpoint that only another provider can read is first rewritten as a plaintext summary by that
-  provider, in one request on its account. If that fails, the turn shows a warning and runs without the summary.
+  provider, in one request on its account. If that fails or the provider is no longer available, the turn shows a
+  warning and runs without the summary.
 
 #### `providers.unregister`
 
