@@ -7,7 +7,7 @@ use crate::platform::windows::access::sid_text;
 use crate::platform::windows::access::token;
 use crate::platform::windows::access::token_information;
 use crate::platform::windows::check;
-use crate::platform::windows::folders::known_folder;
+use crate::platform::windows::folders::home;
 use crate::platform::windows::folders::shell_path;
 use crate::platform::windows::folders::windows_folder;
 use crate::platform::windows::names::startable;
@@ -70,7 +70,6 @@ use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_MITIGATION_POLI
 use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES;
 use windows_sys::Win32::System::Threading::ReleaseMutex;
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
-use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
 
 const PACKAGE: &str = "ohmydiff.runner";
 const STORAGE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner";
@@ -397,10 +396,12 @@ fn unavailable(reason: String) -> io::Error {
 
 pub(super) fn runner_command(program: &Path) -> io::Result<Command> {
     let windows = windows_folder()?;
+    let home =
+        home().ok_or_else(|| unavailable("the user's home folder can't be resolved".to_owned()))?;
     let mut command = Command::new(program);
     command
         .env_clear()
-        .env("LOCALAPPDATA", known_folder(&FOLDERID_LocalAppData, 0)?)
+        .env("LOCALAPPDATA", home.join(r"AppData\Local"))
         .env("SystemRoot", &windows)
         .current_dir(windows.join("System32"));
     Ok(command)

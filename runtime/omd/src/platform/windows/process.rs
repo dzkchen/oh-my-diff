@@ -451,9 +451,7 @@ pub fn process_gone(pid: u32) -> bool {
     match open_process(pid, PROCESS_SYNCHRONIZE) {
         Err(error) => error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32),
         // SAFETY: the process handle is open.
-        Ok(process) => unsafe {
-            WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0
-        },
+        Ok(process) => unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 },
     }
 }
 

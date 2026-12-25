@@ -221,7 +221,9 @@ mod tests {
             ));
         }
         assert!(!trusted("/Users/me/work/repo/bin/tool"));
-        let temporary = crate::canonical(&std::env::temp_dir()).unwrap().join("tool");
+        let temporary = crate::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join("tool");
         assert!(!trusted(temporary.to_str().unwrap()));
         assert!(!trusted("/Users/me/tools/tool"));
         assert!(trusted("/Users/me/read-only/tool"));
@@ -256,7 +258,10 @@ mod tests {
         };
         // In a terminal run as administrator, the agent could change these too.
         let administrator = std::fs::read_dir(r"C:\Windows\System32\config").is_ok();
-        for program in [r"C:\WINDOWS\system32\where.exe", r"c:\windows\SysWOW64\where.exe"] {
+        for program in [
+            r"C:\WINDOWS\system32\where.exe",
+            r"c:\windows\SysWOW64\where.exe",
+        ] {
             assert_eq!(needs_pin(Path::new(program)), administrator, "{program}");
         }
         for program in [

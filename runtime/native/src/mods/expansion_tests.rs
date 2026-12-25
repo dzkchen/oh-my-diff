@@ -1,9 +1,8 @@
-
+use super::*;
+use crate::mods::DISPATCHER_TEST;
 use crate::test_programs::EVAL;
 use crate::test_programs::PROGRAM;
 use crate::test_programs::script;
-use super::*;
-use crate::mods::DISPATCHER_TEST;
 use codex_extension_api::ToolLifecycleContributor as _;
 use codex_extension_api::ToolOutputContributor;
 use codex_omd::ModHostCallback;
@@ -205,7 +204,11 @@ async fn attach_thread_with_sandbox_mode(
     let codex_home = fixture._dir.path().join("codex");
     if cfg!(windows) {
         std::fs::create_dir_all(&codex_home).unwrap();
-        std::fs::write(codex_home.join("config.toml"), "[windows]\nsandbox = \"mxc\"\n").unwrap();
+        std::fs::write(
+            codex_home.join("config.toml"),
+            "[windows]\nsandbox = \"mxc\"\n",
+        )
+        .unwrap();
     }
     let mut config = codex_core::config::ConfigBuilder::default()
         .codex_home(codex_home)
@@ -597,11 +600,7 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
     let result = control_call(&fixture, Origin::Event, "exec.run", json!({"program": PROGRAM, "argv": [EVAL, script("printf '%s:%s' \"${#FIXTURE_VALUE}\" \"${#E3}\"", r#"process.stdout.write(`${process.env.FIXTURE_VALUE.length}:${process.env.E3.length}`)"#)], "env": {"E3": "z".repeat(1024)}})).await.unwrap();
     assert_eq!(result["stdout"], "4096:1024");
     let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
-    let package = codex_omd::canonical(&fixture
-        ._dir
-        .path()
-        .join("packages/control"))
-        .unwrap();
+    let package = codex_omd::canonical(&fixture._dir.path().join("packages/control")).unwrap();
     store.enable(&package, false).unwrap();
     fixture.core.runtime.lock().unwrap().reload().unwrap();
     store.enable(&package, true).unwrap();
@@ -2117,7 +2116,12 @@ fn delegated_approvals_stay_inside_the_current_grant() {
         };
     let shell = |script: &str| {
         if cfg!(windows) {
-            json!(["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", script])
+            json!([
+                "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+                "-NoProfile",
+                "-Command",
+                script
+            ])
         } else {
             json!(["/bin/sh", "-lc", script])
         }
@@ -3102,11 +3106,7 @@ async fn turn_evidence_excludes_replaced_and_disabled_subscribers() {
             .await
             .unwrap();
         let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
-        let path = codex_omd::canonical(&fixture
-            ._dir
-            .path()
-            .join("packages/observer"))
-            .unwrap();
+        let path = codex_omd::canonical(&fixture._dir.path().join("packages/observer")).unwrap();
         if changed_source {
             std::fs::write(
                 path.join("index.ts"),
@@ -3150,11 +3150,7 @@ async fn turn_evidence_excludes_replaced_and_disabled_subscribers() {
         );
         store
             .enable(
-                &codex_omd::canonical(&fixture
-                    ._dir
-                    .path()
-                    .join("packages/stable"))
-                    .unwrap(),
+                &codex_omd::canonical(&fixture._dir.path().join("packages/stable")).unwrap(),
                 false,
             )
             .unwrap();
@@ -3278,11 +3274,7 @@ fn lanes_reject_changed_authority_before_committing_callback_state() {
                 source: "export default api => api.command('run', () => { api.host.call('task.status', null); api.state.set('unsafe'); return 'unsafe'; })",
             }]).unwrap();
             let store = ModStore::open(fixture.core.host.root.clone()).unwrap();
-            let path = codex_omd::canonical(&fixture
-                ._dir
-                .path()
-                .join("packages/writer"))
-                .unwrap();
+            let path = codex_omd::canonical(&fixture._dir.path().join("packages/writer")).unwrap();
             std::fs::write(fixture.core.host.root.join("managed.json"), "{").unwrap();
             let runtime = match lane {
                 "input" => &fixture.core.input_runtime,
@@ -5794,11 +5786,7 @@ async fn timer_invocation_rechecks_source_and_incarnation_at_generation_capture(
         (old_source.clone(), 1, tokio::spawn(async {})),
     );
     // The old event was already popped/validated. Reload before invocation captures generation.
-    let path = codex_omd::canonical(&fixture
-        ._dir
-        .path()
-        .join("packages/observer"))
-        .unwrap();
+    let path = codex_omd::canonical(&fixture._dir.path().join("packages/observer")).unwrap();
     std::fs::write(path.join("index.ts"), "export default function(api) { api.on('timer', () => api.state.set('replacement')); api.command('seen', () => api.state.get()); }\n").unwrap();
     let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
     let inspected = ModStore::inspect_package(&path).unwrap();
@@ -8086,9 +8074,18 @@ async fn windows_mods_see_slash_paths() {
     let mut found = Vec::new();
     for (operation, arguments) in [
         ("session.info", Value::Null),
-        ("process.which", json!({"names": ["git"], "sandbox": "none"})),
-        ("exec.run", json!({"program": "git", "argv": ["ls-files", "--full-name"], "sandbox": "none"})),
-        ("exec.run", json!({"program": "git", "argv": ["rev-parse", "--show-toplevel"], "sandbox": "none"})),
+        (
+            "process.which",
+            json!({"names": ["git"], "sandbox": "none"}),
+        ),
+        (
+            "exec.run",
+            json!({"program": "git", "argv": ["ls-files", "--full-name"], "sandbox": "none"}),
+        ),
+        (
+            "exec.run",
+            json!({"program": "git", "argv": ["rev-parse", "--show-toplevel"], "sandbox": "none"}),
+        ),
         ("workspace.list", json!({"path": "sub"})),
         ("workspace.stat", json!({"paths": ["sub/deep/a.txt"]})),
         ("workspace.read", json!({"paths": ["sub/deep/a.txt"]})),
@@ -8106,7 +8103,10 @@ async fn windows_mods_see_slash_paths() {
         "exec.run.program.path",
         "exec.run.stdout",
     ] {
-        assert!(found.iter().any(|at| at == expected), "{expected}: {found:?}");
+        assert!(
+            found.iter().any(|at| at == expected),
+            "{expected}: {found:?}"
+        );
     }
     paths("ledger", &fixture.lead.ledger(), &mut found);
     assert!(found.iter().any(|at| at == "ledger.cwd"));

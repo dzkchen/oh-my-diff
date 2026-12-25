@@ -1539,11 +1539,9 @@ impl Host<'_> {
             .env("TERM", "dumb");
         command.envs(&input.env);
         let started = Instant::now();
-        let mut child = spawn_child(&command, input.stdin.is_some(), true)
-            .map_err(|error| {
-                platform::spawn_refused(&error)
-                    .unwrap_or_else(|| format!("exec_spawn_failed: {error}"))
-            })?;
+        let mut child = spawn_child(&command, input.stdin.is_some(), true).map_err(|error| {
+            platform::spawn_refused(&error).unwrap_or_else(|| format!("exec_spawn_failed: {error}"))
+        })?;
         if let (Some(bytes), Some(mut pipe)) = (input.stdin, child.stdin.take()) {
             let bytes = bytes.into_bytes();
             std::thread::spawn(move || {
@@ -2221,7 +2219,11 @@ mod windows_tests {
             fn writable(&self, _path: &Path) -> bool {
                 true
             }
-            fn command(&self, _argv: Vec<String>, _access: &ExecAccess<'_>) -> Result<Command, String> {
+            fn command(
+                &self,
+                _argv: Vec<String>,
+                _access: &ExecAccess<'_>,
+            ) -> Result<Command, String> {
                 panic!("the command must not start")
             }
             fn protected(&self) -> &[PathBuf] {

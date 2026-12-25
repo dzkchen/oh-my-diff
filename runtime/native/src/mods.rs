@@ -212,9 +212,7 @@ impl Mods {
         let this = selected.unwrap_or(self);
         let mut denied = Vec::new();
         for path in this.host.protected_paths() {
-            if codex_omd::canonical(&path)
-                .map_err(|_| "protected_path_unavailable")?
-                != path
+            if codex_omd::canonical(&path).map_err(|_| "protected_path_unavailable")? != path
                 || codex_omd::inside_repository(&path, &this.host.repository)
             {
                 return Err("protected_mod_path_must_be_canonical_and_external".into());

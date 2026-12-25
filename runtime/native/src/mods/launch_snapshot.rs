@@ -50,8 +50,7 @@ pub(super) fn capture(root: &Path) -> Result<Tree, String> {
                 pending.push(path);
             } else if kind.is_file() {
                 let mut bytes = Vec::new();
-                let file = codex_omd::open_no_follow(&path)
-                    .map_err(|error| error.to_string())?;
+                let file = codex_omd::open_no_follow(&path).map_err(|error| error.to_string())?;
                 let status = codex_omd::FileStatus::of(&file).map_err(|error| error.to_string())?;
                 if !status.is_file() {
                     return Err("service_dependency_type_invalid".into());
@@ -166,9 +165,7 @@ pub(super) fn materialize(
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o500);
-        let mut file = options
-            .open(target)
-            .map_err(|error| error.to_string())?;
+        let mut file = options.open(target).map_err(|error| error.to_string())?;
         file.write_all(bytes).map_err(|error| error.to_string())?;
     }
     for (source, relative) in links {

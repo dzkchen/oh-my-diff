@@ -131,7 +131,13 @@ pub fn helper() -> Result<PathBuf, String> {
 
 fn release_helper() -> Result<PathBuf, String> {
     let host = std::env::current_exe()
-        .and_then(|path| if cfg!(windows) { Ok(path) } else { path.canonicalize() })
+        .and_then(|path| {
+            if cfg!(windows) {
+                Ok(path)
+            } else {
+                path.canonicalize()
+            }
+        })
         .map_err(|error| format!("sandbox_unavailable: {error}"))?;
     let name = format!("{HELPER}{}", std::env::consts::EXE_SUFFIX);
     let helper = host.with_file_name(&name);

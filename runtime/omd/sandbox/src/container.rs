@@ -4,8 +4,8 @@
 use codex_omd_sandbox::Network;
 use codex_omd_sandbox::Policy;
 use mxc_sdk::v1;
-use mxc_sdk::v1::Containment;
 use mxc_sdk::v1::ContainerRequest;
+use mxc_sdk::v1::Containment;
 use mxc_sdk::v1::FilesystemPolicy;
 use mxc_sdk::v1::NetworkAction;
 use mxc_sdk::v1::NetworkEgressPolicy;
@@ -42,7 +42,14 @@ const USAGE: &str = "usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]";
 /// The launch takes about 1.5 ms longer for each denied path.
 const DENIED: usize = 1024;
 const SPARE: usize = 4 * 1024 * 1024;
-const OUT_OF_MEMORY: [&str; 6] = ["error(1455)", "800705af", "error(1450)", "800705aa", "error(8)", "80070008"];
+const OUT_OF_MEMORY: [&str; 6] = [
+    "error(1455)",
+    "800705af",
+    "error(1450)",
+    "800705aa",
+    "error(8)",
+    "80070008",
+];
 
 // The event tracing `mxc-sdk` links to is in this library, which it leaves the application to name.
 #[link(name = "advapi32")]
@@ -50,7 +57,10 @@ unsafe extern "system" {}
 
 pub(crate) fn run() -> i32 {
     let mut arguments = std::env::args_os().skip(1).map(OsString::into_string);
-    if std::env::args_os().nth(1).is_some_and(|first| first == "--status") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|first| first == "--status")
+    {
         return match available() {
             Ok(()) => {
                 println!("Windows process containers");
@@ -85,7 +95,8 @@ pub(crate) fn run() -> i32 {
         launch(&policy, &argv)
     })();
     launched.unwrap_or_else(|error| {
-        let failed = error.starts_with("sandbox_unavailable") || error.starts_with("sandbox_launch_failed");
+        let failed =
+            error.starts_with("sandbox_unavailable") || error.starts_with("sandbox_launch_failed");
         let error = if failed && out_of_memory() {
             codex_omd_sandbox::MEMORY_LOW.into()
         } else {
@@ -99,7 +110,15 @@ pub(crate) fn run() -> i32 {
 /// Windows reports a lack of memory with many codes, so asking for some tells it apart from a sandbox that's missing.
 fn out_of_memory() -> bool {
     // SAFETY: this memory is new, unused, and gone with this process, which is about to end.
-    unsafe { VirtualAlloc(std::ptr::null(), SPARE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).is_null() }
+    unsafe {
+        VirtualAlloc(
+            std::ptr::null(),
+            SPARE,
+            MEM_RESERVE | MEM_COMMIT,
+            PAGE_READWRITE,
+        )
+        .is_null()
+    }
 }
 
 fn available() -> Result<(), String> {
@@ -133,8 +152,14 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
     }
     let program = Path::new(&argv[0]);
     let kind = program.extension().unwrap_or_default();
-    if !program.is_absolute() || !["exe", "com"].iter().any(|known| kind.eq_ignore_ascii_case(known)) {
-        return Err("exec_program_unavailable: only an .exe file with its full path can start".into());
+    if !program.is_absolute()
+        || !["exe", "com"]
+            .iter()
+            .any(|known| kind.eq_ignore_ascii_case(known))
+    {
+        return Err(
+            "exec_program_unavailable: only an .exe file with its full path can start".into(),
+        );
     }
     if !policy.unix_sockets.is_empty() {
         return Err("exec_socket_unavailable: Windows can't limit a program to one socket".into());
@@ -162,8 +187,8 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
     let mut ui = ProcessContainerUi::default();
     ui.isolation = ProcessContainerUiIsolation::Desktop;
     container.ui = Some(ui);
-    let current = std::env::current_dir()
-        .map_err(|error| format!("sandbox_folder_unavailable: {error}"))?;
+    let current =
+        std::env::current_dir().map_err(|error| format!("sandbox_folder_unavailable: {error}"))?;
     let request = ContainerRequest {
         working_directory: Some(text(&current)?),
         environment: Some(environment),
@@ -231,7 +256,10 @@ fn git_settings(policy: &Policy, environment: &mut Vec<(String, String)>) {
     };
     let scratch = value("HOME").map(PathBuf::from);
     let read_only = policy.confine_files
-        && policy.write.iter().all(|path| Some(path) == scratch.as_ref());
+        && policy
+            .write
+            .iter()
+            .all(|path| Some(path) == scratch.as_ref());
     let mut settings = vec![("core.fsmonitor", "false")];
     if read_only {
         settings.extend([
@@ -285,7 +313,8 @@ fn placeholders(policy: &Policy) -> Vec<Placeholder> {
                     .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
                     .open(path)
                     .ok()?;
-                let empty = std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
+                let empty =
+                    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
                 Some(empty.then(|| Placeholder {
                     path: path.clone(),
                     folder: Some(folder),
@@ -414,7 +443,8 @@ fn local_folder() -> Result<PathBuf, String> {
     let mut folder = std::ptr::null_mut();
     // SAFETY: success sets `folder` to text that ends in a NUL, copied before it is freed once.
     unsafe {
-        let status = SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut folder);
+        let status =
+            SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut folder);
         let path = (status == 0).then(|| {
             let length = (0..).take_while(|&index| *folder.add(index) != 0).count();
             OsString::from_wide(std::slice::from_raw_parts(folder, length)).into()

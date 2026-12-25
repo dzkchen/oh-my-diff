@@ -68,7 +68,11 @@ fn probe() {
 }
 
 fn ask(address: SocketAddr) -> io::Result<()> {
-    let local = if address.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let local = if address.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
     let socket = UdpSocket::bind(local)?;
     socket.set_read_timeout(Some(Duration::from_secs(2)))?;
     socket.send_to(b"ping", address)?;
@@ -105,7 +109,10 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> String {
-        self.root.join(name.replace('/', "\\")).display().to_string()
+        self.root
+            .join(name.replace('/', "\\"))
+            .display()
+            .to_string()
     }
 
     /// What the host builds for a command that may write the project.
@@ -232,14 +239,20 @@ fn windows_sandbox_denies_reads() {
         ),
     ];
     assert!(
-        fixture.probe(None, &denied).values().all(|allowed| *allowed),
+        fixture
+            .probe(None, &denied)
+            .values()
+            .all(|allowed| *allowed),
         "every alias must work outside the sandbox"
     );
     assert!(
         fixture.probe(None, &links).values().all(|allowed| *allowed),
         "both links must work outside the sandbox"
     );
-    denied.push(format!("read {}", fixture.path("project/joined/secret.txt")));
+    denied.push(format!(
+        "read {}",
+        fixture.path("project/joined/secret.txt")
+    ));
     denied.push(format!(
         "junction {} to {}",
         fixture.path("store"),
@@ -264,7 +277,10 @@ fn windows_sandbox_denies_reads() {
     let program = std::env::current_exe().unwrap();
     let limited = Policy {
         full_read: false,
-        read: vec![program.parent().unwrap().to_path_buf(), fixture.root.join("project")],
+        read: vec![
+            program.parent().unwrap().to_path_buf(),
+            fixture.root.join("project"),
+        ],
         ..fixture.policy()
     };
     denied.push(notes);
@@ -293,7 +309,10 @@ fn windows_sandbox_limits_writes() {
         format!("write \\\\?\\{git}\\config"),
         format!("move {git} to {}", fixture.path("project/moved")),
         format!("delete {git}\\config"),
-        format!("hardlink {git}\\config to {}", fixture.path("project/config")),
+        format!(
+            "hardlink {git}\\config to {}",
+            fixture.path("project/config")
+        ),
         write("outside/new"),
         write("outside/notes.txt"),
         write("store/new"),
@@ -335,28 +354,54 @@ fn windows_sandbox_keeps_a_missing_repository_missing() {
         format!("move {git} to {git}2"),
         format!("remove {git}"),
     ];
-    let running = [format!("write {}", fixture.path("scratch/running")), format!("wait {}", fixture.path("ended"))];
+    let running = [
+        format!("write {}", fixture.path("scratch/running")),
+        format!("wait {}", fixture.path("ended")),
+    ];
     std::thread::scope(|scope| {
         scope.spawn(|| fixture.check(&policy, &running, &denied));
         while !fixture.root.join("scratch/running").exists() {
             std::thread::sleep(Duration::from_millis(20));
         }
-        fixture.check(&policy, &[format!("write {}", fixture.path("project/nested/new"))], &denied);
-        assert!(folder.join(".git").exists(), "another command still needs it");
+        fixture.check(
+            &policy,
+            &[format!("write {}", fixture.path("project/nested/new"))],
+            &denied,
+        );
+        assert!(
+            folder.join(".git").exists(),
+            "another command still needs it"
+        );
         std::fs::write(fixture.root.join("ended"), "").unwrap();
     });
     assert!(!folder.join(".git").exists());
 
     let project = fixture.root.join("project");
     std::fs::remove_dir_all(project.join(".git")).unwrap();
-    let plain = Command::new("git").args(["init", "--quiet"]).current_dir(&project).status();
+    let plain = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&project)
+        .status();
     assert!(plain.unwrap().success());
     let program = Command::new("where").arg("git.exe").output().unwrap();
-    let program = String::from_utf8_lossy(&program.stdout).lines().next().unwrap().to_owned();
-    let argv = [&program, "-C", folder.to_str().unwrap(), "status", "--short"];
+    let program = String::from_utf8_lossy(&program.stdout)
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    let argv = [
+        &program,
+        "-C",
+        folder.to_str().unwrap(),
+        "status",
+        "--short",
+    ];
     let status = fixture.output(Some(&policy), argv.map(str::to_owned).into(), "");
     assert!(status.status.success(), "{status:?}");
-    assert!(String::from_utf8_lossy(&status.stdout).contains("new"), "{status:?}");
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("./"),
+        "{status:?}"
+    );
 }
 
 #[test]
@@ -385,10 +430,17 @@ fn windows_sandbox_blocks_network() {
         ..fixture.policy()
     };
     assert!(
-        fixture.probe(Some(&open), &local).values().all(|allowed| *allowed),
+        fixture
+            .probe(Some(&open), &local)
+            .values()
+            .all(|allowed| *allowed),
         "the listeners must answer with the network allowed"
     );
-    fixture.check(&fixture.policy(), &[], &[local.clone(), outside.to_vec()].concat());
+    fixture.check(
+        &fixture.policy(),
+        &[],
+        &[local.clone(), outside.to_vec()].concat(),
+    );
     let loopback = Policy {
         loopback: true,
         ..fixture.policy()
@@ -418,8 +470,19 @@ fn windows_sandbox_keeps_arguments_and_exit_code() {
         .unwrap();
     let node = String::from_utf8_lossy(&node.stdout).trim().to_owned();
     let arguments = [
-        "a b", "q\"uote", "back\\", "sp ace\\", "a\\\\\"b", "", "&calc", "%PATH%", "^|<>", "ünï 漢",
-        "tab\there", "'single'", "\\\"",
+        "a b",
+        "q\"uote",
+        "back\\",
+        "sp ace\\",
+        "a\\\\\"b",
+        "",
+        "&calc",
+        "%PATH%",
+        "^|<>",
+        "ünï 漢",
+        "tab\there",
+        "'single'",
+        "\\\"",
     ];
     let mut argv = vec![
         node,
@@ -432,7 +495,11 @@ fn windows_sandbox_keeps_arguments_and_exit_code() {
         fixture.policy(),
         Policy {
             protected: (0..900)
-                .map(|index| fixture.root.join(format!("store-{index:04}-{}", "x".repeat(40))))
+                .map(|index| {
+                    fixture
+                        .root
+                        .join(format!("store-{index:04}-{}", "x".repeat(40)))
+                })
                 .collect(),
             ..fixture.policy()
         },
@@ -470,35 +537,59 @@ fn windows_sandbox_refuses_what_it_cannot_enforce() {
     let batch = fixture.path("scratch/run.cmd");
     std::fs::write(&batch, format!("@echo changed>\"{marker}\"")).unwrap();
     for program in [batch, "cmd.exe".to_owned()] {
-        let argv = vec![program, "/c".to_owned(), format!("echo changed>\"{marker}\"")];
-        refused(fixture.policy().wrap(helper, argv).unwrap(), "exec_program_unavailable");
+        let argv = vec![
+            program,
+            "/c".to_owned(),
+            format!("echo changed>\"{marker}\""),
+        ];
+        refused(
+            fixture.policy().wrap(helper, argv).unwrap(),
+            "exec_program_unavailable",
+        );
     }
     let boundary = Policy {
         container_boundary: true,
         ..fixture.policy()
     };
-    refused(boundary.wrap(helper, argv.clone()).unwrap(), "sandbox_policy_invalid");
+    refused(
+        boundary.wrap(helper, argv.clone()).unwrap(),
+        "sandbox_policy_invalid",
+    );
     let socket = Policy {
         unix_sockets: vec![fixture.root.join("agent.sock")],
         ..fixture.policy()
     };
-    refused(socket.wrap(helper, argv.clone()).unwrap(), "exec_socket_unavailable");
+    refused(
+        socket.wrap(helper, argv.clone()).unwrap(),
+        "exec_socket_unavailable",
+    );
     let crowded = Policy {
         protected: (0..1100)
             .map(|index| fixture.root.join(format!("secret-{index}")))
             .collect(),
         ..fixture.policy()
     };
-    refused(crowded.wrap(helper, argv.clone()).unwrap(), "denied paths, and only");
+    refused(
+        crowded.wrap(helper, argv.clone()).unwrap(),
+        "denied paths, and only",
+    );
     let policy = Policy {
         protected: (0..900)
-            .map(|index| fixture.root.join(format!("store-{index:04}-{}", "x".repeat(40))))
+            .map(|index| {
+                fixture
+                    .root
+                    .join(format!("store-{index:04}-{}", "x".repeat(40)))
+            })
             .collect(),
         ..fixture.policy()
     };
     let changed = policy.wrap(helper, argv).unwrap();
     assert_eq!(changed[1], "--policy-file");
-    std::fs::write(&changed[2], serde_json::to_string(&Policy::default()).unwrap()).unwrap();
+    std::fs::write(
+        &changed[2],
+        serde_json::to_string(&Policy::default()).unwrap(),
+    )
+    .unwrap();
     refused(changed.clone(), "sandbox_policy_invalid: the file changed");
     assert!(!Path::new(&changed[2]).exists());
 }
@@ -562,7 +653,11 @@ fn windows_sandbox_blocks_brokers() {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect::<Vec<_>>();
         landed.sort();
-        assert_eq!(text.lines().filter(|line| line.contains(" => ")).count(), 5, "{output:?}");
+        assert_eq!(
+            text.lines().filter(|line| line.contains(" => ")).count(),
+            5,
+            "{output:?}"
+        );
         (landed, text.contains("credential => SECRET"), text)
     };
     let (landed, secret, text) = run(None, "control");

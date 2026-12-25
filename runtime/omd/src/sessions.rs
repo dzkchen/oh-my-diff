@@ -796,7 +796,10 @@ mod tests {
         };
         for (operation, arguments) in [
             ("sessions.list", json!({})),
-            ("sessions.read", json!({"id": "00000000-0000-4000-8000-000000000001"})),
+            (
+                "sessions.read",
+                json!({"id": "00000000-0000-4000-8000-000000000001"}),
+            ),
         ] {
             let refused = index.call(operation, arguments, || true).unwrap_err();
             assert_eq!(refused.to_string(), "session_policy_backend_unavailable");

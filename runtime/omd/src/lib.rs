@@ -120,13 +120,13 @@ pub use platform::Directory;
 pub use platform::FileKind;
 pub use platform::FileStamp;
 pub use platform::FileStatus;
+pub use platform::HOME_NAMES;
 #[cfg(windows)]
 pub use platform::Pipe;
-#[cfg(windows)]
-pub use platform::Tree;
-pub use platform::HOME_NAMES;
 pub use platform::SANDBOX_ENVIRONMENT;
 pub use platform::TEMPORARY_NAMES;
+#[cfg(windows)]
+pub use platform::Tree;
 pub use platform::canonical;
 pub use platform::create_private;
 pub use platform::file_stamp;

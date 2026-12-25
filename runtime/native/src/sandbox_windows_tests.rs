@@ -199,10 +199,9 @@ impl Fixture {
     async fn config(&self) -> Config {
         let home = self.root.join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
-        let mut config =
-            Config::load_default_with_cli_overrides_for_codex_home(home, vec![])
-                .await
-                .unwrap();
+        let mut config = Config::load_default_with_cli_overrides_for_codex_home(home, vec![])
+            .await
+            .unwrap();
         config
             .permissions
             .set_permission_profile_from_session_snapshot(
@@ -224,7 +223,9 @@ impl Fixture {
         arguments: &[&str],
         service: bool,
     ) -> Result<String, String> {
-        let evidence = self.root.join(format!("evidence-{:?}", Instant::now()).replace([':', ' '], ""));
+        let evidence = self
+            .root
+            .join(format!("evidence-{:?}", Instant::now()).replace([':', ' '], ""));
         let task = Task::create(
             codex_omd::Limits {
                 requests: 3,
@@ -246,9 +247,15 @@ impl Fixture {
         let argv = std::iter::once(program.display().to_string())
             .chain(arguments.iter().map(|argument| (*argument).to_owned()))
             .collect();
-        let output =
-            execution::command(&task, 65536, &config, argv, Duration::from_secs(60), service)
-                .await?;
+        let output = execution::command(
+            &task,
+            65536,
+            &config,
+            argv,
+            Duration::from_secs(60),
+            service,
+        )
+        .await?;
         if output["exit_code"] != 0 || output["stderr"] != "" {
             return Err(output.to_string());
         }
@@ -283,7 +290,10 @@ fn powershell() -> PathBuf {
 }
 
 fn git() -> PathBuf {
-    codex_omd::system_command("git").unwrap().get_program().into()
+    codex_omd::system_command("git")
+        .unwrap()
+        .get_program()
+        .into()
 }
 
 fn node() -> PathBuf {
@@ -294,7 +304,11 @@ fn node() -> PathBuf {
 fn this_binary(program: &Path, name: &str, part: &str) -> Command {
     let mut command = Command::new(program);
     command
-        .args([&format!("sandbox_windows_tests::{name}"), "--exact", "--nocapture"])
+        .args([
+            &format!("sandbox_windows_tests::{name}"),
+            "--exact",
+            "--nocapture",
+        ])
         .env(PART, part);
     command
 }
@@ -332,8 +346,11 @@ async fn windows_commands_deny_real_protected_paths() {
         let profile = root.join("profile");
         std::fs::create_dir(&profile).unwrap();
         for boundary in ["", "container"] {
-            let mut host =
-                this_binary(&std::env::current_exe().unwrap(), name, root.to_str().unwrap());
+            let mut host = this_binary(
+                &std::env::current_exe().unwrap(),
+                name,
+                root.to_str().unwrap(),
+            );
             host.env_remove("HOME")
                 .env("USERPROFILE", &profile)
                 .env("CODEX_HOME", root.join("codex"))
@@ -377,7 +394,10 @@ async fn windows_commands_deny_real_protected_paths() {
             format!(r"\\.\{path}"),
         ]
     };
-    let mut protected = secrets.iter().flat_map(|path| alias(path)).collect::<Vec<_>>();
+    let mut protected = secrets
+        .iter()
+        .flat_map(|path| alias(path))
+        .collect::<Vec<_>>();
     let real = PathBuf::from(codex_omd::home().unwrap());
     protected.extend(
         [".ssh", ".aws", ".git-credentials", r"AppData\Roaming\gnupg"]
@@ -388,7 +408,9 @@ async fn windows_commands_deny_real_protected_paths() {
             .map(|path| path.display().to_string()),
     );
     let visible = fixture.repository.join("a.txt").display().to_string();
-    let listed = [protected.clone(), vec![visible.clone()]].concat().join("\n");
+    let listed = [protected.clone(), vec![visible.clone()]]
+        .concat()
+        .join("\n");
     std::fs::write(fixture.repository.join("paths.txt"), listed).unwrap();
     let control = Command::new(node())
         .args(["-e", READER])
@@ -397,7 +419,10 @@ async fn windows_commands_deny_real_protected_paths() {
         .unwrap();
     let control = String::from_utf8_lossy(&control.stdout).into_owned();
     for path in secrets.iter().flat_map(|path| alias(path)) {
-        assert!(control.contains(&format!("READ {path}\n")), "{path}: {control}");
+        assert!(
+            control.contains(&format!("READ {path}\n")),
+            "{path}: {control}"
+        );
     }
     for policy in [
         FileSystemSandboxPolicy::read_only(),
@@ -406,9 +431,15 @@ async fn windows_commands_deny_real_protected_paths() {
         fixture.policy = policy;
         for (kind, output) in fixture.everywhere(&node(), &["-e", READER]).await {
             let output = output.unwrap_or_else(|error| panic!("{kind}: {error}"));
-            assert!(output.contains(&format!("READ {visible}")), "{kind}: {output}");
+            assert!(
+                output.contains(&format!("READ {visible}")),
+                "{kind}: {output}"
+            );
             for path in &protected {
-                assert!(output.contains(&format!("DENIED {path}")), "{kind} {path}: {output}");
+                assert!(
+                    output.contains(&format!("DENIED {path}")),
+                    "{kind} {path}: {output}"
+                );
             }
         }
     }
@@ -448,7 +479,10 @@ async fn windows_sandbox_unavailable_is_refused() {
         .await
     {
         let error = output.expect_err(kind);
-        assert!(error.starts_with("sandbox_unavailable: "), "{kind}: {error}");
+        assert!(
+            error.starts_with("sandbox_unavailable: "),
+            "{kind}: {error}"
+        );
         assert!(!marker.exists(), "{kind}");
     }
     let access = codex_omd::ModOsAccess {
@@ -499,7 +533,9 @@ fn windows_sandbox_kills_the_whole_tree() {
         pids
     };
     let ended = |what: &str, pids: Vec<u32>| {
-        wait_for(what, 10, || pids.iter().all(|pid| codex_omd::process_gone(*pid)));
+        wait_for(what, 10, || {
+            pids.iter().all(|pid| codex_omd::process_gone(*pid))
+        });
     };
 
     let seen = std::sync::Mutex::new(None);
@@ -510,7 +546,10 @@ fn windows_sandbox_kills_the_whole_tree() {
         seen.lock().unwrap().is_none()
     });
     assert_eq!(cancelled.unwrap_err(), "exec_cancelled");
-    ended("cancelling must end the tree", seen.into_inner().unwrap().unwrap());
+    ended(
+        "cancelling must end the tree",
+        seen.into_inner().unwrap().unwrap(),
+    );
 
     let result = fixture.exec(run(5_000)).unwrap();
     assert_eq!(result["timed_out"], true, "{result}");
@@ -534,9 +573,18 @@ fn windows_sandbox_kills_the_whole_tree() {
     host.wait().unwrap();
     ended("killing the host must end the tree", pids);
 
-    let script = TREE.replace("'pids.new', 'pids'", "'pids.new', process.env.HOME + '/pids'");
-    let script = script.replace("writeFileSync('pids.new'", "writeFileSync(process.env.HOME + '/pids.new'");
-    let script = script.replace("'pids.new', process.env.HOME", "process.env.HOME + '/pids.new', process.env.HOME");
+    let script = TREE.replace(
+        "'pids.new', 'pids'",
+        "'pids.new', process.env.HOME + '/pids'",
+    );
+    let script = script.replace(
+        "writeFileSync('pids.new'",
+        "writeFileSync(process.env.HOME + '/pids.new'",
+    );
+    let script = script.replace(
+        "'pids.new', process.env.HOME",
+        "process.env.HOME + '/pids.new', process.env.HOME",
+    );
     let script = format!("console.log(process.env.HOME);{script}");
     fixture.start("tree", &node(), &["-e", &script]).unwrap();
     let home = fixture
@@ -562,7 +610,12 @@ fn windows_sandbox_kills_the_whole_tree() {
     assert!(pids.iter().all(|pid| !codex_omd::process_gone(*pid)));
     fixture
         .processes
-        .call(fixture.owner(&[]), "process.stop", json!({"session": "tree"}), || true)
+        .call(
+            fixture.owner(&[]),
+            "process.stop",
+            json!({"session": "tree"}),
+            || true,
+        )
         .unwrap();
     ended("stopping must end the tree", pids);
 }
@@ -610,7 +663,9 @@ fn windows_offline_command_has_no_network() {
             use std::io::Write;
             let mut stream = stream.unwrap();
             let _ = stream.read(&mut [0; 4096]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nREACHED");
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nREACHED",
+            );
         }
     });
     let request = ["--silent", "--noproxy", "*", "--max-time", "5", &address];
@@ -648,8 +703,16 @@ async fn windows_refuses_unenforceable_capabilities() {
     };
     let socket: &'static [PathBuf] = Box::leak(Box::new([PathBuf::from(r"C:\agent.sock")]));
     for (program, sockets, expected) in [
-        (batch.display().to_string(), &[][..], "exec_program_batch_unsupported"),
-        (system("cmd.exe").display().to_string(), socket, "exec_socket_unavailable"),
+        (
+            batch.display().to_string(),
+            &[][..],
+            "exec_program_batch_unsupported",
+        ),
+        (
+            system("cmd.exe").display().to_string(),
+            socket,
+            "exec_socket_unavailable",
+        ),
     ] {
         let error = crate::generic_host::sandboxed_command(
             &fixture.policy,
@@ -674,7 +737,8 @@ fn windows_code_page_output_is_decoded() {
         programs: vec!["cmd".into()],
         network: true,
     };
-    let unsandboxed = json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
+    let unsandboxed =
+        json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
     let result = fixture
         .exec_while(Some(access), "exec.run", unsandboxed, &|| true)
         .unwrap();
@@ -757,10 +821,18 @@ fn windows_command_cannot_reach_host_console() {
     };
     let fixture = Fixture::new(FileSystemSandboxPolicy::unrestricted());
     let script = TYPIST.replace("HOST", &std::process::id().to_string());
-    let arguments = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script];
+    let arguments = [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        &script,
+    ];
     let before = typed();
     let result = fixture
-        .exec(json!({"program": powershell(), "argv": arguments, "write": true, "timeout_ms": 60000}))
+        .exec(
+            json!({"program": powershell(), "argv": arguments, "write": true, "timeout_ms": 60000}),
+        )
         .unwrap();
     let printed = result["stdout"].as_str().unwrap();
     assert!(printed.starts_with("attach "), "{result}");
@@ -805,7 +877,8 @@ fn within_memory(command: &mut Command, bytes: usize) -> Option<std::process::Ou
         .unwrap();
     // SAFETY: every handle is open for its call, and the length is the one of `limits`.
     let _job = unsafe {
-        let job = OwnedHandle::from_raw_handle(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
+        let job =
+            OwnedHandle::from_raw_handle(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
         let set = SetInformationJobObject(
             job.as_raw_handle(),
             JobObjectExtendedLimitInformation,
@@ -813,7 +886,10 @@ fn within_memory(command: &mut Command, bytes: usize) -> Option<std::process::Ou
             size_of_val(&limits) as u32,
         );
         assert_ne!(set, 0);
-        assert_ne!(AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()), 0);
+        assert_ne!(
+            AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()),
+            0
+        );
         assert_eq!(NtResumeProcess(child.as_raw_handle()), 0);
         job
     };
@@ -837,7 +913,12 @@ fn windows_low_memory_launch_is_retryable() {
     std::fs::create_dir(&scratch).unwrap();
     let mut refused = 0;
     for step in 0..48 {
-        let argv = [&system("cmd.exe").display().to_string(), "/d", "/c", "echo ran>ran"];
+        let argv = [
+            &system("cmd.exe").display().to_string(),
+            "/d",
+            "/c",
+            "echo ran>ran",
+        ];
         let mut command = crate::generic_host::sandboxed_command(
             &fixture.policy,
             &fixture.repository,
@@ -900,7 +981,11 @@ fn windows_sandboxed_git_ignores_hooks_filters_fsmonitor() {
     };
     plain(&["init", "--quiet"]);
     plain(&["config", "core.autocrlf", "false"]);
-    std::fs::write(repository.join(".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n").unwrap();
+    std::fs::write(
+        repository.join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
     std::fs::write(repository.join("big.bin"), "stored through the filter\n").unwrap();
     for (key, value) in [
         ("filter.lfs.clean", "git-lfs clean -- %f"),
@@ -914,7 +999,10 @@ fn windows_sandboxed_git_ignores_hooks_filters_fsmonitor() {
     plain(&["commit", "--quiet", "-m", "first"]);
     let stored = plain(&["show", "HEAD:big.bin"]);
     assert!(stored.starts_with("version https://git-lfs"), "{stored}");
-    let hook = format!("#!/bin/sh\necho ran >> '{}'\n", marker.display().to_string().replace('\\', "/"));
+    let hook = format!(
+        "#!/bin/sh\necho ran >> '{}'\n",
+        marker.display().to_string().replace('\\', "/")
+    );
     for name in ["post-index-change", "reference-transaction", "fsmonitor"] {
         std::fs::write(repository.join(".git/hooks").join(name), &hook).unwrap();
     }
@@ -958,6 +1046,9 @@ fn windows_sandboxed_git_ignores_hooks_filters_fsmonitor() {
         )
         .unwrap();
     assert_ne!(written["exit_code"], 0, "{written}");
-    assert_eq!(plain(&["-c", "core.fsmonitor=false", "ls-files", "--stage"]), index);
+    assert_eq!(
+        plain(&["-c", "core.fsmonitor=false", "ls-files", "--stage"]),
+        index
+    );
     assert!(!marker.exists());
 }

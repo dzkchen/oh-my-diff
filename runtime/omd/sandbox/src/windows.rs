@@ -21,13 +21,18 @@ pub fn probe() -> Result<u32, String> {
         .arg("--status")
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|error| spawn_refused(&error).unwrap_or_else(|| format!("sandbox_unavailable: {error}")))?;
+        .map_err(|error| {
+            spawn_refused(&error).unwrap_or_else(|| format!("sandbox_unavailable: {error}"))
+        })?;
     if !output.status.success() {
         let report = String::from_utf8_lossy(&output.stdout);
         return Err(if report.starts_with("sandbox_") {
             report.trim().to_owned()
         } else {
-            format!("sandbox_unavailable: its helper stopped with {}", output.status)
+            format!(
+                "sandbox_unavailable: its helper stopped with {}",
+                output.status
+            )
         });
     }
     AVAILABLE.get_or_init(|| ());

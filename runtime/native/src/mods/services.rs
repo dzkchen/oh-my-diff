@@ -504,8 +504,7 @@ impl Services {
         for (path, expected) in &grant.read_hashes {
             use std::io::Read;
             let mut bytes = Vec::new();
-            let file = codex_omd::open_no_follow(path)
-                .map_err(|_| "service_source_unavailable")?;
+            let file = codex_omd::open_no_follow(path).map_err(|_| "service_source_unavailable")?;
             if !file
                 .metadata()
                 .map_err(|_| "service_source_unavailable")?
@@ -517,9 +516,7 @@ impl Services {
                 .read_to_end(&mut bytes)
                 .map_err(|_| "service_source_unavailable")?;
             if !path.is_absolute()
-                || codex_omd::canonical(&path)
-                    .map_err(|_| "service_source_unavailable")?
-                    != *path
+                || codex_omd::canonical(&path).map_err(|_| "service_source_unavailable")? != *path
                 || bytes.len() > 4 * 1024 * 1024
                 || codex_omd::sha256_hex(&bytes) != *expected
             {
@@ -604,8 +601,7 @@ impl Services {
         }
         let mut reads = host.config.toolchain_reads.clone();
         reads.push(grant.program.clone());
-        let supervisor = codex_omd::canonical(&std::env::current_exe()
-            .map_err(|e| e.to_string())?)
+        let supervisor = codex_omd::canonical(&std::env::current_exe().map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         reads.push(supervisor.clone());
         reads.extend(grant.read_paths.iter().cloned());

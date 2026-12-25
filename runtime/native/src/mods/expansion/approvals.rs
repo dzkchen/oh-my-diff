@@ -36,7 +36,9 @@ fn program_matches(pattern: &str, program: &str, repository: &std::path::Path) -
             && name
                 .and_then(|name| codex_omd::host::resolve_program(name, repository))
                 .and_then(|resolved| codex_omd::canonical(&resolved).ok())
-                .is_some_and(|resolved| codex_omd::canonical(&path).is_ok_and(|real| real == resolved))
+                .is_some_and(|resolved| {
+                    codex_omd::canonical(&path).is_ok_and(|real| real == resolved)
+                })
 }
 
 /// The one plain command a shell was asked to run, or `None` for anything that could be more than that.

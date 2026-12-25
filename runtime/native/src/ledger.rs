@@ -56,8 +56,8 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
 
-    use crate::test_files::link_folder;
     use super::*;
+    use crate::test_files::link_folder;
 
     fn limits() -> codex_omd::Limits {
         codex_omd::Limits {

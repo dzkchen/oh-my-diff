@@ -787,11 +787,21 @@ mod tests {
             "exec_environment_undeclared"
         );
         assert_eq!(
-            call("process.which", json!({"names":[crate::test_programs::PROGRAM]}), true).unwrap_err(),
+            call(
+                "process.which",
+                json!({"names":[crate::test_programs::PROGRAM]}),
+                true
+            )
+            .unwrap_err(),
             "contract_restricted"
         );
         assert!(
-            call("process.which", json!({"names":[crate::test_programs::PROGRAM]}), false).unwrap()["found"][0]["path"]
+            call(
+                "process.which",
+                json!({"names":[crate::test_programs::PROGRAM]}),
+                false
+            )
+            .unwrap()["found"][0]["path"]
                 .is_string()
         );
         assert_eq!(

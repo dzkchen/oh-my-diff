@@ -2746,7 +2746,8 @@ impl Agents {
         let capacity = CapacityReservation(&core.inventory, id.clone());
         let workspace = if writable || frozen.is_some() {
             std::fs::create_dir_all(&session.scratch).map_err(|e| e.to_string())?;
-            if codex_omd::canonical(&session.scratch).map_err(|e| e.to_string())? != session.scratch {
+            if codex_omd::canonical(&session.scratch).map_err(|e| e.to_string())? != session.scratch
+            {
                 return Err("agent_scratch_not_canonical".into());
             }
             let approved = host.config.approved_untracked.iter().cloned().collect();

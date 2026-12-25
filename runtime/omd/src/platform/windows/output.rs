@@ -8,8 +8,8 @@ use windows_sys::Win32::Globalization::MultiByteToWideChar;
 
 /// What a program printed, as UTF-8. Many still write each line in one of the system's older code pages instead.
 pub(crate) fn printed(bytes: Vec<u8>, truncated: bool) -> Vec<u8> {
-    let cut = std::str::from_utf8(&bytes)
-        .is_err_and(|error| truncated && error.error_len().is_none());
+    let cut =
+        std::str::from_utf8(&bytes).is_err_and(|error| truncated && error.error_len().is_none());
     if cut || std::str::from_utf8(&bytes).is_ok() || bytes.contains(&0) {
         return bytes;
     }
@@ -40,7 +40,14 @@ fn from_page(line: &[u8], page: u32) -> Option<String> {
     let convert = |text: *mut u16, room: i32| {
         // SAFETY: the lengths match the buffers, and a null buffer only asks for the length.
         unsafe {
-            MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, line.as_ptr(), length, text, room)
+            MultiByteToWideChar(
+                page,
+                MB_ERR_INVALID_CHARS,
+                line.as_ptr(),
+                length,
+                text,
+                room,
+            )
         }
     };
     let room = convert(null_mut(), 0);

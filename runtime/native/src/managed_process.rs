@@ -1,3 +1,5 @@
+use crate::owned_process::Group;
+use crate::owned_process::OwnedProcess;
 #[cfg(target_os = "macos")]
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
@@ -5,8 +7,6 @@ use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 #[cfg(target_os = "macos")]
 use codex_sandboxing::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-use crate::owned_process::Group;
-use crate::owned_process::OwnedProcess;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -676,9 +676,7 @@ impl ManagedProcesses {
         let repository = owner.repository;
         if !active()
             || !repository.is_absolute()
-            || codex_omd::canonical(&repository)
-                .map_err(|error| error.to_string())?
-                != repository
+            || codex_omd::canonical(&repository).map_err(|error| error.to_string())? != repository
         {
             return Err("managed_process_inactive_or_repository_invalid".into());
         }
@@ -830,9 +828,7 @@ impl ManagedProcesses {
                 }
                 None => {
                     program(&input.name, repository).as_ref() != Some(&input.path)
-                        || codex_omd::canonical(&input
-                            .path)
-                            .map_err(|error| error.to_string())?
+                        || codex_omd::canonical(&input.path).map_err(|error| error.to_string())?
                             != input.path
                 }
             }
@@ -922,9 +918,11 @@ impl ManagedProcesses {
                         .env_clear()
                         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
                         .envs(codex_omd::HOME_NAMES.iter().map(|name| (name, &scratch)))
-                        .envs(codex_omd::SANDBOX_ENVIRONMENT.iter().filter_map(|name| {
-                            std::env::var_os(name).map(|value| (name, value))
-                        }));
+                        .envs(
+                            codex_omd::SANDBOX_ENVIRONMENT.iter().filter_map(|name| {
+                                std::env::var_os(name).map(|value| (name, value))
+                            }),
+                        );
                     command
                 }
                 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -1065,12 +1063,8 @@ impl ManagedProcesses {
             let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
             let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
             if let Some(notifier) = notifier.clone() {
-                let (announced, owner, session, group) = (
-                    announced,
-                    owner.clone(),
-                    session.clone(),
-                    group.clone(),
-                );
+                let (announced, owner, session, group) =
+                    (announced, owner.clone(), session.clone(), group.clone());
                 std::thread::spawn(move || {
                     if group.wait_for_exit().is_ok()
                         && !group.reaped()
@@ -1431,7 +1425,10 @@ mod tests {
         let program =
             codex_omd::host::unrestricted_program(&access, PROGRAM, Path::new(".")).unwrap();
         let mut command = Command::new(program);
-        command.args([EVAL, script]).env_clear().envs(std::env::vars());
+        command
+            .args([EVAL, script])
+            .env_clear()
+            .envs(std::env::vars());
         OwnedProcess::spawn(command, true, false).unwrap()
     }
 
@@ -1704,7 +1701,16 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn a_reload_stops_only_the_sessions_whose_owner_changed() {
         let fixture = Fixture::new();
-        fixture.start("kept", script("read line", r#"process.stdin.once("data", () => process.exit())"#), json!({})).unwrap();
+        fixture
+            .start(
+                "kept",
+                script(
+                    "read line",
+                    r#"process.stdin.once("data", () => process.exit())"#,
+                ),
+                json!({}),
+            )
+            .unwrap();
         let sources = |source: &str| BTreeMap::from([("fixture".to_owned(), source.to_owned())]);
         let authorized = BTreeSet::from(["fixture".to_owned()]);
         fixture
@@ -1720,7 +1726,16 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn liveness_releases_registry_before_waiting_for_process() {
         let fixture = Arc::new(Fixture::new());
-        fixture.start("locked", script("read line", r#"process.stdin.once("data", () => process.exit())"#), json!({})).unwrap();
+        fixture
+            .start(
+                "locked",
+                script(
+                    "read line",
+                    r#"process.stdin.once("data", () => process.exit())"#,
+                ),
+                json!({}),
+            )
+            .unwrap();
         let key = (
             "fixture".to_owned(),
             "source".to_owned(),
@@ -2039,7 +2054,10 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         fixture
             .start(
                 "plain",
-                script("echo plain; sleep 30", r#"console.log("plain"); setTimeout(() => {}, 30000)"#),
+                script(
+                    "echo plain; sleep 30",
+                    r#"console.log("plain"); setTimeout(() => {}, 30000)"#,
+                ),
                 json!({"framing":"ndjson"}),
             )
             .unwrap();

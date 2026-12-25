@@ -135,7 +135,9 @@ fn with_volumes(
         let volume = path
             .to_abs_path()
             .ok()
-            .and_then(|path| AbsolutePathBuf::from_absolute_path_checked(path.ancestors().last()?).ok())
+            .and_then(|path| {
+                AbsolutePathBuf::from_absolute_path_checked(path.ancestors().last()?).ok()
+            })
             .map(|volume| FileSystemPath::Path {
                 path: PathUri::from_abs_path(&volume),
             });
@@ -390,7 +392,11 @@ fn git() -> PathBuf {
                 .filter(|dir| dir.is_absolute())
                 .map(|dir| dir.join("git")),
         )
-        .find_map(|path| codex_omd::canonical(&path).ok().filter(|path| path.is_file()))
+        .find_map(|path| {
+            codex_omd::canonical(&path)
+                .ok()
+                .filter(|path| path.is_file())
+        })
         .unwrap_or_else(|| system.to_path_buf())
 }
 
@@ -712,7 +718,9 @@ mod tests {
         let path = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
         let denied = root.join("private");
         let outside = tempfile::tempdir().unwrap();
-        let outside_file = codex_omd::canonical(&outside.path()).unwrap().join("source");
+        let outside_file = codex_omd::canonical(&outside.path())
+            .unwrap()
+            .join("source");
         std::fs::write(&outside_file, "parent-source").unwrap();
         std::fs::create_dir(&denied).unwrap();
         let denial = Entry::new(

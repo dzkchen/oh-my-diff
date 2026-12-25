@@ -61919,7 +61919,7 @@ index 11f33191b7281775ef0b30773d6da9cc8684c992..dd68cb0b2714968fa75db565c548918d
      let mut modifiers = KeyModifiers::NONE;
      let mut key_name = None;
 diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
-index ce4c4166a3959481152a79c39b61ebacae3aa129..2ae4bd7c91ddf7b326d4ec2657273fef8d4e13f5 100644
+index ce4c4166a3959481152a79c39b61ebacae3aa129..19bb3fe62b30c8d179858004dd793843620c2e78 100644
 --- a/codex-rs/tui/src/lib.rs
 +++ b/codex-rs/tui/src/lib.rs
 @@ -181,6 +181,7 @@ pub use insert_history::insert_history_lines;
@@ -61930,7 +61930,7 @@ index ce4c4166a3959481152a79c39b61ebacae3aa129..2ae4bd7c91ddf7b326d4ec2657273fef
  mod keymap_setup;
  mod line_truncation;
  pub(crate) mod live_wrap;
-@@ -194,6 +195,21 @@ mod markdown_render;
+@@ -194,6 +195,18 @@ mod markdown_render;
  mod markdown_stream;
  mod markdown_text_merge;
  mod mention_codec;
@@ -61941,9 +61941,6 @@ index ce4c4166a3959481152a79c39b61ebacae3aa129..2ae4bd7c91ddf7b326d4ec2657273fef
 +mod mod_layout;
 +mod mod_module;
 +mod mod_pty;
-+#[cfg(test)]
-+#[path = "../../omd/tests/support/files.rs"]
-+mod test_files;
 +mod mod_raster;
 +mod mod_render;
 +mod mod_runtime;
@@ -61952,7 +61949,7 @@ index ce4c4166a3959481152a79c39b61ebacae3aa129..2ae4bd7c91ddf7b326d4ec2657273fef
  mod model_catalog;
  mod model_migration;
  mod motion;
-@@ -202,6 +218,7 @@ mod named_session_lookup;
+@@ -202,6 +215,7 @@ mod named_session_lookup;
  mod notifications;
  #[cfg(any(not(debug_assertions), test))]
  mod npm_registry;
@@ -61960,6 +61957,16 @@ index ce4c4166a3959481152a79c39b61ebacae3aa129..2ae4bd7c91ddf7b326d4ec2657273fef
  pub(crate) mod onboarding;
  mod open_in_codex;
  mod oss_selection;
+@@ -245,6 +259,9 @@ mod system_sleep;
+ mod task_mentions;
+ mod temporary_structured_request;
+ mod terminal_capabilities;
++#[cfg(test)]
++#[path = "../../omd/tests/support/files.rs"]
++mod test_files;
+ pub use terminal_capabilities::interactive_terminal_warning;
+ pub use terminal_capabilities::stdout_supports_color;
+ mod terminal_hyperlinks;
 @@ -274,6 +291,7 @@ mod ui_tree;
  mod unarchive_prompt;
  pub(crate) mod update_action;
@@ -82522,10 +82529,10 @@ index 0000000000000000000000000000000000000000..33ee72792c08fb6d526a5b1bd4b9d40c
 +}
 diff --git a/codex-rs/ext/omd/src/bin/omd-mod.rs b/codex-rs/ext/omd/src/bin/omd-mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a79616bf2ecc098706e7c7192edcaf9f8c980a3
+index 0000000000000000000000000000000000000000..21b1f1798c5805f8e8bd5bacac25af0f2565994e
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/bin/omd-mod.rs
-@@ -0,0 +1,514 @@
+@@ -0,0 +1,517 @@
 +use codex_omd::ModHost;
 +use codex_omd::ModInstallRequest;
 +use codex_omd::ModInvokeOptions;
@@ -82907,7 +82914,10 @@ index 0000000000000000000000000000000000000000..9a79616bf2ecc098706e7c7192edcaf9
 +        }
 +        [command, root, path] if command == "enable" || command == "disable" => {
 +            let path = PathBuf::from(path);
-+            open(root)?.enable(&codex_omd::canonical(&path).unwrap_or(path), command == "enable")?;
++            open(root)?.enable(
++                &codex_omd::canonical(&path).unwrap_or(path),
++                command == "enable",
++            )?;
 +            Ok(Value::String(
 +                "selection saved; takes effect at the next turn boundary".into(),
 +            ))
@@ -86897,10 +86907,10 @@ index 0000000000000000000000000000000000000000..7090c6b5d807cc65ac9b91b056c145ac
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8930f345f9337e988fa433c8bc200ce74b5a6206
+index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b302910ba
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
-@@ -0,0 +1,913 @@
+@@ -0,0 +1,921 @@
 +use super::*;
 +use codex_core::exec::ExecCapturePolicy;
 +use codex_core::exec::ExecExpiration;
@@ -87038,7 +87048,9 @@ index 0000000000000000000000000000000000000000..8930f345f9337e988fa433c8bc200ce7
 +        let volume = path
 +            .to_abs_path()
 +            .ok()
-+            .and_then(|path| AbsolutePathBuf::from_absolute_path_checked(path.ancestors().last()?).ok())
++            .and_then(|path| {
++                AbsolutePathBuf::from_absolute_path_checked(path.ancestors().last()?).ok()
++            })
 +            .map(|volume| FileSystemPath::Path {
 +                path: PathUri::from_abs_path(&volume),
 +            });
@@ -87293,7 +87305,11 @@ index 0000000000000000000000000000000000000000..8930f345f9337e988fa433c8bc200ce7
 +                .filter(|dir| dir.is_absolute())
 +                .map(|dir| dir.join("git")),
 +        )
-+        .find_map(|path| codex_omd::canonical(&path).ok().filter(|path| path.is_file()))
++        .find_map(|path| {
++            codex_omd::canonical(&path)
++                .ok()
++                .filter(|path| path.is_file())
++        })
 +        .unwrap_or_else(|| system.to_path_buf())
 +}
 +
@@ -87615,7 +87631,9 @@ index 0000000000000000000000000000000000000000..8930f345f9337e988fa433c8bc200ce7
 +        let path = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
 +        let denied = root.join("private");
 +        let outside = tempfile::tempdir().unwrap();
-+        let outside_file = codex_omd::canonical(&outside.path()).unwrap().join("source");
++        let outside_file = codex_omd::canonical(&outside.path())
++            .unwrap()
++            .join("source");
 +        std::fs::write(&outside_file, "parent-source").unwrap();
 +        std::fs::create_dir(&denied).unwrap();
 +        let denial = Entry::new(
@@ -88124,7 +88142,7 @@ index 0000000000000000000000000000000000000000..7bda887736f3db69aa168ad8dbb89cd0
 +}
 diff --git a/codex-rs/ext/omd/src/ledger.rs b/codex-rs/ext/omd/src/ledger.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc5de9e5fabc9b71dffecdb4d4768894c16d959a
+index 0000000000000000000000000000000000000000..645945d597591064e01252baaa78517e7ce05564
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/ledger.rs
 @@ -0,0 +1,122 @@
@@ -88186,8 +88204,8 @@ index 0000000000000000000000000000000000000000..cc5de9e5fabc9b71dffecdb4d4768894
 +#[cfg(test)]
 +mod tests {
 +
-+    use crate::test_files::link_folder;
 +    use super::*;
++    use crate::test_files::link_folder;
 +
 +    fn limits() -> codex_omd::Limits {
 +        codex_omd::Limits {
@@ -89137,10 +89155,12 @@ index 0000000000000000000000000000000000000000..cc82c12a320133d3cf3a24072b80883a
 +}
 diff --git a/codex-rs/ext/omd/src/managed_process.rs b/codex-rs/ext/omd/src/managed_process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6eff43e404
+index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785971be04e
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/managed_process.rs
-@@ -0,0 +1,2658 @@
+@@ -0,0 +1,2676 @@
++use crate::owned_process::Group;
++use crate::owned_process::OwnedProcess;
 +#[cfg(target_os = "macos")]
 +use codex_network_proxy::ManagedNetworkSandboxContext;
 +use codex_protocol::permissions::FileSystemSandboxPolicy;
@@ -89148,8 +89168,6 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +use codex_protocol::permissions::NetworkSandboxPolicy;
 +#[cfg(target_os = "macos")]
 +use codex_sandboxing::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-+use crate::owned_process::Group;
-+use crate::owned_process::OwnedProcess;
 +use serde::Deserialize;
 +use serde_json::Value;
 +use serde_json::json;
@@ -89819,9 +89837,7 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +        let repository = owner.repository;
 +        if !active()
 +            || !repository.is_absolute()
-+            || codex_omd::canonical(&repository)
-+                .map_err(|error| error.to_string())?
-+                != repository
++            || codex_omd::canonical(&repository).map_err(|error| error.to_string())? != repository
 +        {
 +            return Err("managed_process_inactive_or_repository_invalid".into());
 +        }
@@ -89973,9 +89989,7 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +                }
 +                None => {
 +                    program(&input.name, repository).as_ref() != Some(&input.path)
-+                        || codex_omd::canonical(&input
-+                            .path)
-+                            .map_err(|error| error.to_string())?
++                        || codex_omd::canonical(&input.path).map_err(|error| error.to_string())?
 +                            != input.path
 +                }
 +            }
@@ -90065,9 +90079,11 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +                        .env_clear()
 +                        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
 +                        .envs(codex_omd::HOME_NAMES.iter().map(|name| (name, &scratch)))
-+                        .envs(codex_omd::SANDBOX_ENVIRONMENT.iter().filter_map(|name| {
-+                            std::env::var_os(name).map(|value| (name, value))
-+                        }));
++                        .envs(
++                            codex_omd::SANDBOX_ENVIRONMENT.iter().filter_map(|name| {
++                                std::env::var_os(name).map(|value| (name, value))
++                            }),
++                        );
 +                    command
 +                }
 +                #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -90208,12 +90224,8 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +            let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
 +            let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
 +            if let Some(notifier) = notifier.clone() {
-+                let (announced, owner, session, group) = (
-+                    announced,
-+                    owner.clone(),
-+                    session.clone(),
-+                    group.clone(),
-+                );
++                let (announced, owner, session, group) =
++                    (announced, owner.clone(), session.clone(), group.clone());
 +                std::thread::spawn(move || {
 +                    if group.wait_for_exit().is_ok()
 +                        && !group.reaped()
@@ -90574,7 +90586,10 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +        let program =
 +            codex_omd::host::unrestricted_program(&access, PROGRAM, Path::new(".")).unwrap();
 +        let mut command = Command::new(program);
-+        command.args([EVAL, script]).env_clear().envs(std::env::vars());
++        command
++            .args([EVAL, script])
++            .env_clear()
++            .envs(std::env::vars());
 +        OwnedProcess::spawn(command, true, false).unwrap()
 +    }
 +
@@ -90847,7 +90862,16 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +    #[test]
 +    fn a_reload_stops_only_the_sessions_whose_owner_changed() {
 +        let fixture = Fixture::new();
-+        fixture.start("kept", script("read line", r#"process.stdin.once("data", () => process.exit())"#), json!({})).unwrap();
++        fixture
++            .start(
++                "kept",
++                script(
++                    "read line",
++                    r#"process.stdin.once("data", () => process.exit())"#,
++                ),
++                json!({}),
++            )
++            .unwrap();
 +        let sources = |source: &str| BTreeMap::from([("fixture".to_owned(), source.to_owned())]);
 +        let authorized = BTreeSet::from(["fixture".to_owned()]);
 +        fixture
@@ -90863,7 +90887,16 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +    #[test]
 +    fn liveness_releases_registry_before_waiting_for_process() {
 +        let fixture = Arc::new(Fixture::new());
-+        fixture.start("locked", script("read line", r#"process.stdin.once("data", () => process.exit())"#), json!({})).unwrap();
++        fixture
++            .start(
++                "locked",
++                script(
++                    "read line",
++                    r#"process.stdin.once("data", () => process.exit())"#,
++                ),
++                json!({}),
++            )
++            .unwrap();
 +        let key = (
 +            "fixture".to_owned(),
 +            "source".to_owned(),
@@ -91182,7 +91215,10 @@ index 0000000000000000000000000000000000000000..fae88c8bbc4ed61743666052438a6d6e
 +        fixture
 +            .start(
 +                "plain",
-+                script("echo plain; sleep 30", r#"console.log("plain"); setTimeout(() => {}, 30000)"#),
++                script(
++                    "echo plain; sleep 30",
++                    r#"console.log("plain"); setTimeout(() => {}, 30000)"#,
++                ),
 +                json!({"framing":"ndjson"}),
 +            )
 +            .unwrap();
@@ -91953,10 +91989,10 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4630b03e9db5d3f1d35018baa5b7770de3020d4
+index 0000000000000000000000000000000000000000..18f90bbf15e1163fc50fa76d26cc4bd3b61a2828
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
-@@ -0,0 +1,3114 @@
+@@ -0,0 +1,3112 @@
 +pub(crate) mod access;
 +mod agents;
 +mod autonomy;
@@ -92171,9 +92207,7 @@ index 0000000000000000000000000000000000000000..f4630b03e9db5d3f1d35018baa5b7770
 +        let this = selected.unwrap_or(self);
 +        let mut denied = Vec::new();
 +        for path in this.host.protected_paths() {
-+            if codex_omd::canonical(&path)
-+                .map_err(|_| "protected_path_unavailable")?
-+                != path
++            if codex_omd::canonical(&path).map_err(|_| "protected_path_unavailable")? != path
 +                || codex_omd::inside_repository(&path, &this.host.repository)
 +            {
 +                return Err("protected_mod_path_must_be_canonical_and_external".into());
@@ -95885,10 +95919,10 @@ index 0000000000000000000000000000000000000000..8b7d3ce87660f207a57ddc85c696aebb
 +}
 diff --git a/codex-rs/ext/omd/src/mods/agents.rs b/codex-rs/ext/omd/src/mods/agents.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..780ac2bd5147f1aa291af0af921ea4fd4edd0907
+index 0000000000000000000000000000000000000000..eba8b5bfef210d9dddc54e0f681c250e489e4a38
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/agents.rs
-@@ -0,0 +1,3226 @@
+@@ -0,0 +1,3227 @@
 +use super::*;
 +use codex_core::CodexThread;
 +use codex_protocol::protocol::AgentStatus;
@@ -98637,7 +98671,8 @@ index 0000000000000000000000000000000000000000..780ac2bd5147f1aa291af0af921ea4fd
 +        let capacity = CapacityReservation(&core.inventory, id.clone());
 +        let workspace = if writable || frozen.is_some() {
 +            std::fs::create_dir_all(&session.scratch).map_err(|e| e.to_string())?;
-+            if codex_omd::canonical(&session.scratch).map_err(|e| e.to_string())? != session.scratch {
++            if codex_omd::canonical(&session.scratch).map_err(|e| e.to_string())? != session.scratch
++            {
 +                return Err("agent_scratch_not_canonical".into());
 +            }
 +            let approved = host.config.approved_untracked.iter().cloned().collect();
@@ -101690,10 +101725,10 @@ index 0000000000000000000000000000000000000000..f243ce8b9b797ced941332cdb6cdb853
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/approvals.rs b/codex-rs/ext/omd/src/mods/expansion/approvals.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..af7cd26b2e96e50b4bdcb3329fcdb0cc94a798ae
+index 0000000000000000000000000000000000000000..56b9f7d593307c7d23f0987948ecace2c7e0723c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/approvals.rs
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,369 @@
 +use super::*;
 +use codex_extension_api::ApprovalGate;
 +use codex_extension_api::ApprovalGateContributor;
@@ -101732,7 +101767,9 @@ index 0000000000000000000000000000000000000000..af7cd26b2e96e50b4bdcb3329fcdb0cc
 +            && name
 +                .and_then(|name| codex_omd::host::resolve_program(name, repository))
 +                .and_then(|resolved| codex_omd::canonical(&resolved).ok())
-+                .is_some_and(|resolved| codex_omd::canonical(&path).is_ok_and(|real| real == resolved))
++                .is_some_and(|resolved| {
++                    codex_omd::canonical(&path).is_ok_and(|real| real == resolved)
++                })
 +}
 +
 +/// The one plain command a shell was asked to run, or `None` for anything that could be more than that.
@@ -103587,16 +103624,15 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df5436952b
+index 0000000000000000000000000000000000000000..df726352eb536255f155488de09c1b1a0db11b6a
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 @@ -0,0 +1,8113 @@
-+
++use super::*;
++use crate::mods::DISPATCHER_TEST;
 +use crate::test_programs::EVAL;
 +use crate::test_programs::PROGRAM;
 +use crate::test_programs::script;
-+use super::*;
-+use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
 +use codex_extension_api::ToolOutputContributor;
 +use codex_omd::ModHostCallback;
@@ -103798,7 +103834,11 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +    let codex_home = fixture._dir.path().join("codex");
 +    if cfg!(windows) {
 +        std::fs::create_dir_all(&codex_home).unwrap();
-+        std::fs::write(codex_home.join("config.toml"), "[windows]\nsandbox = \"mxc\"\n").unwrap();
++        std::fs::write(
++            codex_home.join("config.toml"),
++            "[windows]\nsandbox = \"mxc\"\n",
++        )
++        .unwrap();
 +    }
 +    let mut config = codex_core::config::ConfigBuilder::default()
 +        .codex_home(codex_home)
@@ -104190,11 +104230,7 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +    let result = control_call(&fixture, Origin::Event, "exec.run", json!({"program": PROGRAM, "argv": [EVAL, script("printf '%s:%s' \"${#FIXTURE_VALUE}\" \"${#E3}\"", r#"process.stdout.write(`${process.env.FIXTURE_VALUE.length}:${process.env.E3.length}`)"#)], "env": {"E3": "z".repeat(1024)}})).await.unwrap();
 +    assert_eq!(result["stdout"], "4096:1024");
 +    let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
-+    let package = codex_omd::canonical(&fixture
-+        ._dir
-+        .path()
-+        .join("packages/control"))
-+        .unwrap();
++    let package = codex_omd::canonical(&fixture._dir.path().join("packages/control")).unwrap();
 +    store.enable(&package, false).unwrap();
 +    fixture.core.runtime.lock().unwrap().reload().unwrap();
 +    store.enable(&package, true).unwrap();
@@ -105710,7 +105746,12 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +        };
 +    let shell = |script: &str| {
 +        if cfg!(windows) {
-+            json!(["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", script])
++            json!([
++                "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
++                "-NoProfile",
++                "-Command",
++                script
++            ])
 +        } else {
 +            json!(["/bin/sh", "-lc", script])
 +        }
@@ -106695,11 +106736,7 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +            .await
 +            .unwrap();
 +        let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
-+        let path = codex_omd::canonical(&fixture
-+            ._dir
-+            .path()
-+            .join("packages/observer"))
-+            .unwrap();
++        let path = codex_omd::canonical(&fixture._dir.path().join("packages/observer")).unwrap();
 +        if changed_source {
 +            std::fs::write(
 +                path.join("index.ts"),
@@ -106743,11 +106780,7 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +        );
 +        store
 +            .enable(
-+                &codex_omd::canonical(&fixture
-+                    ._dir
-+                    .path()
-+                    .join("packages/stable"))
-+                    .unwrap(),
++                &codex_omd::canonical(&fixture._dir.path().join("packages/stable")).unwrap(),
 +                false,
 +            )
 +            .unwrap();
@@ -106871,11 +106904,7 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +                source: "export default api => api.command('run', () => { api.host.call('task.status', null); api.state.set('unsafe'); return 'unsafe'; })",
 +            }]).unwrap();
 +            let store = ModStore::open(fixture.core.host.root.clone()).unwrap();
-+            let path = codex_omd::canonical(&fixture
-+                ._dir
-+                .path()
-+                .join("packages/writer"))
-+                .unwrap();
++            let path = codex_omd::canonical(&fixture._dir.path().join("packages/writer")).unwrap();
 +            std::fs::write(fixture.core.host.root.join("managed.json"), "{").unwrap();
 +            let runtime = match lane {
 +                "input" => &fixture.core.input_runtime,
@@ -109387,11 +109416,7 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +        (old_source.clone(), 1, tokio::spawn(async {})),
 +    );
 +    // The old event was already popped/validated. Reload before invocation captures generation.
-+    let path = codex_omd::canonical(&fixture
-+        ._dir
-+        .path()
-+        .join("packages/observer"))
-+        .unwrap();
++    let path = codex_omd::canonical(&fixture._dir.path().join("packages/observer")).unwrap();
 +    std::fs::write(path.join("index.ts"), "export default function(api) { api.on('timer', () => api.state.set('replacement')); api.command('seen', () => api.state.get()); }\n").unwrap();
 +    let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
 +    let inspected = ModStore::inspect_package(&path).unwrap();
@@ -111679,9 +111704,18 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +    let mut found = Vec::new();
 +    for (operation, arguments) in [
 +        ("session.info", Value::Null),
-+        ("process.which", json!({"names": ["git"], "sandbox": "none"})),
-+        ("exec.run", json!({"program": "git", "argv": ["ls-files", "--full-name"], "sandbox": "none"})),
-+        ("exec.run", json!({"program": "git", "argv": ["rev-parse", "--show-toplevel"], "sandbox": "none"})),
++        (
++            "process.which",
++            json!({"names": ["git"], "sandbox": "none"}),
++        ),
++        (
++            "exec.run",
++            json!({"program": "git", "argv": ["ls-files", "--full-name"], "sandbox": "none"}),
++        ),
++        (
++            "exec.run",
++            json!({"program": "git", "argv": ["rev-parse", "--show-toplevel"], "sandbox": "none"}),
++        ),
 +        ("workspace.list", json!({"path": "sub"})),
 +        ("workspace.stat", json!({"paths": ["sub/deep/a.txt"]})),
 +        ("workspace.read", json!({"paths": ["sub/deep/a.txt"]})),
@@ -111699,7 +111733,10 @@ index 0000000000000000000000000000000000000000..02fa1f75fb11e8da8280010259dbd1df
 +        "exec.run.program.path",
 +        "exec.run.stdout",
 +    ] {
-+        assert!(found.iter().any(|at| at == expected), "{expected}: {found:?}");
++        assert!(
++            found.iter().any(|at| at == expected),
++            "{expected}: {found:?}"
++        );
 +    }
 +    paths("ledger", &fixture.lead.ledger(), &mut found);
 +    assert!(found.iter().any(|at| at == "ledger.cwd"));
@@ -112466,10 +112503,10 @@ index 0000000000000000000000000000000000000000..28ca9c19f4ee5a83a807c6afb05c28d3
 +}
 diff --git a/codex-rs/ext/omd/src/mods/launch_snapshot.rs b/codex-rs/ext/omd/src/mods/launch_snapshot.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f28dcb293b7d49babd7a7ac17f0943a807efc46a
+index 0000000000000000000000000000000000000000..77e7475e02eb6cd4e28c086fe66d1d2309241a75
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/launch_snapshot.rs
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,230 @@
 +use std::collections::BTreeMap;
 +use std::fs;
 +use std::io::Read;
@@ -112522,8 +112559,7 @@ index 0000000000000000000000000000000000000000..f28dcb293b7d49babd7a7ac17f0943a8
 +                pending.push(path);
 +            } else if kind.is_file() {
 +                let mut bytes = Vec::new();
-+                let file = codex_omd::open_no_follow(&path)
-+                    .map_err(|error| error.to_string())?;
++                let file = codex_omd::open_no_follow(&path).map_err(|error| error.to_string())?;
 +                let status = codex_omd::FileStatus::of(&file).map_err(|error| error.to_string())?;
 +                if !status.is_file() {
 +                    return Err("service_dependency_type_invalid".into());
@@ -112638,9 +112674,7 @@ index 0000000000000000000000000000000000000000..f28dcb293b7d49babd7a7ac17f0943a8
 +        options.write(true).create_new(true);
 +        #[cfg(unix)]
 +        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o500);
-+        let mut file = options
-+            .open(target)
-+            .map_err(|error| error.to_string())?;
++        let mut file = options.open(target).map_err(|error| error.to_string())?;
 +        file.write_all(bytes).map_err(|error| error.to_string())?;
 +    }
 +    for (source, relative) in links {
@@ -112980,10 +113014,10 @@ index 0000000000000000000000000000000000000000..275701c5666aa021b512f1ec0daff532
 +}
 diff --git a/codex-rs/ext/omd/src/mods/operations.rs b/codex-rs/ext/omd/src/mods/operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..014585c90ddf73811823c632e1ae54346c8d4345
+index 0000000000000000000000000000000000000000..1bf65fbfebffbabb0cdb7baaa0506efc769e4381
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/operations.rs
-@@ -0,0 +1,933 @@
+@@ -0,0 +1,934 @@
 +use super::*;
 +use crate::workspace_operations::WorkspaceAuthority;
 +use codex_omd::data_store::Origin;
@@ -113850,7 +113884,8 @@ index 0000000000000000000000000000000000000000..014585c90ddf73811823c632e1ae5434
 +            network: true,
 +        };
 +        let (repository, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-+        let sh = codex_omd::host::unrestricted_program(&access, PROGRAM, repository.path()).unwrap();
++        let sh =
++            codex_omd::host::unrestricted_program(&access, PROGRAM, repository.path()).unwrap();
 +        let start = |path: &std::path::Path| {
 +            trust_start(
 +                &access,
@@ -115001,10 +115036,10 @@ index 0000000000000000000000000000000000000000..55293893121ed871bb6d1b0a3d85c4b9
 +}
 diff --git a/codex-rs/ext/omd/src/mods/services.rs b/codex-rs/ext/omd/src/mods/services.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2211b1ea462e9525f05363818b0f7bc77d777d2d
+index 0000000000000000000000000000000000000000..8ae0b009b6083e76aca620f921d5fb5b8b5d0273
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/services.rs
-@@ -0,0 +1,1258 @@
+@@ -0,0 +1,1254 @@
 +use super::*;
 +use codex_protocol::models::PermissionProfile;
 +use codex_protocol::models::PermissionProfileSnapshot;
@@ -115511,8 +115546,7 @@ index 0000000000000000000000000000000000000000..2211b1ea462e9525f05363818b0f7bc7
 +        for (path, expected) in &grant.read_hashes {
 +            use std::io::Read;
 +            let mut bytes = Vec::new();
-+            let file = codex_omd::open_no_follow(path)
-+                .map_err(|_| "service_source_unavailable")?;
++            let file = codex_omd::open_no_follow(path).map_err(|_| "service_source_unavailable")?;
 +            if !file
 +                .metadata()
 +                .map_err(|_| "service_source_unavailable")?
@@ -115524,9 +115558,7 @@ index 0000000000000000000000000000000000000000..2211b1ea462e9525f05363818b0f7bc7
 +                .read_to_end(&mut bytes)
 +                .map_err(|_| "service_source_unavailable")?;
 +            if !path.is_absolute()
-+                || codex_omd::canonical(&path)
-+                    .map_err(|_| "service_source_unavailable")?
-+                    != *path
++                || codex_omd::canonical(&path).map_err(|_| "service_source_unavailable")? != *path
 +                || bytes.len() > 4 * 1024 * 1024
 +                || codex_omd::sha256_hex(&bytes) != *expected
 +            {
@@ -115611,8 +115643,7 @@ index 0000000000000000000000000000000000000000..2211b1ea462e9525f05363818b0f7bc7
 +        }
 +        let mut reads = host.config.toolchain_reads.clone();
 +        reads.push(grant.program.clone());
-+        let supervisor = codex_omd::canonical(&std::env::current_exe()
-+            .map_err(|e| e.to_string())?)
++        let supervisor = codex_omd::canonical(&std::env::current_exe().map_err(|e| e.to_string())?)
 +            .map_err(|e| e.to_string())?;
 +        reads.push(supervisor.clone());
 +        reads.extend(grant.read_paths.iter().cloned());
@@ -117913,10 +117944,10 @@ index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aad
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87a3f9c856
+index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af9144f8385df
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,1054 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +
 +use crate::execution;
@@ -118118,10 +118149,9 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    async fn config(&self) -> Config {
 +        let home = self.root.join("codex-home");
 +        std::fs::create_dir_all(&home).unwrap();
-+        let mut config =
-+            Config::load_default_with_cli_overrides_for_codex_home(home, vec![])
-+                .await
-+                .unwrap();
++        let mut config = Config::load_default_with_cli_overrides_for_codex_home(home, vec![])
++            .await
++            .unwrap();
 +        config
 +            .permissions
 +            .set_permission_profile_from_session_snapshot(
@@ -118143,7 +118173,9 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        arguments: &[&str],
 +        service: bool,
 +    ) -> Result<String, String> {
-+        let evidence = self.root.join(format!("evidence-{:?}", Instant::now()).replace([':', ' '], ""));
++        let evidence = self
++            .root
++            .join(format!("evidence-{:?}", Instant::now()).replace([':', ' '], ""));
 +        let task = Task::create(
 +            codex_omd::Limits {
 +                requests: 3,
@@ -118165,9 +118197,15 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        let argv = std::iter::once(program.display().to_string())
 +            .chain(arguments.iter().map(|argument| (*argument).to_owned()))
 +            .collect();
-+        let output =
-+            execution::command(&task, 65536, &config, argv, Duration::from_secs(60), service)
-+                .await?;
++        let output = execution::command(
++            &task,
++            65536,
++            &config,
++            argv,
++            Duration::from_secs(60),
++            service,
++        )
++        .await?;
 +        if output["exit_code"] != 0 || output["stderr"] != "" {
 +            return Err(output.to_string());
 +        }
@@ -118202,7 +118240,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +}
 +
 +fn git() -> PathBuf {
-+    codex_omd::system_command("git").unwrap().get_program().into()
++    codex_omd::system_command("git")
++        .unwrap()
++        .get_program()
++        .into()
 +}
 +
 +fn node() -> PathBuf {
@@ -118213,7 +118254,11 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +fn this_binary(program: &Path, name: &str, part: &str) -> Command {
 +    let mut command = Command::new(program);
 +    command
-+        .args([&format!("sandbox_windows_tests::{name}"), "--exact", "--nocapture"])
++        .args([
++            &format!("sandbox_windows_tests::{name}"),
++            "--exact",
++            "--nocapture",
++        ])
 +        .env(PART, part);
 +    command
 +}
@@ -118251,8 +118296,11 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        let profile = root.join("profile");
 +        std::fs::create_dir(&profile).unwrap();
 +        for boundary in ["", "container"] {
-+            let mut host =
-+                this_binary(&std::env::current_exe().unwrap(), name, root.to_str().unwrap());
++            let mut host = this_binary(
++                &std::env::current_exe().unwrap(),
++                name,
++                root.to_str().unwrap(),
++            );
 +            host.env_remove("HOME")
 +                .env("USERPROFILE", &profile)
 +                .env("CODEX_HOME", root.join("codex"))
@@ -118296,7 +118344,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +            format!(r"\\.\{path}"),
 +        ]
 +    };
-+    let mut protected = secrets.iter().flat_map(|path| alias(path)).collect::<Vec<_>>();
++    let mut protected = secrets
++        .iter()
++        .flat_map(|path| alias(path))
++        .collect::<Vec<_>>();
 +    let real = PathBuf::from(codex_omd::home().unwrap());
 +    protected.extend(
 +        [".ssh", ".aws", ".git-credentials", r"AppData\Roaming\gnupg"]
@@ -118307,7 +118358,9 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +            .map(|path| path.display().to_string()),
 +    );
 +    let visible = fixture.repository.join("a.txt").display().to_string();
-+    let listed = [protected.clone(), vec![visible.clone()]].concat().join("\n");
++    let listed = [protected.clone(), vec![visible.clone()]]
++        .concat()
++        .join("\n");
 +    std::fs::write(fixture.repository.join("paths.txt"), listed).unwrap();
 +    let control = Command::new(node())
 +        .args(["-e", READER])
@@ -118316,7 +118369,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        .unwrap();
 +    let control = String::from_utf8_lossy(&control.stdout).into_owned();
 +    for path in secrets.iter().flat_map(|path| alias(path)) {
-+        assert!(control.contains(&format!("READ {path}\n")), "{path}: {control}");
++        assert!(
++            control.contains(&format!("READ {path}\n")),
++            "{path}: {control}"
++        );
 +    }
 +    for policy in [
 +        FileSystemSandboxPolicy::read_only(),
@@ -118325,9 +118381,15 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        fixture.policy = policy;
 +        for (kind, output) in fixture.everywhere(&node(), &["-e", READER]).await {
 +            let output = output.unwrap_or_else(|error| panic!("{kind}: {error}"));
-+            assert!(output.contains(&format!("READ {visible}")), "{kind}: {output}");
++            assert!(
++                output.contains(&format!("READ {visible}")),
++                "{kind}: {output}"
++            );
 +            for path in &protected {
-+                assert!(output.contains(&format!("DENIED {path}")), "{kind} {path}: {output}");
++                assert!(
++                    output.contains(&format!("DENIED {path}")),
++                    "{kind} {path}: {output}"
++                );
 +            }
 +        }
 +    }
@@ -118367,7 +118429,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        .await
 +    {
 +        let error = output.expect_err(kind);
-+        assert!(error.starts_with("sandbox_unavailable: "), "{kind}: {error}");
++        assert!(
++            error.starts_with("sandbox_unavailable: "),
++            "{kind}: {error}"
++        );
 +        assert!(!marker.exists(), "{kind}");
 +    }
 +    let access = codex_omd::ModOsAccess {
@@ -118418,7 +118483,9 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        pids
 +    };
 +    let ended = |what: &str, pids: Vec<u32>| {
-+        wait_for(what, 10, || pids.iter().all(|pid| codex_omd::process_gone(*pid)));
++        wait_for(what, 10, || {
++            pids.iter().all(|pid| codex_omd::process_gone(*pid))
++        });
 +    };
 +
 +    let seen = std::sync::Mutex::new(None);
@@ -118429,7 +118496,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        seen.lock().unwrap().is_none()
 +    });
 +    assert_eq!(cancelled.unwrap_err(), "exec_cancelled");
-+    ended("cancelling must end the tree", seen.into_inner().unwrap().unwrap());
++    ended(
++        "cancelling must end the tree",
++        seen.into_inner().unwrap().unwrap(),
++    );
 +
 +    let result = fixture.exec(run(5_000)).unwrap();
 +    assert_eq!(result["timed_out"], true, "{result}");
@@ -118453,9 +118523,18 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    host.wait().unwrap();
 +    ended("killing the host must end the tree", pids);
 +
-+    let script = TREE.replace("'pids.new', 'pids'", "'pids.new', process.env.HOME + '/pids'");
-+    let script = script.replace("writeFileSync('pids.new'", "writeFileSync(process.env.HOME + '/pids.new'");
-+    let script = script.replace("'pids.new', process.env.HOME", "process.env.HOME + '/pids.new', process.env.HOME");
++    let script = TREE.replace(
++        "'pids.new', 'pids'",
++        "'pids.new', process.env.HOME + '/pids'",
++    );
++    let script = script.replace(
++        "writeFileSync('pids.new'",
++        "writeFileSync(process.env.HOME + '/pids.new'",
++    );
++    let script = script.replace(
++        "'pids.new', process.env.HOME",
++        "process.env.HOME + '/pids.new', process.env.HOME",
++    );
 +    let script = format!("console.log(process.env.HOME);{script}");
 +    fixture.start("tree", &node(), &["-e", &script]).unwrap();
 +    let home = fixture
@@ -118481,7 +118560,12 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    assert!(pids.iter().all(|pid| !codex_omd::process_gone(*pid)));
 +    fixture
 +        .processes
-+        .call(fixture.owner(&[]), "process.stop", json!({"session": "tree"}), || true)
++        .call(
++            fixture.owner(&[]),
++            "process.stop",
++            json!({"session": "tree"}),
++            || true,
++        )
 +        .unwrap();
 +    ended("stopping must end the tree", pids);
 +}
@@ -118529,7 +118613,9 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +            use std::io::Write;
 +            let mut stream = stream.unwrap();
 +            let _ = stream.read(&mut [0; 4096]);
-+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nREACHED");
++            let _ = stream.write_all(
++                b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nREACHED",
++            );
 +        }
 +    });
 +    let request = ["--silent", "--noproxy", "*", "--max-time", "5", &address];
@@ -118567,8 +118653,16 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    };
 +    let socket: &'static [PathBuf] = Box::leak(Box::new([PathBuf::from(r"C:\agent.sock")]));
 +    for (program, sockets, expected) in [
-+        (batch.display().to_string(), &[][..], "exec_program_batch_unsupported"),
-+        (system("cmd.exe").display().to_string(), socket, "exec_socket_unavailable"),
++        (
++            batch.display().to_string(),
++            &[][..],
++            "exec_program_batch_unsupported",
++        ),
++        (
++            system("cmd.exe").display().to_string(),
++            socket,
++            "exec_socket_unavailable",
++        ),
 +    ] {
 +        let error = crate::generic_host::sandboxed_command(
 +            &fixture.policy,
@@ -118593,7 +118687,8 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        programs: vec!["cmd".into()],
 +        network: true,
 +    };
-+    let unsandboxed = json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
++    let unsandboxed =
++        json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
 +    let result = fixture
 +        .exec_while(Some(access), "exec.run", unsandboxed, &|| true)
 +        .unwrap();
@@ -118676,10 +118771,18 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    };
 +    let fixture = Fixture::new(FileSystemSandboxPolicy::unrestricted());
 +    let script = TYPIST.replace("HOST", &std::process::id().to_string());
-+    let arguments = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script];
++    let arguments = [
++        "-NoProfile",
++        "-ExecutionPolicy",
++        "Bypass",
++        "-Command",
++        &script,
++    ];
 +    let before = typed();
 +    let result = fixture
-+        .exec(json!({"program": powershell(), "argv": arguments, "write": true, "timeout_ms": 60000}))
++        .exec(
++            json!({"program": powershell(), "argv": arguments, "write": true, "timeout_ms": 60000}),
++        )
 +        .unwrap();
 +    let printed = result["stdout"].as_str().unwrap();
 +    assert!(printed.starts_with("attach "), "{result}");
@@ -118724,7 +118827,8 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        .unwrap();
 +    // SAFETY: every handle is open for its call, and the length is the one of `limits`.
 +    let _job = unsafe {
-+        let job = OwnedHandle::from_raw_handle(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
++        let job =
++            OwnedHandle::from_raw_handle(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
 +        let set = SetInformationJobObject(
 +            job.as_raw_handle(),
 +            JobObjectExtendedLimitInformation,
@@ -118732,7 +118836,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +            size_of_val(&limits) as u32,
 +        );
 +        assert_ne!(set, 0);
-+        assert_ne!(AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()), 0);
++        assert_ne!(
++            AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()),
++            0
++        );
 +        assert_eq!(NtResumeProcess(child.as_raw_handle()), 0);
 +        job
 +    };
@@ -118756,7 +118863,12 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    std::fs::create_dir(&scratch).unwrap();
 +    let mut refused = 0;
 +    for step in 0..48 {
-+        let argv = [&system("cmd.exe").display().to_string(), "/d", "/c", "echo ran>ran"];
++        let argv = [
++            &system("cmd.exe").display().to_string(),
++            "/d",
++            "/c",
++            "echo ran>ran",
++        ];
 +        let mut command = crate::generic_host::sandboxed_command(
 +            &fixture.policy,
 +            &fixture.repository,
@@ -118819,7 +118931,11 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    };
 +    plain(&["init", "--quiet"]);
 +    plain(&["config", "core.autocrlf", "false"]);
-+    std::fs::write(repository.join(".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n").unwrap();
++    std::fs::write(
++        repository.join(".gitattributes"),
++        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
++    )
++    .unwrap();
 +    std::fs::write(repository.join("big.bin"), "stored through the filter\n").unwrap();
 +    for (key, value) in [
 +        ("filter.lfs.clean", "git-lfs clean -- %f"),
@@ -118833,7 +118949,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +    plain(&["commit", "--quiet", "-m", "first"]);
 +    let stored = plain(&["show", "HEAD:big.bin"]);
 +    assert!(stored.starts_with("version https://git-lfs"), "{stored}");
-+    let hook = format!("#!/bin/sh\necho ran >> '{}'\n", marker.display().to_string().replace('\\', "/"));
++    let hook = format!(
++        "#!/bin/sh\necho ran >> '{}'\n",
++        marker.display().to_string().replace('\\', "/")
++    );
 +    for name in ["post-index-change", "reference-transaction", "fsmonitor"] {
 +        std::fs::write(repository.join(".git/hooks").join(name), &hook).unwrap();
 +    }
@@ -118877,7 +118996,10 @@ index 0000000000000000000000000000000000000000..65af9ec37c5aa51e65776b005d3baa87
 +        )
 +        .unwrap();
 +    assert_ne!(written["exit_code"], 0, "{written}");
-+    assert_eq!(plain(&["-c", "core.fsmonitor=false", "ls-files", "--stage"]), index);
++    assert_eq!(
++        plain(&["-c", "core.fsmonitor=false", "ls-files", "--stage"]),
++        index
++    );
 +    assert!(!marker.exists());
 +}
 diff --git a/codex-rs/ext/omd/src/test_programs.rs b/codex-rs/ext/omd/src/test_programs.rs
@@ -118897,10 +119019,10 @@ index 0000000000000000000000000000000000000000..1961bf28653251d5a255ed60b51c133b
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_operations.rs b/codex-rs/ext/omd/src/workspace_operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dbeace9b6f7ec23724c111e2bf11237287ef7fe1
+index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ead8bbb75b
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_operations.rs
-@@ -0,0 +1,892 @@
+@@ -0,0 +1,902 @@
 +use codex_file_system::FileSystemSandboxContext;
 +use codex_omd::ModHostCallback;
 +use codex_omd::ModInvokeOptions;
@@ -119690,11 +119812,21 @@ index 0000000000000000000000000000000000000000..dbeace9b6f7ec23724c111e2bf112372
 +            "exec_environment_undeclared"
 +        );
 +        assert_eq!(
-+            call("process.which", json!({"names":[crate::test_programs::PROGRAM]}), true).unwrap_err(),
++            call(
++                "process.which",
++                json!({"names":[crate::test_programs::PROGRAM]}),
++                true
++            )
++            .unwrap_err(),
 +            "contract_restricted"
 +        );
 +        assert!(
-+            call("process.which", json!({"names":[crate::test_programs::PROGRAM]}), false).unwrap()["found"][0]["path"]
++            call(
++                "process.which",
++                json!({"names":[crate::test_programs::PROGRAM]}),
++                false
++            )
++            .unwrap()["found"][0]["path"]
 +                .is_string()
 +        );
 +        assert_eq!(
@@ -119795,10 +119927,10 @@ index 0000000000000000000000000000000000000000..dbeace9b6f7ec23724c111e2bf112372
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_watch.rs b/codex-rs/ext/omd/src/workspace_watch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3bf00be0d57b92402c81dd76d26ddb54694cf98b
+index 0000000000000000000000000000000000000000..d64a7341c8a46407a6b5738fc17b0b1deb24a071
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_watch.rs
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,302 @@
 +use codex_file_watcher::DebouncedWatchReceiver;
 +use codex_file_watcher::FileWatcher;
 +use codex_file_watcher::WatchPath;
@@ -119856,9 +119988,7 @@ index 0000000000000000000000000000000000000000..3bf00be0d57b92402c81dd76d26ddb54
 +        return Some((dot.clone(), dot));
 +    }
 +    let text = std::fs::read_to_string(&dot).ok()?;
-+    let git = codex_omd::canonical(&top
-+        .join(text.strip_prefix("gitdir:")?.trim()))
-+        .ok()?;
++    let git = codex_omd::canonical(&top.join(text.strip_prefix("gitdir:")?.trim())).ok()?;
 +    let Ok(common) = std::fs::read_to_string(git.join("commondir")) else {
 +        let submodule = git.ancestors().any(|dir| {
 +            dir.ends_with(".git/modules")
@@ -119933,9 +120063,7 @@ index 0000000000000000000000000000000000000000..3bf00be0d57b92402c81dd76d26ddb54
 +        {
 +            return Err(io::Error::other(format!("watch_path_invalid: {path}")));
 +        }
-+        let resolved = codex_omd::canonical(&self
-+            .root
-+            .join(candidate))
++        let resolved = codex_omd::canonical(&self.root.join(candidate))
 +            .map_err(|_| io::Error::other(format!("watch_path_missing: {path}")))?;
 +        let protected = self
 +            .protected
@@ -126284,18 +126412,18 @@ index 0000000000000000000000000000000000000000..00346be056d2046bdc0bff6ea4d4f18f
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/container.rs b/codex-rs/omd/sandbox/src/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19028ab594
+index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3dffd1229f
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/container.rs
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,500 @@
 +//! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 +//! The host starts this helper in a job that ends it and everything it started.
 +
 +use codex_omd_sandbox::Network;
 +use codex_omd_sandbox::Policy;
 +use mxc_sdk::v1;
-+use mxc_sdk::v1::Containment;
 +use mxc_sdk::v1::ContainerRequest;
++use mxc_sdk::v1::Containment;
 +use mxc_sdk::v1::FilesystemPolicy;
 +use mxc_sdk::v1::NetworkAction;
 +use mxc_sdk::v1::NetworkEgressPolicy;
@@ -126332,7 +126460,14 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +/// The launch takes about 1.5 ms longer for each denied path.
 +const DENIED: usize = 1024;
 +const SPARE: usize = 4 * 1024 * 1024;
-+const OUT_OF_MEMORY: [&str; 6] = ["error(1455)", "800705af", "error(1450)", "800705aa", "error(8)", "80070008"];
++const OUT_OF_MEMORY: [&str; 6] = [
++    "error(1455)",
++    "800705af",
++    "error(1450)",
++    "800705aa",
++    "error(8)",
++    "80070008",
++];
 +
 +// The event tracing `mxc-sdk` links to is in this library, which it leaves the application to name.
 +#[link(name = "advapi32")]
@@ -126340,7 +126475,10 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +
 +pub(crate) fn run() -> i32 {
 +    let mut arguments = std::env::args_os().skip(1).map(OsString::into_string);
-+    if std::env::args_os().nth(1).is_some_and(|first| first == "--status") {
++    if std::env::args_os()
++        .nth(1)
++        .is_some_and(|first| first == "--status")
++    {
 +        return match available() {
 +            Ok(()) => {
 +                println!("Windows process containers");
@@ -126375,7 +126513,8 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +        launch(&policy, &argv)
 +    })();
 +    launched.unwrap_or_else(|error| {
-+        let failed = error.starts_with("sandbox_unavailable") || error.starts_with("sandbox_launch_failed");
++        let failed =
++            error.starts_with("sandbox_unavailable") || error.starts_with("sandbox_launch_failed");
 +        let error = if failed && out_of_memory() {
 +            codex_omd_sandbox::MEMORY_LOW.into()
 +        } else {
@@ -126389,7 +126528,15 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +/// Windows reports a lack of memory with many codes, so asking for some tells it apart from a sandbox that's missing.
 +fn out_of_memory() -> bool {
 +    // SAFETY: this memory is new, unused, and gone with this process, which is about to end.
-+    unsafe { VirtualAlloc(std::ptr::null(), SPARE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).is_null() }
++    unsafe {
++        VirtualAlloc(
++            std::ptr::null(),
++            SPARE,
++            MEM_RESERVE | MEM_COMMIT,
++            PAGE_READWRITE,
++        )
++        .is_null()
++    }
 +}
 +
 +fn available() -> Result<(), String> {
@@ -126423,8 +126570,14 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +    }
 +    let program = Path::new(&argv[0]);
 +    let kind = program.extension().unwrap_or_default();
-+    if !program.is_absolute() || !["exe", "com"].iter().any(|known| kind.eq_ignore_ascii_case(known)) {
-+        return Err("exec_program_unavailable: only an .exe file with its full path can start".into());
++    if !program.is_absolute()
++        || !["exe", "com"]
++            .iter()
++            .any(|known| kind.eq_ignore_ascii_case(known))
++    {
++        return Err(
++            "exec_program_unavailable: only an .exe file with its full path can start".into(),
++        );
 +    }
 +    if !policy.unix_sockets.is_empty() {
 +        return Err("exec_socket_unavailable: Windows can't limit a program to one socket".into());
@@ -126452,8 +126605,8 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +    let mut ui = ProcessContainerUi::default();
 +    ui.isolation = ProcessContainerUiIsolation::Desktop;
 +    container.ui = Some(ui);
-+    let current = std::env::current_dir()
-+        .map_err(|error| format!("sandbox_folder_unavailable: {error}"))?;
++    let current =
++        std::env::current_dir().map_err(|error| format!("sandbox_folder_unavailable: {error}"))?;
 +    let request = ContainerRequest {
 +        working_directory: Some(text(&current)?),
 +        environment: Some(environment),
@@ -126521,7 +126674,10 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +    };
 +    let scratch = value("HOME").map(PathBuf::from);
 +    let read_only = policy.confine_files
-+        && policy.write.iter().all(|path| Some(path) == scratch.as_ref());
++        && policy
++            .write
++            .iter()
++            .all(|path| Some(path) == scratch.as_ref());
 +    let mut settings = vec![("core.fsmonitor", "false")];
 +    if read_only {
 +        settings.extend([
@@ -126575,7 +126731,8 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
 +                    .open(path)
 +                    .ok()?;
-+                let empty = std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
++                let empty =
++                    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
 +                Some(empty.then(|| Placeholder {
 +                    path: path.clone(),
 +                    folder: Some(folder),
@@ -126704,7 +126861,8 @@ index 0000000000000000000000000000000000000000..748dd068cf68a83c03b6e8b7a8126c19
 +    let mut folder = std::ptr::null_mut();
 +    // SAFETY: success sets `folder` to text that ends in a NUL, copied before it is freed once.
 +    unsafe {
-+        let status = SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut folder);
++        let status =
++            SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut folder);
 +        let path = (status == 0).then(|| {
 +            let length = (0..).take_while(|&index| *folder.add(index) != 0).count();
 +            OsString::from_wide(std::slice::from_raw_parts(folder, length)).into()
@@ -127050,10 +127208,10 @@ index 0000000000000000000000000000000000000000..ca3a84f01d9830bb7764abd3d7837f78
 +}
 diff --git a/codex-rs/omd/sandbox/src/lib.rs b/codex-rs/omd/sandbox/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe0ccbca0a37401df1c505cf4118d9f8bbe17e58
+index 0000000000000000000000000000000000000000..a843402de2fe67aef4f0babbdbfe3b82949bc648
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/lib.rs
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,162 @@
 +use serde::Deserialize;
 +use serde::Serialize;
 +use std::path::Path;
@@ -127187,7 +127345,13 @@ index 0000000000000000000000000000000000000000..fe0ccbca0a37401df1c505cf4118d9f8
 +
 +fn release_helper() -> Result<PathBuf, String> {
 +    let host = std::env::current_exe()
-+        .and_then(|path| if cfg!(windows) { Ok(path) } else { path.canonicalize() })
++        .and_then(|path| {
++            if cfg!(windows) {
++                Ok(path)
++            } else {
++                path.canonicalize()
++            }
++        })
 +        .map_err(|error| format!("sandbox_unavailable: {error}"))?;
 +    let name = format!("{HELPER}{}", std::env::consts::EXE_SUFFIX);
 +    let helper = host.with_file_name(&name);
@@ -129692,10 +129856,10 @@ index 0000000000000000000000000000000000000000..79130a6f45ca1d3c9d7ad508dd82b1a9
 +}
 diff --git a/codex-rs/omd/sandbox/src/windows.rs b/codex-rs/omd/sandbox/src/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a93f29b34708b6d2801601adf24936e785482e7
+index 0000000000000000000000000000000000000000..5041edc8843aab1bd0728d6b052002694947a108
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/windows.rs
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,90 @@
 +use sha2::Digest;
 +use std::io::Write;
 +use std::os::windows::process::CommandExt;
@@ -129719,13 +129883,18 @@ index 0000000000000000000000000000000000000000..2a93f29b34708b6d2801601adf24936e
 +        .arg("--status")
 +        .creation_flags(CREATE_NO_WINDOW)
 +        .output()
-+        .map_err(|error| spawn_refused(&error).unwrap_or_else(|| format!("sandbox_unavailable: {error}")))?;
++        .map_err(|error| {
++            spawn_refused(&error).unwrap_or_else(|| format!("sandbox_unavailable: {error}"))
++        })?;
 +    if !output.status.success() {
 +        let report = String::from_utf8_lossy(&output.stdout);
 +        return Err(if report.starts_with("sandbox_") {
 +            report.trim().to_owned()
 +        } else {
-+            format!("sandbox_unavailable: its helper stopped with {}", output.status)
++            format!(
++                "sandbox_unavailable: its helper stopped with {}",
++                output.status
++            )
 +        });
 +    }
 +    AVAILABLE.get_or_init(|| ());
@@ -130752,10 +130921,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d157235f25c
+index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273bc08b39fa
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,668 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -130826,7 +130995,11 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +}
 +
 +fn ask(address: SocketAddr) -> io::Result<()> {
-+    let local = if address.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
++    let local = if address.is_ipv4() {
++        "0.0.0.0:0"
++    } else {
++        "[::]:0"
++    };
 +    let socket = UdpSocket::bind(local)?;
 +    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
 +    socket.send_to(b"ping", address)?;
@@ -130863,7 +131036,10 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +    }
 +
 +    fn path(&self, name: &str) -> String {
-+        self.root.join(name.replace('/', "\\")).display().to_string()
++        self.root
++            .join(name.replace('/', "\\"))
++            .display()
++            .to_string()
 +    }
 +
 +    /// What the host builds for a command that may write the project.
@@ -130990,14 +131166,20 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +        ),
 +    ];
 +    assert!(
-+        fixture.probe(None, &denied).values().all(|allowed| *allowed),
++        fixture
++            .probe(None, &denied)
++            .values()
++            .all(|allowed| *allowed),
 +        "every alias must work outside the sandbox"
 +    );
 +    assert!(
 +        fixture.probe(None, &links).values().all(|allowed| *allowed),
 +        "both links must work outside the sandbox"
 +    );
-+    denied.push(format!("read {}", fixture.path("project/joined/secret.txt")));
++    denied.push(format!(
++        "read {}",
++        fixture.path("project/joined/secret.txt")
++    ));
 +    denied.push(format!(
 +        "junction {} to {}",
 +        fixture.path("store"),
@@ -131022,7 +131204,10 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +    let program = std::env::current_exe().unwrap();
 +    let limited = Policy {
 +        full_read: false,
-+        read: vec![program.parent().unwrap().to_path_buf(), fixture.root.join("project")],
++        read: vec![
++            program.parent().unwrap().to_path_buf(),
++            fixture.root.join("project"),
++        ],
 +        ..fixture.policy()
 +    };
 +    denied.push(notes);
@@ -131051,7 +131236,10 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +        format!("write \\\\?\\{git}\\config"),
 +        format!("move {git} to {}", fixture.path("project/moved")),
 +        format!("delete {git}\\config"),
-+        format!("hardlink {git}\\config to {}", fixture.path("project/config")),
++        format!(
++            "hardlink {git}\\config to {}",
++            fixture.path("project/config")
++        ),
 +        write("outside/new"),
 +        write("outside/notes.txt"),
 +        write("store/new"),
@@ -131093,28 +131281,54 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +        format!("move {git} to {git}2"),
 +        format!("remove {git}"),
 +    ];
-+    let running = [format!("write {}", fixture.path("scratch/running")), format!("wait {}", fixture.path("ended"))];
++    let running = [
++        format!("write {}", fixture.path("scratch/running")),
++        format!("wait {}", fixture.path("ended")),
++    ];
 +    std::thread::scope(|scope| {
 +        scope.spawn(|| fixture.check(&policy, &running, &denied));
 +        while !fixture.root.join("scratch/running").exists() {
 +            std::thread::sleep(Duration::from_millis(20));
 +        }
-+        fixture.check(&policy, &[format!("write {}", fixture.path("project/nested/new"))], &denied);
-+        assert!(folder.join(".git").exists(), "another command still needs it");
++        fixture.check(
++            &policy,
++            &[format!("write {}", fixture.path("project/nested/new"))],
++            &denied,
++        );
++        assert!(
++            folder.join(".git").exists(),
++            "another command still needs it"
++        );
 +        std::fs::write(fixture.root.join("ended"), "").unwrap();
 +    });
 +    assert!(!folder.join(".git").exists());
 +
 +    let project = fixture.root.join("project");
 +    std::fs::remove_dir_all(project.join(".git")).unwrap();
-+    let plain = Command::new("git").args(["init", "--quiet"]).current_dir(&project).status();
++    let plain = Command::new("git")
++        .args(["init", "--quiet"])
++        .current_dir(&project)
++        .status();
 +    assert!(plain.unwrap().success());
 +    let program = Command::new("where").arg("git.exe").output().unwrap();
-+    let program = String::from_utf8_lossy(&program.stdout).lines().next().unwrap().to_owned();
-+    let argv = [&program, "-C", folder.to_str().unwrap(), "status", "--short"];
++    let program = String::from_utf8_lossy(&program.stdout)
++        .lines()
++        .next()
++        .unwrap()
++        .to_owned();
++    let argv = [
++        &program,
++        "-C",
++        folder.to_str().unwrap(),
++        "status",
++        "--short",
++    ];
 +    let status = fixture.output(Some(&policy), argv.map(str::to_owned).into(), "");
 +    assert!(status.status.success(), "{status:?}");
-+    assert!(String::from_utf8_lossy(&status.stdout).contains("new"), "{status:?}");
++    assert!(
++        String::from_utf8_lossy(&status.stdout).contains("./"),
++        "{status:?}"
++    );
 +}
 +
 +#[test]
@@ -131143,10 +131357,17 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +        ..fixture.policy()
 +    };
 +    assert!(
-+        fixture.probe(Some(&open), &local).values().all(|allowed| *allowed),
++        fixture
++            .probe(Some(&open), &local)
++            .values()
++            .all(|allowed| *allowed),
 +        "the listeners must answer with the network allowed"
 +    );
-+    fixture.check(&fixture.policy(), &[], &[local.clone(), outside.to_vec()].concat());
++    fixture.check(
++        &fixture.policy(),
++        &[],
++        &[local.clone(), outside.to_vec()].concat(),
++    );
 +    let loopback = Policy {
 +        loopback: true,
 +        ..fixture.policy()
@@ -131176,8 +131397,19 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +        .unwrap();
 +    let node = String::from_utf8_lossy(&node.stdout).trim().to_owned();
 +    let arguments = [
-+        "a b", "q\"uote", "back\\", "sp ace\\", "a\\\\\"b", "", "&calc", "%PATH%", "^|<>", "ünï 漢",
-+        "tab\there", "'single'", "\\\"",
++        "a b",
++        "q\"uote",
++        "back\\",
++        "sp ace\\",
++        "a\\\\\"b",
++        "",
++        "&calc",
++        "%PATH%",
++        "^|<>",
++        "ünï 漢",
++        "tab\there",
++        "'single'",
++        "\\\"",
 +    ];
 +    let mut argv = vec![
 +        node,
@@ -131190,7 +131422,11 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +        fixture.policy(),
 +        Policy {
 +            protected: (0..900)
-+                .map(|index| fixture.root.join(format!("store-{index:04}-{}", "x".repeat(40))))
++                .map(|index| {
++                    fixture
++                        .root
++                        .join(format!("store-{index:04}-{}", "x".repeat(40)))
++                })
 +                .collect(),
 +            ..fixture.policy()
 +        },
@@ -131228,35 +131464,59 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +    let batch = fixture.path("scratch/run.cmd");
 +    std::fs::write(&batch, format!("@echo changed>\"{marker}\"")).unwrap();
 +    for program in [batch, "cmd.exe".to_owned()] {
-+        let argv = vec![program, "/c".to_owned(), format!("echo changed>\"{marker}\"")];
-+        refused(fixture.policy().wrap(helper, argv).unwrap(), "exec_program_unavailable");
++        let argv = vec![
++            program,
++            "/c".to_owned(),
++            format!("echo changed>\"{marker}\""),
++        ];
++        refused(
++            fixture.policy().wrap(helper, argv).unwrap(),
++            "exec_program_unavailable",
++        );
 +    }
 +    let boundary = Policy {
 +        container_boundary: true,
 +        ..fixture.policy()
 +    };
-+    refused(boundary.wrap(helper, argv.clone()).unwrap(), "sandbox_policy_invalid");
++    refused(
++        boundary.wrap(helper, argv.clone()).unwrap(),
++        "sandbox_policy_invalid",
++    );
 +    let socket = Policy {
 +        unix_sockets: vec![fixture.root.join("agent.sock")],
 +        ..fixture.policy()
 +    };
-+    refused(socket.wrap(helper, argv.clone()).unwrap(), "exec_socket_unavailable");
++    refused(
++        socket.wrap(helper, argv.clone()).unwrap(),
++        "exec_socket_unavailable",
++    );
 +    let crowded = Policy {
 +        protected: (0..1100)
 +            .map(|index| fixture.root.join(format!("secret-{index}")))
 +            .collect(),
 +        ..fixture.policy()
 +    };
-+    refused(crowded.wrap(helper, argv.clone()).unwrap(), "denied paths, and only");
++    refused(
++        crowded.wrap(helper, argv.clone()).unwrap(),
++        "denied paths, and only",
++    );
 +    let policy = Policy {
 +        protected: (0..900)
-+            .map(|index| fixture.root.join(format!("store-{index:04}-{}", "x".repeat(40))))
++            .map(|index| {
++                fixture
++                    .root
++                    .join(format!("store-{index:04}-{}", "x".repeat(40)))
++            })
 +            .collect(),
 +        ..fixture.policy()
 +    };
 +    let changed = policy.wrap(helper, argv).unwrap();
 +    assert_eq!(changed[1], "--policy-file");
-+    std::fs::write(&changed[2], serde_json::to_string(&Policy::default()).unwrap()).unwrap();
++    std::fs::write(
++        &changed[2],
++        serde_json::to_string(&Policy::default()).unwrap(),
++    )
++    .unwrap();
 +    refused(changed.clone(), "sandbox_policy_invalid: the file changed");
 +    assert!(!Path::new(&changed[2]).exists());
 +}
@@ -131320,7 +131580,11 @@ index 0000000000000000000000000000000000000000..4224754028a874e02045e1d7a7489d15
 +            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
 +            .collect::<Vec<_>>();
 +        landed.sort();
-+        assert_eq!(text.lines().filter(|line| line.contains(" => ")).count(), 5, "{output:?}");
++        assert_eq!(
++            text.lines().filter(|line| line.contains(" => ")).count(),
++            5,
++            "{output:?}"
++        );
 +        (landed, text.contains("credential => SECRET"), text)
 +    };
 +    let (landed, secret, text) = run(None, "control");
@@ -144758,10 +145022,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..be12656b61a92ff9c96d3ef48ac477c91c5a229e
+index 0000000000000000000000000000000000000000..5c3e59068387827b8954531dabc88ca466dca746
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2272 @@
+@@ -0,0 +1,2274 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -146303,11 +146567,9 @@ index 0000000000000000000000000000000000000000..be12656b61a92ff9c96d3ef48ac477c9
 +            .env("TERM", "dumb");
 +        command.envs(&input.env);
 +        let started = Instant::now();
-+        let mut child = spawn_child(&command, input.stdin.is_some(), true)
-+            .map_err(|error| {
-+                platform::spawn_refused(&error)
-+                    .unwrap_or_else(|| format!("exec_spawn_failed: {error}"))
-+            })?;
++        let mut child = spawn_child(&command, input.stdin.is_some(), true).map_err(|error| {
++            platform::spawn_refused(&error).unwrap_or_else(|| format!("exec_spawn_failed: {error}"))
++        })?;
 +        if let (Some(bytes), Some(mut pipe)) = (input.stdin, child.stdin.take()) {
 +            let bytes = bytes.into_bytes();
 +            std::thread::spawn(move || {
@@ -146985,7 +147247,11 @@ index 0000000000000000000000000000000000000000..be12656b61a92ff9c96d3ef48ac477c9
 +            fn writable(&self, _path: &Path) -> bool {
 +                true
 +            }
-+            fn command(&self, _argv: Vec<String>, _access: &ExecAccess<'_>) -> Result<Command, String> {
++            fn command(
++                &self,
++                _argv: Vec<String>,
++                _access: &ExecAccess<'_>,
++            ) -> Result<Command, String> {
 +                panic!("the command must not start")
 +            }
 +            fn protected(&self) -> &[PathBuf] {
@@ -147166,7 +147432,7 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9fa4206b848ec123082e038262d884412e17486f
+index 0000000000000000000000000000000000000000..559d81765570f47fd326e2a8fc7bfc5f71b291d5
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
 @@ -0,0 +1,322 @@
@@ -147292,13 +147558,13 @@ index 0000000000000000000000000000000000000000..9fa4206b848ec123082e038262d88441
 +pub use platform::FileKind;
 +pub use platform::FileStamp;
 +pub use platform::FileStatus;
++pub use platform::HOME_NAMES;
 +#[cfg(windows)]
 +pub use platform::Pipe;
-+#[cfg(windows)]
-+pub use platform::Tree;
-+pub use platform::HOME_NAMES;
 +pub use platform::SANDBOX_ENVIRONMENT;
 +pub use platform::TEMPORARY_NAMES;
++#[cfg(windows)]
++pub use platform::Tree;
 +pub use platform::canonical;
 +pub use platform::create_private;
 +pub use platform::file_stamp;
@@ -178637,10 +178903,10 @@ index 0000000000000000000000000000000000000000..ec887977926654c27ef1dc4f581669c5
 +}
 diff --git a/codex-rs/omd/src/platform/windows/names.rs b/codex-rs/omd/src/platform/windows/names.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2304112b44e2e4adc7395003298c43107b0021e
+index 0000000000000000000000000000000000000000..6c0747f3b540d0abf50ec86465aeb0b708b7895f
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/names.rs
-@@ -0,0 +1,384 @@
+@@ -0,0 +1,385 @@
 +use super::files::alias_refused;
 +use std::ffi::OsStr;
 +use std::ffi::OsString;
@@ -178726,7 +178992,8 @@ index 0000000000000000000000000000000000000000..d2304112b44e2e4adc7395003298c431
 +    path.to_str().map_or_else(
 +        || path.to_path_buf(),
 +        |path| {
-+            let path = path.strip_prefix(r"\\?\")
++            let path = path
++                .strip_prefix(r"\\?\")
 +                .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
 +                .unwrap_or(path);
 +            path.replace('\\', "/").into()
@@ -179027,10 +179294,10 @@ index 0000000000000000000000000000000000000000..d2304112b44e2e4adc7395003298c431
 +];
 diff --git a/codex-rs/omd/src/platform/windows/output.rs b/codex-rs/omd/src/platform/windows/output.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..71ffac964dceb6723ea0190e543c89a608ef8919
+index 0000000000000000000000000000000000000000..aad399b5fa96341ad608387f25c02fc8a88f6b47
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/output.rs
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,69 @@
 +use std::borrow::Cow;
 +use std::ptr::null_mut;
 +use windows_sys::Win32::Foundation::STATUS_COMMITMENT_LIMIT;
@@ -179041,8 +179308,8 @@ index 0000000000000000000000000000000000000000..71ffac964dceb6723ea0190e543c89a6
 +
 +/// What a program printed, as UTF-8. Many still write each line in one of the system's older code pages instead.
 +pub(crate) fn printed(bytes: Vec<u8>, truncated: bool) -> Vec<u8> {
-+    let cut = std::str::from_utf8(&bytes)
-+        .is_err_and(|error| truncated && error.error_len().is_none());
++    let cut =
++        std::str::from_utf8(&bytes).is_err_and(|error| truncated && error.error_len().is_none());
 +    if cut || std::str::from_utf8(&bytes).is_ok() || bytes.contains(&0) {
 +        return bytes;
 +    }
@@ -179073,7 +179340,14 @@ index 0000000000000000000000000000000000000000..71ffac964dceb6723ea0190e543c89a6
 +    let convert = |text: *mut u16, room: i32| {
 +        // SAFETY: the lengths match the buffers, and a null buffer only asks for the length.
 +        unsafe {
-+            MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, line.as_ptr(), length, text, room)
++            MultiByteToWideChar(
++                page,
++                MB_ERR_INVALID_CHARS,
++                line.as_ptr(),
++                length,
++                text,
++                room,
++            )
 +        }
 +    };
 +    let room = convert(null_mut(), 0);
@@ -179095,10 +179369,10 @@ index 0000000000000000000000000000000000000000..71ffac964dceb6723ea0190e543c89a6
 +}
 diff --git a/codex-rs/omd/src/platform/windows/process.rs b/codex-rs/omd/src/platform/windows/process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..13f6f2d21ec7ecf8e7919d50b88631f857a0c0fd
+index 0000000000000000000000000000000000000000..845a9591bee21142edbabca3d6bc26d1b0ca68e0
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process.rs
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,528 @@
 +use super::check;
 +use super::names::startable;
 +use super::names::terminated_path;
@@ -179552,9 +179826,7 @@ index 0000000000000000000000000000000000000000..13f6f2d21ec7ecf8e7919d50b88631f8
 +    match open_process(pid, PROCESS_SYNCHRONIZE) {
 +        Err(error) => error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32),
 +        // SAFETY: the process handle is open.
-+        Ok(process) => unsafe {
-+            WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0
-+        },
++        Ok(process) => unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 },
 +    }
 +}
 +
@@ -179631,10 +179903,10 @@ index 0000000000000000000000000000000000000000..13f6f2d21ec7ecf8e7919d50b88631f8
 +mod tests;
 diff --git a/codex-rs/omd/src/platform/windows/process/container.rs b/codex-rs/omd/src/platform/windows/process/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..227e885e43bbe146730c6263869875f09a6e5f74
+index 0000000000000000000000000000000000000000..5e997409ccf281ccf1919bfc8cd36735d90af120
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/container.rs
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,476 @@
 +use super::Attributes;
 +use super::Child;
 +use super::start;
@@ -179644,7 +179916,7 @@ index 0000000000000000000000000000000000000000..227e885e43bbe146730c6263869875f0
 +use crate::platform::windows::access::token;
 +use crate::platform::windows::access::token_information;
 +use crate::platform::windows::check;
-+use crate::platform::windows::folders::known_folder;
++use crate::platform::windows::folders::home;
 +use crate::platform::windows::folders::shell_path;
 +use crate::platform::windows::folders::windows_folder;
 +use crate::platform::windows::names::startable;
@@ -179707,7 +179979,6 @@ index 0000000000000000000000000000000000000000..227e885e43bbe146730c6263869875f0
 +use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES;
 +use windows_sys::Win32::System::Threading::ReleaseMutex;
 +use windows_sys::Win32::System::Threading::WaitForSingleObject;
-+use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
 +
 +const PACKAGE: &str = "ohmydiff.runner";
 +const STORAGE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\ohmydiff.runner";
@@ -180034,10 +180305,12 @@ index 0000000000000000000000000000000000000000..227e885e43bbe146730c6263869875f0
 +
 +pub(super) fn runner_command(program: &Path) -> io::Result<Command> {
 +    let windows = windows_folder()?;
++    let home =
++        home().ok_or_else(|| unavailable("the user's home folder can't be resolved".to_owned()))?;
 +    let mut command = Command::new(program);
 +    command
 +        .env_clear()
-+        .env("LOCALAPPDATA", known_folder(&FOLDERID_LocalAppData, 0)?)
++        .env("LOCALAPPDATA", home.join(r"AppData\Local"))
 +        .env("SystemRoot", &windows)
 +        .current_dir(windows.join("System32"));
 +    Ok(command)
@@ -182580,10 +182853,10 @@ index 0000000000000000000000000000000000000000..84d176066b53119497adbd4e5ceadb1a
 +}
 diff --git a/codex-rs/omd/src/program_trust.rs b/codex-rs/omd/src/program_trust.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..54c9d49a63ced54cebe253d8fadd3a1bc22a92bc
+index 0000000000000000000000000000000000000000..8c2c3a68810ffc30060f91ddaa294aec47b451fb
 --- /dev/null
 +++ b/codex-rs/omd/src/program_trust.rs
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,318 @@
 +use serde_json::Value;
 +use serde_json::json;
 +use std::path::Path;
@@ -182807,7 +183080,9 @@ index 0000000000000000000000000000000000000000..54c9d49a63ced54cebe253d8fadd3a1b
 +            ));
 +        }
 +        assert!(!trusted("/Users/me/work/repo/bin/tool"));
-+        let temporary = crate::canonical(&std::env::temp_dir()).unwrap().join("tool");
++        let temporary = crate::canonical(&std::env::temp_dir())
++            .unwrap()
++            .join("tool");
 +        assert!(!trusted(temporary.to_str().unwrap()));
 +        assert!(!trusted("/Users/me/tools/tool"));
 +        assert!(trusted("/Users/me/read-only/tool"));
@@ -182842,7 +183117,10 @@ index 0000000000000000000000000000000000000000..54c9d49a63ced54cebe253d8fadd3a1b
 +        };
 +        // In a terminal run as administrator, the agent could change these too.
 +        let administrator = std::fs::read_dir(r"C:\Windows\System32\config").is_ok();
-+        for program in [r"C:\WINDOWS\system32\where.exe", r"c:\windows\SysWOW64\where.exe"] {
++        for program in [
++            r"C:\WINDOWS\system32\where.exe",
++            r"c:\windows\SysWOW64\where.exe",
++        ] {
 +            assert_eq!(needs_pin(Path::new(program)), administrator, "{program}");
 +        }
 +        for program in [
@@ -184391,10 +184669,10 @@ index 0000000000000000000000000000000000000000..36a1f7338757c9ab5f5bf4eb96b7f177
 +}
 diff --git a/codex-rs/omd/src/sessions.rs b/codex-rs/omd/src/sessions.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5119ac09746d5a774edf8d1b3f5b7cbef4145423
+index 0000000000000000000000000000000000000000..3b6d1cb67a4878fae7b3dc816fdf529340d71e3c
 --- /dev/null
 +++ b/codex-rs/omd/src/sessions.rs
-@@ -0,0 +1,857 @@
+@@ -0,0 +1,860 @@
 +use crate::platform::{FileStamp, file_stamp};
 +use crate::resource_data::{redact, token};
 +use serde::{Deserialize, Serialize};
@@ -185193,7 +185471,10 @@ index 0000000000000000000000000000000000000000..5119ac09746d5a774edf8d1b3f5b7cbe
 +        };
 +        for (operation, arguments) in [
 +            ("sessions.list", json!({})),
-+            ("sessions.read", json!({"id": "00000000-0000-4000-8000-000000000001"})),
++            (
++                "sessions.read",
++                json!({"id": "00000000-0000-4000-8000-000000000001"}),
++            ),
 +        ] {
 +            let refused = index.call(operation, arguments, || true).unwrap_err();
 +            assert_eq!(refused.to_string(), "session_policy_backend_unavailable");
@@ -186241,10 +186522,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..152e8585527dde9688bf19bfec109b7137940c62
+index 0000000000000000000000000000000000000000..bc8b092cd9f804c2ea37ee25893b159c7cd14d45
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1806 @@
+@@ -0,0 +1,1809 @@
 +use crate::platform::Access;
 +use crate::platform::Directory;
 +use crate::platform::FileStatus;
@@ -188008,12 +188289,8 @@ index 0000000000000000000000000000000000000000..152e8585527dde9688bf19bfec109b71
 +    fn windows_host_git_ignores_planted_hooks() {
 +        let directory = tempfile::tempdir().unwrap();
 +        let root = crate::canonical(directory.path()).unwrap();
-+        let run = |command: &mut Command| {
-+            command
-+                .stdin(std::process::Stdio::null())
-+                .output()
-+                .unwrap()
-+        };
++        let run =
++            |command: &mut Command| command.stdin(std::process::Stdio::null()).output().unwrap();
 +        for arguments in [
 +            vec!["init", "--quiet", "--initial-branch=main"],
 +            vec![
@@ -188031,7 +188308,8 @@ index 0000000000000000000000000000000000000000..152e8585527dde9688bf19bfec109b71
 +            let output = run(git(&root).unwrap().args(arguments));
 +            assert!(output.status.success(), "{output:?}");
 +        }
-+        let hook = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
++        let hook =
++            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
 +        let nul = PathBuf::from(format!(r"\\?\{}\NUL", root.display()));
 +        for folder in [root.join(".git/hooks"), nul, root.join("dev/null")] {
 +            fs::create_dir_all(&folder).unwrap();
@@ -188046,8 +188324,14 @@ index 0000000000000000000000000000000000000000..152e8585527dde9688bf19bfec109b71
 +                .status
 +                .success()
 +        };
-+        assert!(!switch(Some("core.hooksPath=.git/hooks")), "the planted hook never runs");
-+        assert!(!switch(Some("core.hooksPath=NUL")), "the hook in the folder named NUL never runs");
++        assert!(
++            !switch(Some("core.hooksPath=.git/hooks")),
++            "the planted hook never runs"
++        );
++        assert!(
++            !switch(Some("core.hooksPath=NUL")),
++            "the hook in the folder named NUL never runs"
++        );
 +        assert!(switch(None), "a planted hook ran");
 +    }
 +}
@@ -204975,10 +205259,10 @@ index 0000000000000000000000000000000000000000..527ad9b32e850cab47655a610910a11e
 +}
 diff --git a/codex-rs/omd/tests/workspace.rs b/codex-rs/omd/tests/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc36b68858a0b3149792e80d859407e57f367e51
+index 0000000000000000000000000000000000000000..c534559926ac7f9ab18402b5ad144bed5529c9c1
 --- /dev/null
 +++ b/codex-rs/omd/tests/workspace.rs
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,224 @@
 +use codex_omd::File;
 +use codex_omd::ModStore;
 +use codex_omd::Snapshot;
@@ -205090,14 +205374,8 @@ index 0000000000000000000000000000000000000000..dc36b68858a0b3149792e80d859407e5
 +        assert!(!root.join("invalid").exists());
 +    }
 +    assert!(snapshot().write_new(&root.join("large"), 1).is_err());
-+    snapshot()
-+        .write_new(&root.join("existing"), 4096)
-+        .unwrap();
-+    assert!(
-+        snapshot()
-+            .write_new(&root.join("existing"), 4096)
-+            .is_err()
-+    );
++    snapshot().write_new(&root.join("existing"), 4096).unwrap();
++    assert!(snapshot().write_new(&root.join("existing"), 4096).is_err());
 +}
 +
 +#[test]
@@ -208108,10 +208386,10 @@ index 0000000000000000000000000000000000000000..36b2df54333740e710b8c5c20a25b51b
 +}
 diff --git a/codex-rs/tui/src/app/mod_surface.rs b/codex-rs/tui/src/app/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b227733d0b376573511656967e9d6987cec0963
+index 0000000000000000000000000000000000000000..322bdfb2deb6c0b62772d408816a1a58dfa76943
 --- /dev/null
 +++ b/codex-rs/tui/src/app/mod_surface.rs
-@@ -0,0 +1,3399 @@
+@@ -0,0 +1,3397 @@
 +use super::App;
 +use crate::app_event::AppEvent;
 +use crate::app_server_session::AppServerSession;
@@ -208183,8 +208461,7 @@ index 0000000000000000000000000000000000000000..4b227733d0b376573511656967e9d698
 +        arguments: &Value,
 +    ) -> Result<Self, String> {
 +        use sha2::Digest;
-+        let repository = codex_omd::canonical(repository)
-+            .map_err(|error| error.to_string())?;
++        let repository = codex_omd::canonical(repository).map_err(|error| error.to_string())?;
 +        let argv = crate::mod_pty::argv(arguments)?;
 +        let program = codex_omd::host::resolve_program(&argv[0], &repository)
 +            .ok_or("pty_program_unavailable")?;
@@ -208386,12 +208663,7 @@ index 0000000000000000000000000000000000000000..4b227733d0b376573511656967e9d698
 +                host.binding.generation = 0;
 +                let binding =
 +                    serde_json::to_value(&host.binding).map_err(|error| error.to_string())?;
-+                let key = (
-+                    binding,
-+                    path,
-+                    attachment["label"].clone(),
-+                    status.stamp,
-+                );
++                let key = (binding, path, attachment["label"].clone(), status.stamp);
 +                let cached = DRAFT_RESOURCES.lock().ok().and_then(|cache| {
 +                    cache
 +                        .iter()
@@ -208851,7 +209123,9 @@ index 0000000000000000000000000000000000000000..4b227733d0b376573511656967e9d698
 +    } else {
 +        let target = open_target(arguments)?;
 +        if cfg!(windows) {
-+            return Err("terminal_open_unsupported: mods can't open files or links on Windows yet".into());
++            return Err(
++                "terminal_open_unsupported: mods can't open files or links on Windows yet".into(),
++            );
 +        }
 +        let mut command = std::process::Command::new(if cfg!(target_os = "macos") {
 +            "open"
@@ -210443,7 +210717,9 @@ index 0000000000000000000000000000000000000000..4b227733d0b376573511656967e9d698
 +        return Ok(json!({"ports": []}));
 +    }
 +    if cfg!(windows) {
-+        return Err("session_ports_unavailable: listing ports isn't supported on Windows yet".into());
++        return Err(
++            "session_ports_unavailable: listing ports isn't supported on Windows yet".into(),
++        );
 +    }
 +    let run = |program: &'static str, args: Vec<String>| async move {
 +        tokio::time::timeout(
@@ -220216,10 +220492,10 @@ index 0000000000000000000000000000000000000000..a451dd673b42f559096e07f0bc8fa69f
 +}
 diff --git a/codex-rs/tui/src/mod_pty.rs b/codex-rs/tui/src/mod_pty.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..64128d00fdcc7da13bf2d97fa73a47212a466dfb
+index 0000000000000000000000000000000000000000..4d105353bdf6c10d5efb4b42f3bbc9585edc64eb
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty.rs
-@@ -0,0 +1,1919 @@
+@@ -0,0 +1,1926 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
 +use crate::terminal_palette::StdoutColorLevel;
@@ -220793,10 +221069,7 @@ index 0000000000000000000000000000000000000000..64128d00fdcc7da13bf2d97fa73a4721
 +        let Ok(status) = codex_omd::FileStatus::of(&file) else {
 +            continue;
 +        };
-+        if !status.is_file()
-+            || status.links != 1
-+            || used + status.size() as usize > RESULT_BYTES
-+        {
++        if !status.is_file() || status.links != 1 || used + status.size() as usize > RESULT_BYTES {
 +            continue;
 +        }
 +        let mut bytes = Vec::new();
@@ -221522,7 +221795,8 @@ index 0000000000000000000000000000000000000000..64128d00fdcc7da13bf2d97fa73a4721
 +#[cfg(test)]
 +pub(crate) fn test_command(shell: &str, node: &str) -> std::process::Command {
 +    let (program, arguments) = if cfg!(windows) {
-+        let node_program = codex_omd::host::resolve_program("node", Path::new(r"C:\nowhere")).unwrap();
++        let node_program =
++            codex_omd::host::resolve_program("node", Path::new(r"C:\nowhere")).unwrap();
 +        (node_program, ["-e", node])
 +    } else {
 +        ("/bin/sh".into(), ["-c", shell])
@@ -221616,11 +221890,20 @@ index 0000000000000000000000000000000000000000..64128d00fdcc7da13bf2d97fa73a4721
 +    fn windows_altgr_types_text_in_mod_terminal() {
 +        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
 +        for character in "@{}[]\\|~€".chars() {
-+            assert_eq!(encoded(KeyCode::Char(character), altgr, false), character.to_string());
++            assert_eq!(
++                encoded(KeyCode::Char(character), altgr, false),
++                character.to_string()
++            );
 +        }
 +        assert_eq!(encoded(KeyCode::Left, altgr, false), "\x1b[1;7D");
-+        assert_eq!(encoded(KeyCode::Char('c'), KeyModifiers::CONTROL, false), "\x03");
-+        assert_eq!(encoded(KeyCode::Char('x'), KeyModifiers::ALT, false), "\x1bx");
++        assert_eq!(
++            encoded(KeyCode::Char('c'), KeyModifiers::CONTROL, false),
++            "\x03"
++        );
++        assert_eq!(
++            encoded(KeyCode::Char('x'), KeyModifiers::ALT, false),
++            "\x1bx"
++        );
 +    }
 +
 +    #[test]
@@ -222141,7 +222424,7 @@ index 0000000000000000000000000000000000000000..64128d00fdcc7da13bf2d97fa73a4721
 +}
 diff --git a/codex-rs/tui/src/mod_pty/unix.rs b/codex-rs/tui/src/mod_pty/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a859601052045156d45d0182d3fcdb0fdff92c2
+index 0000000000000000000000000000000000000000..7c659babc83ff3ad977d9b9891d1d31a40b2766c
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty/unix.rs
 @@ -0,0 +1,55 @@
@@ -222187,7 +222470,7 @@ index 0000000000000000000000000000000000000000..9a859601052045156d45d0182d3fcdb0
 +    libc::pid_t::try_from(pid).is_ok_and(|pid| {
 +        // SAFETY: signal 0 only checks whether the process exists.
 +        unsafe { libc::kill(pid, 0) != 0 }
-+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
++        &&std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 +    })
 +}
 +
@@ -228399,10 +228682,10 @@ index 0000000000000000000000000000000000000000..3f7af82e6b86637c1577c3b03f8820ef
 +}
 diff --git a/codex-rs/tui/src/mod_runtime_tests.rs b/codex-rs/tui/src/mod_runtime_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ee2065eab0b4a1490ecbb8ee457e1d4c0c4c3d26
+index 0000000000000000000000000000000000000000..717dd4d64485f1dce17bc0b0e8672d6533f6cb74
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime_tests.rs
-@@ -0,0 +1,2070 @@
+@@ -0,0 +1,2073 @@
 +use super::*;
 +use codex_omd::ModOpenOptions;
 +use pretty_assertions::assert_eq;
@@ -228861,7 +229144,10 @@ index 0000000000000000000000000000000000000000..ee2065eab0b4a1490ecbb8ee457e1d4c
 +    let run = invoke(
 +        &scope,
 +        "exec.run",
-+        program("printf %s \"$FIXTURE_VALUE\"", "process.stdout.write(process.env.FIXTURE_VALUE)"),
++        program(
++            "printf %s \"$FIXTURE_VALUE\"",
++            "process.stdout.write(process.env.FIXTURE_VALUE)",
++        ),
 +    )
 +    .unwrap();
 +    assert_eq!(run["stdout"], "session");
@@ -231789,10 +232075,10 @@ index 0000000000000000000000000000000000000000..eae725b4b1eff0303461aef1d4bddd06
 +pub(crate) mod tests;
 diff --git a/codex-rs/tui/src/mod_surface_tests.rs b/codex-rs/tui/src/mod_surface_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e4164cc45571
+index 0000000000000000000000000000000000000000..e059915a1228868493ce3ea5f0e20cc9780aab16
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_surface_tests.rs
-@@ -0,0 +1,1314 @@
+@@ -0,0 +1,1327 @@
 +use super::*;
 +use crate::test_support::PathBufExt;
 +use codex_omd::ModOpenOptions;
@@ -231809,8 +232095,11 @@ index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e416
 +    impl Drop,
 +) {
 +    let (directory, _store, _source) = surface_package();
-+    let environment =
-+        crate::omd::tests::omd_environment(&codex_omd::canonical(directory.path()).unwrap().join("store"));
++    let environment = crate::omd::tests::omd_environment(
++        &codex_omd::canonical(directory.path())
++            .unwrap()
++            .join("store"),
++    );
 +    (
 +        directory,
 +        environment,
@@ -231854,8 +232143,11 @@ index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e416
 +#[serial_test::serial]
 +fn client_surface_accepts_independent_reload_generations() {
 +    let (directory, _store, source) = surface_package();
-+    let _environment =
-+        crate::omd::tests::omd_environment(&codex_omd::canonical(directory.path()).unwrap().join("store"));
++    let _environment = crate::omd::tests::omd_environment(
++        &codex_omd::canonical(directory.path())
++            .unwrap()
++            .join("store"),
++    );
 +    let previous = STATE.locked().take();
 +    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 +    let sender = AppEventSender::new(tx);
@@ -231905,7 +232197,9 @@ index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e416
 +#[serial_test::serial]
 +fn client_surface_admits_a_mod_the_session_host_has_not_published_yet() {
 +    let (directory, _store, source) = surface_package();
-+    let store = codex_omd::canonical(directory.path()).unwrap().join("store");
++    let store = codex_omd::canonical(directory.path())
++        .unwrap()
++        .join("store");
 +    std::fs::write(
 +        store.join("mod-status.json"),
 +        json!({"mods": [], "rejected": []}).to_string(),
@@ -231942,7 +232236,9 @@ index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e416
 +#[serial_test::serial]
 +fn client_surface_acknowledges_committed_package_toggle_after_reload() {
 +    let (directory, store, source) = surface_package();
-+    let store_path = codex_omd::canonical(directory.path()).unwrap().join("store");
++    let store_path = codex_omd::canonical(directory.path())
++        .unwrap()
++        .join("store");
 +    let _environment = crate::omd::tests::omd_environment(&store_path);
 +    let previous = STATE.locked().take();
 +    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -233097,8 +233393,11 @@ index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e416
 +#[serial_test::serial]
 +fn committed_saved_state_redraws_the_terminal() {
 +    let (directory, _store, _source) = surface_package();
-+    let _environment =
-+        crate::omd::tests::omd_environment(&codex_omd::canonical(directory.path()).unwrap().join("store"));
++    let _environment = crate::omd::tests::omd_environment(
++        &codex_omd::canonical(directory.path())
++            .unwrap()
++            .join("store"),
++    );
 +    let previous = STATE.locked().take();
 +    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 +    attach(&AppEventSender::new(tx), Some("surface-thread".into()));
@@ -233109,10 +233408,10 @@ index 0000000000000000000000000000000000000000..a5006e8bec9b0b763aa29672ddc4e416
 +}
 diff --git a/codex-rs/tui/src/mod_ui.rs b/codex-rs/tui/src/mod_ui.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a064f25353f0f66e102bd0ccd6f125033b86bf9f
+index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2f3860b96
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui.rs
-@@ -0,0 +1,6275 @@
+@@ -0,0 +1,6271 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::HyperlinkLine;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
@@ -237366,9 +237665,7 @@ index 0000000000000000000000000000000000000000..a064f25353f0f66e102bd0ccd6f12503
 +/// Names a key for `composer_key`: a printable character as typed (also its text), any other key by its mod key name.
 +pub(crate) fn composer_key_name(key: KeyEvent) -> Option<(String, Option<String>)> {
 +    match key.code {
-+        KeyCode::Char(character)
-+            if !crate::key_hint::has_ctrl_or_alt(key.modifiers) =>
-+        {
++        KeyCode::Char(character) if !crate::key_hint::has_ctrl_or_alt(key.modifiers) => {
 +            Some((character.to_string(), Some(character.to_string())))
 +        }
 +        _ => key_name(KeyEvent {
@@ -237674,8 +237971,7 @@ index 0000000000000000000000000000000000000000..a064f25353f0f66e102bd0ccd6f12503
 +fn context_key_matches(binding: &str, key: KeyEvent) -> bool {
 +    match key.code {
 +        KeyCode::Char(character)
-+            if character != ' '
-+                && !crate::key_hint::has_ctrl_or_alt(key.modifiers) =>
++            if character != ' ' && !crate::key_hint::has_ctrl_or_alt(key.modifiers) =>
 +        {
 +            binding.chars().eq([character])
 +                || crate::key_hint::is_altgr(key.modifiers)
@@ -238419,8 +238715,7 @@ index 0000000000000000000000000000000000000000..a064f25353f0f66e102bd0ccd6f12503
 +            | KeyCode::Backspace
 +            | KeyCode::Delete => true,
 +            KeyCode::Char(character) => {
-+                character != ' '
-+                    && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
++                character != ' ' && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
 +            }
 +            _ => false,
 +        }
@@ -239657,10 +239952,10 @@ index 0000000000000000000000000000000000000000..db9882f2468090380f949e1c1e144114
 +}
 diff --git a/codex-rs/tui/src/mod_ui_tests.rs b/codex-rs/tui/src/mod_ui_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e86ada3dabe39e222d973f488de27b4e38e2f9e
+index 0000000000000000000000000000000000000000..0b56afb4683b3506eed59d5883df8bf9139bef17
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui_tests.rs
-@@ -0,0 +1,3079 @@
+@@ -0,0 +1,3082 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +
@@ -241147,7 +241442,10 @@ index 0000000000000000000000000000000000000000..4e86ada3dabe39e222d973f488de27b4
 +    };
 +    let text = "@{}[]\\|~€";
 +    for character in text.chars() {
-+        assert!(matches!(altgr(character), Some(ModInput::Consumed)), "{character}");
++        assert!(
++            matches!(altgr(character), Some(ModInput::Consumed)),
++            "{character}"
++        );
 +    }
 +    let typed = test_interaction
 +        .lock()

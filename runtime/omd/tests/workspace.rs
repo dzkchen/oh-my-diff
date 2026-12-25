@@ -109,14 +109,8 @@ fn rejects_unsafe_names_size_overflow_and_existing_destinations() {
         assert!(!root.join("invalid").exists());
     }
     assert!(snapshot().write_new(&root.join("large"), 1).is_err());
-    snapshot()
-        .write_new(&root.join("existing"), 4096)
-        .unwrap();
-    assert!(
-        snapshot()
-            .write_new(&root.join("existing"), 4096)
-            .is_err()
-    );
+    snapshot().write_new(&root.join("existing"), 4096).unwrap();
+    assert!(snapshot().write_new(&root.join("existing"), 4096).is_err());
 }
 
 #[test]

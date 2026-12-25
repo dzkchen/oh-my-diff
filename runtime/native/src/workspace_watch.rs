@@ -55,9 +55,7 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
         return Some((dot.clone(), dot));
     }
     let text = std::fs::read_to_string(&dot).ok()?;
-    let git = codex_omd::canonical(&top
-        .join(text.strip_prefix("gitdir:")?.trim()))
-        .ok()?;
+    let git = codex_omd::canonical(&top.join(text.strip_prefix("gitdir:")?.trim())).ok()?;
     let Ok(common) = std::fs::read_to_string(git.join("commondir")) else {
         let submodule = git.ancestors().any(|dir| {
             dir.ends_with(".git/modules")
@@ -132,9 +130,7 @@ impl WorkspaceWatches {
         {
             return Err(io::Error::other(format!("watch_path_invalid: {path}")));
         }
-        let resolved = codex_omd::canonical(&self
-            .root
-            .join(candidate))
+        let resolved = codex_omd::canonical(&self.root.join(candidate))
             .map_err(|_| io::Error::other(format!("watch_path_missing: {path}")))?;
         let protected = self
             .protected

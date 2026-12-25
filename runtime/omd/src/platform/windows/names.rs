@@ -83,7 +83,8 @@ pub fn slashed(path: &Path) -> PathBuf {
     path.to_str().map_or_else(
         || path.to_path_buf(),
         |path| {
-            let path = path.strip_prefix(r"\\?\")
+            let path = path
+                .strip_prefix(r"\\?\")
                 .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
                 .unwrap_or(path);
             path.replace('\\', "/").into()

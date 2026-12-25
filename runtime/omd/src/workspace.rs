@@ -1761,12 +1761,8 @@ mod windows_tests {
     fn windows_host_git_ignores_planted_hooks() {
         let directory = tempfile::tempdir().unwrap();
         let root = crate::canonical(directory.path()).unwrap();
-        let run = |command: &mut Command| {
-            command
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap()
-        };
+        let run =
+            |command: &mut Command| command.stdin(std::process::Stdio::null()).output().unwrap();
         for arguments in [
             vec!["init", "--quiet", "--initial-branch=main"],
             vec![
@@ -1784,7 +1780,8 @@ mod windows_tests {
             let output = run(git(&root).unwrap().args(arguments));
             assert!(output.status.success(), "{output:?}");
         }
-        let hook = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+        let hook =
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
         let nul = PathBuf::from(format!(r"\\?\{}\NUL", root.display()));
         for folder in [root.join(".git/hooks"), nul, root.join("dev/null")] {
             fs::create_dir_all(&folder).unwrap();
@@ -1799,8 +1796,14 @@ mod windows_tests {
                 .status
                 .success()
         };
-        assert!(!switch(Some("core.hooksPath=.git/hooks")), "the planted hook never runs");
-        assert!(!switch(Some("core.hooksPath=NUL")), "the hook in the folder named NUL never runs");
+        assert!(
+            !switch(Some("core.hooksPath=.git/hooks")),
+            "the planted hook never runs"
+        );
+        assert!(
+            !switch(Some("core.hooksPath=NUL")),
+            "the hook in the folder named NUL never runs"
+        );
         assert!(switch(None), "a planted hook ran");
     }
 }

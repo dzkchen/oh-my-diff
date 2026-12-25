@@ -864,7 +864,8 @@ mod tests {
             network: true,
         };
         let (repository, store) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let sh = codex_omd::host::unrestricted_program(&access, PROGRAM, repository.path()).unwrap();
+        let sh =
+            codex_omd::host::unrestricted_program(&access, PROGRAM, repository.path()).unwrap();
         let start = |path: &std::path::Path| {
             trust_start(
                 &access,

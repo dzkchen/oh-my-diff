@@ -379,7 +379,10 @@ fn run(args: &[String]) -> io::Result<Value> {
         }
         [command, root, path] if command == "enable" || command == "disable" => {
             let path = PathBuf::from(path);
-            open(root)?.enable(&codex_omd::canonical(&path).unwrap_or(path), command == "enable")?;
+            open(root)?.enable(
+                &codex_omd::canonical(&path).unwrap_or(path),
+                command == "enable",
+            )?;
             Ok(Value::String(
                 "selection saved; takes effect at the next turn boundary".into(),
             ))
