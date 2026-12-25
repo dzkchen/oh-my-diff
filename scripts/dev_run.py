@@ -95,7 +95,8 @@ def run(binaries, store, enable, arguments, log):
     manager = binaries / "omd-mod"
     if missing := unknown(enable):
         raise SystemExit(f"not a first-party mod: {', '.join(missing)}")
-    invoke(manager, "authorize-runner" if store.exists() else "init", store)
+    if not store.exists():
+        invoke(manager, "init", store)
     origin = store.parent / "origin"
     origin.mkdir(exist_ok=True)
     current = packages()

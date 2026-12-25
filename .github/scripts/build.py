@@ -355,7 +355,12 @@ def manifest_files(document):
 
 def committed_patch(current):
     commits = run("git", "log", "--format=%H", "-n", "300", "--", "runtime/patches/manifest.json", cwd=ROOT, allowed=(0, 128)).decode().split()
-    return any(manifest_files(run("git", "show", f"{commit}:runtime/patches/manifest.json", cwd=ROOT)) == current for commit in commits)
+    for commit in commits:
+        # Commit 7133b228 has conflict markers in its manifest.
+        with contextlib.suppress(json.JSONDecodeError):
+            if manifest_files(run("git", "show", f"{commit}:runtime/patches/manifest.json", cwd=ROOT)) == current:
+                return True
+    return False
 
 
 @contextlib.contextmanager
