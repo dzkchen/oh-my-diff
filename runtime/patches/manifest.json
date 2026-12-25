@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "28d46b1ad3359c2a9d657cb136e0f3be76e7fdb07008bb775e1c327d95bab9bd"
+    "sha256": "5b502268c138e7d020de754e7c606de316fe9b53913cc2d1b04f5bfafffab91b"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1815,7 +1815,7 @@
     },
     "codex-rs/omd/src/lib.rs": {
       "before": null,
-      "after": "ad0047d97a2733bf6bf3215d533d620129c66ef1f0ae8497bdca568172e30058"
+      "after": "397ab8587f169d2464a8a1b419f9c0db320cc50ce7b581f1a56d2d1043f91917"
     },
     "codex-rs/omd/src/mod_limits.rs": {
       "before": null,

@@ -144097,7 +144097,7 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..520bf5e3493496171241c7205908fd512074e8e0
+index 0000000000000000000000000000000000000000..a21daff892379dc7cf3588c56448a3a2c9e772ad
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
 @@ -0,0 +1,279 @@
@@ -144345,12 +144345,12 @@ index 0000000000000000000000000000000000000000..520bf5e3493496171241c7205908fd51
 +pub use mods::intercept_shared;
 +pub use mods::interceptor_may_match;
 +pub use mods::invoke_shared;
-+pub use mods::observe_shared;
 +pub use mods::mod_command_reference;
 +pub(crate) use mods::mod_component_id;
 +pub use mods::mod_counts;
 +pub use mods::mod_key_name;
 +pub use mods::mod_ui_allowlist;
++pub use mods::observe_shared;
 +pub use mods::owned_command;
 +pub use mods::persist_texts;
 +pub use mods::read_only_call;
