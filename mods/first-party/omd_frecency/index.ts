@@ -1,8 +1,8 @@
-import type { Json, ModAPI } from '../../api.d.ts';
+import type { ModAPI } from '../../api.d.ts';
 
 type Files = { tick: number; files: Record<string, [number, number]> };
 type Pending = { at: number; tokens: string[] };
-type Status = { at: number; prefix?: string; head?: string; boosts: [string, number, number?][]; recent?: [string, number][] };
+type Status = { at: number; prefix?: string; head?: string; boosts: ([string, number] | [string, number, number])[]; recent?: [string, number][] };
 
 const LIMIT = 50;
 const KEPT = 512;
@@ -74,8 +74,7 @@ function fuzzyScorer(query: string): (path: string) => number | null {
 const unquote = (quoted: string) => {
   try {
     return JSON.parse(`"${quoted}"`) as string;
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
+  } catch {
     return quoted;
   }
 };
@@ -86,10 +85,10 @@ const mentioned = (text: string) => [...new Set([...text.matchAll(/@?"((?:[^"\\\
 export default function activate(api: ModAPI) {
   const load = () => {
     const stored = api.host.tryCall('store.get', { key: 'files', scope: 'repository' });
-    const value = stored.ok && stored.value ? stored.value.value as unknown as Files : null;
+    const value = stored.ok && stored.value ? stored.value.value as Files : null;
     return { files: value?.files ? value : { tick: 0, files: {} }, revision: stored.ok && stored.value ? stored.value.revision : null };
   };
-  const save = (files: Files, revision: number | null) => api.host.tryCall('store.put', { key: 'files', value: files as unknown as Exclude<Json, null>, expected_revision: revision, scope: 'repository' });
+  const save = (files: Files, revision: number | null) => api.host.tryCall('store.put', { key: 'files', value: files, expected_revision: revision, scope: 'repository' });
   const weight = (files: Files, path: string) => {
     const entry = files.files[path];
     return entry ? Math.min(30, 10 * Math.log2(1 + entry[0])) * 0.5 ** ((files.tick - entry[1]) / HALF_LIFE) : 0;
@@ -98,7 +97,8 @@ export default function activate(api: ModAPI) {
   // Git status walks the worktree, so one result serves every query typed within STATUS_TTL_MS; the commit log reruns only when HEAD moves.
   const git = (): Status => {
     const cached = api.host.tryCall('store.get', { key: 'status', scope: 'repository' });
-    const entry = cached.ok && cached.value ? cached.value.value as unknown as Status : null;
+    const entry = cached.ok && cached.value ? cached.value.value as Status : null;
+    const revision = cached.ok && cached.value ? cached.value.revision : null;
     const age = entry ? Date.now() - entry.at : -1;
     if (entry && age >= 0 && age < STATUS_TTL_MS) return entry;
     const exec = (argv: string[], max: number, timeout_ms = 3000) => {
@@ -108,7 +108,7 @@ export default function activate(api: ModAPI) {
     const status = exec(['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], STATUS_BYTES);
     if (!status) {
       const failed: Status = { at: Date.now(), boosts: [] };
-      api.host.tryCall('store.put', { key: 'status', value: failed as unknown as Exclude<Json, null>, expected_revision: cached.ok && cached.value ? cached.value.revision : null, scope: 'repository' });
+      api.host.tryCall('store.put', { key: 'status', value: failed, expected_revision: revision, scope: 'repository' });
       return failed;
     }
     const prefix = entry?.prefix ?? exec(['rev-parse', '--show-prefix'], 4096)?.stdout.replace(/\n$/, '');
@@ -145,13 +145,13 @@ export default function activate(api: ModAPI) {
     }
     const paths = fit(dirty.map(([path]) => path), 2_000).slice(0, DIRTY_STATS);
     const stat = paths.length ? api.host.tryCall('workspace.stat', { paths }) : null;
-    const boosts = dirty.map(([path, boost]): [string, number, number?] => {
+    const boosts = dirty.map(([path, boost]): Status['boosts'][number] => {
       const time = stat?.ok ? stat.value.files[path]?.mtime_ms : undefined;
       return time ? [path, boost, time] : [path, boost];
     });
     const value: Status = { at: Date.now(), prefix, head: recent ? head : undefined, boosts: fit(boosts, ENTRY_BYTES * 3 / 4), recent: [] };
     value.recent = fit(recent ?? [], ENTRY_BYTES - serializedBytes(value));
-    api.host.tryCall('store.put', { key: 'status', value: value as unknown as Exclude<Json, null>, expected_revision: cached.ok && cached.value ? cached.value.revision : null, scope: 'repository' });
+    api.host.tryCall('store.put', { key: 'status', value, expected_revision: revision, scope: 'repository' });
     return value;
   };
 
@@ -178,7 +178,7 @@ export default function activate(api: ModAPI) {
       const unknown = page.filter(path => !known.has(path));
       const stat = unknown.length && checks < STAT_BATCHES ? (checks++, api.host.tryCall('workspace.stat', { paths: unknown })) : null;
       const present = new Set(!stat ? [] : stat.ok ? unknown.filter(path => stat.value.files[path]?.kind === 'file') : unknown);
-      if (stat && stat.ok) missing.push(...unknown.filter(path => !present.has(path)));
+      if (stat?.ok) missing.push(...unknown.filter(path => !present.has(path)));
       ranked.push(...page.filter(path => known.has(path) || present.has(path)));
     }
     if (missing.length) {

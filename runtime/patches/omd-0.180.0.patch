@@ -30545,17 +30545,40 @@ index 8795a048cf49227a95a8e2e30c5aefc26ac1c87a..7912d555223623040dd5a00de7dca871
      flushed?;
      assert!(appended);
 diff --git a/codex-rs/core/src/session/rollout_reconstruction.rs b/codex-rs/core/src/session/rollout_reconstruction.rs
-index 97a97449e1372525afb8a2d2c3df68d25177b80e..7474ffb6c2669efe6c17f4b32d29136409df30bb 100644
+index 97a97449e1372525afb8a2d2c3df68d25177b80e..cca95bffbe95b23017fbb519fd20a490090cee7a 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction.rs
-@@ -435,6 +435,7 @@ impl ContextManager {
+@@ -435,6 +435,13 @@ impl ContextManager {
                          ctx.turn_id.as_deref(),
                      ) {
                          active_segment.previous_turn_settings = Some(PreviousTurnSettings {
-+                            model_provider: None,
++                            model_provider: previous_turn_settings
++                                .is_none()
++                                .then(|| {
++                                    let position = rollout_items.len() - replay_items.len() + index;
++                                    last_applied_provider(&rollout_items[..position])
++                                })
++                                .flatten(),
                              model: ctx.model.clone(),
                              cyber_access_program: ctx.cyber_access_program,
                              comp_hash: ctx.comp_hash.clone(),
+@@ -724,6 +731,16 @@ impl ContextManager {
+     }
+ }
+
++fn last_applied_provider(items: &[RolloutItem]) -> Option<String> {
++    items.iter().rev().find_map(|item| match item {
++        RolloutItem::EventMsg {
++            event: EventMsg::ThreadSettingsApplied(applied),
++            ..
++        } => Some(applied.thread_settings.model_provider_id.clone()),
++        _ => None,
++    })
++}
++
+ fn reconstructed_window_from_compaction(compacted: &CompactedItem) -> Option<ReconstructedWindow> {
+     Some(ReconstructedWindow {
+         number: compacted.window_number?,
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 index 39b4e3dd5c3cf58154a6abaa887e53c1a450d487..8f02db9e9e55ebc92b99beb758f2ddee4fe23719 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
@@ -31823,7 +31846,7 @@ index ecfe80087eede8e66f9ee04c8c7135ddad547388..a3800254fe8de70b3510dfe2c53f0490
              request_country,
              model,
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b54a44b01 100644
+index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..7449ee24fc75d29bc444511b64012aaefc65bc4a 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
 @@ -2,6 +2,7 @@ use std::collections::HashMap;
@@ -31969,7 +31992,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
  #[instrument(level = "trace", skip_all)]
  async fn turn_diff_display_roots(step_context: &StepContext) -> Vec<(String, PathUri)> {
      // Guardian must not wait for remote Git discovery just to display diff paths.
-@@ -1795,6 +1878,26 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -1795,6 +1878,31 @@ async fn maybe_run_previous_model_inline_compact(
          turn_context.model_info().comp_hash.as_deref(),
      );
      let previous_model = previous_turn_settings.model;
@@ -31980,6 +32003,11 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
 +        Some(provider) => *provider != turn_context.config.model_provider_id,
 +        None => {
 +            runtime_provider(&previous_model) != runtime_provider(&turn_context.model_info().slug)
++                || sess
++                    .clone_history()
++                    .await
++                    .foreign_compaction_provider(&turn_context.config.model_provider_id)
++                    .is_some()
 +        }
 +    };
 +    if provider_changed {
@@ -31996,7 +32024,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
      if !should_compact_for_comp_hash_change && previous_model == turn_context.model_info().slug {
          return Ok(false);
      }
-@@ -1814,30 +1917,8 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -1814,30 +1922,8 @@ async fn maybe_run_previous_model_inline_compact(
      let reason = if should_compact_for_comp_hash_change {
          CompactionReason::CompHashChanged
      } else {
@@ -32029,7 +32057,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
          {
              return Ok(false);
          }
-@@ -1865,6 +1946,138 @@ async fn maybe_run_previous_model_inline_compact(
+@@ -1865,6 +1951,156 @@ async fn maybe_run_previous_model_inline_compact(
      .await
  }
 
@@ -32102,6 +32130,16 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
 +        .cloned()
 +        .or_else(|| codex_model_provider_info::runtime_provider(&producer))
 +    else {
++        if matches!(reason, CompactionReason::CompHashChanged) {
++            let message = format!(
++                "Could not summarize the context compacted on {producer}; continuing without it: that provider is no longer available"
++            );
++            sess.send_event(
++                turn_context.as_ref(),
++                EventMsg::Warning(WarningEvent { message }),
++            )
++            .await;
++        }
 +        return Ok(false);
 +    };
 +    let mut compactor = turn_context
@@ -32118,10 +32156,13 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
 +        Some(Arc::clone(&sess.services.auth_manager)),
 +    );
 +    if matches!(reason, CompactionReason::ModelDownshift)
-+        && (!downshift_needed(sess, turn_context, &compactor).await
-+            || !sess.inline_compaction_allowed(&compactor)?
-+            || crate::guardian::is_basic_session_source(&compactor.session_source)
-+                && !crate::guardian::should_compact_guardian_input(sess)?)
++        && !downshift_needed(sess, turn_context, &compactor).await
++    {
++        return Ok(false);
++    }
++    if !sess.inline_compaction_allowed(&compactor)?
++        || crate::guardian::is_basic_session_source(&compactor.session_source)
++            && !crate::guardian::should_compact_guardian_input(sess)?
 +    {
 +        return Ok(false);
 +    }
@@ -32145,7 +32186,12 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
 +    )
 +    .await
 +    {
-+        Err(err) if !matches!(err.details(), CodexErrorDetails::TurnAborted) => {
++        Err(err)
++            if !matches!(
++                err.details(),
++                CodexErrorDetails::TurnAborted | CodexErrorDetails::SessionBudgetExceeded
++            ) =>
++        {
 +            let message = match reason {
 +                CompactionReason::ModelDownshift => format!(
 +                    "Could not compact the conversation on {producer} before switching models; the new model will compact it: {err}"
@@ -32168,7 +32214,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
  /// The replacement context may use a different model than the compactor.
  #[allow(clippy::too_many_arguments)]
  #[instrument(
-@@ -1914,6 +2127,8 @@ async fn run_auto_compact(
+@@ -1914,6 +2150,8 @@ async fn run_auto_compact(
              Arc::clone(sess),
              replacement_step_context,
              world_state,
@@ -32177,7 +32223,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
          )
          .await?;
          return Ok(true);
-@@ -2074,6 +2289,8 @@ impl SamplingInput {
+@@ -2074,6 +2312,8 @@ impl SamplingInput {
      }
  }
 
@@ -32186,7 +32232,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
  #[allow(clippy::too_many_arguments)]
  #[allow(deprecated)]
  #[instrument(level = "trace",
-@@ -2109,6 +2326,19 @@ async fn run_sampling_request(
+@@ -2109,6 +2349,19 @@ async fn run_sampling_request(
          Arc::clone(&step_context),
          Arc::clone(&turn_diff_tracker),
      );
@@ -32206,7 +32252,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
      let _code_mode_worker = sess.services.code_mode_service.start_turn_worker(
          &sess,
          Arc::clone(&step_context),
-@@ -2128,6 +2358,7 @@ async fn run_sampling_request(
+@@ -2128,6 +2381,7 @@ async fn run_sampling_request(
      let mut sampling_request = SamplingRequest::new(SamplingKind::Sampling);
      let lineage = &turn_context.turn_metadata_state.sampling;
      let mut previous = None;
@@ -32214,7 +32260,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
      loop {
          // Running code-mode cells can request review while this response is in flight.
          // Keep the latest received ID until response.created replaces it.
-@@ -2143,6 +2374,7 @@ async fn run_sampling_request(
+@@ -2143,6 +2397,7 @@ async fn run_sampling_request(
              let prompt = input
                  .history
                  .clone()
@@ -32222,7 +32268,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
                  .for_prompt_annotated(modalities, sess.services.image_store.as_ref())
                  .await;
              if !crate::compact_audio::applies(&turn_context, modalities)
-@@ -2290,6 +2522,63 @@ async fn run_sampling_request(
+@@ -2290,6 +2545,63 @@ async fn run_sampling_request(
              Ok(output) => {
                  return Ok(Some((output, notify_messages)));
              }
@@ -32286,7 +32332,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
              Err(err) => match err.details() {
                  CodexErrorDetails::ContextWindowExceeded => {
                      sess.set_total_tokens_full(&turn_context).await;
-@@ -3175,9 +3464,22 @@ async fn drain_in_flight(
+@@ -3175,9 +3487,22 @@ async fn drain_in_flight(
      tool_cancellation: &CancellationToken,
  ) {
      let turn_context = &step_context.turn;
@@ -32309,7 +32355,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
                  mark_thread_memory_mode_polluted_if_external_context(
                      sess.as_ref(),
                      turn_context.as_ref(),
-@@ -3192,6 +3494,19 @@ async fn drain_in_flight(
+@@ -3192,6 +3517,19 @@ async fn drain_in_flight(
              }
          }
      }
@@ -32329,7 +32375,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
  }
 
  #[allow(clippy::too_many_arguments)]
-@@ -3337,7 +3652,11 @@ async fn try_run_sampling_request(
+@@ -3337,7 +3675,11 @@ async fn try_run_sampling_request(
      let streaming = turn_context.config.response_process_mode
          == codex_config::config_toml::ResponseProcessMode::Streaming;
      let mut wait_for_bill_only = false;
@@ -32342,7 +32388,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
      let mut response_work = ResponseWork::default();
      let mut needs_follow_up = false;
      let mut last_agent_message = AssistantMessages::default();
-@@ -3627,6 +3946,15 @@ async fn try_run_sampling_request(
+@@ -3627,6 +3969,15 @@ async fn try_run_sampling_request(
                      let source = &tool_runtime.step_context.source_response_id;
                      source.get_or_init(|| id.clone());
                  }
@@ -32358,7 +32404,7 @@ index 9c2db421ef9a4e4c62a008268366df9d4957d2cb..48a01d5a4cc33e5a0699d928f13b824b
                  let mut tool_runtime = tool_runtime.clone();
                  if guardian_probe.is_some() {
                      let tool_step = Arc::make_mut(&mut tool_runtime.step_context);
-@@ -4149,6 +4477,31 @@ async fn try_run_sampling_request(
+@@ -4149,6 +4500,31 @@ async fn try_run_sampling_request(
      drop(stream);
      drop(sampling_span);
      drop(sampling_timing_guard);
@@ -42905,7 +42951,7 @@ index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..27f60b6c4ad26bb9cb5ca0d4581b52a2
  uuid = { workspace = true }
  wiremock = { workspace = true }
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242bd69f2ae 100644
+index 3264dcf217a26edea15bf998aac3d1a685a5234e..e03cbc011fc8d1c9db306238f09a2f1347b94439 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
 @@ -253,6 +253,10 @@ mod link_hover;
@@ -43043,7 +43089,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
              tui.clipboard.advance(tui.frame_requester());
          }
          Ok(AppRunControl::Continue)
-@@ -1768,6 +1810,92 @@ impl App {
+@@ -1768,6 +1810,102 @@ impl App {
          protocol
      }
 
@@ -43059,6 +43105,13 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +            &self.app_event_tx,
 +            self.current_displayed_thread_id()
 +                .map(|thread| thread.to_string()),
++        );
++        let thread_changed = crate::mod_surface::set_session_threads(
++            self.current_displayed_thread_id()
++                .into_iter()
++                .chain(self.root_thread_id())
++                .map(|thread| thread.to_string())
++                .collect(),
 +        );
 +        self.chat_widget.run_held_mod_commands();
 +        let (depth, view_id) = self.chat_widget.mod_view_state();
@@ -43082,7 +43135,10 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +        }
 +        if crate::omd::disabled_surfaces_changed() {
 +            self.chat_widget.refresh_status_surfaces();
-+        } else if crate::mod_ui::notices_changed() || crate::mod_ui::status_segments_stale() {
++        } else if crate::mod_ui::notices_changed()
++            || crate::mod_ui::status_segments_stale()
++            || thread_changed
++        {
 +            self.chat_widget.refresh_status_line();
 +        }
 +    }
@@ -43136,7 +43192,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
      fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, screen_size: Size) -> Result<Rect> {
          self.render_chat_frame(tui, screen_size, /*preserve_pet*/ false)
      }
-@@ -1779,6 +1907,23 @@ impl App {
+@@ -1779,6 +1917,23 @@ impl App {
          preserve_pet: bool,
      ) -> Result<Rect> {
          self.chat_widget.begin_prompt_draw();
@@ -43160,7 +43216,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
          self.chat_widget
              .set_sparkle_terminal_focus(tui.is_terminal_focused());
-@@ -1802,12 +1947,21 @@ impl App {
+@@ -1802,12 +1957,21 @@ impl App {
              &mut self.agents_overview.rendered_full_screen,
              dashboard_visible,
          );
@@ -43184,7 +43240,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  < screen_size.height;
          if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
              self.schedule_immediate_resize_reflow(tui);
-@@ -1817,21 +1971,21 @@ impl App {
+@@ -1817,21 +1981,21 @@ impl App {
          self.chat_widget.begin_steer_hint_draw();
          let mut rendered_area = Rect::default();
          let mut welcome = None;
@@ -43214,7 +43270,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  if let Some((offer, gap)) = hint {
                      let mut row = gap.area.get();
                      row.width = row.width.min(self.chat_widget.history_wrap_width(width));
-@@ -1840,16 +1994,28 @@ impl App {
+@@ -1840,16 +2004,28 @@ impl App {
                  if let Some(previews) = &self.chat_widget.composer_images {
                      frame.image_placements = previews.placements.take();
                  }
@@ -43246,7 +43302,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.finish_steer_hint_draw();
          Ok(rendered_area)
      }
-@@ -1872,6 +2038,7 @@ impl App {
+@@ -1872,6 +2048,7 @@ impl App {
              Option<(model_welcome::Offer, &crate::bottom_pane::ComposerGap)>,
          ) -> T,
      ) -> T {
@@ -76937,20 +76993,25 @@ index 0000000000000000000000000000000000000000..f6f77a995f3a06e516b465f0efc01d11
 +}
 diff --git a/codex-rs/core/tests/suite/provider_switch.rs b/codex-rs/core/tests/suite/provider_switch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a169fac6730
+index 0000000000000000000000000000000000000000..56d9c9365896a2f1be581fb623cc8f756aa7a8d3
 --- /dev/null
 +++ b/codex-rs/core/tests/suite/provider_switch.rs
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,786 @@
 +use anyhow::Result;
 +use codex_core::TurnInputRequest;
++use codex_core::config::Config;
 +use codex_features::Feature;
 +use codex_history::RolloutItem;
 +use codex_login::CodexAuth;
 +use codex_model_provider_info::ModelProviderInfo;
++use codex_protocol::protocol::CodexErrorInfo;
 +use codex_protocol::protocol::EventMsg;
++use codex_protocol::protocol::InternalSessionSource;
 +use codex_protocol::protocol::Op;
++use codex_protocol::protocol::SessionSource;
 +use codex_protocol::protocol::ThreadSettingsOverrides;
 +use codex_protocol::user_input::UserInput;
++use core_test_support::hooks::trust_discovered_hooks;
 +use core_test_support::responses::ev_assistant_message;
 +use core_test_support::responses::ev_completed;
 +use core_test_support::responses::ev_completed_with_tokens;
@@ -76959,6 +77020,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +use core_test_support::responses::ev_reasoning_item;
 +use core_test_support::responses::mount_response_sequence;
 +use core_test_support::responses::mount_sse_sequence;
++use core_test_support::responses::received_responses_requests;
 +use core_test_support::responses::sse;
 +use core_test_support::responses::sse_response;
 +use core_test_support::responses::start_mock_server;
@@ -77020,18 +77082,64 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    ])
 +}
 +
-+async fn turn(test: &TestCodex, text: &str) -> Result<()> {
++fn opaque_compaction(id: &str) -> String {
++    sse(vec![
++        json!({
++            "type": "response.output_item.done",
++            "item": {"type": "compaction", "encrypted_content": "OPENAI_ONLY_SUMMARY"},
++        }),
++        ev_completed(id),
++    ])
++}
++
++async fn turn(test: &TestCodex, text: &str) -> Result<Vec<EventMsg>> {
 +    test.codex
 +        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
 +            text: text.to_string(),
 +            text_elements: Vec::new(),
 +        }]))
 +        .await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
-+    Ok(())
++    events_until_turn_complete(test).await
++}
++
++fn gateway(server: &MockServer) -> impl FnOnce(&mut Config) + Send + 'static {
++    let base_url = format!("{}/v1", server.uri());
++    move |config| {
++        config.model_providers.insert(
++            config.model_provider_id.clone(),
++            config.model_provider.clone(),
++        );
++        config.model_provider_id = "gateway".to_string();
++        config.model_provider = ModelProviderInfo {
++            name: "gateway".to_string(),
++            base_url: Some(base_url),
++            request_max_retries: Some(0),
++            stream_max_retries: Some(0),
++            ..Default::default()
++        };
++        config
++            .model_providers
++            .insert("gateway".to_string(), config.model_provider.clone());
++        config.model = Some("gateway-model".to_string());
++    }
++}
++
++async fn compact(test: &TestCodex) -> Result<Vec<EventMsg>> {
++    test.codex.submit(Op::Compact).await?;
++    events_until_turn_complete(test).await
++}
++
++async fn events_until_turn_complete(test: &TestCodex) -> Result<Vec<EventMsg>> {
++    let mut events = Vec::new();
++    loop {
++        let event =
++            tokio::time::timeout(Duration::from_secs(20), test.codex.next_event()).await??;
++        let done = matches!(event.msg, EventMsg::TurnComplete(_));
++        events.push(event.msg);
++        if done {
++            return Ok(events);
++        }
++    }
 +}
 +
 +async fn switch(test: &TestCodex, provider: &str, model: &str) -> Result<()> {
@@ -77132,11 +77240,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    turn(&test, "turn one").await?;
 +    switch(&test, "switch_compact", "switch-compact-model").await?;
 +    turn(&test, "turn two").await?;
-+    test.codex.submit(Op::Compact).await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
++    compact(&test).await?;
 +
 +    let requests = other_log.requests();
 +    assert_eq!(requests.len(), 2);
@@ -77198,13 +77302,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    skip_if_no_network!(Ok(()));
 +    let startup = start_mock_server().await;
 +    let other = start_mock_server().await;
-+    let compaction = sse(vec![
-+        json!({
-+            "type": "response.output_item.done",
-+            "item": {"type": "compaction", "encrypted_content": "OPENAI_ONLY_SUMMARY"},
-+        }),
-+        ev_completed("a2"),
-+    ]);
++    let compaction = opaque_compaction("a2");
 +    let startup_log = mount_sse_sequence(
 +        &startup,
 +        vec![
@@ -77222,11 +77320,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +        .await?;
 +
 +    turn(&test, "turn one").await?;
-+    test.codex.submit(Op::Compact).await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
++    compact(&test).await?;
 +    switch(&test, "switch_summary", "switch-summary-model").await?;
 +    turn(&test, "turn two").await?;
 +
@@ -77241,6 +77335,230 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    let switched = other_requests[0].input();
 +    assert!(mentions(&switched, "PLAINTEXT_SUMMARY") && mentions(&switched, "turn two"));
 +    assert!(!mentions(&switched, "OPENAI_ONLY_SUMMARY"));
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn resume_on_another_provider_rewrites_the_compaction_as_plaintext() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![
++            reply("a1", "FIRST"),
++            opaque_compaction("a2"),
++            reply("a3", "PLAINTEXT_SUMMARY"),
++        ],
++    )
++    .await;
++    let other_log = mount_sse_sequence(&other, vec![reply("b1", "SECOND")]).await;
++    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing;
++    let test = test_codex().with_auth(auth()).build(&startup).await?;
++    let startup_model = test.session_configured.model.clone();
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &test)
++        .await?;
++    turn(&resumed, "turn two").await?;
++
++    let startup_requests = startup_log.requests();
++    assert_eq!(startup_requests.len(), 3);
++    assert_eq!(
++        startup_requests[2].body_json()["model"],
++        startup_model.as_str()
++    );
++    let other_requests = other_log.requests();
++    assert_eq!(other_requests.len(), 1);
++    assert_eq!(other_requests[0].body_json()["model"], "gateway-model");
++    let switched = other_requests[0].input();
++    assert!(mentions(&switched, "PLAINTEXT_SUMMARY") && mentions(&switched, "turn two"));
++    assert!(!mentions(&switched, "OPENAI_ONLY_SUMMARY"));
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn resume_without_the_compacting_provider_warns_that_the_summary_is_lost() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![reply("a1", "FIRST"), opaque_compaction("a2")],
++    )
++    .await;
++    let other_log =
++        mount_sse_sequence(&other, vec![reply("b1", "SECOND"), reply("b2", "THIRD")]).await;
++    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing;
++    let test = test_codex()
++        .with_auth(auth())
++        .with_config(|config| {
++            config.model_provider_id = "retired".to_string();
++            config
++                .model_providers
++                .insert("retired".to_string(), config.model_provider.clone());
++        })
++        .build(&startup)
++        .await?;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &test)
++        .await?;
++    let lost_summary = |events: Vec<EventMsg>| {
++        events
++            .iter()
++            .filter(|event| {
++                matches!(event, EventMsg::Warning(warning)
++                    if warning.message.contains("context compacted on retired"))
++            })
++            .count()
++    };
++    assert_eq!(lost_summary(turn(&resumed, "turn two").await?), 1);
++    assert_eq!(lost_summary(turn(&resumed, "turn three").await?), 0);
++
++    assert_eq!(startup_log.requests().len(), 2);
++    let other_requests = other_log.requests();
++    assert_eq!(other_requests.len(), 2);
++    assert!(!mentions(&other_requests[0].input(), "OPENAI_ONLY_SUMMARY"));
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn resume_after_a_failed_compaction_carry_stays_on_the_current_provider() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_response_sequence(
++        &startup,
++        vec![
++            sse_response(reply("a1", "FIRST")),
++            sse_response(opaque_compaction("a2")),
++            wiremock::ResponseTemplate::new(400),
++        ],
++    )
++    .await;
++    let other_log =
++        mount_sse_sequence(&other, vec![reply("b1", "SECOND"), reply("b2", "THIRD")]).await;
++    let auth = CodexAuth::create_dummy_chatgpt_auth_for_testing;
++    let test = test_codex().with_auth(auth()).build(&startup).await?;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &test)
++        .await?;
++    turn(&resumed, "turn two").await?;
++    let resumed = test_codex()
++        .with_auth(auth())
++        .with_config(gateway(&other))
++        .restart(&startup, &resumed)
++        .await?;
++    turn(&resumed, "turn three").await?;
++
++    assert_eq!(startup_log.requests().len(), 3);
++    assert_eq!(other_log.requests().len(), 2);
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn an_exhausted_budget_stops_the_turn_before_a_compaction_carry() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![
++            reply("a1", "FIRST"),
++            opaque_compaction("a2"),
++            sse(vec![
++                ev_assistant_message("a3-message", "OVERSPENT"),
++                ev_completed_with_tokens("a3", 1_000),
++            ]),
++        ],
++    )
++    .await;
++    let _provider = runtime_provider("carry_budget", "carry-budget-model", &other);
++    let test = test_codex()
++        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
++        .with_pre_build_hook(|home| {
++            let hooks = json!({"hooks": {"PreCompact": [{
++                "matcher": "auto",
++                "hooks": [{"type": "command", "command": "cat"}],
++            }]}});
++            std::fs::write(home.join("hooks.json"), hooks.to_string()).expect("write hooks.json");
++        })
++        .with_config(|config| {
++            trust_discovered_hooks(config);
++            config.rollout_budget = Some(super::rollout_budget::rollout_budget());
++        })
++        .build(&startup)
++        .await?;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    turn(&test, "turn two").await?;
++    switch(&test, "carry_budget", "carry-budget-model").await?;
++    let events = turn(&test, "turn three").await?;
++
++    assert!(events.iter().any(|event| matches!(
++        event,
++        EventMsg::Error(error)
++            if error.codex_error_info == Some(CodexErrorInfo::SessionBudgetExceeded)
++    )));
++    assert!(
++        !events
++            .iter()
++            .any(|event| matches!(event, EventMsg::HookStarted(_)))
++    );
++    assert_eq!(startup_log.requests().len(), 3);
++    assert_eq!(received_responses_requests(&other).await.len(), 0);
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn a_reviewer_with_a_fresh_parent_checkpoint_skips_the_compaction_carry() -> Result<()> {
++    skip_if_no_network!(Ok(()));
++    let startup = start_mock_server().await;
++    let other = start_mock_server().await;
++    let startup_log = mount_sse_sequence(
++        &startup,
++        vec![reply("a1", "FIRST"), opaque_compaction("a2")],
++    )
++    .await;
++    let other_log = mount_sse_sequence(&other, vec![reply("b1", "SECOND")]).await;
++    let _provider = runtime_provider("carry_reviewer", "carry-reviewer-model", &other);
++    let mut test = test_codex()
++        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
++        .build(&startup)
++        .await?;
++    let mut options = test.start_thread_options().await;
++    options.session_source = Some(SessionSource::Internal(InternalSessionSource::Guardian));
++    test.codex = test.thread_manager.start_thread(options).await?.thread;
++
++    turn(&test, "turn one").await?;
++    compact(&test).await?;
++    test.codex
++        .thread_extension_data()
++        .insert(codex_guardian_reviewer::CheckpointRecovery {
++            requested: Default::default(),
++            history_version: 0,
++            fresh_parent_checkpoint: true,
++        });
++    switch(&test, "carry_reviewer", "carry-reviewer-model").await?;
++    turn(&test, "turn two").await?;
++
++    assert_eq!(startup_log.requests().len(), 2);
++    assert_eq!(other_log.requests().len(), 1);
 +    Ok(())
 +}
 +
@@ -77284,13 +77602,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +    skip_if_no_network!(Ok(()));
 +    let startup = start_mock_server().await;
 +    let other = start_mock_server().await;
-+    let compaction = sse(vec![
-+        json!({
-+            "type": "response.output_item.done",
-+            "item": {"type": "compaction", "encrypted_content": "OPENAI_ONLY_SUMMARY"},
-+        }),
-+        ev_completed("a2"),
-+    ]);
++    let compaction = opaque_compaction("a2");
 +    let startup_log = mount_response_sequence(
 +        &startup,
 +        vec![
@@ -77309,11 +77621,7 @@ index 0000000000000000000000000000000000000000..2d2623eec0bcb1aeb9326f8827c73a16
 +        .await?;
 +
 +    turn(&test, "turn one").await?;
-+    test.codex.submit(Op::Compact).await?;
-+    wait_for_event(&test.codex, |event| {
-+        matches!(event, EventMsg::TurnComplete(_))
-+    })
-+    .await;
++    compact(&test).await?;
 +    switch(&test, "carry_failure", "carry-failure-model").await?;
 +    turn(&test, "turn two").await?;
 +    turn(&test, "turn three").await?;
@@ -87647,10 +87955,10 @@ index 0000000000000000000000000000000000000000..a9d6295b61dc55158f47ba02fc414b64
 +}
 diff --git a/codex-rs/ext/omd/src/lib.rs b/codex-rs/ext/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..909b621ad3bd393d22c2ecd615cd453bd3170125
+index 0000000000000000000000000000000000000000..2e4a14b23a5afaac67c93700b3f97f7758151ea3
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/lib.rs
-@@ -0,0 +1,870 @@
+@@ -0,0 +1,875 @@
 +mod accounting;
 +mod config;
 +mod contract;
@@ -88263,10 +88571,15 @@ index 0000000000000000000000000000000000000000..909b621ad3bd393d22c2ecd615cd453b
 +            .by_thread
 +            .lock()
 +            .map_err(|_| "account lock poisoned")?;
-+        if accounts.insert(thread.to_string(), account).is_some() {
-+            return Err("duplicate native thread enrollment".into());
++        match accounts.entry(thread.to_string()) {
++            std::collections::btree_map::Entry::Occupied(_) => {
++                Err("duplicate native thread enrollment".into())
++            }
++            std::collections::btree_map::Entry::Vacant(entry) => {
++                entry.insert(account);
++                Ok(())
++            }
 +        }
-+        Ok(())
 +    }
 +}
 +
@@ -91340,10 +91653,10 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..68fd13a58ec1830890ed0a3c7cd758edb10087fb
+index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c4d2fe676
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
-@@ -0,0 +1,3122 @@
+@@ -0,0 +1,3119 @@
 +pub(crate) mod access;
 +mod agents;
 +mod autonomy;
@@ -92310,17 +92623,14 @@ index 0000000000000000000000000000000000000000..68fd13a58ec1830890ed0a3c7cd758ed
 +        Box::pin(async move {
 +            let (status, changes, reason) = match changes {
 +                Ok(changes)
-+                    if changes.len() > 128
-+                        || changes
-+                            .iter()
-+                            .map(|change| change.path.len())
-+                            .sum::<usize>()
-+                            > 16_000 =>
++                    if expansion::over_batch_limit(
++                        changes.iter().map(|change| change.path.as_str()),
++                    ) =>
 +                {
 +                    (
 +                        "unavailable",
 +                        Vec::new(),
-+                        Some("workspace_change_batch_limit".to_owned()),
++                        Some(expansion::BATCH_LIMIT.to_owned()),
 +                    )
 +                }
 +                Ok(changes) if changes.is_empty() => return,
@@ -99592,10 +99902,10 @@ index 0000000000000000000000000000000000000000..508769308ff445e5868bbc76aed7e69a
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion.rs b/codex-rs/ext/omd/src/mods/expansion.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cdb67842b7623846806327cceba02980234d8ddc
+index 0000000000000000000000000000000000000000..d8cf578216d54c92f5410a23d7da3977b006b147
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion.rs
-@@ -0,0 +1,1078 @@
+@@ -0,0 +1,1080 @@
 +mod activity;
 +mod approvals;
 +mod delivery;
@@ -99610,8 +99920,10 @@ index 0000000000000000000000000000000000000000..cdb67842b7623846806327cceba02980
 +use std::collections::BTreeSet;
 +use std::sync::atomic::AtomicU64;
 +
++pub(super) use activity::BATCH_LIMIT;
 +pub(super) use activity::command_ended;
 +pub(super) use activity::files;
++pub(super) use activity::over_batch_limit;
 +pub(super) use activity::resume_payload;
 +pub(super) use activity::tool_finished;
 +pub(super) use activity::tool_started;
@@ -100676,10 +100988,10 @@ index 0000000000000000000000000000000000000000..cdb67842b7623846806327cceba02980
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/mods/expansion/activity.rs b/codex-rs/ext/omd/src/mods/expansion/activity.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4128b518b
+index 0000000000000000000000000000000000000000..f243ce8b9b797ced941332cdb6cdb85370fc48eb
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/activity.rs
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,400 @@
 +use super::*;
 +use codex_omd::turn_activity::ActivityRecord;
 +use codex_omd::turn_activity::TurnActivityLog;
@@ -100908,7 +101220,16 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +    });
 +}
 +
-+pub(in crate::mods) const MAX_CHANGES: usize = 128;
++const MAX_CHANGES: usize = 128;
++const MAX_CHANGE_BYTES: usize = 16_000;
++pub(in crate::mods) const BATCH_LIMIT: &str = "workspace_change_batch_limit";
++
++pub(in crate::mods) fn over_batch_limit<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
++    let (count, bytes) = paths.into_iter().fold((0, 0), |(count, bytes), path| {
++        (count + 1, bytes + path.len())
++    });
++    count > MAX_CHANGES || bytes > MAX_CHANGE_BYTES
++}
 +
 +pub(in crate::mods) fn visible_paths(
 +    root: &std::path::Path,
@@ -100921,7 +101242,7 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +        .into_iter()
 +        .filter(|path| include_ignored || !filter.ignored(root, path))
 +        .filter(|path| readable(&root.join(path)))
-+        .take(MAX_CHANGES)
++        .take(MAX_CHANGES + 1)
 +        .collect()
 +}
 +
@@ -100939,30 +101260,45 @@ index 0000000000000000000000000000000000000000..2a1a87d98c4b8befabfae8e059878cf4
 +pub(in crate::mods) async fn external_changes(
 +    core: &Core,
 +    lead: &Lead,
-+    paths: &[String],
++    git: Vec<String>,
++    paths: Vec<String>,
 +    include_ignored: bool,
-+) -> Vec<Value> {
-+    let Ok(authority) = crate::workspace_operations::WorkspaceAuthority::for_lead(lead).await
-+    else {
-+        return Vec::new();
++) -> Result<Vec<Value>, &'static str> {
++    let authority = if paths.is_empty() {
++        None
++    } else {
++        crate::workspace_operations::WorkspaceAuthority::for_lead(lead)
++            .await
++            .ok()
 +    };
 +    let root = lead.host.repository.clone();
-+    let paths = paths.to_vec();
-+    let changes = tokio::task::spawn_blocking(move || {
-+        visible_paths(&root, paths, include_ignored, |path| {
-+            authority.readable(path)
-+        })
-+        .into_iter()
-+        .map(|path| {
-+            let after = file_hash(&root, &path);
++    let (mut changes, external) = tokio::task::spawn_blocking(move || {
++        let visible = authority.map_or_else(Vec::new, |authority| {
++            visible_paths(&root, paths, include_ignored, |path| {
++                authority.readable(path)
++            })
++        });
++        if over_batch_limit(git.iter().chain(&visible).map(String::as_str)) {
++            return Err(BATCH_LIMIT);
++        }
++        let change = |path: String, after: Option<String>| {
 +            json!({"path": path, "before": null, "after": after})
-+        })
-+        .collect::<Vec<_>>()
++        };
++        let external = visible
++            .into_iter()
++            .map(|path| {
++                let after = file_hash(&root, &path);
++                change(path, after)
++            })
++            .collect::<Vec<_>>();
++        let git = git.into_iter().map(|path| change(path, None));
++        Ok((git.collect::<Vec<_>>(), external))
 +    })
 +    .await
-+    .unwrap_or_default();
-+    files(core, lead, &changes, "external");
-+    changes
++    .unwrap_or_else(|_| Ok(Default::default()))?;
++    files(core, lead, &external, "external");
++    changes.extend(external);
++    Ok(changes)
 +}
 +
 +pub(in crate::mods) async fn read(
@@ -101400,10 +101736,10 @@ index 0000000000000000000000000000000000000000..16148de055bbafdf7580c37fbe5e6589
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/delivery.rs b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284bb253cd4
+index 0000000000000000000000000000000000000000..80fc59db5d26a6349505311101ca7d681b41693c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,797 @@
 +use super::*;
 +use crate::managed_process::ProcessNotice;
 +
@@ -101493,12 +101829,12 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +            && include_ignored == last_include_ignored
 +            && owner == last_owner
 +            && watch == last_watch
-+            && last_paths.len()
-+                + paths
++            && !super::activity::over_batch_limit(
++                last_paths
 +                    .iter()
-+                    .filter(|path| !last_paths.contains(path))
-+                    .count()
-+                <= super::activity::MAX_CHANGES
++                    .chain(paths.iter().filter(|path| !last_paths.contains(path)))
++                    .map(String::as_str),
++            )
 +        {
 +            for path in paths {
 +                if !last_paths.contains(path) {
@@ -101773,25 +102109,16 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +            let (git, paths): (Vec<String>, Vec<String>) = paths
 +                .into_iter()
 +                .partition(|path| path.starts_with(".git/"));
-+            let mut changes: Vec<Value> = git
-+                .into_iter()
-+                .take(super::activity::MAX_CHANGES)
-+                .map(|path| json!({"path": path, "before": null, "after": null}))
-+                .collect();
-+            if !paths.is_empty() {
-+                let room = super::activity::MAX_CHANGES - changes.len();
-+                changes.extend(
-+                    super::activity::external_changes(core, &lead, &paths, include_ignored)
-+                        .await
-+                        .into_iter()
-+                        .take(room),
-+                );
-+            }
-+            if changes.is_empty() {
-+                return;
-+            }
++            let (status, changes, reason) =
++                match super::activity::external_changes(core, &lead, git, paths, include_ignored)
++                    .await
++                {
++                    Ok(changes) if changes.is_empty() => return,
++                    Ok(changes) => ("observed", changes, None),
++                    Err(reason) => ("unavailable", Vec::new(), Some(reason)),
++                };
 +            let payload = json!({"repository": lead.host.repository, "source": "external",
-+                "call_id": null, "watch_id": watch, "changes": changes, "status": "observed", "reason": null});
++                "call_id": null, "watch_id": watch, "changes": changes, "status": status, "reason": reason});
 +            invoke_one(core, &lead, owner, "workspace_change", payload).await;
 +        }
 +        Pending::Broadcast { event, payload } => {
@@ -101989,6 +102316,7 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +        .watch(
 +            caller.id,
 +            caller.source,
++            &lead.thread.to_string(),
 +            &input.paths,
 +            input.recursive,
 +            input.git,
@@ -102161,6 +102489,11 @@ index 0000000000000000000000000000000000000000..d8e75d3bf4b1e74c3e8127f5b98fa284
 +
 +pub(in crate::mods) fn release_thread(core: &Core, thread: ThreadId) {
 +    clear_timers(core, Some(thread), None);
++    if let Ok(watches) = core.expansion.watches.lock()
++        && let Some(watches) = watches.as_ref()
++    {
++        watches.release_thread(&thread.to_string());
++    }
 +    if let Ok(runtime) = core.runtime.lock() {
 +        runtime.release_thread_activations(&thread.to_string());
 +    }
@@ -102927,10 +103260,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a55a0e1549c34629b4409c9ccfa3fa210b6a43f
+index 0000000000000000000000000000000000000000..98318bfb50128f627e9ee420d36dd154b09a3cfa
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,7965 @@
+@@ -0,0 +1,8068 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
@@ -105524,6 +105857,96 @@ index 0000000000000000000000000000000000000000..7a55a0e1549c34629b4409c9ccfa3fa2
 +    let pending = state.pending.lock().unwrap();
 +    assert_eq!(pending.len(), 2);
 +    assert!(matches!(&pending[0], delivery::Pending::Watch { paths, .. } if paths.len() == 100));
++    drop(pending);
++    for batch in ["a", "b"] {
++        delivery::push(
++            &state,
++            delivery::Pending::Watch {
++                thread,
++                owner: "a".into(),
++                watch: "w".into(),
++                paths: (0..60)
++                    .map(|index| format!("{batch}{index:0>140}"))
++                    .collect(),
++                include_ignored: false,
++            },
++        );
++    }
++    assert_eq!(state.pending.lock().unwrap().len(), 4);
++}
++
++#[tokio::test(flavor = "multi_thread")]
++async fn watch_batches_past_the_limit_arrive_as_unavailable() {
++    let Some(mut fixture) = fixture(&[Package {
++        id: "observer",
++        capabilities: &["events", "store", "commands", "fs.read"],
++        manifest: Value::Null,
++        source: "export default api => { api.on('workspace_change', e => api.state.set([e.status, e.reason, e.changes.length])); api.command('seen', () => api.state.get()); }",
++    }]) else {
++        return;
++    };
++    let _manager = attach_thread(&mut fixture).await;
++    let (core, lead) = (&fixture.core, &fixture.lead);
++    core.expansion.thread_started(lead);
++    std::fs::write(lead.host.repository.join(".gitignore"), "ignored/\n").unwrap();
++    let files = |count: usize| (0..count).map(|index| format!("{index}.txt"));
++    let git = || std::iter::once(".git/HEAD".to_owned());
++    let ignored = (0..9).map(|index| format!("ignored/{index}.txt"));
++    let long = (0..100).map(|index| format!("{index:0>200}"));
++    let observed = json!(["observed", null, 128]);
++    let unavailable = json!(["unavailable", "workspace_change_batch_limit", 0]);
++    for (paths, expected) in [
++        (files(128).chain(ignored).collect::<Vec<_>>(), &observed),
++        (files(129).collect(), &unavailable),
++        (git().chain(files(127)).collect(), &observed),
++        (git().chain(files(128)).collect(), &unavailable),
++        (long.collect(), &unavailable),
++    ] {
++        delivery::push(
++            &core.expansion,
++            delivery::Pending::Watch {
++                thread: lead.thread,
++                owner: "observer".into(),
++                watch: "w".into(),
++                paths,
++                include_ignored: false,
++            },
++        );
++        delivery::deliver(core).await;
++        let _thread = codex_omd::StateThread::enter(Some(lead.thread.to_string()));
++        assert_eq!(command(core, "observer", "seen"), *expected);
++    }
++}
++
++#[tokio::test(flavor = "multi_thread")]
++async fn a_threads_watches_end_with_it_unless_another_thread_took_them_over() {
++    let Some(fixture) = fixture(&[]) else {
++        return;
++    };
++    let (core, caller) = (&fixture.core, caller(&fixture.core, "m"));
++    core.expansion.core.set(Arc::downgrade(core)).unwrap();
++    let watch = |thread: ThreadId, arguments: Value| {
++        let lead = Lead {
++            thread,
++            ..fixture.lead.clone()
++        };
++        delivery::watch(core, &lead, &caller, arguments).unwrap()["watch_id"].clone()
++    };
++    let stopped = |id: &Value| {
++        delivery::unwatch(core, "m", &json!({"watch_id": id})).unwrap()["stopped"] == true
++    };
++    let (first, second) = (ThreadId::new(), ThreadId::new());
++    let unkeyed = watch(first, json!({"paths": ["."]}));
++    watch(first, json!({"paths": ["."], "key": "k"}));
++    let taken = watch(second, json!({"paths": ["."], "key": "k"}));
++    delivery::release_thread(core, first);
++    assert!(!stopped(&unkeyed));
++    assert!(stopped(&taken));
++    for _ in 0..=codex_omd::mod_limits::ModLimits::default().watches_per_mod {
++        let thread = ThreadId::new();
++        watch(thread, json!({"paths": ["."]}));
++        delivery::release_thread(core, thread);
++    }
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -106568,6 +106991,19 @@ index 0000000000000000000000000000000000000000..7a55a0e1549c34629b4409c9ccfa3fa2
 +            None,
 +        )
 +        .unwrap();
++    let (host, thread) = (&fixture.lead.host, fixture.lead.thread);
++    let duplicate = host.open_session(ThreadId::new(), false).unwrap();
++    assert!(
++        host.enroll(thread, &duplicate, "lead", Some(&granted), None)
++            .is_err()
++    );
++    assert!(
++        Arc::ptr_eq(
++            &host.accounts.by_thread.lock().unwrap()[&thread.to_string()].task,
++            &fixture.lead.session.task
++        ),
++        "a refused duplicate leaves the running thread's account in place"
++    );
 +    assert_eq!(
 +        refused(spawn_model("lead", Some("provider-worker-other")).await),
 +        "agent_model_requires_provider_lead_route",
@@ -117736,10 +118172,10 @@ index 0000000000000000000000000000000000000000..ebcfe621c33df54eb86fd08250e2759a
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_watch.rs b/codex-rs/ext/omd/src/workspace_watch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d9171956f329
+index 0000000000000000000000000000000000000000..2fe97ff5e4e32f89956b7335674e95b440f50625
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_watch.rs
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,308 @@
 +use codex_file_watcher::DebouncedWatchReceiver;
 +use codex_file_watcher::FileWatcher;
 +use codex_file_watcher::WatchPath;
@@ -117759,6 +118195,7 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +
 +struct Watch {
 +    source: String,
++    thread: String,
 +    key: Option<(String, String)>,
 +    _registration: WatchRegistration,
 +    task: tokio::task::JoinHandle<()>,
@@ -117897,6 +118334,7 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +        &self,
 +        owner: &str,
 +        source: &str,
++        thread: &str,
 +        paths: &[String],
 +        recursive: bool,
 +        git: bool,
@@ -118000,6 +118438,7 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +            (owner.to_owned(), id.clone()),
 +            Watch {
 +                source: source.to_owned(),
++                thread: thread.to_owned(),
 +                key: key.map(|(key, shape)| (key.to_owned(), shape.to_owned())),
 +                _registration: registration,
 +                task,
@@ -118027,6 +118466,12 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +        }
 +    }
 +
++    pub(crate) fn release_thread(&self, thread: &str) {
++        if let Ok(mut watches) = self.watches.lock() {
++            watches.retain(|_, watch| watch.thread != thread);
++        }
++    }
++
 +    pub(crate) fn unwatch_all(&self, owner: &str) -> usize {
 +        self.watches.lock().map_or(0, |mut watches| {
 +            let before = watches.len();
@@ -118041,10 +118486,10 @@ index 0000000000000000000000000000000000000000..a41e12fab75f176ec1ede4a2bca6d917
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/workspace_watch_tests.rs b/codex-rs/ext/omd/src/workspace_watch_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90a33406c8
+index 0000000000000000000000000000000000000000..b1a784ce8ac061bc68bb86a8706b8b5501e6246b
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_watch_tests.rs
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,580 @@
 +use super::*;
 +use std::collections::BTreeMap;
 +use std::sync::mpsc;
@@ -118097,6 +118542,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &[".".to_owned()],
 +                false,
 +                false,
@@ -118119,6 +118565,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &["src".to_owned()],
 +            true,
 +            false,
@@ -118160,6 +118607,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +                .watch(
 +                    "m",
 +                    "sha",
++                    "t",
 +                    &[path.to_owned()],
 +                    false,
 +                    false,
@@ -118177,6 +118625,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -118189,7 +118638,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    let (sink, _rx) = channel_sink();
 +    assert!(
 +        watches
-+            .watch("m", "sha", &[], false, false, None, None, sink)
++            .watch("m", "sha", "t", &[], false, false, None, None, sink)
 +            .is_err()
 +    );
 +}
@@ -118203,6 +118652,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -118218,6 +118668,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "m",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -118232,6 +118683,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +            .watch(
 +                "other",
 +                "sha",
++                "t",
 +                &["src".to_owned()],
 +                false,
 +                false,
@@ -118256,6 +118708,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        watches.watch(
 +            "m",
 +            "sha",
++            "t",
 +            &["src".to_owned()],
 +            false,
 +            false,
@@ -118290,6 +118743,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &["src".to_owned()],
 +            true,
 +            true,
@@ -118340,7 +118794,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    .unwrap();
 +    let (sink, _rx) = channel_sink();
 +    let error = watches
-+        .watch("m", "sha", &[".".to_owned()], true, true, None, None, sink)
++        .watch(
++            "m",
++            "sha",
++            "t",
++            &[".".to_owned()],
++            true,
++            true,
++            None,
++            None,
++            sink,
++        )
 +        .unwrap_err();
 +    assert_eq!(error.to_string(), "watch_git_unavailable");
 +}
@@ -118373,6 +118837,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &[".".to_owned()],
 +            true,
 +            true,
@@ -118409,7 +118874,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    let (sink, _rx) = channel_sink();
 +    assert_eq!(
 +        watches
-+            .watch("n", "sha", &[".".to_owned()], true, true, None, None, sink)
++            .watch(
++                "n",
++                "sha",
++                "t",
++                &[".".to_owned()],
++                true,
++                true,
++                None,
++                None,
++                sink
++            )
 +            .unwrap_err()
 +            .to_string(),
 +        "watch_git_unavailable"
@@ -118475,6 +118950,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &[".".to_owned()],
 +            true,
 +            true,
@@ -118501,7 +118977,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +    let (sink, _rx) = channel_sink();
 +    assert_eq!(
 +        watches
-+            .watch("n", "sha", &[".".to_owned()], true, true, None, None, sink)
++            .watch(
++                "n",
++                "sha",
++                "t",
++                &[".".to_owned()],
++                true,
++                true,
++                None,
++                None,
++                sink
++            )
 +            .unwrap_err()
 +            .to_string(),
 +        "watch_git_unavailable"
@@ -118519,7 +119005,17 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        let (sink, _rx) = channel_sink();
 +        assert_eq!(
 +            watches
-+                .watch("o", "sha", &[".".to_owned()], true, true, None, None, sink)
++                .watch(
++                    "o",
++                    "sha",
++                    "t",
++                    &[".".to_owned()],
++                    true,
++                    true,
++                    None,
++                    None,
++                    sink
++                )
 +                .unwrap_err()
 +                .to_string(),
 +            "watch_git_unavailable",
@@ -118552,6 +119048,7 @@ index 0000000000000000000000000000000000000000..92f5625959a8708e0543f71e33ff6d90
 +        .watch(
 +            "m",
 +            "sha",
++            "t",
 +            &[".".to_owned()],
 +            true,
 +            true,
@@ -120108,10 +120605,11 @@ index 0000000000000000000000000000000000000000..cc3fc4ce146003349ea5227a4a9d5264
 +  }, serve, base, component: step };
 diff --git a/codex-rs/omd/runner/src/crypto.rs b/codex-rs/omd/runner/src/crypto.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2fe754e7e8
+index 0000000000000000000000000000000000000000..7bfa20a44a05cd217c081f670ecfa1d2c48fbb5b
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/crypto.rs
-@@ -0,0 +1,2093 @@
+@@ -0,0 +1,2164 @@
++use crate::wipe;
 +use aws_lc_rs::aead;
 +use aws_lc_rs::agreement;
 +use aws_lc_rs::cipher;
@@ -120309,6 +120807,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    let outcome = serde_json::from_str::<Vec<Value>>(&payload)
 +        .or_else(|error| fail("TypeError", error.to_string()))
 +        .and_then(|arguments| call(&name, &arguments));
++    wipe::clear_stack();
 +    let reply = match outcome {
 +        Ok(value) => json!({ "value": value }),
 +        Err((name, message)) => json!({ "error": [name, message] }),
@@ -120324,6 +120823,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    arguments.get(index).unwrap_or(&Value::Null)
 +}
 +
++#[inline(never)]
 +fn call(name: &str, arguments: &[Value]) -> Outcome<Value> {
 +    let at = |index| argument(arguments, index);
 +    match name {
@@ -120555,6 +121055,14 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        }
 +    }
 +
++    fn jwk_alg(self) -> &'static str {
++        match self {
++            Curve::P256 => "ES256",
++            Curve::P384 => "ES384",
++            Curve::P521 => "ES512",
++        }
++    }
++
 +    fn oid(self) -> &'static [u8] {
 +        match self {
 +            Curve::P256 => &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
@@ -120618,9 +121126,22 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    json!({ "name": "HMAC", "hash": { "name": hash }, "length": length })
 +}
 +
++fn modulus_bits(n: &[u8]) -> usize {
++    n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize)
++}
++
++fn supported_rsa(n: &[u8], e: &[u8]) -> Outcome<()> {
++    if !(2048..=8192).contains(&modulus_bits(n)) || e != [1, 0, 1] {
++        return fail(
++            "NotSupportedError",
++            "RSA keys must be 2048 to 8192 bits with exponent 65537",
++        );
++    }
++    Ok(())
++}
++
 +fn rsa_algorithm(name: &str, n: &[u8], e: &[u8], hash: &str) -> Value {
-+    let bits = n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize);
-+    json!({ "name": name, "modulusLength": bits, "publicExponent": { "$bytes": latin1(e), "view": true },
++    json!({ "name": name, "modulusLength": modulus_bits(n), "publicExponent": { "$bytes": latin1(e), "view": true },
 +        "hash": { "name": hash } })
 +}
 +
@@ -120902,12 +121423,16 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    encoded
 +}
 +
-+fn integer(value: &[u8]) -> Vec<u8> {
-+    let trimmed: Vec<u8> = value
++fn trimmed(value: &[u8]) -> Vec<u8> {
++    value
 +        .iter()
 +        .copied()
 +        .skip_while(|byte| *byte == 0)
-+        .collect();
++        .collect()
++}
++
++fn integer(value: &[u8]) -> Vec<u8> {
++    let trimmed = trimmed(value);
 +    let mut contents = if trimmed.first().is_some_and(|byte| byte & 0x80 != 0) {
 +        vec![0]
 +    } else {
@@ -121009,13 +121534,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        let (0x02, value, rest) = element(fields)? else {
 +            return fail("DataError", "Invalid keyData");
 +        };
-+        parts.push(
-+            value
-+                .iter()
-+                .copied()
-+                .skip_while(|byte| *byte == 0)
-+                .collect(),
-+        );
++        parts.push(trimmed(value));
 +        fields = rest;
 +    }
 +    if parts.len() < 9 {
@@ -121064,10 +121583,39 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        if !input.is_object() {
 +            return fail("DataError", "Invalid keyData");
 +        }
++        let kind = if input["d"].is_null() {
++            "public"
++        } else {
++            "private"
++        };
++        checked(name, kind, usages)?;
 +        if input["ext"] == false && extractable {
 +            return fail(
 +                "DataError",
 +                "JWK \"ext\" member was false and extractable is true",
++            );
++        }
++        let intended = match name {
++            "HMAC" | "ECDSA" | "Ed25519" | "RSASSA-PKCS1-v1_5" | "RSA-PSS" => "sig",
++            _ => "enc",
++        };
++        if !usages.is_empty() && !input["use"].is_null() && input["use"] != intended {
++            return fail("DataError", "JWK \"use\" does not match the algorithm");
++        }
++        let operations = &input["key_ops"];
++        let permitted = operations.as_array().is_some_and(|listed| {
++            listed
++                .iter()
++                .enumerate()
++                .all(|(index, known)| known.is_string() && !listed[..index].contains(known))
++                && usages
++                    .iter()
++                    .all(|usage| listed.iter().any(|known| known == usage))
++        });
++        if !operations.is_null() && !permitted {
++            return fail(
++                "DataError",
++                "JWK \"key_ops\" is invalid or does not allow the requested usages",
 +            );
 +        }
 +        Ok(input)
@@ -121245,6 +121793,9 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +            if jwk["kty"] != "EC" || jwk["crv"] != curve.name() {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if name == "ECDSA" && !jwk["alg"].is_null() && jwk["alg"] != curve.jwk_alg() {
++                return fail("DataError", "JWK alg does not match the curve");
++            }
 +            let mut public = vec![4];
 +            public.extend(padded(&from_base64url(&jwk["x"])?, curve.scalar()));
 +            public.extend(padded(&from_base64url(&jwk["y"])?, curve.scalar()));
@@ -121338,6 +121889,13 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +            if jwk["kty"] != "OKP" || jwk["crv"] != name {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if curve == Okp::Ed25519
++                && !jwk["alg"].is_null()
++                && jwk["alg"] != "Ed25519"
++                && jwk["alg"] != "EdDSA"
++            {
++                return fail("DataError", "JWK alg does not match the algorithm");
++            }
 +            let public = from_base64url(&jwk["x"])?;
 +            if jwk["d"].is_null() {
 +                return public_key(public);
@@ -121378,6 +121936,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    usages: &[String],
 +) -> Outcome<Key> {
 +    let public_key = |n: Vec<u8>, e: Vec<u8>| -> Outcome<Key> {
++        supported_rsa(&n, &e)?;
 +        Ok(Key {
 +            kind: "public",
 +            algorithm: rsa_algorithm(name, &n, &e, hash),
@@ -121423,7 +121982,12 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +                parsed.exponent().big_endian_without_leading_zero().to_vec(),
 +            )
 +        }
-+        "pkcs8" => private_key(&bytes(input)?),
++        "pkcs8" => {
++            let pkcs8 = bytes(input)?;
++            let parts = rsa_private_parts(&pkcs8)?;
++            supported_rsa(&parts[1], &parts[2])?;
++            private_key(&pkcs8)
++        }
 +        "jwk" => {
 +            let jwk = jwk()?;
 +            if jwk["kty"] != "RSA" {
@@ -121433,10 +121997,14 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +                return fail("DataError", "JWK alg does not match the algorithm");
 +            }
 +            let field = |name: &str| from_base64url(&jwk[name]);
-+            let (n, e) = (field("n")?, field("e")?);
++            let (n, e) = (trimmed(&field("n")?), trimmed(&field("e")?));
++            if n.is_empty() || e.is_empty() {
++                return fail("DataError", "Invalid keyData");
++            }
 +            if jwk["d"].is_null() {
 +                return public_key(n, e);
 +            }
++            supported_rsa(&n, &e)?;
 +            let parts = ["d", "p", "q", "dp", "dq", "qi"].map(field);
 +            let [d, p, q, dp, dq, qi] = parts;
 +            let components = rsa::KeyPairComponents {
@@ -122238,11 +122806,12 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb3b610af1
+index 0000000000000000000000000000000000000000..43270ff6be8e1bf29c7d63ecd42b907b16464a77
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1270 @@
+@@ -0,0 +1,1281 @@
 +mod crypto;
++mod wipe;
 +
 +use serde_json::Map;
 +use serde_json::Value;
@@ -122265,8 +122834,17 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +    target_env = "musl",
 +    any(target_arch = "x86_64", target_arch = "aarch64")
 +))]
++use tikv_jemallocator::Jemalloc as Heap;
++
++#[cfg(not(all(
++    target_os = "linux",
++    target_env = "musl",
++    any(target_arch = "x86_64", target_arch = "aarch64")
++)))]
++use std::alloc::System as Heap;
++
 +#[global_allocator]
-+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++static ALLOCATOR: wipe::Wiping<Heap> = wipe::Wiping(Heap);
 +
 +const BOOTSTRAP: &str = include_str!("bootstrap.js");
 +const DISPATCH: &str = include_str!("dispatch.js");
@@ -123270,6 +123848,7 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +        .as_array()
 +        .is_some_and(|names| names.iter().any(|name| name == "crypto"))
 +    {
++        wipe::enable();
 +        let bridge = crypto::bridge(scope);
 +        set(scope, global, "__crypto", bridge.into());
 +    }
@@ -123526,6 +124105,115 @@ index 0000000000000000000000000000000000000000..07d0b885e614844925ff3cf47da03d76
 +  if (omd.calls.length < omd.request.receipts.length) throw new Error('host_call_replay_diverged');
 +  return JSON.stringify({ registrations: omd.echo(), state: omd.state(), ...omd.ui(), value, calls: omd.calls, updates: omd.updates });
 +};
+diff --git a/codex-rs/omd/runner/src/wipe.rs b/codex-rs/omd/runner/src/wipe.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f8e1b8e8c864f425f50c55d109f5330decbaab6
+--- /dev/null
++++ b/codex-rs/omd/runner/src/wipe.rs
+@@ -0,0 +1,103 @@
++use std::alloc::GlobalAlloc;
++use std::alloc::Layout;
++use std::sync::atomic::AtomicBool;
++use std::sync::atomic::Ordering::Relaxed;
++
++static ENABLED: AtomicBool = AtomicBool::new(false);
++
++pub fn enable() {
++    ENABLED.store(true, Relaxed);
++}
++
++/// Zeroes `size` bytes in a way the compiler can't drop, even when nothing reads them again.
++unsafe fn clear(memory: *mut u8, size: usize) {
++    unsafe {
++        memory.write_bytes(0, size);
++        std::arch::asm!("/* {0} */", in(reg) memory, options(nostack, preserves_flags));
++    }
++}
++
++/// Clears the stack below the caller, where returned crypto calls leave copies of key schedules.
++#[inline(never)]
++pub fn clear_stack() {
++    let mut below = std::mem::MaybeUninit::<[u8; 65_536]>::uninit();
++    // SAFETY: the buffer is this frame's own memory.
++    unsafe { clear(below.as_mut_ptr().cast(), 65_536) };
++}
++
++/// Clears heap memory as it is freed once enabled, so a reused runner keeps no native copy of an earlier callback's keys.
++pub struct Wiping<A>(pub A);
++
++// SAFETY: every method forwards to the inner allocator with the caller's own guarantees.
++unsafe impl<A: GlobalAlloc> GlobalAlloc for Wiping<A> {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        unsafe { self.0.alloc(layout) }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        unsafe { self.0.alloc_zeroed(layout) }
++    }
++
++    unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
++        if ENABLED.load(Relaxed) {
++            unsafe { clear(memory, layout.size()) };
++        }
++        unsafe { self.0.dealloc(memory, layout) }
++    }
++
++    unsafe fn realloc(&self, memory: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        if !ENABLED.load(Relaxed) {
++            return unsafe { self.0.realloc(memory, layout, size) };
++        }
++        unsafe {
++            let moved = self.alloc(Layout::from_size_align_unchecked(size, layout.align()));
++            if !moved.is_null() {
++                moved.copy_from_nonoverlapping(memory, layout.size().min(size));
++                self.dealloc(memory, layout);
++            }
++            moved
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::alloc::System;
++    use std::sync::atomic::AtomicUsize;
++
++    static CLEARED: AtomicUsize = AtomicUsize::new(0);
++
++    struct Checked;
++
++    unsafe impl GlobalAlloc for Checked {
++        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++            unsafe { System.alloc(layout) }
++        }
++
++        unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
++            let freed = unsafe { std::slice::from_raw_parts(memory, layout.size()) };
++            if freed.iter().all(|byte| *byte == 0) {
++                CLEARED.fetch_add(1, Relaxed);
++            }
++            unsafe { System.dealloc(memory, layout) }
++        }
++    }
++
++    #[test]
++    fn freed_and_moved_memory_is_cleared() {
++        enable();
++        let heap = Wiping(Checked);
++        let layout = Layout::array::<u8>(32).unwrap();
++        unsafe {
++            let first = heap.alloc(layout);
++            first.write_bytes(7, 32);
++            let moved = heap.realloc(first, layout, 64);
++            assert_eq!(CLEARED.load(Relaxed), 1);
++            assert_eq!(std::slice::from_raw_parts(moved, 32), [7; 32]);
++            moved.write_bytes(7, 64);
++            heap.dealloc(moved, Layout::array::<u8>(64).unwrap());
++        }
++        assert_eq!(CLEARED.load(Relaxed), 2);
++    }
++}
 diff --git a/codex-rs/omd/sandbox/Cargo.toml b/codex-rs/omd/sandbox/Cargo.toml
 new file mode 100644
 index 0000000000000000000000000000000000000000..6e28e7accb9887578dd211c1d9d05bdb8ad87ee7
@@ -145562,10 +146250,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401fd7530746
+index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706ffe221d03
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7544 @@
+@@ -0,0 +1,7545 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -151885,6 +152573,7 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +                let message = error.to_string();
 +                if ![
 +                    "state_conflict",
++                    "store_busy",
 +                    "state_thread_unavailable",
 +                    "state_checkout_unavailable",
 +                    "callback_cancelled",
@@ -154382,10 +155071,10 @@ index 0000000000000000000000000000000000000000..82d718637578ef6b3e3ce11bc5a48ff9
 +}
 diff --git a/codex-rs/omd/src/mods/bridge.rs b/codex-rs/omd/src/mods/bridge.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470e9cdeff6
+index 0000000000000000000000000000000000000000..d42483d085f63091bd998c5824a3a548b4af3239
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/bridge.rs
-@@ -0,0 +1,612 @@
+@@ -0,0 +1,593 @@
 +use super::*;
 +use std::time::Duration;
 +use std::time::Instant;
@@ -154736,34 +155425,30 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +    });
 +    request.invocation["activation_id"] = json!(loaded.session_key);
 +    request.invocation["session_activation"] = json!(session.is_some());
-+    let warm = (session.is_some() || render || component || loaded.package.environment.is_empty())
-+        .then(|| {
-+            request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
-+            request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
-+            if let Some(key) = session {
-+                return key.clone();
++    request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
++    request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
++    let warm = if let Some(key) = session {
++        key.clone()
++    } else if component {
++        let instance = request["payload"]["instance"].as_str().unwrap_or(name);
++        component_key(&loaded.package.id, instance, identity)
++    } else if render {
++        let mut key = Sha256::new();
++        key.update(identity);
++        key.update("state");
++        key.update(request.state.to_string());
++        key.update("ui_state");
++        key.update(request.ui_state.to_string());
++        for (field, value) in request.invocation.as_object().into_iter().flatten() {
++            if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
++                key.update(field);
++                key.update(value.to_string());
 +            }
-+            if component {
-+                let instance = request["payload"]["instance"].as_str().unwrap_or(name);
-+                return component_key(&loaded.package.id, instance, identity);
-+            }
-+            if !render {
-+                return format!("runner:{identity}");
-+            }
-+            let mut key = Sha256::new();
-+            key.update(identity);
-+            key.update("state");
-+            key.update(request.state.to_string());
-+            key.update("ui_state");
-+            key.update(request.ui_state.to_string());
-+            for (field, value) in request.invocation.as_object().into_iter().flatten() {
-+                if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
-+                    key.update(field);
-+                    key.update(value.to_string());
-+                }
-+            }
-+            format!("runner:{:x}", key.finalize())
-+        });
++        }
++        format!("runner:{:x}", key.finalize())
++    } else {
++        format!("runner:{identity}")
++    };
 +    let started = Instant::now();
 +    let budget = Duration::from_millis(loaded.package.hook_budget_ms);
 +    if event == "history" {
@@ -154839,32 +155524,21 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +                .is_ok_and(|registrations| registrations == *loaded.registrations)
 +    };
 +    let mut inspected = None;
-+    let evaluated = match &warm {
-+        Some(key) => process::evaluate_warm(
-+            key,
-+            &request,
-+            loaded.code_cache.as_deref(),
-+            budget,
-+            active,
-+            if event == "inspect" {
-+                process::Retention::Inspection(&mut inspected)
-+            } else {
-+                process::Retention::Callback(&registered)
-+            },
-+            &mut answer,
-+        ),
-+        None => process::evaluate(
-+            &request,
-+            loaded.code_cache.as_deref(),
-+            budget,
-+            active,
-+            &mut answer,
-+        ),
-+    }?;
++    let evaluated = process::evaluate_warm(
++        &warm,
++        &request,
++        loaded.code_cache.as_deref(),
++        budget,
++        active,
++        if event == "inspect" {
++            process::Retention::Inspection(&mut inspected)
++        } else {
++            process::Retention::Callback(&registered)
++        },
++        &mut answer,
++    )?;
 +    let mut reply: Reply = serde_json::from_value(evaluated).inspect_err(|_| {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +    })?;
 +    let execution = started.elapsed().saturating_sub(waited);
 +    scope.charge_execution(execution)?;
@@ -154874,15 +155548,11 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +            .as_ref()
 +            .is_some_and(|registrations| registrations != &*loaded.registrations)
 +    {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +        return Err(failure("registration_changed_during_callback"));
 +    }
 +    if reply.calls != expected {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +        return Err(failure("invalid_host_call_receipts"));
 +    }
 +    forward(event, &reply.updates, &mut forwarded, progress)?;
@@ -159015,10 +159685,10 @@ index 0000000000000000000000000000000000000000..e25e0ed2ff1e1bb787435731d9ca471e
 +}
 diff --git a/codex-rs/omd/src/mods/package_manager.rs b/codex-rs/omd/src/mods/package_manager.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d32cca6fd
+index 0000000000000000000000000000000000000000..48cf2cb1dfef5aada9596a5de6bc64958c6de6c3
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/package_manager.rs
-@@ -0,0 +1,2599 @@
+@@ -0,0 +1,2699 @@
 +use super::*;
 +use serde_json::Map;
 +use std::io::Read;
@@ -159402,6 +160072,8 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    package: ModPackage,
 +}
 +
++type ResolvedRequest = (String, BTreeMap<String, ResolvedPackage>);
++
 +impl ModStore {
 +    pub fn package_lock(&self) -> Result<ModPackageLock> {
 +        let _guard = self.transaction()?;
@@ -159409,7 +160081,10 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    }
 +
 +    pub(super) fn read_package_lock(&self) -> Result<ModPackageLock> {
-+        match store::read(&self.root.join("packages.lock.json"), 524_288) {
++        match store::read(
++            &self.root.join("packages.lock.json"),
++            store::PACKAGE_LOCK_LIMIT as u64,
++        ) {
 +            Ok(bytes) => {
 +                let lock: ModPackageLock = serde_json::from_slice(&bytes).map_err(|error| {
 +                    failure(format!(
@@ -159491,31 +160166,33 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +                "package_plan_action_invalid: use install or update; remove, rollback, enable and disable have their own commands",
 +            ));
 +        }
++        let resolved = self.resolve_packages(&request, false)?;
 +        let _guard = self.transaction()?;
-+        self.package_plan_locked(request, false)
++        self.package_plan_locked(&request, resolved)
 +    }
 +
 +    pub fn package_requirements(&self, request: ModInstallRequest) -> Result<ModPackagePlan> {
++        let resolved = self.resolve_packages(&request, true)?;
 +        let _guard = self.transaction()?;
-+        self.package_plan_locked(request, true)
++        self.package_plan_locked(&request, resolved)
 +    }
 +
-+    fn package_plan_locked(
++    /// Downloads and caches without the store lock, so a slow source never blocks other sessions.
++    fn resolve_packages(
 +        &self,
-+        request: ModInstallRequest,
++        request: &ModInstallRequest,
 +        inspect: bool,
-+    ) -> Result<ModPackagePlan> {
++    ) -> Result<ResolvedRequest> {
 +        if !MOD_SCOPES.contains(&request.scope.as_str()) {
 +            return Err(failure("unsupported_scope: user or project"));
 +        }
-+        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
++        let existing = self.package_lock()?;
 +        let mut resolved = BTreeMap::new();
 +        let mut visiting = Vec::new();
-+        let mut handlers = BTreeSet::new();
 +        let root = self.resolve_requested(
 +            &request.source,
 +            None,
-+            &request,
++            request,
 +            &existing,
 +            &mut resolved,
 +            &mut visiting,
@@ -159523,6 +160200,16 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        )?;
 +        let root_id = root.package.id.clone();
 +        resolved.insert(root_id.clone(), root);
++        Ok((root_id, resolved))
++    }
++
++    fn package_plan_locked(
++        &self,
++        request: &ModInstallRequest,
++        (root_id, resolved): ResolvedRequest,
++    ) -> Result<ModPackagePlan> {
++        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
++        let mut handlers = BTreeSet::new();
 +        let mut packages = resolved
 +            .into_values()
 +            .map(|mut resolved| {
@@ -159612,9 +160299,11 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        request: ModInstallRequest,
 +        confirmation: &str,
 +    ) -> Result<ModPackageLock> {
++        let resolved = self.resolve_packages(&request, false);
 +        let _guard = self.transaction()?;
 +        let source = redacted_source(&request.source);
-+        let result = self.package_apply_locked(request, confirmation);
++        let result = resolved
++            .and_then(|resolved| self.package_apply_locked(&request, resolved, confirmation));
 +        if let Err(error) = &result {
 +            let _ = self.record_security_event(
 +                "package_refused",
@@ -159626,17 +160315,23 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +
 +    fn package_apply_locked(
 +        &self,
-+        request: ModInstallRequest,
++        request: &ModInstallRequest,
++        resolved: ResolvedRequest,
 +        confirmation: &str,
 +    ) -> Result<ModPackageLock> {
-+        let scope = request.scope.clone();
-+        let plan = self.package_plan_locked(request, false)?;
-+        if plan.confirmation != confirmation {
++        let plan = self.package_plan_locked(request, resolved)?;
++        // Another session may have pruned the cached copy before this one took the lock.
++        if plan.confirmation != confirmation
++            || plan.packages.iter().any(|package| {
++                !store::package(&package.cache_path)
++                    .is_ok_and(|(_, _, integrity)| integrity == package.integrity)
++            })
++        {
 +            return Err(failure("package_plan_changed: preview again"));
 +        }
 +        let mut lock = self.read_package_lock()?;
 +        let mut config = self.configuration()?;
-+        require_migration_handlers(&plan, &scope)?;
++        require_migration_handlers(&plan, &request.scope)?;
 +        let mut selection_ids = config
 +            .mods
 +            .iter()
@@ -160110,6 +160805,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        detail: Value,
 +        settings: Option<(&str, &[u8])>,
 +    ) -> Result<ModPackageLock> {
++        let (lock, evicted) = fit_package_lock(lock)?;
 +        let old_lock = serde_json::to_value(self.read_package_lock()?)?;
 +        let mut old_config = serde_json::to_value(self.configuration()?)?;
 +        let old_epochs: Vec<Value> = old_config["mods"]
@@ -160148,6 +160844,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            self.recover_package_transaction()?;
 +        }
 +        let lock = result?;
++        self.prune_evicted_local_snapshots(&lock, &evicted);
 +        let _ = self.record_security_event(event, detail);
 +        Ok(lock)
 +    }
@@ -160686,11 +161383,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            if npm_integrity(&archive) != expected {
 +                return Err(failure("npm_tarball_integrity_failure"));
 +            }
-+            let archive_path = self.root.join(format!(
-+                ".npm-{}.{}.tgz",
-+                &crate::sha256_hex(expected.as_bytes())[..12],
-+                std::process::id()
-+            ));
++            let archive_path = staging.join(".archive.tgz");
 +            std::fs::write(&archive_path, &archive)?;
 +            let files = npm_archive_files(&archive_path);
 +            let _ = std::fs::remove_file(&archive_path);
@@ -160789,7 +161482,13 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            if store::package(&staging.canonicalize()?)?.2 != integrity {
 +                return Err(failure("package_integrity_changed_during_copy"));
 +            }
-+            std::fs::rename(&staging, &destination)?;
++            if let Err(error) = std::fs::rename(&staging, &destination) {
++                // Another session may have cached the same package first.
++                if !store::package(&destination).is_ok_and(|(_, _, cached)| cached == integrity) {
++                    return Err(error);
++                }
++                std::fs::remove_dir_all(&staging)?;
++            }
 +            std::fs::File::open(&base)?.sync_all()?;
 +            destination.canonicalize()
 +        })();
@@ -160899,9 +161598,13 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    revision: &str,
 +    offline: bool,
 +) -> Result<tempfile::TempDir> {
++    sweep_staging(repositories);
 +    std::fs::create_dir_all(cached.join("objects"))?;
 +    let fresh = || -> Result<tempfile::TempDir> {
-+        let view = tempfile::tempdir_in(repositories)?;
++        let view = tempfile::Builder::new()
++            .prefix(".view.")
++            .suffix(".tmp")
++            .tempdir_in(repositories)?;
 +        git(
 +            repositories,
 +            &[
@@ -160918,7 +161621,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    std::os::unix::fs::symlink(cached.join("objects"), view.path().join("objects"))?;
 +    if !offline {
 +        let fetched = fresh()?;
-+        // A stalled transfer under the store lock gives up after 30 s below 1 byte/s.
++        // A stalled transfer gives up after 30 s below 1 byte/s.
 +        git(
 +            fetched.path(),
 +            &[
@@ -161368,6 +162071,23 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    (history.len() > PACKAGE_HISTORY_LIMIT).then(|| history.remove(0))
 +}
 +
++/// Drops the oldest entries of the longest histories until the lock fits, keeping one per package for rollback.
++fn fit_package_lock(mut lock: ModPackageLock) -> Result<(ModPackageLock, Vec<ModLockedPackage>)> {
++    let mut evicted = Vec::new();
++    while serde_json::to_vec_pretty(&lock)?.len() > store::PACKAGE_LOCK_LIMIT {
++        let history = lock
++            .history
++            .values_mut()
++            .filter(|history| history.len() > 1)
++            .max_by_key(|history| history.len())
++            .ok_or_else(|| {
++                failure("package_lock_limit: packages.lock.json is full; remove mods you don't use with omd mods remove ID")
++            })?;
++        evicted.push(history.remove(0));
++    }
++    Ok((lock, evicted))
++}
++
 +pub(super) fn validate_locked_graph(packages: &BTreeMap<String, ModLockedPackage>) -> Result<()> {
 +    for package in packages.values() {
 +        for dependency in &package.dependencies {
@@ -161530,6 +162250,38 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    }
 +
 +    #[test]
++    fn a_paused_download_leaves_the_store_writable() {
++        let temp = tempfile::tempdir().unwrap();
++        let root = temp.path().canonicalize().unwrap().join("store");
++        let store = ModStore::create(root.clone()).unwrap();
++        let registry = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let request: ModInstallRequest = serde_json::from_value(json!({
++            "source": {"kind": "npm", "package": "fixture", "version": "", "integrity": "",
++                "registry": format!("http://{}", registry.local_addr().unwrap())},
++            "scope": "user",
++        }))
++        .unwrap();
++        for (id, apply) in [("planning", false), ("applying", true)] {
++            let (root, request) = (root.clone(), request.clone());
++            let install = std::thread::spawn(move || {
++                let store = ModStore::open(root).unwrap();
++                if apply {
++                    store.package_apply(request, "").map(|_| ())
++                } else {
++                    store.package_plan(request).map(|_| ())
++                }
++            });
++            let paused = registry.accept().unwrap();
++            store
++                .write_state(id, "user", 1, &Value::Null, &json!(1))
++                .unwrap();
++            drop(paused);
++            let error = install.join().unwrap().unwrap_err().to_string();
++            assert!(error.starts_with("npm_fetch_failed"), "{error}");
++        }
++    }
++
++    #[test]
 +    fn online_repository_content_does_not_trust_cached_objects_or_origins() {
 +        let temp = tempfile::tempdir().unwrap();
 +        let root = temp.path().canonicalize().unwrap();
@@ -161610,8 +162362,26 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            )
 +            .is_err()
 +        );
++        let leftover = |name: &str, age: u64| {
++            let path = root.join(name);
++            std::fs::create_dir(&path).unwrap();
++            std::fs::File::open(&path)
++                .unwrap()
++                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
++                .unwrap();
++            path
++        };
++        let old = leftover(".view.old.tmp", 7200);
++        let running = leftover(".view.running.tmp", 0);
 +        let online =
 +            repository_view(&root, &cached, origin.to_str().unwrap(), &revision, false).unwrap();
++        assert!(!old.exists());
++        assert!(running.exists());
++        let name = online.path().file_name().unwrap().to_str().unwrap();
++        assert!(
++            name.starts_with(".view.") && name.ends_with(".tmp"),
++            "{name}"
++        );
 +        assert_eq!(
 +            git_bytes(online.path(), &["show", &format!("{revision}:value")]).unwrap(),
 +            b"good"
@@ -163824,10 +164594,10 @@ index 0000000000000000000000000000000000000000..36e358b0d9f94619ac0d636d1410b556
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0fa7d0aa42
+index 0000000000000000000000000000000000000000..605db112304571614181169e09d471240126999e
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,716 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -164036,6 +164806,75 @@ index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0f
 +    let once = super::evaluate(&request, None, BUDGET, &|| true, &mut |_| unreachable!()).unwrap();
 +    assert_eq!(reply, once);
 +    super::invalidate_warm("fresh-context");
++}
++
++#[test]
++fn crypto_package_reuses_its_runner_and_forgets_keys_between_callbacks() {
++    let _pools = exclusive_pools();
++    use crate::ModHost;
++    use crate::ModInvokeOptions;
++    use crate::ModOpenOptions;
++    use crate::ModStore;
++
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let path = root.join("keys");
++    std::fs::create_dir(&path).unwrap();
++    std::fs::write(
++        path.join("mod.json"),
++        json!({"schema":1,"id":"keys","version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":["commands"],"environment":["crypto"]}).to_string(),
++    )
++    .unwrap();
++    std::fs::write(
++        path.join("index.ts"),
++        "const sign = key => crypto.subtle.sign('HMAC', key, new Uint8Array(1)).then(() => 'signed', error => error.message);
++        export default api => {
++          api.command('make', async () => {
++            globalThis.key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
++            return [await sign(globalThis.key), await sign({ $key: 0 })];
++          });
++          api.command('take', async () => [typeof globalThis.key, await sign({ $key: 0 })]);
++        };",
++    )
++    .unwrap();
++    let store = ModStore::create(root.join("store")).unwrap();
++    let inspected = ModStore::inspect_package(&path).unwrap();
++    store
++        .trust(
++            path.clone(),
++            inspected["sha256"].as_str().unwrap(),
++            vec!["commands".into()],
++            "user",
++        )
++        .unwrap();
++    store.enable(&path, true).unwrap();
++    let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
++    let key = format!(
++        "runner:{}",
++        host.loaded["keys"].request_metadata.get().unwrap().1
++    );
++    let generation = host.generation();
++    let mut run = |name: &str| {
++        let value = host
++            .invoke(
++                "keys",
++                generation,
++                "command",
++                name,
++                json!(null),
++                ModInvokeOptions::default(),
++            )
++            .unwrap();
++        let runners = WARM.lock().unwrap();
++        let runner = runners.iter().find(|runner| runner.key == key);
++        (value, runner.expect("the runner stays pooled").child.id())
++    };
++    let (made, first) = run("make");
++    let (taken, second) = run("take");
++    assert_eq!(made, json!(["signed", "signed"]));
++    assert_eq!(taken, json!(["undefined", "unknown CryptoKey"]));
++    assert_eq!(first, second);
++    super::invalidate_warm(&key);
 +}
 +
 +#[test]
@@ -165437,10 +166276,10 @@ index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189
 +}
 diff --git a/codex-rs/omd/src/mods/store.rs b/codex-rs/omd/src/mods/store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb227382bb45
+index 0000000000000000000000000000000000000000..c595892a3d4234c0cf8b2a648347ad18f7c63383
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/store.rs
-@@ -0,0 +1,1243 @@
+@@ -0,0 +1,1250 @@
 +use super::FileStamp;
 +use super::ModConfiguration;
 +use super::ModPackage;
@@ -165714,6 +166553,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +}
 +
 +pub(super) const STATE_LIMIT: usize = 524_288;
++pub(super) const PACKAGE_LOCK_LIMIT: usize = 524_288;
 +pub(super) const PACKAGE_FILE_LIMIT: u64 = 524_288;
 +const SECURITY_EVENTS: &str = "security-events.jsonl";
 +/// Kept out of `mods.json` so the previous release, which rejects unknown fields, still reads the store after a rollback.
@@ -165741,6 +166581,12 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +            Ok(()) => return Ok(file),
 +            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
 +                std::thread::sleep(std::time::Duration::from_millis(20));
++            }
++            Err(rustix::io::Errno::WOULDBLOCK) => {
++                return Err(std::io::Error::new(
++                    std::io::ErrorKind::WouldBlock,
++                    "store_busy: another session is writing this data; try again",
++                ));
 +            }
 +            Err(error) => return Err(error.into()),
 +        }
@@ -165960,7 +166806,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +    ) -> Result<()> {
 +        let state = name.starts_with("state-");
 +        let limit = match name {
-+            "packages.lock.json" => 524_288,
++            "packages.lock.json" => PACKAGE_LOCK_LIMIT,
 +            "package-transaction.json" => 1_048_576,
 +            _ if state => STATE_LIMIT,
 +            _ => 65_536,
@@ -166479,7 +167325,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +    }
 +
 +    pub fn require(&self, path: &Path) -> Result<()> {
-+        let _lock = self.lock()?;
++        let _lock = self.transaction()?;
 +        let mut config = self.configuration()?;
 +        let selection = config
 +            .mods
@@ -176814,10 +177660,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edebb06ea477
+index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573e4cd5f3b
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1688 @@
+@@ -0,0 +1,1787 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -176933,6 +177779,7 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 +pub struct WorkspaceIndex {
 +    pub files: BTreeMap<String, String>,
++    unreadable: BTreeSet<String>,
 +}
 +
 +#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -177264,6 +178111,14 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +    }
 +}
 +
++fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
++    match error {
++        ignore::Error::WithPath { path, .. } => Some(path),
++        ignore::Error::WithDepth { err, .. } => walk_error_path(err),
++        _ => None,
++    }
++}
++
 +impl WorkspaceIndex {
 +    pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
 +        if !repository.is_absolute() || repository.canonicalize()? != repository {
@@ -177285,36 +178140,55 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +            .require_git(false)
 +            .follow_links(false)
 +            .filter_entry(|entry| {
-+                !(entry.depth() > 0
-+                    && entry.file_type().is_some_and(|kind| kind.is_dir())
-+                    && matches!(entry.file_name().to_str(), Some(".git" | ".omd")))
++                entry.depth() == 0
++                    || !entry.file_name().eq_ignore_ascii_case(".git")
++                        && entry.file_name() != ".omd"
 +            })
 +            .build();
 +        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
++        let mut unreadable = BTreeSet::new();
++        let mut denied = |path: &Path, error: &io::Error| {
++            let inside = path
++                .strip_prefix(repository)
++                .ok()
++                .filter(|name| !name.as_os_str().is_empty());
++            let skipped = error.kind() == io::ErrorKind::PermissionDenied && inside.is_some();
++            if skipped {
++                unreadable.extend(inside.and_then(Path::to_str).map(str::to_owned));
++            }
++            skipped
++        };
 +        for entry in walker {
 +            let entry = match entry {
 +                Ok(entry) => entry,
 +                Err(error) if error.io_error().is_some_and(gone) => continue,
++                Err(error)
++                    if walk_error_path(&error)
++                        .zip(error.io_error())
++                        .is_some_and(|(path, error)| denied(path, error)) =>
++                {
++                    continue;
++                }
 +                Err(error) => return Err(io::Error::other(error)),
 +            };
 +            let path = entry.path();
 +            let metadata = match fs::symlink_metadata(path) {
 +                Ok(metadata) => metadata,
-+                Err(error) if gone(&error) => continue,
++                Err(error) if gone(&error) || denied(path, &error) => continue,
 +                Err(error) => return Err(error),
 +            };
 +            if metadata.is_file() {
++                let name = path
++                    .strip_prefix(repository)
++                    .map_err(|_| invalid("workspace path escaped repository"))?;
++                let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
++                    continue;
++                };
 +                bytes = bytes.saturating_add(metadata.len() as usize);
 +                if found.len() >= max_files || bytes > max_bytes {
 +                    return Err(invalid("workspace index exceeds bounds"));
 +                }
-+                let name = path
-+                    .strip_prefix(repository)
-+                    .map_err(|_| invalid("workspace path escaped repository"))?
-+                    .to_str()
-+                    .ok_or_else(|| invalid("non-UTF8 workspace path"))?
-+                    .to_owned();
-+                found.push((name, metadata));
++                found.push((name.to_owned(), metadata));
 +            }
 +        }
 +        let mut stamped = BTreeMap::new();
@@ -177330,9 +178204,10 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +                Some((seen, hash)) if *seen == stamp => hash.clone(),
 +                // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
 +                _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
-+                _ => match read_version(repository, &name, max_bytes)? {
-+                    Some((content, _)) => crate::sha256_hex(&content),
-+                    None => continue,
++                _ => match read_version(repository, &name, max_bytes) {
++                    Ok(Some((content, _))) => crate::sha256_hex(&content),
++                    Ok(None) => continue,
++                    Err(_) => crate::sha256_hex(identity(&metadata)),
 +                },
 +            };
 +            if stamp.1 < settled {
@@ -177343,10 +178218,16 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +        if let Ok(mut hashes) = HASHES.lock() {
 +            hashes.insert(repository.to_path_buf(), std::sync::Arc::new(stamped));
 +        }
-+        Ok(Self { files })
++        Ok(Self { files, unreadable })
 +    }
 +
 +    pub fn changed(&self, after: &Self) -> Vec<WorkspaceChange> {
++        let unseen = |path: &str| {
++            self.unreadable
++                .iter()
++                .chain(&after.unreadable)
++                .any(|hidden| Path::new(path).starts_with(hidden))
++        };
 +        self.files
 +            .keys()
 +            .chain(after.files.keys())
@@ -177355,7 +178236,7 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +            .filter_map(|path| {
 +                let before_hash = self.files.get(path).cloned();
 +                let after_hash = after.files.get(path).cloned();
-+                (before_hash != after_hash).then(|| WorkspaceChange {
++                (before_hash != after_hash && !unseen(path)).then(|| WorkspaceChange {
 +                    path: path.clone(),
 +                    before: before_hash,
 +                    after: after_hash,
@@ -178207,6 +179088,70 @@ index 0000000000000000000000000000000000000000..2c8a779f59d1c671b230373e38a6edeb
 +            .map(|change| change.path)
 +            .collect();
 +        assert_eq!(changed, [".cache/note.md", "build/x.rs"]);
++    }
++
++    #[test]
++    fn workspace_index_skips_git_files_and_names_it_cannot_address() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        fs::create_dir(root.join("sub")).unwrap();
++        for name in [
++            ".git",
++            "sub/.git",
++            "sub/.GIT",
++            "sub/.omd",
++            "sub/a\\b.txt",
++            "sub/a.txt",
++        ] {
++            fs::write(root.join(name), "gitdir: elsewhere\n").unwrap();
++        }
++        #[cfg(target_os = "linux")]
++        fs::write(
++            root.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt")),
++            "one\n",
++        )
++        .unwrap();
++        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
++    }
++
++    #[test]
++    fn workspace_index_skips_unreadable_directories_without_reporting_deletions() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        for name in ["listed", "locked"] {
++            fs::create_dir(root.join(name)).unwrap();
++            fs::write(root.join(name).join("a.txt"), "one\n").unwrap();
++        }
++        fs::write(root.join("b.txt"), "one\n").unwrap();
++        let mode = |name: &str, mode| {
++            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap()
++        };
++        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        fs::write(root.join("b.txt"), "two\n").unwrap();
++        mode("listed", 0o400);
++        mode("locked", 0);
++        let after = WorkspaceIndex::capture(&root, 16, 1024);
++        mode("listed", 0o700);
++        mode("locked", 0o700);
++        let after = after.unwrap();
++        for changes in [before.changed(&after), after.changed(&before)] {
++            let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
++            assert_eq!(paths, ["b.txt"]);
++        }
++    }
++
++    #[test]
++    fn workspace_index_tracks_an_unreadable_file_by_identity() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        let path = root.join("locked.txt");
++        fs::write(&path, "one\n").unwrap();
++        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
++        let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        fs::write(&path, "longer\n").unwrap();
++        let after = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
++        assert_eq!(before.changed(&after).len(), 1);
 +    }
 +
 +    #[test]
@@ -182550,10 +183495,10 @@ index 0000000000000000000000000000000000000000..ea89ea423aab8fa06aa8f71fb56c4606
 +}
 diff --git a/codex-rs/omd/tests/mods.rs b/codex-rs/omd/tests/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab08f5c2923
+index 0000000000000000000000000000000000000000..d892b2b81f3f9cbfa915545e69004b67521a5b14
 --- /dev/null
 +++ b/codex-rs/omd/tests/mods.rs
-@@ -0,0 +1,8067 @@
+@@ -0,0 +1,8099 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::MOD_API_VERSION;
@@ -187216,6 +188161,38 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 +
 +#[test]
++fn a_busy_store_is_not_a_fault() {
++    let (temp, store, _) = fixture(
++        "export default api => api.command('write', value => { api.state.set(value); return value; })",
++        &["commands", "store"],
++    );
++    let mut runtime = host(&temp);
++    let lock = std::fs::File::open(store.root().join("store.lock")).unwrap();
++    lock.lock().unwrap();
++    let mut write = || {
++        let generation = runtime.generation();
++        let result = runtime.invoke(
++            "fixture",
++            generation,
++            "command",
++            "write",
++            json!(1),
++            ModInvokeOptions::default(),
++        );
++        (
++            result,
++            runtime.status()["mods"][0]["telemetry"]["faults"].clone(),
++        )
++    };
++    let (result, faults) = write();
++    let error = result.unwrap_err().to_string();
++    assert!(error.starts_with("store_busy"), "{error}");
++    assert_eq!(faults, 0);
++    drop(lock);
++    write().0.unwrap();
++}
++
++#[test]
 +fn rethrowing_a_rejected_next_is_not_a_fault() {
 +    let (_temp, runtime) = interceptors(&[
 +        (
@@ -190623,10 +191600,10 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 diff --git a/codex-rs/omd/tests/packages.rs b/codex-rs/omd/tests/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a28e477062
+index 0000000000000000000000000000000000000000..8ae1b6e83505d694501c1a91b74a13ca24fccd3e
 --- /dev/null
 +++ b/codex-rs/omd/tests/packages.rs
-@@ -0,0 +1,2017 @@
+@@ -0,0 +1,2087 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +const CURRENT_API: &str = codex_omd::MOD_API_VERSION;
@@ -191531,6 +192508,76 @@ index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a2
 +        );
 +    }
 +    assert!(!store_path.join("package-transaction.json").exists());
++}
++
++#[test]
++fn requiring_a_mod_recovers_an_interrupted_transaction_first() {
++    let temp = TempDir::new().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
++    let store = store(&temp);
++    let lock = install(&store, request(&package, &[]));
++    let journal = store.root().join("package-transaction.json");
++    std::fs::write(
++        &journal,
++        serde_json::to_vec(&json!({"old_lock":lock,"old_config":store.configuration().unwrap()}))
++            .unwrap(),
++    )
++    .unwrap();
++    store.require(&package).unwrap();
++    assert!(!journal.exists());
++    store.reload().unwrap();
++    assert!(store.configuration().unwrap().mods[0].required);
++}
++
++#[test]
++fn a_full_package_lock_drops_old_history_but_keeps_rollback() {
++    for (depth, fits) in [(8, true), (1, false)] {
++        let temp = TempDir::new().unwrap();
++        let root = temp.path().canonicalize().unwrap();
++        let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
++        let store = store(&temp);
++        let mut lock = install(&store, request(&package, &[]));
++        let original = lock.packages["fixture"].clone();
++        let mut fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
++            for index in 0..30 {
++                let mut other = original.clone();
++                other.id = format!("other_{index}");
++                other.license = "x".repeat(padding);
++                lock.history
++                    .insert(other.id.clone(), vec![other.clone(); depth]);
++                lock.packages.insert(other.id.clone(), other);
++            }
++            serde_json::to_vec_pretty(lock).unwrap().len()
++        };
++        let empty = fill(&mut lock, 0);
++        let size = fill(&mut lock, (524_288 - empty) / (30 * (depth + 1)));
++        assert!((523_000..=524_288).contains(&size), "{size}");
++        std::fs::write(
++            store.root().join("packages.lock.json"),
++            serde_json::to_vec_pretty(&lock).unwrap(),
++        )
++        .unwrap();
++
++        edit_manifest(&package, |manifest| manifest["version"] = json!("1.1.0"));
++        let update = request(&package, &[]);
++        let plan = store.package_plan(update.clone()).unwrap();
++        let result = store.package_apply(update, &plan.confirmation);
++        if !fits {
++            let error = result.unwrap_err().to_string();
++            assert!(error.starts_with("package_lock_limit"), "{error}");
++            assert_eq!(store.package_lock().unwrap(), lock);
++            continue;
++        }
++        let updated = result.unwrap();
++        assert_eq!(updated.packages.len(), 31);
++        assert!(updated.history.values().all(|history| !history.is_empty()));
++        let plan = store.package_rollback_plan("fixture").unwrap();
++        let restored = store
++            .package_rollback("fixture", &plan.confirmation)
++            .unwrap();
++        assert_eq!(restored.packages["fixture"].version, "1.0.0");
++    }
 +}
 +
 +fn git(repository: &Path, arguments: &[&str]) {
@@ -219708,10 +220755,10 @@ index 0000000000000000000000000000000000000000..ababc0480591654597e614cc70859a6e
 +}
 diff --git a/codex-rs/tui/src/mod_surface.rs b/codex-rs/tui/src/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec91167c36e595
+index 0000000000000000000000000000000000000000..eae725b4b1eff0303461aef1d4bddd063e177975
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_surface.rs
-@@ -0,0 +1,1282 @@
+@@ -0,0 +1,1308 @@
 +use crate::app_event::AppEvent;
 +use crate::app_event_sender::AppEventSender;
 +use crate::omd::LockExt;
@@ -219792,6 +220839,7 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +    registration: Option<Registration>,
 +    saved_state: Option<Registration>,
 +    thread: Option<String>,
++    session_threads: Vec<String>,
 +    checked: Option<Instant>,
 +    subscribers: Vec<(String, Vec<String>)>,
 +    events: BTreeSet<String>,
@@ -219837,13 +220885,25 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +}
 +
 +#[cfg(test)]
-+pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
-+    struct Restore(Option<State>);
-+    impl Drop for Restore {
-+        fn drop(&mut self) {
-+            *STATE.locked() = self.0.take();
-+        }
++struct Restore(Option<State>);
++
++#[cfg(test)]
++impl Drop for Restore {
++    fn drop(&mut self) {
++        *STATE.locked() = self.0.take();
 +    }
++}
++
++#[cfg(test)]
++pub(crate) fn test_threads(thread: &str, root: &str) -> impl Drop {
++    Restore(STATE.locked().replace(State {
++        session_threads: vec![thread.to_owned(), root.to_owned()],
++        ..Default::default()
++    }))
++}
++
++#[cfg(test)]
++pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
 +    Restore(STATE.locked().replace(State {
 +        checked: Some(Instant::now()),
 +        completers: [id.to_owned()].into(),
@@ -219889,6 +220949,19 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +            json!({"phase": "opened", "view": "thread", "view_id": thread}),
 +        );
 +    }
++}
++
++/// Sets the displayed thread and then the root whose session its sub-agents share; returns whether they changed.
++pub(crate) fn set_session_threads(threads: Vec<String>) -> bool {
++    with(|state| {
++        let changed = state.session_threads != threads;
++        state.session_threads = threads;
++        changed
++    })
++}
++
++pub(crate) fn session_threads() -> Vec<String> {
++    with(|state| state.session_threads.clone())
 +}
 +
 +pub(crate) fn current_thread() -> Option<String> {
@@ -232114,10 +233187,10 @@ index 0000000000000000000000000000000000000000..32cc507259823594a76703cb33669b8e
 +}
 diff --git a/codex-rs/tui/src/omd.rs b/codex-rs/tui/src/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c34907203f9f658
+index 0000000000000000000000000000000000000000..caeea7fa9dc43c5237da3fda0afd845f356f709c
 --- /dev/null
 +++ b/codex-rs/tui/src/omd.rs
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1033 @@
 +use codex_omd::FileStamp;
 +
 +#[cfg(not(test))]
@@ -232662,15 +233735,16 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +    Cow::Owned(rendered)
 +}
 +
-+/// The newest session directory, rescanned only when `sessions/` gains or loses an entry.
-+fn latest_session(root: &Path) -> Option<PathBuf> {
-+    type Cached = (PathBuf, FileStamp, Option<PathBuf>);
++/// The newest session directory of the first thread that has one, rescanned only when `sessions/` gains or loses an entry.
++fn latest_session(root: &Path, threads: &[String]) -> Option<PathBuf> {
++    type Cached = (PathBuf, Vec<String>, FileStamp, Option<PathBuf>);
 +    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
 +    let sessions = root.join("sessions");
 +    let stamp = file_stamp(&sessions)?;
 +    let mut cache = CACHE.locked();
-+    if let Some((cached_root, cached, latest)) = cache.as_ref()
++    if let Some((cached_root, cached_threads, cached, latest)) = cache.as_ref()
 +        && *cached_root == sessions
++        && cached_threads == threads
 +        && *cached == stamp
 +    {
 +        return latest.clone();
@@ -232679,10 +233753,19 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        .ok()?
 +        .filter_map(Result::ok)
 +        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-+        .max_by_key(|(modified, _)| *modified)
++        .filter_map(|entry| {
++            let name = entry.file_name();
++            let name = name.to_str()?;
++            let rank = threads.iter().position(|thread| {
++                name.strip_prefix(thread.as_str())
++                    .is_some_and(|rest| rest.starts_with('-'))
++            })?;
++            let modified = entry.metadata().ok()?.modified().ok()?;
++            Some(((std::cmp::Reverse(rank), modified), entry.path()))
++        })
++        .max_by_key(|(order, _)| *order)
 +        .map(|(_, path)| path);
-+    *cache = Some((sessions, stamp, latest.clone()));
++    *cache = Some((sessions, threads.to_vec(), stamp, latest.clone()));
 +    latest
 +}
 +
@@ -232732,7 +233815,8 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        None
 +    } else {
 +        let paths = mod_paths().ok_or_else(|| "Oh My Diff mod host is not active".to_string())?;
-+        latest_session(&paths.store).and_then(|session| contract_label(&session))
++        latest_session(&paths.store, &crate::mod_surface::session_threads())
++            .and_then(|session| contract_label(&session))
 +    };
 +    Ok(Snapshot {
 +        active_mods,
@@ -232867,7 +233951,7 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +            serde_json::json!({"mods":[{"id":"fixture"}],"rejected":[]}).to_string(),
 +        )
 +        .unwrap();
-+        let session = store.join("sessions").join("thread-1");
++        let session = store.join("sessions").join("thread-1-1-a");
 +        std::fs::create_dir_all(&session).unwrap();
 +        std::fs::write(
 +            session.join("contract.json"),
@@ -233084,28 +234168,49 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +
 +    #[test]
 +    #[serial]
-+    fn status_contract_follows_rewrites_and_new_sessions() {
++    fn status_contract_follows_the_displayed_threads_newest_session() {
 +        let root = TempDir::new().unwrap();
 +        let store = store_fixture(&root);
 +        let _omd = omd_environment(&store);
++        let _thread = crate::mod_surface::test_threads("thread-1", "thread-1");
 +        let contract = |status: &str| {
 +            compact_status()
 +                .unwrap()
 +                .ends_with(&format!(" · contract {status}"))
 +        };
++        let session = |name: &str, status: &str| {
++            let directory = store.join("sessions").join(name);
++            std::fs::create_dir_all(&directory).unwrap();
++            std::fs::write(
++                directory.join("contract.json"),
++                serde_json::json!({"status": status}).to_string(),
++            )
++            .unwrap();
++        };
 +        assert!(contract("reviewed@1 (separately_reviewed)"));
 +        std::fs::write(
-+            store.join("sessions/thread-1/contract.json"),
++            store.join("sessions/thread-1-1-a/contract.json"),
 +            serde_json::json!({"status":"active","active":{"id":"reviewed","version":12,
 +                "assurance":"separately_reviewed"}})
 +            .to_string(),
 +        )
 +        .unwrap();
 +        assert!(contract("reviewed@12 (separately_reviewed)"));
-+        let newer = store.join("sessions").join("thread-2");
-+        std::fs::create_dir_all(&newer).unwrap();
-+        std::fs::write(newer.join("contract.json"), br#"{"status":"pending"}"#).unwrap();
++        session("thread-2-2-b", "other");
++        session("thread-10-2-c", "other");
++        assert!(contract("reviewed@12 (separately_reviewed)"));
++        session("thread-1-3-d", "pending");
 +        assert!(contract("pending"));
++        {
++            let _child = crate::mod_surface::test_threads("child", "thread-1");
++            assert!(contract("pending"));
++        }
++        {
++            let _other = crate::mod_surface::test_threads("thread-2", "thread-1");
++            assert!(contract("other"));
++        }
++        let _unknown = crate::mod_surface::test_threads("thread-3", "thread-3");
++        assert!(!compact_status().unwrap().contains("contract"));
 +    }
 +
 +    #[test]

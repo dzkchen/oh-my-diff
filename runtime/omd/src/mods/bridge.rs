@@ -348,34 +348,30 @@ pub(super) fn run(
     });
     request.invocation["activation_id"] = json!(loaded.session_key);
     request.invocation["session_activation"] = json!(session.is_some());
-    let warm = (session.is_some() || render || component || loaded.package.environment.is_empty())
-        .then(|| {
-            request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
-            request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
-            if let Some(key) = session {
-                return key.clone();
+    request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
+    request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
+    let warm = if let Some(key) = session {
+        key.clone()
+    } else if component {
+        let instance = request["payload"]["instance"].as_str().unwrap_or(name);
+        component_key(&loaded.package.id, instance, identity)
+    } else if render {
+        let mut key = Sha256::new();
+        key.update(identity);
+        key.update("state");
+        key.update(request.state.to_string());
+        key.update("ui_state");
+        key.update(request.ui_state.to_string());
+        for (field, value) in request.invocation.as_object().into_iter().flatten() {
+            if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
+                key.update(field);
+                key.update(value.to_string());
             }
-            if component {
-                let instance = request["payload"]["instance"].as_str().unwrap_or(name);
-                return component_key(&loaded.package.id, instance, identity);
-            }
-            if !render {
-                return format!("runner:{identity}");
-            }
-            let mut key = Sha256::new();
-            key.update(identity);
-            key.update("state");
-            key.update(request.state.to_string());
-            key.update("ui_state");
-            key.update(request.ui_state.to_string());
-            for (field, value) in request.invocation.as_object().into_iter().flatten() {
-                if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
-                    key.update(field);
-                    key.update(value.to_string());
-                }
-            }
-            format!("runner:{:x}", key.finalize())
-        });
+        }
+        format!("runner:{:x}", key.finalize())
+    } else {
+        format!("runner:{identity}")
+    };
     let started = Instant::now();
     let budget = Duration::from_millis(loaded.package.hook_budget_ms);
     if event == "history" {
@@ -451,32 +447,21 @@ pub(super) fn run(
                 .is_ok_and(|registrations| registrations == *loaded.registrations)
     };
     let mut inspected = None;
-    let evaluated = match &warm {
-        Some(key) => process::evaluate_warm(
-            key,
-            &request,
-            loaded.code_cache.as_deref(),
-            budget,
-            active,
-            if event == "inspect" {
-                process::Retention::Inspection(&mut inspected)
-            } else {
-                process::Retention::Callback(&registered)
-            },
-            &mut answer,
-        ),
-        None => process::evaluate(
-            &request,
-            loaded.code_cache.as_deref(),
-            budget,
-            active,
-            &mut answer,
-        ),
-    }?;
+    let evaluated = process::evaluate_warm(
+        &warm,
+        &request,
+        loaded.code_cache.as_deref(),
+        budget,
+        active,
+        if event == "inspect" {
+            process::Retention::Inspection(&mut inspected)
+        } else {
+            process::Retention::Callback(&registered)
+        },
+        &mut answer,
+    )?;
     let mut reply: Reply = serde_json::from_value(evaluated).inspect_err(|_| {
-        if let Some(key) = &warm {
-            process::invalidate_warm(key);
-        }
+        process::invalidate_warm(&warm);
     })?;
     let execution = started.elapsed().saturating_sub(waited);
     scope.charge_execution(execution)?;
@@ -486,15 +471,11 @@ pub(super) fn run(
             .as_ref()
             .is_some_and(|registrations| registrations != &*loaded.registrations)
     {
-        if let Some(key) = &warm {
-            process::invalidate_warm(key);
-        }
+        process::invalidate_warm(&warm);
         return Err(failure("registration_changed_during_callback"));
     }
     if reply.calls != expected {
-        if let Some(key) = &warm {
-            process::invalidate_warm(key);
-        }
+        process::invalidate_warm(&warm);
         return Err(failure("invalid_host_call_receipts"));
     }
     forward(event, &reply.updates, &mut forwarded, progress)?;

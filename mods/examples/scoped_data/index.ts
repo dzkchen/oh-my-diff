@@ -1,4 +1,4 @@
-import type { Json, ModAPI, ResourceRef } from '@oh-my-diff/mod-api';
+import type { ModAPI, ResourceRef } from '@oh-my-diff/mod-api';
 
 export default function activate(api: ModAPI) {
   const retain = () => {
@@ -25,7 +25,7 @@ export default function activate(api: ModAPI) {
   });
   api.command('sessions', () => {
     const listed = api.host.tryCall('sessions.list', { limit: 2 });
-    return listed.ok ? listed.value as unknown as Json : { display: 'Session listing runs from the CLI: omd example-sessions' };
+    return listed.ok ? listed.value : { display: 'Session listing runs from the CLI: omd example-sessions' };
   }, { cli: 'example-sessions' });
   api.command('inspect', () => api.host.call('store.get', { key: 'fixture-fact' }), { cli: 'example-inspect' });
   api.command('retain', retain);

@@ -45,11 +45,11 @@ export default function activate(api: ModAPI) {
   const show = (patch: Partial<View> | null) => {
     const { view: current, ...rest } = saved();
     api.state.set({ ...rest, view: patch === null ? null : { title: 'Code intelligence', status: 'ready', message: '', items: [], action: 'open', text: null, excerpt: null, pane: false, request: 0,
-      ...current, ...patch, revision: (current?.revision ?? 0) + 1 } } as unknown as Json);
+      ...current, ...patch, revision: (current?.revision ?? 0) + 1 } });
   };
   const ask = (patch: Partial<View>, data: Record<string, Json>) => {
     const request = saved().asked + 1;
-    api.state.set({ ...saved(), asked: request } as unknown as Json);
+    api.state.set({ ...saved(), asked: request });
     show({ ...patch, request });
     const published = api.host.tryCall('events.publish', { channel: 'request', data: { ...data, request } });
     if (!published.ok) show({ status: 'error', message: published.error, request: 0 });
@@ -65,7 +65,7 @@ export default function activate(api: ModAPI) {
       return null;
     }
     if (op === 'servers') {
-      api.state.set({ ...saved(), open: !saved().open } as unknown as Json);
+      api.state.set({ ...saved(), open: !saved().open });
       return null;
     }
     if (op === 'pane' || op === 'back') {
@@ -96,7 +96,7 @@ export default function activate(api: ModAPI) {
   }, { description: 'Code intelligence from omd_lsp_sync language servers: hover, definition, references, symbols, diagnostics, code actions and formatting' });
   api.on('channel', event => {
     if (event.publisher === 'omd_lsp_sync') {
-      api.state.set({ ...saved(), servers: Array.isArray(event.data) ? event.data.slice(0, 4) : [] } as unknown as Json);
+      api.state.set({ ...saved(), servers: Array.isArray(event.data) ? event.data.slice(0, 4) : [] });
       return;
     }
     const { request, ...data } = object(event.data) ?? {};

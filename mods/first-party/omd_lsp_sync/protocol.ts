@@ -204,14 +204,14 @@ export function state(value: Json, adapter: Adapter): State {
   const diagnostics: Record<string, Diagnostic> = {};
   for (const [path, entry] of Object.entries(object(saved.diagnostics ?? null) ?? {})) {
     const data = object(entry);
-    if (data && number(data.count) !== null) diagnostics[path] = { count: Number(data.count), version: number(data.version), errors: Array.isArray(data.errors) ? data.errors.filter(item => typeof item === 'string').slice(0, 50) as string[] : [] };
+    if (data && number(data.count) !== null) diagnostics[path] = { count: Number(data.count), version: number(data.version), errors: Array.isArray(data.errors) ? data.errors.filter(item => typeof item === 'string').slice(0, 50) : [] };
   }
   const skipped: Record<string, string> = {};
   for (const [path, hash] of Object.entries(object(saved.skipped ?? null) ?? {})) if (typeof hash === 'string') skipped[path] = hash;
   const savedPreview = object(saved.preview ?? null);
   const previewActions = savedPreview?.actions;
   const preview = string(savedPreview?.path ?? null) && string(savedPreview?.source_sha256 ?? null) && number(savedPreview?.source_version ?? null) !== null && string(savedPreview?.thread_id ?? null) && object(savedPreview?.range ?? null) && Array.isArray(previewActions) && previewActions.length <= 32 && previewActions.every(item => typeof item === 'string') && serializedBytes(previewActions) <= 16_384
-    ? { path: String(savedPreview?.path), source_sha256: String(savedPreview?.source_sha256), source_version: Number(savedPreview?.source_version), thread_id: String(savedPreview?.thread_id), range: savedPreview?.range ?? null, actions: previewActions as string[] }
+    ? { path: String(savedPreview?.path), source_sha256: String(savedPreview?.source_sha256), source_version: Number(savedPreview?.source_version), thread_id: String(savedPreview?.thread_id), range: savedPreview?.range ?? null, actions: previewActions }
     : null;
   return {
     adapter,

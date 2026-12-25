@@ -50,6 +50,7 @@ async fn failed_registrations_do_not_consume_watch_slots_or_keys() {
             .watch(
                 "m",
                 "sha",
+                "t",
                 &[".".to_owned()],
                 false,
                 false,
@@ -72,6 +73,7 @@ async fn external_changes_are_reported_relative_to_the_root() {
         .watch(
             "m",
             "sha",
+            "t",
             &["src".to_owned()],
             true,
             false,
@@ -113,6 +115,7 @@ async fn paths_outside_git_and_protected_areas_are_refused() {
                 .watch(
                     "m",
                     "sha",
+                    "t",
                     &[path.to_owned()],
                     false,
                     false,
@@ -130,6 +133,7 @@ async fn paths_outside_git_and_protected_areas_are_refused() {
             .watch(
                 "m",
                 "sha",
+                "t",
                 &["src".to_owned()],
                 false,
                 false,
@@ -142,7 +146,7 @@ async fn paths_outside_git_and_protected_areas_are_refused() {
     let (sink, _rx) = channel_sink();
     assert!(
         watches
-            .watch("m", "sha", &[], false, false, None, None, sink)
+            .watch("m", "sha", "t", &[], false, false, None, None, sink)
             .is_err()
     );
 }
@@ -156,6 +160,7 @@ async fn watches_are_limited_per_mod_and_released_with_their_source() {
             .watch(
                 "m",
                 "sha",
+                "t",
                 &["src".to_owned()],
                 false,
                 false,
@@ -171,6 +176,7 @@ async fn watches_are_limited_per_mod_and_released_with_their_source() {
             .watch(
                 "m",
                 "sha",
+                "t",
                 &["src".to_owned()],
                 false,
                 false,
@@ -185,6 +191,7 @@ async fn watches_are_limited_per_mod_and_released_with_their_source() {
             .watch(
                 "other",
                 "sha",
+                "t",
                 &["src".to_owned()],
                 false,
                 false,
@@ -209,6 +216,7 @@ async fn a_keyed_watch_is_kept_when_unchanged_and_replaced_within_the_limit_othe
         watches.watch(
             "m",
             "sha",
+            "t",
             &["src".to_owned()],
             false,
             false,
@@ -243,6 +251,7 @@ async fn a_git_watch_reports_head_index_and_refs_but_not_objects_or_locks() {
         .watch(
             "m",
             "sha",
+            "t",
             &["src".to_owned()],
             true,
             true,
@@ -293,7 +302,17 @@ async fn a_git_watch_needs_a_repository() {
     .unwrap();
     let (sink, _rx) = channel_sink();
     let error = watches
-        .watch("m", "sha", &[".".to_owned()], true, true, None, None, sink)
+        .watch(
+            "m",
+            "sha",
+            "t",
+            &[".".to_owned()],
+            true,
+            true,
+            None,
+            None,
+            sink,
+        )
         .unwrap_err();
     assert_eq!(error.to_string(), "watch_git_unavailable");
 }
@@ -326,6 +345,7 @@ async fn a_worktree_git_watch_reports_its_own_head_and_shared_refs_only() {
         .watch(
             "m",
             "sha",
+            "t",
             &[".".to_owned()],
             true,
             true,
@@ -362,7 +382,17 @@ async fn a_worktree_git_watch_reports_its_own_head_and_shared_refs_only() {
     let (sink, _rx) = channel_sink();
     assert_eq!(
         watches
-            .watch("n", "sha", &[".".to_owned()], true, true, None, None, sink)
+            .watch(
+                "n",
+                "sha",
+                "t",
+                &[".".to_owned()],
+                true,
+                true,
+                None,
+                None,
+                sink
+            )
             .unwrap_err()
             .to_string(),
         "watch_git_unavailable"
@@ -428,6 +458,7 @@ async fn a_git_watch_follows_a_relative_gitfile_without_commondir() {
         .watch(
             "m",
             "sha",
+            "t",
             &[".".to_owned()],
             true,
             true,
@@ -454,7 +485,17 @@ async fn a_git_watch_follows_a_relative_gitfile_without_commondir() {
     let (sink, _rx) = channel_sink();
     assert_eq!(
         watches
-            .watch("n", "sha", &[".".to_owned()], true, true, None, None, sink)
+            .watch(
+                "n",
+                "sha",
+                "t",
+                &[".".to_owned()],
+                true,
+                true,
+                None,
+                None,
+                sink
+            )
             .unwrap_err()
             .to_string(),
         "watch_git_unavailable"
@@ -472,7 +513,17 @@ async fn a_git_watch_follows_a_relative_gitfile_without_commondir() {
         let (sink, _rx) = channel_sink();
         assert_eq!(
             watches
-                .watch("o", "sha", &[".".to_owned()], true, true, None, None, sink)
+                .watch(
+                    "o",
+                    "sha",
+                    "t",
+                    &[".".to_owned()],
+                    true,
+                    true,
+                    None,
+                    None,
+                    sink
+                )
                 .unwrap_err()
                 .to_string(),
             "watch_git_unavailable",
@@ -505,6 +556,7 @@ async fn a_git_watch_resolves_relative_worktree_links_from_the_git_directory() {
         .watch(
             "m",
             "sha",
+            "t",
             &[".".to_owned()],
             true,
             true,

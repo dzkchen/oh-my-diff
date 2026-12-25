@@ -240,3 +240,10 @@ test('the observer skips turns that did not complete and, by default, an advisor
   invoke(completed, allowed.host, { ...options, settings: { ...options.settings, skip_same_model: false } });
   assert.equal(spawned(allowed), true);
 });
+
+test('ask ignores malformed arguments, which the host passes through unchecked', () => {
+  for (const payload of [null, { question: 5, files: null }, { files: 'src/a.ts' }]) {
+    const fixture = advisorHost();
+    assert.match(invoke(payload, fixture.host, { event: 'tool', name: 'ask' }).value, /./);
+  }
+});

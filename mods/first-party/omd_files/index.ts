@@ -1,4 +1,4 @@
-import type { CommandResult, Json, KeyContext, ModAPI, TerminalClient, TerminalComponent, TerminalPatch, TerminalSpan } from '../../api.d.ts';
+import type { CommandResult, KeyContext, ModAPI, TerminalClient, TerminalComponent, TerminalPatch, TerminalSpan } from '../../api.d.ts';
 
 type Entry = [string, boolean];
 type Tab = { dir: string; sel: Record<string, string> };
@@ -84,10 +84,6 @@ const depth = (preview: Preview | null) => {
   if (preview?.kind === 'dir') return preview.entries.length - 1;
   return 0;
 };
-const blank = (root: string, dir: string): View => ({
-  root, tabs: [{ dir, sel: {} }], tab: 0, hidden: false, find: null, pending: false, seek: 0, notice: null,
-  parent: [], entries: [], truncated: false, preview: null,
-});
 const tab = (v: View) => v.tabs[v.tab];
 const index = (v: View) => Math.max(0, v.entries.findIndex(([name]) => name === tab(v).sel[tab(v).dir]));
 const current = (v: View) => v.entries[index(v)];
@@ -107,7 +103,7 @@ export default function activate(api: ModAPI) {
     const before = JSON.stringify(state);
     const result = change(state);
     if (state.view) fit(state.view);
-    if (JSON.stringify(state) !== before) api.state.set(state as unknown as Json);
+    if (JSON.stringify(state) !== before) api.state.set(state);
     return result;
   };
   const root = () => api.session().root;
@@ -197,7 +193,10 @@ export default function activate(api: ModAPI) {
   const viewOf = (state: State) => {
     const top = root();
     if (state.view?.root === top) return state.view;
-    state.view = blank(top, home());
+    state.view = {
+      root: top, tabs: [{ dir: home(), sel: {} }], tab: 0, hidden: false, find: null, pending: false, seek: 0, notice: null,
+      parent: [], entries: [], truncated: false, preview: null,
+    };
     reach(state.view, 0);
     return state.view;
   };
@@ -206,6 +205,7 @@ export default function activate(api: ModAPI) {
     const entry = v.entries[Math.max(0, Math.min(v.entries.length - 1, at))];
     if (entry) tab(v).sel[tab(v).dir] = entry[0];
     preview(v);
+    return null;
   };
   const jump = (v: View, path: string) => {
     const clean = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
@@ -221,10 +221,7 @@ export default function activate(api: ModAPI) {
     const count = v.entries.length;
     for (let offset = 1; offset <= count; offset++) {
       const next = (at + step * offset + count) % count;
-      if (smart(v.find, v.entries[next][0])) {
-        select(v, next);
-        return null;
-      }
+      if (smart(v.find, v.entries[next][0])) return select(v, next);
     }
     return `No match for ${v.find}`;
   };
@@ -266,13 +263,10 @@ export default function activate(api: ModAPI) {
     }
     return `No Trash command ran (trash or osascript: ${last}); D deletes permanently`;
   };
-  const exists = (path: string) => {
-    const stat = api.host.tryCall('workspace.stat', { paths: [path] });
-    return stat.ok && Boolean(stat.value.files[path]);
-  };
   const rename = (from: string, target: string) => {
     const caseOnly = target !== from && target.toLowerCase() === from.toLowerCase();
-    if (!caseOnly && exists(target)) return `${target} already exists`;
+    const stat = caseOnly ? null : api.host.tryCall('workspace.stat', { paths: [target] });
+    if (stat?.ok && stat.value.files[target]) return `${target} already exists`;
     return shell(caseOnly ? CASE_RENAME : RENAME, [from, target]);
   };
   const relative = (path: string) => {
@@ -281,13 +275,13 @@ export default function activate(api: ModAPI) {
     return path.startsWith(`${from}/`) ? path.slice(from.length + 1) : `${root()}/${path}`;
   };
 
-  const ranked = (): { paths: string[]; error?: string } => {
+  const ranked = (): string[] | string => {
     try {
-      const result = api.services.call('omd.frecency', 'rank', { query: '' }) as { paths?: string[] };
-      return { paths: (result.paths ?? []).filter(item => typeof item === 'string').slice(0, RECENT) };
+      const result = api.services.call<{ paths?: string[] }>('omd.frecency', 'rank', { query: '' });
+      return (result.paths ?? []).filter(item => typeof item === 'string').slice(0, RECENT);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      return { paths: [], error: error.message.includes('optional_service_unavailable') ? undefined : cut(error.message, 160) };
+      return error.message.includes('optional_service_unavailable') ? [] : `omd_frecency could not rank files: ${cut(error.message, 160)}`;
     }
   };
   const actions = (v: View): Record<string, Action> => {
@@ -296,11 +290,11 @@ export default function activate(api: ModAPI) {
     const everything = entry?.[1] ? ' and everything in it' : '';
     const own: Record<string, Action> = {
       h: ['Parent directory', () => (tab(v).dir ? enter(v, parentOf(tab(v).dir), nameOf(tab(v).dir)) : null)],
-      j: ['Next entry', () => { select(v, index(v) + 1); return null; }],
-      k: ['Previous entry', () => { select(v, index(v) - 1); return null; }],
+      j: ['Next entry', () => select(v, index(v) + 1)],
+      k: ['Previous entry', () => select(v, index(v) - 1)],
       l: ['Enter the directory or open the file', () => open(v)],
       g: ['g g: first entry', () => { if (v.pending) select(v, 0); v.pending = !v.pending; return null; }],
-      G: ['Last entry', () => { select(v, v.entries.length - 1); return null; }],
+      G: ['Last entry', () => select(v, v.entries.length - 1)],
       J: ['Scroll the preview down', () => { v.seek = Math.max(0, Math.min(v.seek + SEEK, depth(v.preview))); return null; }],
       K: ['Scroll the preview up', () => { v.seek = Math.max(0, v.seek - SEEK); return null; }],
       t: ['New tab here', () => {
@@ -318,8 +312,8 @@ export default function activate(api: ModAPI) {
       n: ['Next match', () => find(v, 1)],
       N: ['Previous match', () => find(v, -1)],
       z: ['Jump to a frequent file', () => {
-        const { paths: recent, error } = ranked();
-        if (error) return `omd_frecency could not rank files: ${error}`;
+        const recent = ranked();
+        if (typeof recent === 'string') return recent;
         if (!recent.length) return 'No frequent files yet: turn on omd_frecency and mention files with @';
         const answer = api.host.tryCall('terminal.prompt', {
           kind: 'choice', title: 'Jump', message: 'Files ranked by omd_frecency, or type a path', other: true,
@@ -403,18 +397,17 @@ export default function activate(api: ModAPI) {
     if (view.kind === 'none') return { type: 'text', id: PREVIEW, label, text: `${view.text}${'\n'.repeat(Math.max(0, height - 1))}`, tone: 'muted' };
     const lines = view.text.split('\n');
     const seek = Math.min(v.seek, Math.max(0, lines.length - 1));
-    const kept: string[] = [];
-    for (const item of lines.slice(seek, seek + height - 1)) {
-      room -= bytesOf(item) + 2;
-      if (room < 0) break;
-      kept.push(cut(item, LINE_BYTES));
-    }
-    const above: string[] = [];
-    for (const item of lines.slice(0, seek).reverse()) {
-      room -= bytesOf(item) + 2;
-      if (room < 0) break;
-      above.unshift(cut(item, LINE_BYTES));
-    }
+    const take = (items: string[]) => {
+      const kept: string[] = [];
+      for (const item of items) {
+        room -= bytesOf(item) + 2;
+        if (room < 0) break;
+        kept.push(cut(item, LINE_BYTES));
+      }
+      return kept;
+    };
+    const kept = take(lines.slice(seek, seek + height - 1));
+    const above = take(lines.slice(0, seek).reverse()).reverse();
     const padding = Array.from({ length: Math.max(0, height - 1 - kept.length) }, () => ' ');
     const text = [...above, ...kept, ...padding].join('\n') || ' ';
     return { type: 'code', id: PREVIEW, label, text, language: view.language, start: above.length };
@@ -455,9 +448,7 @@ export default function activate(api: ModAPI) {
     ];
   };
   const contexts = (v: View): KeyContext[] => {
-    const keys: KeyContext['keys'] = {};
-    for (const [key, [label]] of Object.entries(actions(v))) keys[key] = { action: { command: 'files', args: `key ${key}` }, label: cut(label, 64) };
-    const entries = Object.entries(keys);
+    const entries = Object.entries(actions(v)).map(([key, [label]]) => [key, { action: { command: 'files', args: `key ${key}` }, label: cut(label, 64) }] as const);
     return [entries.slice(0, 32), entries.slice(32)].filter(part => part.length).map(part => ({ when: { focus: SITE }, keys: Object.fromEntries(part) }));
   };
   const guess = (client: TerminalClient | null | undefined) => {
@@ -478,7 +469,7 @@ export default function activate(api: ModAPI) {
   const placed = () => {
     try {
       api.services.call('omd.workspace', 'register', { id: 'files', title: 'Files', site: SITE, order: 20 });
-      const listed = api.services.call('omd.workspace', 'panels', null) as { panels?: { id: string }[] };
+      const listed = api.services.call<{ panels?: { id: string }[] }>('omd.workspace', 'panels', null);
       return Boolean(listed.panels?.some(panel => panel.id === 'files'));
     } catch (error) {
       if (!(error instanceof Error)) throw error;
