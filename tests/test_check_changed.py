@@ -59,7 +59,7 @@ class ChangedChecks(unittest.TestCase):
             }}))
             for name in ("test_example.py", "example.test.mjs", "manual.test.mjs", "test_manual.py"):
                 (root / "tests" / name).write_text("")
-            docs = check_changed.checks(root, "base", ["CONTRIBUTING.md", "docs/STYLEGUIDE.md"])
+            docs = check_changed.checks(root, "base", ["CONTRIBUTING.md", "docs/README.md"])
             self.assertEqual([command[1:] for command in docs if command[0] == sys.executable], [["scripts/release.py", "check"], ["scripts/install_bundle.py", "--check"]])
             self.assertFalse(any(command[0] in ("mise", "node", "cargo") for command in docs))
             shipped_docs = check_changed.checks(root, "base", ["plugins/README.md"])
@@ -68,8 +68,29 @@ class ChangedChecks(unittest.TestCase):
                 "tests/test_example.py", "tests/test_deleted.py", "tests/test_manual.py", "tests/example.test.mjs", "tests/manual.test.mjs",
             ])
             self.assertIn([sys.executable, "-m", "unittest", "tests.test_example"], commands)
-            self.assertIn(["node", "--test", "tests/example.test.mjs"], commands)
+            self.assertIn(["node", "scripts/mod_test_suite.mjs", "--only", "tests/example.test.mjs"], commands)
             self.assertFalse(any("cargo" in command for command in commands))
+
+    def test_a_changed_source_selects_the_tests_that_own_it(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, text in {
+                "tests/suites.json": '{"optional": {"mods/first-party/one/live.test.mjs": "Needs credentials"}}',
+                "tests/test_package.py": "def test():\n    from scripts import package\n", "tests/test_other.py": "import json\n",
+                "plugins/bundled/set/plugins/omd-edit/mod/mod.json": "{}", "plugins/bundled/set/plugins/omd-edit/mod.test.mjs": "",
+                "tests/edit.test.mjs": "// omd-edit\n",
+                "mods/first-party/one/mod.json": "{}", "mods/first-party/one/one.test.mjs": "",
+                "mods/first-party/one/live.test.mjs": "", "mods/first-party/two/mod.json": "{}", "mods/first-party/two/two.test.mjs": "",
+            }.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            commands = check_changed.checks(root, "base", ["scripts/package.py", "mods/first-party/one/index.ts"])
+            self.assertIn([sys.executable, "-m", "unittest", "tests.test_package"], commands)
+            self.assertIn(["node", "scripts/mod_test_suite.mjs", "--only", "mods/first-party/one/one.test.mjs"], commands)
+            readme = check_changed.checks(root, "base", ["mods/first-party/one/README.md"])
+            self.assertFalse(any("--only" in command for command in readme))
+            plugin = check_changed.checks(root, "base", ["plugins/bundled/set/plugins/omd-edit/mod/index.ts"])
+            self.assertIn(["node", "scripts/mod_test_suite.mjs", "--only", "plugins/bundled/set/plugins/omd-edit/mod.test.mjs", "tests/edit.test.mjs"], plugin)
 
     def test_preview_executes_no_checks_and_a_failed_check_stops_the_run(self):
         with mock.patch.object(check_changed, "changed_paths", return_value=("1234567890abcdef", ["README.md"])), \
