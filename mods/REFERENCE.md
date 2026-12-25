@@ -342,8 +342,8 @@ count, and any successful callback resets the count.
 
 These failures don't count:
 
-- errors starting `state_conflict`, `state_thread_unavailable`, `state_checkout_unavailable`, `callback_cancelled`,
-  `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
+- errors starting `state_conflict`, `store_busy`, `state_thread_unavailable`, `state_checkout_unavailable`,
+  `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
 - an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back.
 
