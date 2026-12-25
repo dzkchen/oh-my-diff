@@ -37,7 +37,7 @@ fn program_matches(pattern: &str, program: &str, repository: &std::path::Path) -
                 .and_then(|name| codex_omd::host::resolve_program(name, repository))
                 .and_then(|resolved| codex_omd::canonical(&resolved).ok())
                 .is_some_and(|resolved| {
-                    codex_omd::canonical(&path).is_ok_and(|real| real == resolved)
+                    codex_omd::canonical(path).is_ok_and(|real| real == resolved)
                 })
 }
 
@@ -87,7 +87,7 @@ fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut missing = Vec::new();
     let mut current = path;
     loop {
-        if let Ok(real) = codex_omd::canonical(&current) {
+        if let Ok(real) = codex_omd::canonical(current) {
             return Some(
                 missing
                     .into_iter()

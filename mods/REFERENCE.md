@@ -3768,6 +3768,7 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | --- | --- |
 | `exec_arguments_invalid` | `argv`, `stdin`, `env` or `unix_sockets` is over its limit, or names an undeclared variable |
 | `exec_network_invalid` | `network` is not `"none"` or `"loopback"` |
+| `exec_network_unavailable: <reason>` | Windows: `network: "loopback"` isn't available ([The sandbox on Windows](#the-sandbox-on-windows)) |
 | `exec_network_unavailable_in_commands` | `network: "loopback"` from a command, button or keybinding |
 | `exec_sandbox_invalid` | `sandbox` is not `"none"` |
 | `exec_unrestricted_arguments_invalid` | `sandbox: "none"` with `network`, `unix_sockets`, `guards` or `required_access` |
@@ -3897,28 +3898,32 @@ as `landlock-6 seccomp mounts`.
 
 #### The sandbox on Windows
 
-OMD doesn't run on Windows yet; this describes the sandbox its Windows port uses. The host runs each sandboxed mod
-command as `omd-sandbox --policy JSON -- PROGRAM ARGS`, as on Linux. `omd-sandbox` starts the program in a Windows
-process container. That needs no administrator and no setup, but Windows 11 24H2 or later with current updates. Without
-it the call fails with `sandbox_unavailable: <reason>`. Ending the command ends everything it started.
+OMD can't be installed on Windows yet; this describes the sandbox its development builds use. The host runs each
+sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`, as on Linux. `omd-sandbox` starts the program in a
+Windows process container, on a desktop of its own. That needs no administrator and no setup, but Windows 11 24H2 or
+later with current updates. Without it the call fails with `sandbox_unavailable: <reason>`. Ending the command ends
+everything it started.
 
 - Files: the command can read everything except protected and credential paths, and writes only to its write roots and
   its private `HOME` and temporary folder. The credential paths add Windows' own stores: Credential Manager, DPAPI
-  keys, browser profiles and the folders of common command-line tools. It can't reach the clipboard, other windows, Task
-  Scheduler, WMI or Credential Manager, or start programs through Explorer.
-- Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, PowerShell, `git`,
-  `node` and Python work. `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks
-  and shell aliases don't run. Where the repository is read-only, OMD turns hooks, filters and the file system monitor
-  off in the command's Git, so `git status` works in repositories that use Git LFS.
+  keys, browser profiles and the folders of common command-line tools. It can't see the screen, the clipboard or other
+  windows, or reach Task Scheduler, WMI, Credential Manager, DPAPI or anything else that uses COM, which could start
+  programs outside the sandbox. While it runs, folders above a path it can't write can't be renamed.
+- Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node` and
+  Python work. Windows PowerShell needs COM, so `powershell` fails with `exec_program_unavailable`; run it with
+  `sandbox: "none"` and an `os_access` grant. `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start
+  inside, so Git hooks and shell aliases don't run. Where the repository is read-only, OMD turns hooks, the Git LFS
+  filters and the file system monitor off in the command's Git, so `git status` works in repositories that use Git LFS.
+  It can fail in one that requires another filter, such as git-crypt.
 - Output: a program that writes an older Windows code page is decoded line by line, so `stdout` and `stderr` are text.
-- Refused: `unix_sockets` (`exec_socket_unavailable`), `exclusive_workspace`, and
+  `stdout_sha256` and `stdout_bytes` describe the bytes it wrote.
+- Refused: `network: "loopback"` (`exec_network_unavailable`), because Windows can't open this computer's network
+  without also opening DNS and the local network; `unix_sockets` (`exec_socket_unavailable`); `exclusive_workspace`; and
   [services](reference/routes.md#service-launch-snapshots) (`service_sandbox_unavailable`).
 
 It's weaker than on macOS and Linux in these ways:
 
-- `network: "loopback"` also allows UDP, and lets programs outside the sandbox connect to the command.
-- A command without network can connect to a server that another sandboxed command with `network: "loopback"` runs, so
-  two commands of one mod can exchange data. It can also reach a Unix socket in a folder it can write.
+- A command can reach a Unix socket in a folder it can write.
 - Anything the command can read includes user environment variables saved with `setx` or in System Properties. Don't
   keep secrets there.
 - A protected file stays readable under another name if a hard link to it already existed.
@@ -8458,7 +8463,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
 session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
-([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS. On Windows the shell is
+`cmd`.
 
 `start` accepts:
 

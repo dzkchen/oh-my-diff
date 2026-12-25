@@ -44,6 +44,10 @@ fn main() {
 
 #[cfg(windows)]
 mod container;
+#[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
+mod stage;
 
 #[cfg(windows)]
 fn main() {

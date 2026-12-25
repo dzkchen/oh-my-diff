@@ -1294,12 +1294,13 @@ mod transaction_tests {
             .or_default()
             .clone();
         let running = slot.lock().unwrap();
-        let waiting: Vec<_> = (0..3)
-            .map(|_| {
-                let root = root.clone();
-                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
-            })
-            .collect();
+        let mut waiting = Vec::new();
+        for _ in 0..3 {
+            let root = root.clone();
+            waiting.push(std::thread::spawn(move || {
+                WorkspaceIndex::shared(&root).unwrap()
+            }));
+        }
         while std::sync::Arc::strong_count(&slot) < 5 {
             std::thread::yield_now();
         }

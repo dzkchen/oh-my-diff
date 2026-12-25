@@ -1,6 +1,9 @@
 //! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 //! The host starts this helper in a job that ends it and everything it started.
 
+use crate::desktop;
+use crate::stage;
+use crate::stage::STAGE;
 use codex_omd_sandbox::Network;
 use codex_omd_sandbox::Policy;
 use mxc_sdk::v1;
@@ -15,7 +18,10 @@ use mxc_sdk::v1::UiPolicy;
 use mxc_sdk::v1::configs::ProcessContainerConfig;
 use mxc_sdk::v1::configs::ProcessContainerUi;
 use mxc_sdk::v1::configs::ProcessContainerUiIsolation;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fs::File;
+use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
@@ -28,6 +34,9 @@ use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
 use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Console::CTRL_BREAK_EVENT;
+use windows_sys::Win32::System::Console::CTRL_C_EVENT;
+use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::Memory::MEM_COMMIT;
 use windows_sys::Win32::System::Memory::MEM_RESERVE;
 use windows_sys::Win32::System::Memory::PAGE_READWRITE;
@@ -41,6 +50,7 @@ use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 const USAGE: &str = "usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]";
 /// The launch takes about 1.5 ms longer for each denied path.
 const DENIED: usize = 1024;
+const REDIRECTED: [&str; 3] = ["TEMP", "TMP", "LOCALAPPDATA"];
 const SPARE: usize = 4 * 1024 * 1024;
 const OUT_OF_MEMORY: [&str; 6] = [
     "error(1455)",
@@ -72,24 +82,24 @@ pub(crate) fn run() -> i32 {
             }
         };
     }
+    hold_console();
     let launched = (|| {
-        let mut next = || {
-            arguments
-                .next()
-                .ok_or(USAGE)?
-                .map_err(|_| "sandbox_arguments_invalid: not Unicode")
+        let mut next = || match arguments.next() {
+            Some(Ok(argument)) => Ok(argument),
+            Some(Err(_)) => Err("sandbox_arguments_invalid: not Unicode".to_owned()),
+            None => Err(USAGE.to_owned()),
         };
         let policy = match next()?.as_str() {
+            STAGE => {
+                let settings: Vec<(String, String)> =
+                    serde_json::from_str(&next()?).map_err(|_| USAGE)?;
+                return stage::run(&settings, &rest(next)?);
+            }
             "--policy" => next()?,
             "--policy-file" => policy_file(Path::new(&next()?), &next()?)?,
             _ => return Err(USAGE.to_owned()),
         };
-        if next()? != "--" {
-            return Err(USAGE.to_owned());
-        }
-        let argv = std::iter::once(next()?.clone())
-            .chain(std::iter::from_fn(|| next().ok()))
-            .collect::<Vec<_>>();
+        let argv = rest(next)?;
         let policy = serde_json::from_str(&policy)
             .map_err(|error| format!("sandbox_policy_invalid: {error}"))?;
         launch(&policy, &argv)
@@ -105,6 +115,29 @@ pub(crate) fn run() -> i32 {
         eprintln!("omd-sandbox: {error}");
         126
     })
+}
+
+fn rest(mut next: impl FnMut() -> Result<String, String>) -> Result<Vec<String>, String> {
+    if next()? != "--" {
+        return Err(USAGE.to_owned());
+    }
+    Ok(std::iter::once(next()?)
+        .chain(std::iter::from_fn(|| next().ok()))
+        .collect())
+}
+
+/// Leaves Ctrl+C to the program, and a closing terminal too, which would otherwise end the program with this process.
+fn hold_console() {
+    unsafe extern "system" fn handler(event: u32) -> i32 {
+        if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT {
+            return 1;
+        }
+        loop {
+            std::thread::park();
+        }
+    }
+    // SAFETY: the handler touches nothing. Unlike ignoring Ctrl+C, it isn't inherited.
+    unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
 }
 
 /// Windows reports a lack of memory with many codes, so asking for some tells it apart from a sandbox that's missing.
@@ -161,11 +194,30 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
             "exec_program_unavailable: only an .exe file with its full path can start".into(),
         );
     }
+    if policy.confine_files
+        && program
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("powershell.exe"))
+    {
+        return Err(
+            "exec_program_unavailable: Windows PowerShell needs services that are closed to sandboxed programs"
+                .into(),
+        );
+    }
+    if policy.loopback {
+        return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
+    }
     if !policy.unix_sockets.is_empty() {
         return Err("exec_socket_unavailable: Windows can't limit a program to one socket".into());
     }
     let mut environment = environment()?;
     git_settings(policy, &mut environment);
+    let argv = if policy.confine_files {
+        desktop::leave().map_err(|error| format!("sandbox_unavailable: no desktop: {error}"))?;
+        &staged(&environment, argv)?
+    } else {
+        argv
+    };
     // SAFETY: nothing else runs in this process yet. Windows would build the folder's path from the program's `USERPROFILE`.
     unsafe {
         std::env::remove_var("USERPROFILE");
@@ -179,25 +231,34 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
         }
     };
     let _placeholders = placeholders(policy);
+    let filesystem = filesystem(policy, program)?;
+    let _pinned = pinned(&filesystem, &policy.read_only)
+        .map_err(|error| format!("sandbox_policy_unavailable: {error}"))?;
     let network = action(policy.network == Network::All);
-    let mut egress = NetworkEgressPolicy::default();
-    egress.default = Some(network.clone());
+    let egress = NetworkEgressPolicy {
+        default: Some(network),
+        ..Default::default()
+    };
     let mut container = ProcessContainerConfig::default();
     container.capabilities = vec!["registryRead".into()];
     let mut ui = ProcessContainerUi::default();
-    ui.isolation = ProcessContainerUiIsolation::Desktop;
+    ui.isolation = if policy.confine_files {
+        ProcessContainerUiIsolation::Container
+    } else {
+        ProcessContainerUiIsolation::Desktop
+    };
     container.ui = Some(ui);
     let current =
         std::env::current_dir().map_err(|error| format!("sandbox_folder_unavailable: {error}"))?;
     let request = ContainerRequest {
         working_directory: Some(text(&current)?),
         environment: Some(environment),
-        filesystem: Some(filesystem(policy)?),
+        filesystem: Some(filesystem),
         network: Some(NetworkPolicy {
             egress: Some(egress),
             ingress: Some(NetworkIngressPolicy {
                 default: Some(network),
-                host_loopback: Some(action(policy.loopback || policy.network == Network::All)),
+                host_loopback: Some(network),
             }),
             ..Default::default()
         }),
@@ -216,6 +277,26 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
         Ok(v1::WaitResult::TimedOut) => Err("sandbox_wait_failed: timed out".into()),
         Err(error) => Err(format!("sandbox_wait_failed: {error}")),
     }
+}
+
+/// The command that starts `argv` from inside, with the folders Windows points into the container's own storage.
+fn staged(environment: &[(String, String)], argv: &[String]) -> Result<Vec<String>, String> {
+    let helper = std::env::current_exe()
+        .map_err(|error| format!("sandbox_unavailable: {error}"))
+        .and_then(|path| text(&path))?;
+    let settings = environment
+        .iter()
+        .filter(|(name, _)| {
+            REDIRECTED
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        })
+        .collect::<Vec<_>>();
+    let settings = serde_json::to_string(&settings).map_err(|error| error.to_string())?;
+    Ok([helper, STAGE.into(), settings, "--".into()]
+        .into_iter()
+        .chain(argv.iter().cloned())
+        .collect())
 }
 
 fn refusal(error: v1::Error) -> String {
@@ -289,7 +370,7 @@ fn git_settings(policy: &Policy, environment: &mut Vec<(String, String)>) {
 /// Git looks past an empty folder but stops at one it may not read. While a helper has it open, no other can remove it.
 struct Placeholder {
     path: PathBuf,
-    folder: Option<std::fs::File>,
+    folder: Option<File>,
 }
 
 impl Drop for Placeholder {
@@ -307,12 +388,7 @@ fn placeholders(policy: &Policy) -> Vec<Placeholder> {
         .filter_map(|path| {
             (0..10).find_map(|_| {
                 let _ = std::fs::create_dir(path);
-                let folder = std::fs::OpenOptions::new()
-                    .access_mode(FILE_LIST_DIRECTORY)
-                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                    .open(path)
-                    .ok()?;
+                let folder = held(path).ok()?;
                 let empty =
                     std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
                 Some(empty.then(|| Placeholder {
@@ -324,7 +400,45 @@ fn placeholders(policy: &Policy) -> Vec<Placeholder> {
         .collect()
 }
 
-fn filesystem(policy: &Policy) -> Result<FilesystemPolicy, String> {
+/// Opens a folder so that nobody can rename or remove it meanwhile.
+fn held(folder: &Path) -> io::Result<File> {
+    File::options()
+        .access_mode(FILE_LIST_DIRECTORY)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(folder)
+}
+
+/// Holds the writable folders above each protected path. Renaming one would move what is in it out from under its rule.
+fn pinned(filesystem: &FilesystemPolicy, read_only: &[PathBuf]) -> io::Result<Vec<File>> {
+    let writable = filesystem
+        .readwrite_paths
+        .iter()
+        .map(|path| key(Path::new(path)))
+        .collect::<Vec<_>>();
+    let folders = filesystem
+        .denied_paths
+        .iter()
+        .map(Path::new)
+        .chain(read_only.iter().map(PathBuf::as_path))
+        .flat_map(|path| path.ancestors().skip(1))
+        .map(|folder| (key(folder), folder))
+        .filter(|(name, _)| {
+            writable
+                .iter()
+                .any(|root| name != root && name.starts_with(root))
+        })
+        .collect::<BTreeMap<_, _>>();
+    folders
+        .values()
+        .filter_map(|folder| match held(folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            folder => Some(folder),
+        })
+        .collect()
+}
+
+fn filesystem(policy: &Policy, program: &Path) -> Result<FilesystemPolicy, String> {
     let volumes = volumes();
     let everywhere = [PathBuf::from("/")];
     let (read, write) = if policy.confine_files {
@@ -352,6 +466,8 @@ fn filesystem(policy: &Policy) -> Result<FilesystemPolicy, String> {
             }
         }
     }
+    let writable = readwrite.iter().map(|path| key(path)).collect::<Vec<_>>();
+    readonly.retain(|path| !writable.iter().any(|root| key(path).starts_with(root)));
     for path in &policy.read_only {
         if path.symlink_metadata().is_ok() {
             readonly.push(path.clone());
@@ -364,6 +480,17 @@ fn filesystem(policy: &Policy) -> Result<FilesystemPolicy, String> {
         denied.extend(std::fs::canonicalize(path).ok().and_then(plain));
     }
     let denied = outermost(denied);
+    let file = key(program);
+    if policy.confine_files
+        && !policy.full_read
+        && !denied
+            .iter()
+            .map(|path| key(path))
+            .chain(writable)
+            .any(|path| file.starts_with(&path))
+    {
+        readonly.push(program.to_path_buf());
+    }
     if denied.len() > DENIED {
         return Err(format!(
             "sandbox_policy_invalid: {} denied paths, and only {DENIED} are possible",
@@ -400,12 +527,16 @@ fn deniable(path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let key = |path: &Path| {
-        let mut key = path.to_string_lossy().replace('/', "\\").to_lowercase();
+/// A path's name for comparing: one path is in another when its key starts with the other's.
+fn key(path: &Path) -> String {
+    let mut key = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    if !key.ends_with('\\') {
         key.push('\\');
-        key
-    };
+    }
+    key
+}
+
+fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.sort_by_cached_key(|path| key(path));
     paths.dedup_by(|path, outer| key(path).starts_with(&key(outer)));
     paths
@@ -474,7 +605,7 @@ fn texts(paths: &[PathBuf]) -> Result<Vec<String>, String> {
 }
 
 /// Quotes arguments the way Windows programs split them. The program's own name is always quoted.
-fn command_line(argv: &[String]) -> String {
+pub(crate) fn command_line(argv: &[String]) -> String {
     let mut line = String::new();
     for (index, argument) in argv.iter().enumerate() {
         if index > 0 {

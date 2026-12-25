@@ -1339,7 +1339,7 @@ fn provider_billed_requests_skip_reservations_record_provider_cost_and_settle_la
 #[test]
 fn an_added_plan_route_authorizes_only_the_repositories_it_was_approved_in() {
     let root = tempfile::tempdir().unwrap();
-    let store = codex_omd::canonical(&root.path()).unwrap();
+    let store = codex_omd::canonical(root.path()).unwrap();
     let (repository, other) = (store.join("repo"), store.join("other"));
     std::fs::create_dir(&repository).unwrap();
     std::fs::create_dir(&other).unwrap();

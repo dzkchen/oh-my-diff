@@ -358,7 +358,7 @@ impl Mods {
         if cwd == self.host.repository {
             return Some(self.host.clone());
         }
-        let cwd = codex_omd::canonical(&cwd).ok()?;
+        let cwd = codex_omd::canonical(cwd).ok()?;
         let mut worktrees = self.worktrees.lock().ok()?;
         if let Some(host) = worktrees.get(&cwd) {
             return Some(host.clone());

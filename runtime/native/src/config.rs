@@ -173,7 +173,7 @@ impl HostConfig {
     pub(crate) fn validate(&self, repository: &Path) -> Result<(), String> {
         let external = |path: &Path| {
             path.is_absolute()
-                && codex_omd::canonical(&path).ok().as_deref() == Some(path)
+                && codex_omd::canonical(path).ok().as_deref() == Some(path)
                 && !codex_omd::inside_repository(path, repository)
         };
         let mut names = std::collections::BTreeSet::new();

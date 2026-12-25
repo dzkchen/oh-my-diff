@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn resumed_ledgers_keep_allowance_observation_and_uncertain_requests() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let thread = ThreadId::new();
         let task = open(&root, "repository", thread, limits(), false).unwrap();
         task.authorize_route("fixture", "worker").unwrap();
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn linked_ledgers_never_reset_allowance() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let other = ThreadId::new();
         link_folder(&root, &root.join(format!("ledger-repository-{other}")));
         assert!(open(&root, "repository", other, limits(), true).is_err());

@@ -90,7 +90,7 @@ fn fixture_in(
     git: bool,
 ) -> Option<Fixture> {
     let dir = tempfile::tempdir().unwrap();
-    let base = codex_omd::canonical(&dir.path()).unwrap();
+    let base = codex_omd::canonical(dir.path()).unwrap();
     let repository = if git { base.join("repo") } else { base.clone() };
     if git {
         std::fs::create_dir(&repository).unwrap();
@@ -4051,7 +4051,7 @@ async fn dynamic_tools_cannot_shadow_another_mods_exposed_tool_name() {
 #[test]
 fn external_change_hashes_regular_files_and_never_follow_links_or_fifos() {
     let dir = tempfile::tempdir().unwrap();
-    let root = codex_omd::canonical(&dir.path()).unwrap();
+    let root = codex_omd::canonical(dir.path()).unwrap();
     std::fs::write(root.join("a.txt"), "a\n").unwrap();
     std::os::unix::fs::symlink("a.txt", root.join("link")).unwrap();
     let fifo = root.join("fifo");

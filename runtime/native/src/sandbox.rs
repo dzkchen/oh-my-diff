@@ -3,6 +3,8 @@ use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
+#[cfg(windows)]
+use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::path::Path;
 #[cfg(any(target_os = "linux", windows))]
@@ -82,6 +84,8 @@ pub fn helper_policy(
         return Err("exec_requires_native_sandbox".into());
     }
     let full_read = policy.has_full_disk_read_access();
+    #[cfg(windows)]
+    let full_read = full_read || reads_every_volume(policy);
     let mut read: Vec<PathBuf> = Vec::new();
     if !full_read {
         read.extend(
@@ -100,7 +104,7 @@ pub fn helper_policy(
             read.extend(
                 LINKED_PLATFORM_FILES
                     .iter()
-                    .filter_map(|path| codex_omd::canonical(&Path::new(path)).ok())
+                    .filter_map(|path| codex_omd::canonical(Path::new(path)).ok())
                     .filter(|target| !PLATFORM_READS.iter().any(|root| target.starts_with(root))),
             );
         }
@@ -161,6 +165,18 @@ pub fn helper_policy(
     })
 }
 
+/// Whether a policy starts from every volume. What it takes back is denied path by path.
+#[cfg(windows)]
+pub(crate) fn reads_every_volume(policy: &FileSystemSandboxPolicy) -> bool {
+    let root = FileSystemPath::Special {
+        value: FileSystemSpecialPath::Root,
+    };
+    policy
+        .entries
+        .iter()
+        .any(|entry| entry.path == root && entry.access.can_read())
+}
+
 /// The shared temporary directories upstream's macOS process profile lets a provider service write.
 #[cfg(target_os = "linux")]
 pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
@@ -171,7 +187,12 @@ pub fn helper_argv(
     argv: Vec<String>,
 ) -> Result<Vec<String>, String> {
     #[cfg(windows)]
-    codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
+    {
+        codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
+        if policy.loopback {
+            return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
+        }
+    }
     if !policy.container_boundary {
         codex_omd_sandbox::probe()?;
     }

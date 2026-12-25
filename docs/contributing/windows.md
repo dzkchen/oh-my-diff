@@ -107,6 +107,10 @@ the Linux helper reads, so the host builds one policy for both. [The sandbox on
 Windows](../../mods/reference/running-commands.md#the-sandbox-on-windows) lists its limits. The code is in
 `runtime/omd/sandbox/src/container.rs`.
 
+The container alone would share the user's desktop and could ask Windows to start a program outside it. So
+`desktop.rs` moves `omd-sandbox` to a desktop of its own first, and `stage.rs` runs inside the container and starts the
+program there with fewer rights: a low-privilege token that Windows' COM services refuse.
+
 - Only `omd-sandbox` links `mxc-sdk`. `build.py` sets `MXC_TELEMETRY_COMPONENT_PATH` to an empty value, which builds that
   library without Microsoft's telemetry.
 - Mods never get a program that would run unconfined: a missing or failed sandbox is an error.
@@ -115,5 +119,6 @@ Windows](../../mods/reference/running-commands.md#the-sandbox-on-windows) lists 
 
 ### What is left
 
-- Services, sidecars, credential gateways, stored sessions and `exclusive_workspace` are refused on Windows.
+- Services, sidecars, credential gateways, stored sessions, `exclusive_workspace` and `network: "loopback"` are refused
+  on Windows.
 - The installer, profiles and launchers use `fcntl`, user ids, symbolic links and shell scripts.

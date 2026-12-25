@@ -160,7 +160,7 @@ impl Core {
                 None => None,
             };
             if let Some(cwd) = &plan.cwd
-                && !codex_omd::canonical(&cwd).is_ok_and(|cwd| {
+                && !codex_omd::canonical(cwd).is_ok_and(|cwd| {
                     codex_omd::app_routes::session_roots(&lead.host.repository).contains(&cwd)
                 })
             {
@@ -331,7 +331,7 @@ impl Core {
             .then(|| effective["cwd"].as_str().map(std::path::PathBuf::from))
             .flatten();
         if let Some(cwd) = &cwd {
-            let allowed = codex_omd::canonical(&cwd).is_ok_and(|cwd| {
+            let allowed = codex_omd::canonical(cwd).is_ok_and(|cwd| {
                 codex_omd::app_routes::session_roots(&self.host.repository).contains(&cwd)
             });
             if !allowed {

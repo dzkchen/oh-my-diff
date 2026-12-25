@@ -110,7 +110,7 @@ fn owned_shutdown<K: Send + 'static>(
     })
 }
 
-/// Codex takes the root for the working folder's volume. Here it is every volume, so the ones `other` names are added.
+/// Codex takes the root for the working folder's volume. Here it is every volume, so the ones either policy names are added.
 #[cfg(windows)]
 fn with_volumes(
     policy: &FileSystemSandboxPolicy,
@@ -119,6 +119,7 @@ fn with_volumes(
     let root = FileSystemPath::Special {
         value: FileSystemSpecialPath::Root,
     };
+    let named = policy.entries.iter().chain(&other.entries);
     let mut policy = policy.clone();
     let Some(access) = policy
         .entries
@@ -128,7 +129,7 @@ fn with_volumes(
     else {
         return policy;
     };
-    for entry in &other.entries {
+    for entry in named {
         let FileSystemPath::Path { path } = &entry.path else {
             continue;
         };
@@ -150,6 +151,17 @@ fn with_volumes(
     policy
 }
 
+/// The volume an entry denies as a whole. The intersection adds such entries itself, and they would hide the folders granted below them.
+#[cfg(windows)]
+fn denied_volume(entry: &Entry) -> Option<String> {
+    let FileSystemPath::Path { path } = &entry.path else {
+        return None;
+    };
+    let path = path.to_abs_path().ok()?;
+    (entry.access == Access::Deny && path.parent().is_none())
+        .then(|| path.display().to_string().to_ascii_lowercase())
+}
+
 pub(super) fn intersect(
     parent: &PermissionProfile,
     requested: &PermissionProfile,
@@ -164,6 +176,11 @@ pub(super) fn intersect(
         parent.file_system_sandbox_policy(),
         requested.file_system_sandbox_policy(),
     ];
+    #[cfg(windows)]
+    let denied: Vec<_> = policies
+        .iter()
+        .flat_map(|policy| policy.entries.iter().filter_map(denied_volume))
+        .collect();
     #[cfg(windows)]
     let policies = [
         with_volumes(&policies[0], &policies[1]),
@@ -203,6 +220,12 @@ pub(super) fn intersect(
         codex_protocol::intersect_effective_permission_profiles(&stripped[0], &stripped[1], cwd)
             .map_err(error)?;
     let mut filesystem = result.file_system_sandbox_policy();
+    #[cfg(windows)]
+    if !crate::sandbox::reads_every_volume(&filesystem) {
+        filesystem
+            .entries
+            .retain(|entry| denied_volume(entry).is_none_or(|volume| denied.contains(&volume)));
+    }
     if minimal && !filesystem.has_full_disk_read_access() {
         filesystem.entries.push(Entry::new(
             FileSystemPath::Special {
@@ -433,13 +456,13 @@ pub(super) fn sandboxed_argv(
     if scratch {
         let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
             .iter()
-            .filter_map(|path| codex_omd::canonical(&Path::new(path)).ok())
+            .filter_map(|path| codex_omd::canonical(Path::new(path)).ok())
             .collect();
         let carved: Vec<PathBuf> = policy
             .read
             .iter()
             .filter(|path| {
-                let path = codex_omd::canonical(&path).unwrap_or_else(|_| path.to_path_buf());
+                let path = codex_omd::canonical(path).unwrap_or_else(|_| path.to_path_buf());
                 !named.contains(&path) && scratch.iter().any(|root| path.starts_with(root))
             })
             .cloned()
@@ -692,7 +715,7 @@ mod tests {
     #[tokio::test]
     async fn only_provider_services_write_the_shared_temporary_directories() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let parent = codex_core::config::ConfigBuilder::default()
             .codex_home(root.join("codex"))
             .loader_overrides(
@@ -714,13 +737,11 @@ mod tests {
     #[test]
     fn isolated_commands_keep_platform_reads_without_reopening_parent_denials() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let path = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
         let denied = root.join("private");
         let outside = tempfile::tempdir().unwrap();
-        let outside_file = codex_omd::canonical(&outside.path())
-            .unwrap()
-            .join("source");
+        let outside_file = codex_omd::canonical(outside.path()).unwrap().join("source");
         std::fs::write(&outside_file, "parent-source").unwrap();
         std::fs::create_dir(&denied).unwrap();
         let denial = Entry::new(
@@ -793,10 +814,72 @@ mod tests {
         assert_eq!(output.stdout, b"sandbox-ok");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_stays_denied_only_when_a_policy_denies_it() {
+        let named = |path: &str, access| {
+            Entry::new(
+                FileSystemPath::Path {
+                    path: PathUri::from_host_native_path(path).unwrap(),
+                },
+                access,
+            )
+        };
+        let everything = Entry::new(
+            FileSystemPath::Special {
+                value: FileSystemSpecialPath::Root,
+            },
+            Access::Read,
+        );
+        let cwd = Path::new(r"C:\repo");
+        let inside = Path::new(r"D:\tools\node.exe");
+        let both = |parent: Vec<Entry>, requested: Vec<Entry>| {
+            let [parent, requested] = [parent, requested].map(|entries| {
+                PermissionProfile::from_runtime_permissions(
+                    &FileSystemSandboxPolicy::restricted(entries),
+                    NetworkSandboxPolicy::Restricted,
+                )
+            });
+            [
+                intersect(&parent, &requested, cwd),
+                intersect(&requested, &parent, cwd),
+            ]
+            .map(|profile| profile.unwrap().file_system_sandbox_policy())
+        };
+        let tools = named(r"D:\tools", Access::Read);
+        for policy in both(vec![everything.clone()], vec![tools.clone()]) {
+            assert!(policy.can_read_local_path_with_cwd(inside, cwd));
+            assert!(!policy.can_read_local_path_with_cwd(Path::new(r"D:\other"), cwd));
+            assert!(
+                !policy
+                    .entries
+                    .iter()
+                    .any(|entry| entry.access == Access::Deny)
+            );
+        }
+        for drive in [r"D:\", r"d:\"] {
+            let parent = vec![everything.clone(), named(drive, Access::Deny)];
+            for requested in [vec![tools.clone()], vec![everything.clone(), tools.clone()]] {
+                for policy in both(parent.clone(), requested) {
+                    assert!(
+                        !policy.can_read_local_path_with_cwd(inside, cwd),
+                        "{policy:?}"
+                    );
+                    assert!(
+                        policy
+                            .entries
+                            .iter()
+                            .any(|entry| denied_volume(entry).is_some())
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn protected_host_paths_stay_unreadable_even_under_an_unrestricted_session() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let repository = root.join("repo");
         let protected = root.join("omd-data");
         std::fs::create_dir(&repository).unwrap();
@@ -834,7 +917,7 @@ mod tests {
     #[test]
     fn sandboxed_commands_reach_only_granted_unix_sockets() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let socket = root.join("integration.sock");
         let scratch = root.join("scratch");
         std::fs::create_dir(&scratch).unwrap();

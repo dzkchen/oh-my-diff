@@ -58,12 +58,278 @@ fn probe() {
                 .map(|_| ()),
             "udp" => ask(value.parse().unwrap()),
             "resolve" => (value, 443).to_socket_addrs().map(|_| ()),
+            "temporary" => {
+                assert_eq!(std::env::temp_dir(), Path::new(value));
+                std::fs::write(std::env::temp_dir().join("temporary"), "")
+            }
+            "terminal" => outside::terminal(Path::new(value)),
+            "interrupted" => outside::interrupted(Path::new(value)),
+            "window" => outside::window(value),
+            "note" => {
+                let (note, window) = value.split_once(" has ").unwrap();
+                outside::window(window).and_then(|()| std::fs::write(note, ""))
+            }
+            "desktop" => {
+                let (desktop, window) = value.split_once(" has ").unwrap();
+                outside::on_desktop(desktop, window)
+            }
+            "service" => outside::service(value),
+            "credential" => outside::credential(value),
+            "starter" => outside::starter(),
             _ => panic!("{step}"),
         };
         match result {
             Ok(()) => println!("@allowed {step}"),
             Err(error) => println!("@denied {step} @ {error}"),
         }
+    }
+}
+
+/// What a program could reach beyond files and the network.
+mod outside {
+    use super::STEPS;
+    use std::fs::File;
+    use std::io;
+    use std::path::Path;
+    use std::process::Command;
+    use std::ptr::null;
+    use std::ptr::null_mut;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use std::time::Instant;
+    use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
+    use windows_sys::Wdk::System::Threading::ProcessBasicInformation;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::Credentials::CRED_TYPE_GENERIC;
+    use windows_sys::Win32::Security::Credentials::CredReadW;
+    use windows_sys::Win32::System::Com::CLSCTX_ALL;
+    use windows_sys::Win32::System::Com::CLSIDFromString;
+    use windows_sys::Win32::System::Com::CoCreateInstance;
+    use windows_sys::Win32::System::Com::CoInitializeEx;
+    use windows_sys::Win32::System::Console::CTRL_C_EVENT;
+    use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    use windows_sys::Win32::System::StationsAndDesktops::GetProcessWindowStation;
+    use windows_sys::Win32::System::StationsAndDesktops::GetThreadDesktop;
+    use windows_sys::Win32::System::StationsAndDesktops::GetUserObjectInformationW;
+    use windows_sys::Win32::System::StationsAndDesktops::UOI_NAME;
+    use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    use windows_sys::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT;
+    use windows_sys::Win32::System::Threading::CreateProcessW;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::System::Threading::INFINITE;
+    use windows_sys::Win32::System::Threading::OpenProcess;
+    use windows_sys::Win32::System::Threading::PROCESS_BASIC_INFORMATION;
+    use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
+    use windows_sys::Win32::System::Threading::STARTUPINFOW;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    use windows_sys::core::GUID;
+
+    static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    fn done(ok: bool) -> io::Result<()> {
+        if ok {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    fn listen() {
+        unsafe extern "system" fn handler(event: u32) -> i32 {
+            INTERRUPTED.store(event == CTRL_C_EVENT, Ordering::SeqCst);
+            1
+        }
+        // SAFETY: the handler only sets a flag.
+        done(unsafe { SetConsoleCtrlHandler(Some(handler), 1) } != 0).unwrap();
+    }
+
+    fn until(what: impl Fn() -> bool) -> io::Result<()> {
+        let started = Instant::now();
+        while !what() {
+            if started.elapsed() > Duration::from_secs(20) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    /// Runs the command in `folder/argv` in this process's console and presses Ctrl+C once it listens.
+    pub fn terminal(folder: &Path) -> io::Result<()> {
+        listen();
+        let argv: Vec<String> =
+            serde_json::from_slice(&std::fs::read(folder.join("argv"))?).unwrap();
+        let screen = || File::options().read(true).write(true).open("CONOUT$");
+        let mut program = Command::new(&argv[0])
+            .args(&argv[1..])
+            .env(STEPS, format!("interrupted {}", folder.display()))
+            .stdin(File::options().read(true).write(true).open("CONIN$")?)
+            .stdout(screen()?)
+            .stderr(screen()?)
+            .spawn()?;
+        let ready = until(|| folder.join("ready").exists());
+        // SAFETY: the call takes no pointers.
+        let sent = done(unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } != 0);
+        let status = program.wait()?;
+        ready.and(sent)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(status.to_string()))
+        }
+    }
+
+    pub fn interrupted(folder: &Path) -> io::Result<()> {
+        listen();
+        std::fs::write(folder.join("ready"), "")?;
+        until(|| INTERRUPTED.load(Ordering::SeqCst))?;
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(folder.join("survived"), "")
+    }
+
+    pub fn window(title: &str) -> io::Result<()> {
+        let title = wide(title);
+        // SAFETY: the title ends in a NUL.
+        done(unsafe { !FindWindowW(null(), title.as_ptr()).is_null() })
+    }
+
+    pub fn desktop() -> String {
+        let name = |object| {
+            let mut name = [0_u16; 256];
+            let mut length = 0;
+            // SAFETY: the buffer is as long as it says.
+            done(
+                unsafe {
+                    GetUserObjectInformationW(
+                        object,
+                        UOI_NAME,
+                        name.as_mut_ptr().cast(),
+                        size_of_val(&name) as u32,
+                        &mut length,
+                    )
+                } != 0,
+            )
+            .unwrap();
+            String::from_utf16_lossy(&name[..length as usize / 2 - 1])
+        };
+        // SAFETY: both calls only return handles that stay open.
+        unsafe {
+            format!(
+                "{}\\{}",
+                name(GetProcessWindowStation()),
+                name(GetThreadDesktop(GetCurrentThreadId()))
+            )
+        }
+    }
+
+    /// Looks for a window from a new program on that desktop.
+    pub fn on_desktop(desktop: &str, window: &str) -> io::Result<()> {
+        let program = std::env::current_exe()?;
+        let mut line = wide(&format!(
+            "\"{}\" --exact probe --nocapture",
+            program.display()
+        ));
+        let mut desktop = wide(desktop);
+        let note = std::env::temp_dir().join("note");
+        let _ = std::fs::remove_file(&note);
+        let environment = std::env::vars()
+            .filter(|(name, _)| name != STEPS)
+            .chain([(
+                STEPS.to_owned(),
+                format!("note {} has {window}", note.display()),
+            )])
+            .flat_map(|(name, value)| wide(&format!("{name}={value}")))
+            .chain([0])
+            .collect::<Vec<_>>();
+        // SAFETY: every string ends in a NUL and outlives the call, and both handles are closed once.
+        unsafe {
+            let mut startup: STARTUPINFOW = std::mem::zeroed();
+            startup.cb = size_of::<STARTUPINFOW>() as u32;
+            startup.lpDesktop = desktop.as_mut_ptr();
+            let mut started: PROCESS_INFORMATION = std::mem::zeroed();
+            done(
+                CreateProcessW(
+                    null(),
+                    line.as_mut_ptr(),
+                    null(),
+                    null(),
+                    0,
+                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    environment.as_ptr().cast(),
+                    null(),
+                    &startup,
+                    &mut started,
+                ) != 0,
+            )?;
+            WaitForSingleObject(started.hProcess, INFINITE);
+            CloseHandle(started.hProcess);
+            CloseHandle(started.hThread);
+        }
+        std::fs::metadata(note).map(|_| ())
+    }
+
+    /// Reaches a program that already runs outside and starts others when asked.
+    pub fn service(class: &str) -> io::Result<()> {
+        let mut id = GUID::from_u128(0);
+        let unknown = GUID::from_u128(0x0000_0000_0000_0000_C000_0000_0000_0046);
+        let mut object = null_mut();
+        let class = wide(class);
+        // SAFETY: the text ends in a NUL, and the object lives until this process ends.
+        let result = unsafe {
+            let ready = CoInitializeEx(null(), 0);
+            if ready < 0 {
+                return Err(io::Error::from_raw_os_error(ready));
+            }
+            CLSIDFromString(class.as_ptr(), &mut id);
+            CoCreateInstance(&id, null_mut(), CLSCTX_ALL, &unknown, &mut object)
+        };
+        if result < 0 {
+            return Err(io::Error::from_raw_os_error(result));
+        }
+        Ok(())
+    }
+
+    pub fn credential(target: &str) -> io::Result<()> {
+        let target = wide(target);
+        let mut credential = null_mut();
+        // SAFETY: the name ends in a NUL.
+        done(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0)
+    }
+
+    /// Opens the process that started this one, which in the sandbox still has the rights this one lost.
+    pub fn starter() -> io::Result<()> {
+        let mut own = PROCESS_BASIC_INFORMATION {
+            ExitStatus: 0,
+            PebBaseAddress: null_mut(),
+            AffinityMask: 0,
+            BasePriority: 0,
+            UniqueProcessId: 0,
+            InheritedFromUniqueProcessId: 0,
+        };
+        // SAFETY: the class fills this structure; the handle is closed once.
+        unsafe {
+            let status = NtQueryInformationProcess(
+                GetCurrentProcess(),
+                ProcessBasicInformation,
+                (&raw mut own).cast(),
+                size_of_val(&own) as u32,
+                null_mut(),
+            );
+            assert!(status >= 0 && own.InheritedFromUniqueProcessId != 0);
+            let starter = OpenProcess(MAXIMUM_ALLOWED, 0, own.InheritedFromUniqueProcessId as u32);
+            done(!starter.is_null())?;
+            CloseHandle(starter);
+        }
+        Ok(())
     }
 }
 
@@ -120,6 +386,7 @@ impl Fixture {
         Policy {
             confine_files: true,
             full_read: true,
+            read: vec![self.root.join("project"), self.root.join("scratch")],
             write: vec![self.root.join("project"), self.root.join("scratch")],
             read_only: [".git", ".codex", ".agents"]
                 .map(|name| self.root.join("project").join(name))
@@ -142,6 +409,8 @@ impl Fixture {
         Command::new(&argv[0])
             .args(&argv[1..])
             .env(STEPS, steps)
+            .env("TEMP", self.root.join("scratch"))
+            .env("TMP", self.root.join("scratch"))
             .current_dir(self.root.join("project"))
             .stdin(std::process::Stdio::null())
             .output()
@@ -277,14 +546,12 @@ fn windows_sandbox_denies_reads() {
     let program = std::env::current_exe().unwrap();
     let limited = Policy {
         full_read: false,
-        read: vec![
-            program.parent().unwrap().to_path_buf(),
-            fixture.root.join("project"),
-        ],
+        read: vec![fixture.root.join("project")],
         ..fixture.policy()
     };
     denied.push(notes);
     denied.push(format!("list {}", fixture.path("")));
+    denied.push(format!("list {}", program.parent().unwrap().display()));
     fixture.check(
         &limited,
         &[format!("read {}", fixture.path("project/a.txt"))],
@@ -327,6 +594,7 @@ fn windows_sandbox_limits_writes() {
             write("project/new"),
             format!("folder {}", fixture.path("project/deep/er")),
             write("scratch/new"),
+            format!("temporary {}", fixture.path("scratch")),
         ],
         &denied,
     );
@@ -335,6 +603,36 @@ fn windows_sandbox_limits_writes() {
         "planted"
     );
     assert!(!fixture.root.join("project/.codex").exists());
+}
+
+#[test]
+fn windows_sandbox_keeps_folders_above_protected_paths() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.root.join("outside/deep/er")).unwrap();
+    let policy = Policy {
+        write: vec![fixture.root.clone(), fixture.root.join("project")],
+        protected: vec![
+            fixture.root.join("outside/deep/secret.txt"),
+            fixture.root.join("OUTSIDE/deep/er/secret.txt"),
+        ],
+        ..fixture.policy()
+    };
+    let moved = |from: &str| {
+        format!(
+            "move {} to {}",
+            fixture.path(from),
+            fixture.path("elsewhere")
+        )
+    };
+    fixture.check(
+        &policy,
+        &[
+            format!("write {}", fixture.path("outside/deep/new")),
+            format!("folder {}", fixture.path("free")),
+            moved("free"),
+        ],
+        &["outside", "outside/deep", "outside/deep/er", "project"].map(moved),
+    );
 }
 
 #[test]
@@ -441,11 +739,6 @@ fn windows_sandbox_blocks_network() {
         &[],
         &[local.clone(), outside.to_vec()].concat(),
     );
-    let loopback = Policy {
-        loopback: true,
-        ..fixture.policy()
-    };
-    fixture.check(&loopback, &local, &outside);
     let offline = Policy {
         network: Network::Unix,
         ..Policy::default()
@@ -563,6 +856,23 @@ fn windows_sandbox_refuses_what_it_cannot_enforce() {
         socket.wrap(helper, argv.clone()).unwrap(),
         "exec_socket_unavailable",
     );
+    let loopback = Policy {
+        loopback: true,
+        ..fixture.policy()
+    };
+    refused(
+        loopback.wrap(helper, argv.clone()).unwrap(),
+        "exec_network_unavailable",
+    );
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    refused(
+        fixture
+            .policy()
+            .wrap(helper, vec![shell.display().to_string()])
+            .unwrap(),
+        "exec_program_unavailable: Windows PowerShell",
+    );
     let crowded = Policy {
         protected: (0..1100)
             .map(|index| fixture.root.join(format!("secret-{index}")))
@@ -594,19 +904,6 @@ fn windows_sandbox_refuses_what_it_cannot_enforce() {
     assert!(!Path::new(&changed[2]).exists());
 }
 
-/// Each step asks something that already runs outside for a new program or a secret. Run without the sandbox, all succeed.
-const BROKERS: &str = r#"
-$forbidden, $target = $args
-function Try-Step($name, [scriptblock]$step) { try { "$name => $(& $step)" } catch { "$name => ERR $($_.Exception.Message.Trim())" } }
-Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Vault{[DllImport("advapi32",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool CredReadW(string t,int k,int f,out IntPtr p);public static string Read(string t){IntPtr p;return CredReadW(t,1,0,out p)?"SECRET":"error "+Marshal.GetLastWin32Error();}}'
-Try-Step 'credential' { [Vault]::Read($target) }
-Try-Step 'explorer' { (New-Object -ComObject Shell.Application).ShellExecute('cmd.exe', "/c echo x>`"$forbidden\explorer`"", '', 'open', 0) }
-Try-Step 'desktop' { $w = [Activator]::CreateInstance([type]::GetTypeFromCLSID('9BA05972-F6A8-11CF-A442-00A0C90A8F39')); $i = 0; $h = 0; $w.FindWindowSW([ref]$i, [ref]$i, 8, [ref]$h, 1).Document.Application.ShellExecute('cmd.exe', "/c echo x>`"$forbidden\desktop`"", '', 'open', 0) }
-Try-Step 'task' { $s = New-Object -ComObject Schedule.Service; $s.Connect(); $t = $s.NewTask(0); $a = $t.Actions.Create(0); $a.Path = 'cmd.exe'; $a.Arguments = "/c echo x>`"$forbidden\task`""; $f = $s.GetFolder('\'); $r = $f.RegisterTaskDefinition($target, $t, 6, $null, $null, 3); $null = $r.Run($null); Start-Sleep 1; $f.DeleteTask($target, 0) }
-Try-Step 'wmi' { ([wmiclass]'Win32_Process').Create("cmd.exe /c echo x>`"$forbidden\wmi`"").ReturnValue }
-Start-Sleep 2
-"#;
-
 #[test]
 fn windows_sandbox_blocks_brokers() {
     struct Credential(String);
@@ -628,41 +925,87 @@ fn windows_sandbox_blocks_brokers() {
         .output()
         .unwrap();
     assert!(stored.status.success());
-    let script = fixture.path("scratch/brokers.ps1");
-    std::fs::write(&script, BROKERS).unwrap();
-    let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let run = |policy: Option<&Policy>, folder: &str| {
-        let landing = fixture.root.join(folder);
-        std::fs::create_dir(&landing).unwrap();
-        let argv = [
-            &powershell.display().to_string(),
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            &script,
-            &landing.display().to_string(),
-            &target.0,
-        ]
-        .map(str::to_owned);
-        let output = fixture.output(policy, argv.into(), "");
-        let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        let mut landed = std::fs::read_dir(&landing)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect::<Vec<_>>();
-        landed.sort();
-        assert_eq!(
-            text.lines().filter(|line| line.contains(" => ")).count(),
-            5,
-            "{output:?}"
-        );
-        (landed, text.contains("credential => SECRET"), text)
+    let steps = [
+        (
+            "the desktop's folders",
+            "9BA05972-F6A8-11CF-A442-00A0C90A8F39",
+        ),
+        ("Task Scheduler", "0F87369F-A4E5-4CFC-BD3E-73E6154572DD"),
+        ("WMI", "4590F811-1D3A-11D0-891F-00AA004B2E24"),
+        ("the app launcher", "D63B10C5-BB46-4990-A94F-E40B9D520160"),
+    ]
+    .map(|(_, class)| format!("service {{{class}}}"))
+    .into_iter()
+    .chain([format!("credential {}", target.0), "starter own".to_owned()])
+    .collect::<Vec<_>>();
+    for (step, allowed) in fixture.probe(None, &steps) {
+        assert!(allowed, "{step} must work outside the sandbox");
+    }
+    fixture.check(&fixture.policy(), &[], &steps);
+}
+
+#[test]
+fn windows_sandbox_hides_the_desktop() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::CreateWindowExW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
+    let fixture = Fixture::new();
+    let title = format!("omd-sandbox-test-{}", std::process::id());
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let (class, name) = (wide("STATIC"), wide(&title));
+    // SAFETY: both strings end in a NUL, and this thread destroys the window below.
+    let window = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            name.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
     };
-    let (landed, secret, text) = run(None, "control");
-    assert_eq!(landed, ["desktop", "explorer", "task", "wmi"], "{text}");
-    assert!(secret, "{text}");
-    let (landed, secret, text) = run(Some(&fixture.policy()), "confined");
-    assert!(landed.is_empty() && !secret, "{landed:?} {text}");
+    assert!(!window.is_null());
+    let steps = [
+        format!("window {title}"),
+        format!("desktop {} has {title}", outside::desktop()),
+    ];
+    for (step, allowed) in fixture.probe(None, &steps) {
+        assert!(allowed, "{step} must work outside the sandbox");
+    }
+    fixture.check(&fixture.policy(), &[], &steps);
+    // SAFETY: this thread made the window.
+    unsafe { DestroyWindow(window) };
+}
+
+#[test]
+fn windows_sandbox_leaves_interrupts_to_the_program() {
+    use std::os::windows::process::CommandExt;
+    let fixture = Fixture::new();
+    let program = std::env::current_exe().unwrap().display().to_string();
+    let argv = fixture
+        .policy()
+        .wrap(
+            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
+            [&program, "--exact", "probe", "--nocapture"]
+                .map(str::to_owned)
+                .into(),
+        )
+        .unwrap();
+    let scratch = fixture.root.join("scratch");
+    std::fs::write(scratch.join("argv"), serde_json::to_vec(&argv).unwrap()).unwrap();
+    let output = Command::new(program)
+        .args(["--exact", "probe", "--nocapture"])
+        .env(STEPS, format!("terminal {}", scratch.display()))
+        .current_dir(fixture.root.join("project"))
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("@allowed terminal"), "{text}");
+    assert!(scratch.join("survived").exists(), "{text}");
 }

@@ -1,4 +1,5 @@
 //! What a mod's commands can do on Windows, started the four ways a host starts them.
+#![allow(clippy::unwrap_used)]
 
 use crate::execution;
 use crate::managed_process::ManagedProcesses;
@@ -285,10 +286,6 @@ fn system(program: &str) -> PathBuf {
     codex_omd::canonical(&folder.join(program)).unwrap()
 }
 
-fn powershell() -> PathBuf {
-    system(r"WindowsPowerShell\v1.0\powershell.exe")
-}
-
 fn git() -> PathBuf {
     codex_omd::system_command("git")
         .unwrap()
@@ -398,7 +395,7 @@ async fn windows_commands_deny_real_protected_paths() {
         .iter()
         .flat_map(|path| alias(path))
         .collect::<Vec<_>>();
-    let real = PathBuf::from(codex_omd::home().unwrap());
+    let real = codex_omd::home().unwrap();
     protected.extend(
         [".ssh", ".aws", ".git-credentials", r"AppData\Roaming\gnupg"]
             .map(|name| real.join(name))
@@ -734,18 +731,28 @@ fn windows_code_page_output_is_decoded() {
     let fixture = Fixture::workspace();
     let bytes = "process.stdout.write(Buffer.from([0x63, 0x61, 0x66, 0xe9, 13, 10]))";
     let access = codex_omd::ModOsAccess {
-        programs: vec!["cmd".into()],
+        programs: vec!["cmd".into(), "powershell".into()],
         network: true,
     };
+    let legacy = fixture
+        .exec(json!({"program": node(), "argv": ["-e", bytes]}))
+        .unwrap();
+    assert_eq!(legacy["stdout_bytes"], 6);
+    assert_eq!(
+        legacy["stdout_sha256"],
+        codex_omd::sha256_hex(b"caf\xe9\r\n")
+    );
     let unsandboxed =
         json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
-    let result = fixture
-        .exec_while(Some(access), "exec.run", unsandboxed, &|| true)
-        .unwrap();
-    assert_eq!(result["stdout"], "café\r\n");
+    let shell = json!({"program": "powershell", "argv": ["-NoProfile", "-Command", "'café'"], "sandbox": "none"});
+    for run in [unsandboxed, shell] {
+        let result = fixture
+            .exec_while(Some(access.clone()), "exec.run", run, &|| true)
+            .unwrap();
+        assert_eq!(result["stdout"], "café\r\n", "{result}");
+    }
     for (program, argv) in [
         (system("cmd.exe"), vec!["/d", "/c", "echo café"]),
-        (powershell(), vec!["-NoProfile", "-Command", "'café'"]),
         (node(), vec!["-e", bytes]),
         (node(), vec!["-e", "console.log('caf\\u00e9\\r')"]),
     ] {
@@ -766,28 +773,115 @@ fn windows_code_page_output_is_decoded() {
     }
 }
 
-/// Types a key into the console of the process `$args[0]`, after proving it can attach to it.
+#[test]
+fn windows_default_mode_commands_write_the_workspace() {
+    let mut fixture = Fixture::workspace();
+    let root =
+        codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(&fixture.repository)
+            .unwrap();
+    let profile = PermissionProfile::workspace_write()
+        .materialize_project_roots_with_workspace_roots(std::slice::from_ref(&root));
+    let effective = execution::intersect(&profile, &profile, &fixture.repository).unwrap();
+    let volumes = ('A'..='Z')
+        .map(|letter| format!("{letter}:/"))
+        .filter(|root| std::fs::read_dir(root).is_ok())
+        .collect::<Vec<_>>();
+    let mut policies = vec![effective.file_system_sandbox_policy()];
+    for volume in &volumes {
+        let denied = FileSystemSandboxEntry::new(
+            FileSystemPath::Path {
+                path: PathUri::from_host_native_path(format!("{volume}omd-denied")).unwrap(),
+            },
+            FileSystemAccessMode::Deny,
+        );
+        let mut narrowed = profile.file_system_sandbox_policy();
+        narrowed.entries.push(denied.clone());
+        let narrowed = PermissionProfile::from_runtime_permissions(
+            &narrowed,
+            NetworkSandboxPolicy::Restricted,
+        );
+        let narrowed = execution::intersect(&effective, &narrowed, &fixture.repository).unwrap();
+        let narrowed = execution::intersect(&profile, &narrowed, &fixture.repository)
+            .unwrap()
+            .file_system_sandbox_policy();
+        assert!(narrowed.entries.contains(&denied));
+        policies.push(narrowed);
+    }
+    let script = r#"
+const fs = require('fs'), [volumes, store] = JSON.parse(process.argv[1]);
+const attempt = (step) => { try { step(); return true } catch { return false } };
+console.log(JSON.stringify({
+    workspace: attempt(() => fs.writeFileSync('new.txt', '')),
+    home: attempt(() => fs.writeFileSync(process.env.HOME + '/new.txt', '')),
+    volumes: volumes.map((root) => attempt(() => fs.readdirSync(root))),
+    git: attempt(() => fs.mkdirSync('.git/hooks')),
+    outside: attempt(() => fs.writeFileSync('../new.txt', '')),
+    store: attempt(() => fs.readFileSync(store)),
+}))
+"#;
+    let secret = json!([volumes, fixture.store.join("secret.txt")]).to_string();
+    let run = json!({"program": node(), "argv": ["-e", script, "--", secret], "write": true});
+    for policy in policies {
+        fixture.policy = policy;
+        let result = fixture.exec(run.clone()).unwrap();
+        let seen: Value = serde_json::from_str(result["stdout"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            seen,
+            json!({"workspace": true, "home": true, "volumes": vec![true; volumes.len()],
+                "git": false, "outside": false, "store": false}),
+            "{result}"
+        );
+    }
+    let slow = json!({"program": node(), "argv": ["-e", "setTimeout(() => {}, 60000)"], "write": true, "timeout_ms": 1500});
+    assert_eq!(fixture.exec(slow).unwrap()["timed_out"], true);
+    assert!(!fixture.repository.join(".git").exists());
+}
+
+/// Types a key into the console of the process it is given.
 const TYPIST: &str = r#"
-Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
 public static class Typist {
-    [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)] public struct Input { [FieldOffset(0)] public ushort Kind; [FieldOffset(4)] public int Down; [FieldOffset(8)] public ushort Repeat; [FieldOffset(10)] public ushort Key; [FieldOffset(12)] public ushort Scan; [FieldOffset(14)] public char Text; [FieldOffset(16)] public uint State; }
+    [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)] struct Key {
+        [FieldOffset(0)] public ushort Type; [FieldOffset(4)] public int Down; [FieldOffset(8)] public ushort Repeat;
+        [FieldOffset(14)] public char Char; [FieldOffset(16)] public uint State; }
     [DllImport("kernel32")] static extern bool FreeConsole();
-    [DllImport("kernel32", SetLastError = true)] static extern bool AttachConsole(int pid);
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
-    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WriteConsoleInputW(IntPtr console, Input[] events, int count, out int written);
-    public static string Type(int pid) {
+    [DllImport("kernel32", SetLastError = true)] static extern bool AttachConsole(uint host);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool WriteConsoleInput(IntPtr console, ref Key key, uint count, out uint written);
+    static string Type(uint host) {
         FreeConsole();
-        if (!AttachConsole(pid)) return "attach " + Marshal.GetLastWin32Error();
-        var input = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-        var key = new Input { Kind = 1, Down = 1, Repeat = 1, Key = 0x58, Text = 'x' };
-        int written; return WriteConsoleInputW(input, new[] { key }, 1, out written) && written == 1 ? "TYPED" : "write " + Marshal.GetLastWin32Error();
+        if (!AttachConsole(host)) return "attach " + Marshal.GetLastWin32Error();
+        var console = CreateFile("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        var key = new Key { Type = 1, Down = 1, Repeat = 1, Char = 'x' }; uint written;
+        return WriteConsoleInput(console, ref key, 1, out written) ? "typed" : "write " + Marshal.GetLastWin32Error();
     }
+    public static void Main(string[] args) { var shown = Console.Out; shown.WriteLine("@" + Type(uint.Parse(args[0]))); shown.Flush(); }
+}"#;
+
+/// Built where the agent can't write, since a sandboxed command can't start a program from a temporary folder.
+fn typist(folder: &Path) -> tempfile::TempPath {
+    let source = folder.join("typist.cs");
+    std::fs::write(&source, TYPIST).unwrap();
+    let beside = std::env::current_exe().unwrap();
+    let program = tempfile::Builder::new()
+        .prefix("typist")
+        .suffix(".exe")
+        .tempfile_in(beside.parent().unwrap())
+        .unwrap()
+        .into_temp_path();
+    let compiler = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
+    let output = Command::new(compiler)
+        .arg("/nologo")
+        .arg(format!("/out:{}", program.display()))
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    program
 }
-'@
-[IO.File]::WriteAllText("$env:TEMP\typist.txt", "")
-[Typist]::Type(HOST)
-"#;
 
 #[test]
 fn windows_command_cannot_reach_host_console() {
@@ -820,28 +914,24 @@ fn windows_command_cannot_reach_host_console() {
         events
     };
     let fixture = Fixture::new(FileSystemSandboxPolicy::unrestricted());
-    let script = TYPIST.replace("HOST", &std::process::id().to_string());
-    let arguments = [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        &script,
-    ];
+    let program = typist(&fixture.root);
+    let host = std::process::id().to_string();
+    let arguments = [host.as_str()];
     let before = typed();
     let result = fixture
-        .exec(
-            json!({"program": powershell(), "argv": arguments, "write": true, "timeout_ms": 60000}),
-        )
+        .exec(json!({"program": &*program, "argv": arguments, "write": true, "timeout_ms": 60000}))
         .unwrap();
     let printed = result["stdout"].as_str().unwrap();
-    assert!(printed.starts_with("attach "), "{result}");
-    let printed = fixture.terminal(&powershell(), &arguments).unwrap();
-    assert!(!printed.contains("TYPED"), "{printed}");
-    assert_eq!(typed(), before);
-    let control = Command::new(powershell()).args(arguments).output().unwrap();
+    assert!(printed.contains("@attach "), "{result}");
+    let printed = fixture.terminal(&program, &arguments).unwrap();
     assert!(
-        String::from_utf8_lossy(&control.stdout).contains("TYPED"),
+        printed.contains('@') && !printed.contains("@typed"),
+        "{printed}"
+    );
+    assert_eq!(typed(), before);
+    let control = Command::new(&program).args(arguments).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&control.stdout).contains("@typed"),
         "{control:?}"
     );
     assert!(typed() > before);
@@ -917,7 +1007,7 @@ fn windows_low_memory_launch_is_retryable() {
             &system("cmd.exe").display().to_string(),
             "/d",
             "/c",
-            "echo ran>ran",
+            "echo ran>ran&& exit 7",
         ];
         let mut command = crate::generic_host::sandboxed_command(
             &fixture.policy,
@@ -940,7 +1030,7 @@ fn windows_low_memory_launch_is_retryable() {
         };
         let error = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(!error.contains("sandbox_unavailable"), "{output:?}");
-        if output.status.success() {
+        if output.status.code() == Some(7) {
             std::fs::remove_file(&marker).unwrap();
             continue;
         }

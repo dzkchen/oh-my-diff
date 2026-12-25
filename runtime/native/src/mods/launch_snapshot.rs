@@ -13,7 +13,7 @@ pub(super) struct Tree {
 }
 
 pub(super) fn capture(root: &Path) -> Result<Tree, String> {
-    let canonical = codex_omd::canonical(&root).map_err(|error| error.to_string())?;
+    let canonical = codex_omd::canonical(root).map_err(|error| error.to_string())?;
     if canonical != root || !root.is_dir() {
         return Err("service_code_root_invalid".into());
     }
@@ -168,18 +168,20 @@ pub(super) fn materialize(
         let mut file = options.open(target).map_err(|error| error.to_string())?;
         file.write_all(bytes).map_err(|error| error.to_string())?;
     }
+    #[cfg(windows)]
+    if let Some((source, relative)) = links.first_key_value() {
+        return Err(format!(
+            "service_dependency_type_invalid: {} -> {}",
+            source.display(),
+            relative.display()
+        ));
+    }
+    #[cfg(unix)]
     for (source, relative) in links {
         let target = path(snapshot.path(), source)?;
         fs::create_dir_all(target.parent().ok_or("service_source_path_invalid")?)
             .map_err(|error| error.to_string())?;
-        #[cfg(unix)]
         std::os::unix::fs::symlink(relative, target).map_err(|error| error.to_string())?;
-        #[cfg(windows)]
-        return Err(format!(
-            "service_dependency_type_invalid: {} -> {}",
-            target.display(),
-            relative.display()
-        ));
     }
     #[cfg(unix)]
     fs::set_permissions(

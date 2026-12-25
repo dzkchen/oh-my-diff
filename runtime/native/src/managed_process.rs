@@ -676,7 +676,7 @@ impl ManagedProcesses {
         let repository = owner.repository;
         if !active()
             || !repository.is_absolute()
-            || codex_omd::canonical(&repository).map_err(|error| error.to_string())? != repository
+            || codex_omd::canonical(repository).map_err(|error| error.to_string())? != repository
         {
             return Err("managed_process_inactive_or_repository_invalid".into());
         }
@@ -1483,7 +1483,7 @@ mod tests {
     #[test]
     fn framed_process_is_owned_bounded_and_stopped() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -1522,7 +1522,8 @@ mod tests {
             .clone();
         #[cfg(unix)]
         assert_eq!(
-            fs::metadata(&scratch).unwrap().permissions().mode() & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&scratch).unwrap().permissions())
+                & 0o777,
             0o700
         );
         let answer = processes
@@ -1555,7 +1556,7 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn raw_buffer_sandbox_allows_private_files_but_denies_named_shared_memory() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -1637,7 +1638,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     impl Fixture {
         fn new() -> Self {
             let directory = tempfile::tempdir().unwrap();
-            let repository = codex_omd::canonical(&directory.path()).unwrap();
+            let repository = codex_omd::canonical(directory.path()).unwrap();
             let fixture = Self {
                 _directory: directory,
                 repository,
@@ -2074,7 +2075,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn raster_bound_processes_draw_frames_without_callbacks_and_take_bound_input() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let access = codex_omd::ModOsAccess {
@@ -2207,7 +2208,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn unrestricted_process_needs_a_current_grant_and_takes_its_tree_down() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let access = codex_omd::ModOsAccess {
@@ -2451,7 +2452,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn exchange_writes_allow_a_slow_reader() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let access = codex_omd::ModOsAccess {
@@ -2500,7 +2501,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn unsandboxed_which_keeps_a_shim_link_name() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         let repository = root.join("repository");
         let shim = root.join("multicall");
         let link = root.join("node");
@@ -2539,7 +2540,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn blocked_process_write_observes_cancellation() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -2633,7 +2634,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn process_environment_rejects_host_overrides() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = codex_omd::canonical(&directory.path()).unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {

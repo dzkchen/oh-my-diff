@@ -602,7 +602,7 @@ mod tests {
     fn local_snapshot_authority_keeps_temporary_metadata_and_read_denials() {
         use codex_protocol::permissions::FileSystemSpecialPath;
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let absolute = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
         let cwd = PathUri::from_abs_path(&absolute);
         let policy = FileSystemSandboxPolicy::restricted(vec![
@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn workspace_read_and_transaction_obey_effective_permissions() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         std::fs::write(root.join("a.py"), "old\n").unwrap();
         let read_only = authority(root.clone(), FileSystemAccessMode::Read);
         let read = read_only
@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn workspace_paths_reject_escape_and_metadata() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         let authority = authority(root, FileSystemAccessMode::Write);
         for path in ["../outside", ".git/config"] {
             assert!(
@@ -707,7 +707,7 @@ mod tests {
     #[test]
     fn write_observation_hides_denied_paths() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         let root_uri =
             PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path_checked(&root).unwrap());
         let secret_uri = PathUri::from_abs_path(
@@ -749,7 +749,7 @@ mod tests {
     #[test]
     fn pre_rename_process_calls_obey_the_normal_dispatch_gates() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         std::fs::write(root.join("a.py"), "x\n").unwrap();
         let authority = authority(root, FileSystemAccessMode::Write);
         let processes = crate::managed_process::ManagedProcesses::default();
@@ -821,7 +821,7 @@ mod tests {
     #[test]
     fn pre_rename_plan_applies_companion_write_and_move() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         std::fs::write(root.join("old.ts"), "export const value = 1;\n").unwrap();
         std::fs::write(root.join("index.ts"), "export * from './old';\n").unwrap();
         let authority = authority(root.clone(), FileSystemAccessMode::Write);
@@ -857,9 +857,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, expect(clippy::redundant_clone))]
     fn workspace_identity_is_absent_only_without_permissions() {
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         assert!(
             std::process::Command::new("git")
                 .args(["init", "--quiet"])

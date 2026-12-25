@@ -425,6 +425,18 @@ pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> 
     }
 }
 
+/// Removes the empty folder the sandbox helper leaves where a repository has no `.git` when it is ended early.
+pub(crate) fn remove_placeholder(folder: &Path) {
+    for wait in [0, 10, 40, 100] {
+        std::thread::sleep(Duration::from_millis(wait));
+        if !fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+            || fs::remove_dir(folder).is_ok()
+        {
+            return;
+        }
+    }
+}
+
 /// Removes a folder whose files a program that just ended, or a scanner, may still hold for a moment.
 pub fn remove_scratch(folder: &Path) {
     let _ = retrying(|| fs::remove_dir_all(folder));

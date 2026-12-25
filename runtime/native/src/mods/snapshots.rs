@@ -533,9 +533,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, expect(clippy::redundant_clone))]
     fn capture_requires_current_permissions_and_preserves_frozen_bytes() {
         let temp = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&temp.path()).unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         assert!(
             std::process::Command::new("git")
                 .args(["init", "--quiet"])

@@ -80968,7 +80968,7 @@ index 0000000000000000000000000000000000000000..422a6bbe60d474b3256a7df66f7b7bbf
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/accounting_tests.rs b/codex-rs/ext/omd/src/accounting_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..33ee72792c08fb6d526a5b1bd4b9d40c57db167a
+index 0000000000000000000000000000000000000000..184dc019a7a1e36d6c22f45c318d4c36c18ceb0b
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/accounting_tests.rs
 @@ -0,0 +1,1555 @@
@@ -82313,7 +82313,7 @@ index 0000000000000000000000000000000000000000..33ee72792c08fb6d526a5b1bd4b9d40c
 +#[test]
 +fn an_added_plan_route_authorizes_only_the_repositories_it_was_approved_in() {
 +    let root = tempfile::tempdir().unwrap();
-+    let store = codex_omd::canonical(&root.path()).unwrap();
++    let store = codex_omd::canonical(root.path()).unwrap();
 +    let (repository, other) = (store.join("repo"), store.join("other"));
 +    std::fs::create_dir(&repository).unwrap();
 +    std::fs::create_dir(&other).unwrap();
@@ -85027,7 +85027,7 @@ index 0000000000000000000000000000000000000000..3a9387261c071f4050baba3148b737f0
 +}
 diff --git a/codex-rs/ext/omd/src/config.rs b/codex-rs/ext/omd/src/config.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..179cba8fb2ceab201b34063cfe9d2193aa7c804e
+index 0000000000000000000000000000000000000000..7031bfb1605fb610762ea9176dfe6a0fe525b7d9
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/config.rs
 @@ -0,0 +1,265 @@
@@ -85206,7 +85206,7 @@ index 0000000000000000000000000000000000000000..179cba8fb2ceab201b34063cfe9d2193
 +    pub(crate) fn validate(&self, repository: &Path) -> Result<(), String> {
 +        let external = |path: &Path| {
 +            path.is_absolute()
-+                && codex_omd::canonical(&path).ok().as_deref() == Some(path)
++                && codex_omd::canonical(path).ok().as_deref() == Some(path)
 +                && !codex_omd::inside_repository(path, repository)
 +        };
 +        let mut names = std::collections::BTreeSet::new();
@@ -86638,7 +86638,7 @@ index 0000000000000000000000000000000000000000..7435b655a3d3ae9172b3250670c34702
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/credential_gateway_tests.rs b/codex-rs/ext/omd/src/credential_gateway_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7090c6b5d807cc65ac9b91b056c145ac7f7c7305
+index 0000000000000000000000000000000000000000..9e97002e0a17061254b32027901cbe43cc0e729e
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/credential_gateway_tests.rs
 @@ -0,0 +1,263 @@
@@ -86653,7 +86653,7 @@ index 0000000000000000000000000000000000000000..7090c6b5d807cc65ac9b91b056c145ac
 +#[test]
 +fn only_registered_sidecars_reach_approved_profiles_until_revoked() {
 +    let temp = tempfile::tempdir().unwrap();
-+    let store = codex_omd::canonical(&temp.path()).unwrap();
++    let store = codex_omd::canonical(temp.path()).unwrap();
 +    let profiles = CredentialProfiles::open(&store).unwrap();
 +    let approved = profiles
 +        .create("up", "provider", Some("up"), Some("https://up.example"))
@@ -86684,7 +86684,7 @@ index 0000000000000000000000000000000000000000..7090c6b5d807cc65ac9b91b056c145ac
 +#[test]
 +fn a_grant_naming_another_mods_secret_is_refused() {
 +    let temp = tempfile::tempdir().unwrap();
-+    let store = codex_omd::canonical(&temp.path()).unwrap();
++    let store = codex_omd::canonical(temp.path()).unwrap();
 +    let profiles = CredentialProfiles::open(&store).unwrap();
 +    let secret = profiles
 +        .create_secret("token", "https://up.example", "owner")
@@ -86723,7 +86723,7 @@ index 0000000000000000000000000000000000000000..7090c6b5d807cc65ac9b91b056c145ac
 +
 +fn fixture(gateway: &Gateway, listener: &TcpListener) -> (tempfile::TempDir, String, Registration) {
 +    let temp = tempfile::tempdir().unwrap();
-+    let store = codex_omd::canonical(&temp.path()).unwrap();
++    let store = codex_omd::canonical(temp.path()).unwrap();
 +    let profiles = CredentialProfiles::open(&store).unwrap();
 +    let profile = profiles
 +        .create(
@@ -86907,10 +86907,10 @@ index 0000000000000000000000000000000000000000..7090c6b5d807cc65ac9b91b056c145ac
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b302910ba
+index 0000000000000000000000000000000000000000..b78b38ec33f00c73c1e9b65ad8910417bc864710
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
-@@ -0,0 +1,921 @@
+@@ -0,0 +1,1004 @@
 +use super::*;
 +use codex_core::exec::ExecCapturePolicy;
 +use codex_core::exec::ExecExpiration;
@@ -87023,7 +87023,7 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    })
 +}
 +
-+/// Codex takes the root for the working folder's volume. Here it is every volume, so the ones `other` names are added.
++/// Codex takes the root for the working folder's volume. Here it is every volume, so the ones either policy names are added.
 +#[cfg(windows)]
 +fn with_volumes(
 +    policy: &FileSystemSandboxPolicy,
@@ -87032,6 +87032,7 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    let root = FileSystemPath::Special {
 +        value: FileSystemSpecialPath::Root,
 +    };
++    let named = policy.entries.iter().chain(&other.entries);
 +    let mut policy = policy.clone();
 +    let Some(access) = policy
 +        .entries
@@ -87041,7 +87042,7 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    else {
 +        return policy;
 +    };
-+    for entry in &other.entries {
++    for entry in named {
 +        let FileSystemPath::Path { path } = &entry.path else {
 +            continue;
 +        };
@@ -87063,6 +87064,17 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    policy
 +}
 +
++/// The volume an entry denies as a whole. The intersection adds such entries itself, and they would hide the folders granted below them.
++#[cfg(windows)]
++fn denied_volume(entry: &Entry) -> Option<String> {
++    let FileSystemPath::Path { path } = &entry.path else {
++        return None;
++    };
++    let path = path.to_abs_path().ok()?;
++    (entry.access == Access::Deny && path.parent().is_none())
++        .then(|| path.display().to_string().to_ascii_lowercase())
++}
++
 +pub(super) fn intersect(
 +    parent: &PermissionProfile,
 +    requested: &PermissionProfile,
@@ -87077,6 +87089,11 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +        parent.file_system_sandbox_policy(),
 +        requested.file_system_sandbox_policy(),
 +    ];
++    #[cfg(windows)]
++    let denied: Vec<_> = policies
++        .iter()
++        .flat_map(|policy| policy.entries.iter().filter_map(denied_volume))
++        .collect();
 +    #[cfg(windows)]
 +    let policies = [
 +        with_volumes(&policies[0], &policies[1]),
@@ -87116,6 +87133,12 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +        codex_protocol::intersect_effective_permission_profiles(&stripped[0], &stripped[1], cwd)
 +            .map_err(error)?;
 +    let mut filesystem = result.file_system_sandbox_policy();
++    #[cfg(windows)]
++    if !crate::sandbox::reads_every_volume(&filesystem) {
++        filesystem
++            .entries
++            .retain(|entry| denied_volume(entry).is_none_or(|volume| denied.contains(&volume)));
++    }
 +    if minimal && !filesystem.has_full_disk_read_access() {
 +        filesystem.entries.push(Entry::new(
 +            FileSystemPath::Special {
@@ -87346,13 +87369,13 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    if scratch {
 +        let scratch: Vec<PathBuf> = crate::sandbox::PROCESS_SCRATCH
 +            .iter()
-+            .filter_map(|path| codex_omd::canonical(&Path::new(path)).ok())
++            .filter_map(|path| codex_omd::canonical(Path::new(path)).ok())
 +            .collect();
 +        let carved: Vec<PathBuf> = policy
 +            .read
 +            .iter()
 +            .filter(|path| {
-+                let path = codex_omd::canonical(&path).unwrap_or_else(|_| path.to_path_buf());
++                let path = codex_omd::canonical(path).unwrap_or_else(|_| path.to_path_buf());
 +                !named.contains(&path) && scratch.iter().any(|root| path.starts_with(root))
 +            })
 +            .cloned()
@@ -87605,7 +87628,7 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    #[tokio::test]
 +    async fn only_provider_services_write_the_shared_temporary_directories() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let parent = codex_core::config::ConfigBuilder::default()
 +            .codex_home(root.join("codex"))
 +            .loader_overrides(
@@ -87627,13 +87650,11 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    #[test]
 +    fn isolated_commands_keep_platform_reads_without_reopening_parent_denials() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let path = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
 +        let denied = root.join("private");
 +        let outside = tempfile::tempdir().unwrap();
-+        let outside_file = codex_omd::canonical(&outside.path())
-+            .unwrap()
-+            .join("source");
++        let outside_file = codex_omd::canonical(outside.path()).unwrap().join("source");
 +        std::fs::write(&outside_file, "parent-source").unwrap();
 +        std::fs::create_dir(&denied).unwrap();
 +        let denial = Entry::new(
@@ -87706,10 +87727,72 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +        assert_eq!(output.stdout, b"sandbox-ok");
 +    }
 +
++    #[cfg(windows)]
++    #[test]
++    fn a_drive_stays_denied_only_when_a_policy_denies_it() {
++        let named = |path: &str, access| {
++            Entry::new(
++                FileSystemPath::Path {
++                    path: PathUri::from_host_native_path(path).unwrap(),
++                },
++                access,
++            )
++        };
++        let everything = Entry::new(
++            FileSystemPath::Special {
++                value: FileSystemSpecialPath::Root,
++            },
++            Access::Read,
++        );
++        let cwd = Path::new(r"C:\repo");
++        let inside = Path::new(r"D:\tools\node.exe");
++        let both = |parent: Vec<Entry>, requested: Vec<Entry>| {
++            let [parent, requested] = [parent, requested].map(|entries| {
++                PermissionProfile::from_runtime_permissions(
++                    &FileSystemSandboxPolicy::restricted(entries),
++                    NetworkSandboxPolicy::Restricted,
++                )
++            });
++            [
++                intersect(&parent, &requested, cwd),
++                intersect(&requested, &parent, cwd),
++            ]
++            .map(|profile| profile.unwrap().file_system_sandbox_policy())
++        };
++        let tools = named(r"D:\tools", Access::Read);
++        for policy in both(vec![everything.clone()], vec![tools.clone()]) {
++            assert!(policy.can_read_local_path_with_cwd(inside, cwd));
++            assert!(!policy.can_read_local_path_with_cwd(Path::new(r"D:\other"), cwd));
++            assert!(
++                !policy
++                    .entries
++                    .iter()
++                    .any(|entry| entry.access == Access::Deny)
++            );
++        }
++        for drive in [r"D:\", r"d:\"] {
++            let parent = vec![everything.clone(), named(drive, Access::Deny)];
++            for requested in [vec![tools.clone()], vec![everything.clone(), tools.clone()]] {
++                for policy in both(parent.clone(), requested) {
++                    assert!(
++                        !policy.can_read_local_path_with_cwd(inside, cwd),
++                        "{policy:?}"
++                    );
++                    assert!(
++                        policy
++                            .entries
++                            .iter()
++                            .any(|entry| denied_volume(entry).is_some())
++                    );
++                }
++            }
++        }
++    }
++
 +    #[test]
 +    fn protected_host_paths_stay_unreadable_even_under_an_unrestricted_session() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let repository = root.join("repo");
 +        let protected = root.join("omd-data");
 +        std::fs::create_dir(&repository).unwrap();
@@ -87747,7 +87830,7 @@ index 0000000000000000000000000000000000000000..0d10bb33526ff431a56af4927e4dec8b
 +    #[test]
 +    fn sandboxed_commands_reach_only_granted_unix_sockets() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let socket = root.join("integration.sock");
 +        let scratch = root.join("scratch");
 +        std::fs::create_dir(&scratch).unwrap();
@@ -88142,7 +88225,7 @@ index 0000000000000000000000000000000000000000..7bda887736f3db69aa168ad8dbb89cd0
 +}
 diff --git a/codex-rs/ext/omd/src/ledger.rs b/codex-rs/ext/omd/src/ledger.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..645945d597591064e01252baaa78517e7ce05564
+index 0000000000000000000000000000000000000000..c5211b6c8e670325a820519a16af52565eccf853
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/ledger.rs
 @@ -0,0 +1,122 @@
@@ -88220,7 +88303,7 @@ index 0000000000000000000000000000000000000000..645945d597591064e01252baaa78517e
 +    #[test]
 +    fn resumed_ledgers_keep_allowance_observation_and_uncertain_requests() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let thread = ThreadId::new();
 +        let task = open(&root, "repository", thread, limits(), false).unwrap();
 +        task.authorize_route("fixture", "worker").unwrap();
@@ -88262,7 +88345,7 @@ index 0000000000000000000000000000000000000000..645945d597591064e01252baaa78517e
 +    #[test]
 +    fn linked_ledgers_never_reset_allowance() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let other = ThreadId::new();
 +        link_folder(&root, &root.join(format!("ledger-repository-{other}")));
 +        assert!(open(&root, "repository", other, limits(), true).is_err());
@@ -88270,7 +88353,7 @@ index 0000000000000000000000000000000000000000..645945d597591064e01252baaa78517e
 +}
 diff --git a/codex-rs/ext/omd/src/lib.rs b/codex-rs/ext/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc82c12a320133d3cf3a24072b80883a9dd25e17
+index 0000000000000000000000000000000000000000..dff669ceecc9be4e665534bba4a3617b144e0e29
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/lib.rs
 @@ -0,0 +1,879 @@
@@ -88496,7 +88579,7 @@ index 0000000000000000000000000000000000000000..cc82c12a320133d3cf3a24072b80883a
 +    if !root.is_absolute() {
 +        return Err("the mod store must be absolute and outside the repository".into());
 +    }
-+    codex_omd::canonical(&root).map_err(|error| error.to_string())
++    codex_omd::canonical(root).map_err(|error| error.to_string())
 +}
 +
 +fn inactive(root: &std::path::Path, error: String) -> Result<(), String> {
@@ -89037,7 +89120,7 @@ index 0000000000000000000000000000000000000000..cc82c12a320133d3cf3a24072b80883a
 +    #[test]
 +    fn canonical_store_root_normalizes_aliases_and_refuses_relative_paths() {
 +        let store = tempfile::tempdir().unwrap();
-+        let canonical = codex_omd::canonical(&store.path()).unwrap();
++        let canonical = codex_omd::canonical(store.path()).unwrap();
 +        assert_eq!(
 +            canonical_store_root(&canonical.join(".")).unwrap(),
 +            canonical
@@ -89142,7 +89225,7 @@ index 0000000000000000000000000000000000000000..cc82c12a320133d3cf3a24072b80883a
 +        assert_eq!(config.limits.exposure_microusd, 0);
 +        assert_eq!(config.worker_limits.exposure_microusd, 0);
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        assert!(
 +            HostConfig::load(&root, &root.join("repo"))
 +                .unwrap()
@@ -89155,10 +89238,10 @@ index 0000000000000000000000000000000000000000..cc82c12a320133d3cf3a24072b80883a
 +}
 diff --git a/codex-rs/ext/omd/src/managed_process.rs b/codex-rs/ext/omd/src/managed_process.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785971be04e
+index 0000000000000000000000000000000000000000..64a9df1cc470a599de8d730a98d56314c6fb3ca0
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/managed_process.rs
-@@ -0,0 +1,2676 @@
+@@ -0,0 +1,2677 @@
 +use crate::owned_process::Group;
 +use crate::owned_process::OwnedProcess;
 +#[cfg(target_os = "macos")]
@@ -89837,7 +89920,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +        let repository = owner.repository;
 +        if !active()
 +            || !repository.is_absolute()
-+            || codex_omd::canonical(&repository).map_err(|error| error.to_string())? != repository
++            || codex_omd::canonical(repository).map_err(|error| error.to_string())? != repository
 +        {
 +            return Err("managed_process_inactive_or_repository_invalid".into());
 +        }
@@ -90644,7 +90727,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn framed_process_is_owned_bounded_and_stopped() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let owner = ProcessOwner {
@@ -90683,7 +90766,8 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +            .clone();
 +        #[cfg(unix)]
 +        assert_eq!(
-+            fs::metadata(&scratch).unwrap().permissions().mode() & 0o777,
++            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&scratch).unwrap().permissions())
++                & 0o777,
 +            0o700
 +        );
 +        let answer = processes
@@ -90716,7 +90800,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[cfg(any(target_os = "macos", target_os = "linux"))]
 +    fn raw_buffer_sandbox_allows_private_files_but_denies_named_shared_memory() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let owner = ProcessOwner {
@@ -90798,7 +90882,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    impl Fixture {
 +        fn new() -> Self {
 +            let directory = tempfile::tempdir().unwrap();
-+            let repository = codex_omd::canonical(&directory.path()).unwrap();
++            let repository = codex_omd::canonical(directory.path()).unwrap();
 +            let fixture = Self {
 +                _directory: directory,
 +                repository,
@@ -91235,7 +91319,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn raster_bound_processes_draw_frames_without_callbacks_and_take_bound_input() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let access = codex_omd::ModOsAccess {
@@ -91368,7 +91452,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn unrestricted_process_needs_a_current_grant_and_takes_its_tree_down() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let access = codex_omd::ModOsAccess {
@@ -91612,7 +91696,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn exchange_writes_allow_a_slow_reader() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let access = codex_omd::ModOsAccess {
@@ -91661,7 +91745,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn unsandboxed_which_keeps_a_shim_link_name() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        let repository = root.join("repository");
 +        let shim = root.join("multicall");
 +        let link = root.join("node");
@@ -91700,7 +91784,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn blocked_process_write_observes_cancellation() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let owner = ProcessOwner {
@@ -91794,7 +91878,7 @@ index 0000000000000000000000000000000000000000..f8c324c7b16611d314b618e4fae25785
 +    #[test]
 +    fn process_environment_rejects_host_overrides() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let repository = codex_omd::canonical(&directory.path()).unwrap();
++        let repository = codex_omd::canonical(directory.path()).unwrap();
 +        let processes = ManagedProcesses::default();
 +        let policy = FileSystemSandboxPolicy::read_only();
 +        let owner = ProcessOwner {
@@ -91989,7 +92073,7 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..18f90bbf15e1163fc50fa76d26cc4bd3b61a2828
+index 0000000000000000000000000000000000000000..b6b297db85494106d28ae26c2ed43ecbd91eb0e6
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
 @@ -0,0 +1,3112 @@
@@ -92353,7 +92437,7 @@ index 0000000000000000000000000000000000000000..18f90bbf15e1163fc50fa76d26cc4bd3
 +        if cwd == self.host.repository {
 +            return Some(self.host.clone());
 +        }
-+        let cwd = codex_omd::canonical(&cwd).ok()?;
++        let cwd = codex_omd::canonical(cwd).ok()?;
 +        let mut worktrees = self.worktrees.lock().ok()?;
 +        if let Some(host) = worktrees.get(&cwd) {
 +            return Some(host.clone());
@@ -101725,7 +101809,7 @@ index 0000000000000000000000000000000000000000..f243ce8b9b797ced941332cdb6cdb853
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/approvals.rs b/codex-rs/ext/omd/src/mods/expansion/approvals.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..56b9f7d593307c7d23f0987948ecace2c7e0723c
+index 0000000000000000000000000000000000000000..23ad1cbf0865225e2348a5431f67afe1a5fa877a
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/approvals.rs
 @@ -0,0 +1,369 @@
@@ -101768,7 +101852,7 @@ index 0000000000000000000000000000000000000000..56b9f7d593307c7d23f0987948ecace2
 +                .and_then(|name| codex_omd::host::resolve_program(name, repository))
 +                .and_then(|resolved| codex_omd::canonical(&resolved).ok())
 +                .is_some_and(|resolved| {
-+                    codex_omd::canonical(&path).is_ok_and(|real| real == resolved)
++                    codex_omd::canonical(path).is_ok_and(|real| real == resolved)
 +                })
 +}
 +
@@ -101818,7 +101902,7 @@ index 0000000000000000000000000000000000000000..56b9f7d593307c7d23f0987948ecace2
 +    let mut missing = Vec::new();
 +    let mut current = path;
 +    loop {
-+        if let Ok(real) = codex_omd::canonical(&current) {
++        if let Ok(real) = codex_omd::canonical(current) {
 +            return Some(
 +                missing
 +                    .into_iter()
@@ -103624,7 +103708,7 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..df726352eb536255f155488de09c1b1a0db11b6a
+index 0000000000000000000000000000000000000000..3c1d415c2c6799a057ef0ce89d07ab39d076b49a
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 @@ -0,0 +1,8113 @@
@@ -103720,7 +103804,7 @@ index 0000000000000000000000000000000000000000..df726352eb536255f155488de09c1b1a
 +    git: bool,
 +) -> Option<Fixture> {
 +    let dir = tempfile::tempdir().unwrap();
-+    let base = codex_omd::canonical(&dir.path()).unwrap();
++    let base = codex_omd::canonical(dir.path()).unwrap();
 +    let repository = if git { base.join("repo") } else { base.clone() };
 +    if git {
 +        std::fs::create_dir(&repository).unwrap();
@@ -107681,7 +107765,7 @@ index 0000000000000000000000000000000000000000..df726352eb536255f155488de09c1b1a
 +#[test]
 +fn external_change_hashes_regular_files_and_never_follow_links_or_fifos() {
 +    let dir = tempfile::tempdir().unwrap();
-+    let root = codex_omd::canonical(&dir.path()).unwrap();
++    let root = codex_omd::canonical(dir.path()).unwrap();
 +    std::fs::write(root.join("a.txt"), "a\n").unwrap();
 +    std::os::unix::fs::symlink("a.txt", root.join("link")).unwrap();
 +    let fifo = root.join("fifo");
@@ -112503,10 +112587,10 @@ index 0000000000000000000000000000000000000000..28ca9c19f4ee5a83a807c6afb05c28d3
 +}
 diff --git a/codex-rs/ext/omd/src/mods/launch_snapshot.rs b/codex-rs/ext/omd/src/mods/launch_snapshot.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..77e7475e02eb6cd4e28c086fe66d1d2309241a75
+index 0000000000000000000000000000000000000000..34b455c0b8cb1c1e3bcee422fe038aa8d66d34f2
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/launch_snapshot.rs
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,232 @@
 +use std::collections::BTreeMap;
 +use std::fs;
 +use std::io::Read;
@@ -112522,7 +112606,7 @@ index 0000000000000000000000000000000000000000..77e7475e02eb6cd4e28c086fe66d1d23
 +}
 +
 +pub(super) fn capture(root: &Path) -> Result<Tree, String> {
-+    let canonical = codex_omd::canonical(&root).map_err(|error| error.to_string())?;
++    let canonical = codex_omd::canonical(root).map_err(|error| error.to_string())?;
 +    if canonical != root || !root.is_dir() {
 +        return Err("service_code_root_invalid".into());
 +    }
@@ -112677,18 +112761,20 @@ index 0000000000000000000000000000000000000000..77e7475e02eb6cd4e28c086fe66d1d23
 +        let mut file = options.open(target).map_err(|error| error.to_string())?;
 +        file.write_all(bytes).map_err(|error| error.to_string())?;
 +    }
++    #[cfg(windows)]
++    if let Some((source, relative)) = links.first_key_value() {
++        return Err(format!(
++            "service_dependency_type_invalid: {} -> {}",
++            source.display(),
++            relative.display()
++        ));
++    }
++    #[cfg(unix)]
 +    for (source, relative) in links {
 +        let target = path(snapshot.path(), source)?;
 +        fs::create_dir_all(target.parent().ok_or("service_source_path_invalid")?)
 +            .map_err(|error| error.to_string())?;
-+        #[cfg(unix)]
 +        std::os::unix::fs::symlink(relative, target).map_err(|error| error.to_string())?;
-+        #[cfg(windows)]
-+        return Err(format!(
-+            "service_dependency_type_invalid: {} -> {}",
-+            target.display(),
-+            relative.display()
-+        ));
 +    }
 +    #[cfg(unix)]
 +    fs::set_permissions(
@@ -114279,7 +114365,7 @@ index 0000000000000000000000000000000000000000..1f17e08310e5964c308a5c7be41b4456
 +}
 diff --git a/codex-rs/ext/omd/src/mods/roles.rs b/codex-rs/ext/omd/src/mods/roles.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ede62a6bbeaeadaa63cc33f13ea514ad60350501
+index 0000000000000000000000000000000000000000..3a2d681ba191e59b0fae01cac52b9ea3f9bb982b
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/roles.rs
 @@ -0,0 +1,528 @@
@@ -114445,7 +114531,7 @@ index 0000000000000000000000000000000000000000..ede62a6bbeaeadaa63cc33f13ea514ad
 +                None => None,
 +            };
 +            if let Some(cwd) = &plan.cwd
-+                && !codex_omd::canonical(&cwd).is_ok_and(|cwd| {
++                && !codex_omd::canonical(cwd).is_ok_and(|cwd| {
 +                    codex_omd::app_routes::session_roots(&lead.host.repository).contains(&cwd)
 +                })
 +            {
@@ -114616,7 +114702,7 @@ index 0000000000000000000000000000000000000000..ede62a6bbeaeadaa63cc33f13ea514ad
 +            .then(|| effective["cwd"].as_str().map(std::path::PathBuf::from))
 +            .flatten();
 +        if let Some(cwd) = &cwd {
-+            let allowed = codex_omd::canonical(&cwd).is_ok_and(|cwd| {
++            let allowed = codex_omd::canonical(cwd).is_ok_and(|cwd| {
 +                codex_omd::app_routes::session_roots(&self.host.repository).contains(&cwd)
 +            });
 +            if !allowed {
@@ -115036,7 +115122,7 @@ index 0000000000000000000000000000000000000000..55293893121ed871bb6d1b0a3d85c4b9
 +}
 diff --git a/codex-rs/ext/omd/src/mods/services.rs b/codex-rs/ext/omd/src/mods/services.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ae0b009b6083e76aca620f921d5fb5b8b5d0273
+index 0000000000000000000000000000000000000000..c1ec4a1fe55ee87c093bfa34cd55cf7ae45b118a
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/services.rs
 @@ -0,0 +1,1254 @@
@@ -115558,7 +115644,7 @@ index 0000000000000000000000000000000000000000..8ae0b009b6083e76aca620f921d5fb5b
 +                .read_to_end(&mut bytes)
 +                .map_err(|_| "service_source_unavailable")?;
 +            if !path.is_absolute()
-+                || codex_omd::canonical(&path).map_err(|_| "service_source_unavailable")? != *path
++                || codex_omd::canonical(path).map_err(|_| "service_source_unavailable")? != *path
 +                || bytes.len() > 4 * 1024 * 1024
 +                || codex_omd::sha256_hex(&bytes) != *expected
 +            {
@@ -115610,7 +115696,7 @@ index 0000000000000000000000000000000000000000..8ae0b009b6083e76aca620f921d5fb5b
 +        if grant.read_paths.len() > 16 {
 +            return Err("service_read_path_limit".into());
 +        }
-+        let canonical = |path: &Path| codex_omd::canonical(&path).ok();
++        let canonical = |path: &Path| codex_omd::canonical(path).ok();
 +        let codex_home = canonical(parent.codex_home.as_path());
 +        let root = canonical(&host.root);
 +        let routes = root
@@ -116246,14 +116332,14 @@ index 0000000000000000000000000000000000000000..8ae0b009b6083e76aca620f921d5fb5b
 +        #[cfg(not(target_os = "macos"))]
 +        let user_temp = std::env::current_dir().unwrap();
 +        let store = tempfile::tempdir_in(user_temp).unwrap();
-+        let root = codex_omd::canonical(&repository.path()).unwrap();
-+        let store = codex_omd::canonical(&store.path()).unwrap();
++        let root = codex_omd::canonical(repository.path()).unwrap();
++        let store = codex_omd::canonical(store.path()).unwrap();
 +        let endpoint = store.join("pane.json");
 +        let private = store.join("vault.json");
 +        std::fs::write(&endpoint, "endpoint-token\n").unwrap();
 +        std::fs::write(&private, "private-cookie").unwrap();
 +        let parent = Config::load_default_with_cli_overrides_for_codex_home(
-+            codex_omd::canonical(&home.path()).unwrap(),
++            codex_omd::canonical(home.path()).unwrap(),
 +            vec![],
 +        )
 +        .await
@@ -116296,10 +116382,10 @@ index 0000000000000000000000000000000000000000..8ae0b009b6083e76aca620f921d5fb5b
 +}
 diff --git a/codex-rs/ext/omd/src/mods/snapshots.rs b/codex-rs/ext/omd/src/mods/snapshots.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..605aee9796e6c4e617bebac72c4a8a70eca7ea9b
+index 0000000000000000000000000000000000000000..8285518982692438de6e5b4b0fe6232367882330
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/snapshots.rs
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,682 @@
 +use super::*;
 +use crate::config::SNAPSHOT_BYTES;
 +use codex_omd::Snapshot;
@@ -116835,9 +116921,10 @@ index 0000000000000000000000000000000000000000..605aee9796e6c4e617bebac72c4a8a70
 +    }
 +
 +    #[test]
++    #[cfg_attr(windows, expect(clippy::redundant_clone))]
 +    fn capture_requires_current_permissions_and_preserves_frozen_bytes() {
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        assert!(
 +            std::process::Command::new("git")
 +                .args(["init", "--quiet"])
@@ -117755,15 +117842,17 @@ index 0000000000000000000000000000000000000000..ebb2be1ffd52100dcb0a6e7a1945eeab
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox.rs b/codex-rs/ext/omd/src/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aadb8f6ed24
+index 0000000000000000000000000000000000000000..f6613ec93d8910a63b2b7d6046486336781592e3
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox.rs
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,204 @@
 +use codex_protocol::permissions::FileSystemAccessMode;
 +use codex_protocol::permissions::FileSystemPath;
 +use codex_protocol::permissions::FileSystemSandboxEntry;
 +use codex_protocol::permissions::FileSystemSandboxKind;
 +use codex_protocol::permissions::FileSystemSandboxPolicy;
++#[cfg(windows)]
++use codex_protocol::permissions::FileSystemSpecialPath;
 +use codex_utils_absolute_path::AbsolutePathBuf;
 +use std::path::Path;
 +#[cfg(any(target_os = "linux", windows))]
@@ -117843,6 +117932,8 @@ index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aad
 +        return Err("exec_requires_native_sandbox".into());
 +    }
 +    let full_read = policy.has_full_disk_read_access();
++    #[cfg(windows)]
++    let full_read = full_read || reads_every_volume(policy);
 +    let mut read: Vec<PathBuf> = Vec::new();
 +    if !full_read {
 +        read.extend(
@@ -117861,7 +117952,7 @@ index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aad
 +            read.extend(
 +                LINKED_PLATFORM_FILES
 +                    .iter()
-+                    .filter_map(|path| codex_omd::canonical(&Path::new(path)).ok())
++                    .filter_map(|path| codex_omd::canonical(Path::new(path)).ok())
 +                    .filter(|target| !PLATFORM_READS.iter().any(|root| target.starts_with(root))),
 +            );
 +        }
@@ -117922,6 +118013,18 @@ index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aad
 +    })
 +}
 +
++/// Whether a policy starts from every volume. What it takes back is denied path by path.
++#[cfg(windows)]
++pub(crate) fn reads_every_volume(policy: &FileSystemSandboxPolicy) -> bool {
++    let root = FileSystemPath::Special {
++        value: FileSystemSpecialPath::Root,
++    };
++    policy
++        .entries
++        .iter()
++        .any(|entry| entry.path == root && entry.access.can_read())
++}
++
 +/// The shared temporary directories upstream's macOS process profile lets a provider service write.
 +#[cfg(target_os = "linux")]
 +pub const PROCESS_SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
@@ -117932,7 +118035,12 @@ index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aad
 +    argv: Vec<String>,
 +) -> Result<Vec<String>, String> {
 +    #[cfg(windows)]
-+    codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
++    {
++        codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
++        if policy.loopback {
++            return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
++        }
++    }
 +    if !policy.container_boundary {
 +        codex_omd_sandbox::probe()?;
 +    }
@@ -117944,11 +118052,12 @@ index 0000000000000000000000000000000000000000..fcb9a075eb2f86b60e7bd99b5c752aad
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af9144f8385df
+index 0000000000000000000000000000000000000000..b994403ea3c0e4fc2ecee0dfc79578f23dc376f0
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1054 @@
+@@ -0,0 +1,1144 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
++#![allow(clippy::unwrap_used)]
 +
 +use crate::execution;
 +use crate::managed_process::ManagedProcesses;
@@ -118235,10 +118344,6 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +    codex_omd::canonical(&folder.join(program)).unwrap()
 +}
 +
-+fn powershell() -> PathBuf {
-+    system(r"WindowsPowerShell\v1.0\powershell.exe")
-+}
-+
 +fn git() -> PathBuf {
 +    codex_omd::system_command("git")
 +        .unwrap()
@@ -118348,7 +118453,7 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +        .iter()
 +        .flat_map(|path| alias(path))
 +        .collect::<Vec<_>>();
-+    let real = PathBuf::from(codex_omd::home().unwrap());
++    let real = codex_omd::home().unwrap();
 +    protected.extend(
 +        [".ssh", ".aws", ".git-credentials", r"AppData\Roaming\gnupg"]
 +            .map(|name| real.join(name))
@@ -118684,18 +118789,28 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +    let fixture = Fixture::workspace();
 +    let bytes = "process.stdout.write(Buffer.from([0x63, 0x61, 0x66, 0xe9, 13, 10]))";
 +    let access = codex_omd::ModOsAccess {
-+        programs: vec!["cmd".into()],
++        programs: vec!["cmd".into(), "powershell".into()],
 +        network: true,
 +    };
++    let legacy = fixture
++        .exec(json!({"program": node(), "argv": ["-e", bytes]}))
++        .unwrap();
++    assert_eq!(legacy["stdout_bytes"], 6);
++    assert_eq!(
++        legacy["stdout_sha256"],
++        codex_omd::sha256_hex(b"caf\xe9\r\n")
++    );
 +    let unsandboxed =
 +        json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
-+    let result = fixture
-+        .exec_while(Some(access), "exec.run", unsandboxed, &|| true)
-+        .unwrap();
-+    assert_eq!(result["stdout"], "café\r\n");
++    let shell = json!({"program": "powershell", "argv": ["-NoProfile", "-Command", "'café'"], "sandbox": "none"});
++    for run in [unsandboxed, shell] {
++        let result = fixture
++            .exec_while(Some(access.clone()), "exec.run", run, &|| true)
++            .unwrap();
++        assert_eq!(result["stdout"], "café\r\n", "{result}");
++    }
 +    for (program, argv) in [
 +        (system("cmd.exe"), vec!["/d", "/c", "echo café"]),
-+        (powershell(), vec!["-NoProfile", "-Command", "'café'"]),
 +        (node(), vec!["-e", bytes]),
 +        (node(), vec!["-e", "console.log('caf\\u00e9\\r')"]),
 +    ] {
@@ -118716,28 +118831,115 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +    }
 +}
 +
-+/// Types a key into the console of the process `$args[0]`, after proving it can attach to it.
++#[test]
++fn windows_default_mode_commands_write_the_workspace() {
++    let mut fixture = Fixture::workspace();
++    let root =
++        codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path_checked(&fixture.repository)
++            .unwrap();
++    let profile = PermissionProfile::workspace_write()
++        .materialize_project_roots_with_workspace_roots(std::slice::from_ref(&root));
++    let effective = execution::intersect(&profile, &profile, &fixture.repository).unwrap();
++    let volumes = ('A'..='Z')
++        .map(|letter| format!("{letter}:/"))
++        .filter(|root| std::fs::read_dir(root).is_ok())
++        .collect::<Vec<_>>();
++    let mut policies = vec![effective.file_system_sandbox_policy()];
++    for volume in &volumes {
++        let denied = FileSystemSandboxEntry::new(
++            FileSystemPath::Path {
++                path: PathUri::from_host_native_path(format!("{volume}omd-denied")).unwrap(),
++            },
++            FileSystemAccessMode::Deny,
++        );
++        let mut narrowed = profile.file_system_sandbox_policy();
++        narrowed.entries.push(denied.clone());
++        let narrowed = PermissionProfile::from_runtime_permissions(
++            &narrowed,
++            NetworkSandboxPolicy::Restricted,
++        );
++        let narrowed = execution::intersect(&effective, &narrowed, &fixture.repository).unwrap();
++        let narrowed = execution::intersect(&profile, &narrowed, &fixture.repository)
++            .unwrap()
++            .file_system_sandbox_policy();
++        assert!(narrowed.entries.contains(&denied));
++        policies.push(narrowed);
++    }
++    let script = r#"
++const fs = require('fs'), [volumes, store] = JSON.parse(process.argv[1]);
++const attempt = (step) => { try { step(); return true } catch { return false } };
++console.log(JSON.stringify({
++    workspace: attempt(() => fs.writeFileSync('new.txt', '')),
++    home: attempt(() => fs.writeFileSync(process.env.HOME + '/new.txt', '')),
++    volumes: volumes.map((root) => attempt(() => fs.readdirSync(root))),
++    git: attempt(() => fs.mkdirSync('.git/hooks')),
++    outside: attempt(() => fs.writeFileSync('../new.txt', '')),
++    store: attempt(() => fs.readFileSync(store)),
++}))
++"#;
++    let secret = json!([volumes, fixture.store.join("secret.txt")]).to_string();
++    let run = json!({"program": node(), "argv": ["-e", script, "--", secret], "write": true});
++    for policy in policies {
++        fixture.policy = policy;
++        let result = fixture.exec(run.clone()).unwrap();
++        let seen: Value = serde_json::from_str(result["stdout"].as_str().unwrap()).unwrap();
++        assert_eq!(
++            seen,
++            json!({"workspace": true, "home": true, "volumes": vec![true; volumes.len()],
++                "git": false, "outside": false, "store": false}),
++            "{result}"
++        );
++    }
++    let slow = json!({"program": node(), "argv": ["-e", "setTimeout(() => {}, 60000)"], "write": true, "timeout_ms": 1500});
++    assert_eq!(fixture.exec(slow).unwrap()["timed_out"], true);
++    assert!(!fixture.repository.join(".git").exists());
++}
++
++/// Types a key into the console of the process it is given.
 +const TYPIST: &str = r#"
-+Add-Type -TypeDefinition @'
 +using System; using System.Runtime.InteropServices;
 +public static class Typist {
-+    [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)] public struct Input { [FieldOffset(0)] public ushort Kind; [FieldOffset(4)] public int Down; [FieldOffset(8)] public ushort Repeat; [FieldOffset(10)] public ushort Key; [FieldOffset(12)] public ushort Scan; [FieldOffset(14)] public char Text; [FieldOffset(16)] public uint State; }
++    [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)] struct Key {
++        [FieldOffset(0)] public ushort Type; [FieldOffset(4)] public int Down; [FieldOffset(8)] public ushort Repeat;
++        [FieldOffset(14)] public char Char; [FieldOffset(16)] public uint State; }
 +    [DllImport("kernel32")] static extern bool FreeConsole();
-+    [DllImport("kernel32", SetLastError = true)] static extern bool AttachConsole(int pid);
-+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
-+    [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WriteConsoleInputW(IntPtr console, Input[] events, int count, out int written);
-+    public static string Type(int pid) {
++    [DllImport("kernel32", SetLastError = true)] static extern bool AttachConsole(uint host);
++    [DllImport("kernel32", CharSet = CharSet.Unicode)]
++    static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
++    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
++    static extern bool WriteConsoleInput(IntPtr console, ref Key key, uint count, out uint written);
++    static string Type(uint host) {
 +        FreeConsole();
-+        if (!AttachConsole(pid)) return "attach " + Marshal.GetLastWin32Error();
-+        var input = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-+        var key = new Input { Kind = 1, Down = 1, Repeat = 1, Key = 0x58, Text = 'x' };
-+        int written; return WriteConsoleInputW(input, new[] { key }, 1, out written) && written == 1 ? "TYPED" : "write " + Marshal.GetLastWin32Error();
++        if (!AttachConsole(host)) return "attach " + Marshal.GetLastWin32Error();
++        var console = CreateFile("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
++        var key = new Key { Type = 1, Down = 1, Repeat = 1, Char = 'x' }; uint written;
++        return WriteConsoleInput(console, ref key, 1, out written) ? "typed" : "write " + Marshal.GetLastWin32Error();
 +    }
++    public static void Main(string[] args) { var shown = Console.Out; shown.WriteLine("@" + Type(uint.Parse(args[0]))); shown.Flush(); }
++}"#;
++
++/// Built where the agent can't write, since a sandboxed command can't start a program from a temporary folder.
++fn typist(folder: &Path) -> tempfile::TempPath {
++    let source = folder.join("typist.cs");
++    std::fs::write(&source, TYPIST).unwrap();
++    let beside = std::env::current_exe().unwrap();
++    let program = tempfile::Builder::new()
++        .prefix("typist")
++        .suffix(".exe")
++        .tempfile_in(beside.parent().unwrap())
++        .unwrap()
++        .into_temp_path();
++    let compiler = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
++        .join(r"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
++    let output = Command::new(compiler)
++        .arg("/nologo")
++        .arg(format!("/out:{}", program.display()))
++        .arg(source)
++        .output()
++        .unwrap();
++    assert!(output.status.success(), "{output:?}");
++    program
 +}
-+'@
-+[IO.File]::WriteAllText("$env:TEMP\typist.txt", "")
-+[Typist]::Type(HOST)
-+"#;
 +
 +#[test]
 +fn windows_command_cannot_reach_host_console() {
@@ -118770,28 +118972,24 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +        events
 +    };
 +    let fixture = Fixture::new(FileSystemSandboxPolicy::unrestricted());
-+    let script = TYPIST.replace("HOST", &std::process::id().to_string());
-+    let arguments = [
-+        "-NoProfile",
-+        "-ExecutionPolicy",
-+        "Bypass",
-+        "-Command",
-+        &script,
-+    ];
++    let program = typist(&fixture.root);
++    let host = std::process::id().to_string();
++    let arguments = [host.as_str()];
 +    let before = typed();
 +    let result = fixture
-+        .exec(
-+            json!({"program": powershell(), "argv": arguments, "write": true, "timeout_ms": 60000}),
-+        )
++        .exec(json!({"program": &*program, "argv": arguments, "write": true, "timeout_ms": 60000}))
 +        .unwrap();
 +    let printed = result["stdout"].as_str().unwrap();
-+    assert!(printed.starts_with("attach "), "{result}");
-+    let printed = fixture.terminal(&powershell(), &arguments).unwrap();
-+    assert!(!printed.contains("TYPED"), "{printed}");
-+    assert_eq!(typed(), before);
-+    let control = Command::new(powershell()).args(arguments).output().unwrap();
++    assert!(printed.contains("@attach "), "{result}");
++    let printed = fixture.terminal(&program, &arguments).unwrap();
 +    assert!(
-+        String::from_utf8_lossy(&control.stdout).contains("TYPED"),
++        printed.contains('@') && !printed.contains("@typed"),
++        "{printed}"
++    );
++    assert_eq!(typed(), before);
++    let control = Command::new(&program).args(arguments).output().unwrap();
++    assert!(
++        String::from_utf8_lossy(&control.stdout).contains("@typed"),
 +        "{control:?}"
 +    );
 +    assert!(typed() > before);
@@ -118867,7 +119065,7 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +            &system("cmd.exe").display().to_string(),
 +            "/d",
 +            "/c",
-+            "echo ran>ran",
++            "echo ran>ran&& exit 7",
 +        ];
 +        let mut command = crate::generic_host::sandboxed_command(
 +            &fixture.policy,
@@ -118890,7 +119088,7 @@ index 0000000000000000000000000000000000000000..95fd5e4b085f61f11d5ea00e223af914
 +        };
 +        let error = String::from_utf8_lossy(&output.stderr).into_owned();
 +        assert!(!error.contains("sandbox_unavailable"), "{output:?}");
-+        if output.status.success() {
++        if output.status.code() == Some(7) {
 +            std::fs::remove_file(&marker).unwrap();
 +            continue;
 +        }
@@ -119019,10 +119217,10 @@ index 0000000000000000000000000000000000000000..1961bf28653251d5a255ed60b51c133b
 +}
 diff --git a/codex-rs/ext/omd/src/workspace_operations.rs b/codex-rs/ext/omd/src/workspace_operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ead8bbb75b
+index 0000000000000000000000000000000000000000..9a02ef97ab128983ceeb70a436ed371afdded224
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_operations.rs
-@@ -0,0 +1,902 @@
+@@ -0,0 +1,903 @@
 +use codex_file_system::FileSystemSandboxContext;
 +use codex_omd::ModHostCallback;
 +use codex_omd::ModInvokeOptions;
@@ -119627,7 +119825,7 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    fn local_snapshot_authority_keeps_temporary_metadata_and_read_denials() {
 +        use codex_protocol::permissions::FileSystemSpecialPath;
 +        let temp = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let absolute = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
 +        let cwd = PathUri::from_abs_path(&absolute);
 +        let policy = FileSystemSandboxPolicy::restricted(vec![
@@ -119691,7 +119889,7 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    #[test]
 +    fn workspace_read_and_transaction_obey_effective_permissions() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        std::fs::write(root.join("a.py"), "old\n").unwrap();
 +        let read_only = authority(root.clone(), FileSystemAccessMode::Read);
 +        let read = read_only
@@ -119718,7 +119916,7 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    #[test]
 +    fn workspace_paths_reject_escape_and_metadata() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        let authority = authority(root, FileSystemAccessMode::Write);
 +        for path in ["../outside", ".git/config"] {
 +            assert!(
@@ -119732,7 +119930,7 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    #[test]
 +    fn write_observation_hides_denied_paths() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        let root_uri =
 +            PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path_checked(&root).unwrap());
 +        let secret_uri = PathUri::from_abs_path(
@@ -119774,7 +119972,7 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    #[test]
 +    fn pre_rename_process_calls_obey_the_normal_dispatch_gates() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        std::fs::write(root.join("a.py"), "x\n").unwrap();
 +        let authority = authority(root, FileSystemAccessMode::Write);
 +        let processes = crate::managed_process::ManagedProcesses::default();
@@ -119846,7 +120044,7 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    #[test]
 +    fn pre_rename_plan_applies_companion_write_and_move() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        std::fs::write(root.join("old.ts"), "export const value = 1;\n").unwrap();
 +        std::fs::write(root.join("index.ts"), "export * from './old';\n").unwrap();
 +        let authority = authority(root.clone(), FileSystemAccessMode::Write);
@@ -119882,9 +120080,10 @@ index 0000000000000000000000000000000000000000..66d2ff686e98bf20a355bcd5159640ea
 +    }
 +
 +    #[test]
++    #[cfg_attr(windows, expect(clippy::redundant_clone))]
 +    fn workspace_identity_is_absent_only_without_permissions() {
 +        let directory = tempfile::tempdir().unwrap();
-+        let root = codex_omd::canonical(&directory.path()).unwrap();
++        let root = codex_omd::canonical(directory.path()).unwrap();
 +        assert!(
 +            std::process::Command::new("git")
 +                .args(["init", "--quiet"])
@@ -120235,7 +120434,7 @@ index 0000000000000000000000000000000000000000..d64a7341c8a46407a6b5738fc17b0b1d
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/workspace_watch_tests.rs b/codex-rs/ext/omd/src/workspace_watch_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e79d9f73b698e49a3b356f037fd86f8c6e4aade
+index 0000000000000000000000000000000000000000..c6e9ebb5097b6ee6a1ef8353ffbf4d12cdfb0dc7
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/workspace_watch_tests.rs
 @@ -0,0 +1,580 @@
@@ -120248,7 +120447,7 @@ index 0000000000000000000000000000000000000000..3e79d9f73b698e49a3b356f037fd86f8
 +    for sub in ["src", ".git", "store"] {
 +        std::fs::create_dir_all(dir.path().join(sub)).unwrap();
 +    }
-+    let root = codex_omd::canonical(&dir.path()).unwrap();
++    let root = codex_omd::canonical(dir.path()).unwrap();
 +    let watches = WorkspaceWatches::new(
 +        Arc::new(FileWatcher::new().unwrap()),
 +        root.clone(),
@@ -120561,7 +120760,7 @@ index 0000000000000000000000000000000000000000..3e79d9f73b698e49a3b356f037fd86f8
 +#[tokio::test(flavor = "multi_thread")]
 +async fn a_worktree_git_watch_reports_its_own_head_and_shared_refs_only() {
 +    let dir = tempfile::tempdir().unwrap();
-+    let base = codex_omd::canonical(&dir.path()).unwrap();
++    let base = codex_omd::canonical(dir.path()).unwrap();
 +    let (main, tree) = (base.join("main/.git"), base.join("tree"));
 +    let own = main.join("worktrees/tree");
 +    for path in [main.join("refs/heads"), own.clone(), tree.clone()] {
@@ -120676,7 +120875,7 @@ index 0000000000000000000000000000000000000000..3e79d9f73b698e49a3b356f037fd86f8
 +#[tokio::test(flavor = "multi_thread")]
 +async fn a_git_watch_follows_a_relative_gitfile_without_commondir() {
 +    let dir = tempfile::tempdir().unwrap();
-+    let base = codex_omd::canonical(&dir.path()).unwrap();
++    let base = codex_omd::canonical(dir.path()).unwrap();
 +    let (modules, sub) = (base.join("super/.git/modules/sub"), base.join("super/sub"));
 +    for path in [
 +        modules.join("refs/heads"),
@@ -120776,7 +120975,7 @@ index 0000000000000000000000000000000000000000..3e79d9f73b698e49a3b356f037fd86f8
 +#[tokio::test(flavor = "multi_thread")]
 +async fn a_git_watch_resolves_relative_worktree_links_from_the_git_directory() {
 +    let dir = tempfile::tempdir().unwrap();
-+    let base = codex_omd::canonical(&dir.path()).unwrap();
++    let base = codex_omd::canonical(dir.path()).unwrap();
 +    let (main, tree) = (base.join("main/.git"), base.join("tree"));
 +    let own = main.join("worktrees/tree");
 +    for path in [main.join("refs/heads"), own.clone(), tree.clone()] {
@@ -120821,7 +121020,7 @@ index 0000000000000000000000000000000000000000..3e79d9f73b698e49a3b356f037fd86f8
 +}
 diff --git a/codex-rs/ext/omd/tests/omd_mod_cli.rs b/codex-rs/ext/omd/tests/omd_mod_cli.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad97b5f1f8b42f3cfd79c834866f01f3b6b485bb
+index 0000000000000000000000000000000000000000..98ad4c121c0b0aab697f35feb6e41cbc12d678be
 --- /dev/null
 +++ b/codex-rs/ext/omd/tests/omd_mod_cli.rs
 @@ -0,0 +1,209 @@
@@ -120890,7 +121089,7 @@ index 0000000000000000000000000000000000000000..ad97b5f1f8b42f3cfd79c834866f01f3
 +fn credentials_cli_stores_and_replaces_a_mod_owned_secret_from_stdin() {
 +    use std::io::Write;
 +    let temp = TempDir::new().unwrap();
-+    let store = codex_omd::canonical(&temp.path()).unwrap();
++    let store = codex_omd::canonical(temp.path()).unwrap();
 +    let add = |value: &str| {
 +        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_omd-mod"))
 +            .arg("credentials")
@@ -120940,7 +121139,7 @@ index 0000000000000000000000000000000000000000..ad97b5f1f8b42f3cfd79c834866f01f3
 +#[test]
 +fn omd_mod_reset_moves_only_resettable_store_files_aside() {
 +    let temp = TempDir::new().unwrap();
-+    let root = codex_omd::canonical(&temp.path()).unwrap().join("store");
++    let root = codex_omd::canonical(temp.path()).unwrap().join("store");
 +    ModStore::create(root.clone()).unwrap();
 +    std::fs::write(root.join("host.json"), b"{broken").unwrap();
 +    let reset = |name: &str| {
@@ -120967,7 +121166,7 @@ index 0000000000000000000000000000000000000000..ad97b5f1f8b42f3cfd79c834866f01f3
 +fn command_cli_scopes_state_to_the_thread_or_the_checkout_of_its_cwd() {
 +    let source = "export default api => { api.command('count', () => { api.state.set(Number(api.state.get() ?? 0)+1); return api.state.get(); }); }";
 +    let temp = TempDir::new().unwrap();
-+    let root = codex_omd::canonical(&temp.path()).unwrap();
++    let root = codex_omd::canonical(temp.path()).unwrap();
 +    let checkout = root.join("checkout");
 +    std::fs::create_dir_all(checkout.join(".git")).unwrap();
 +    std::fs::create_dir_all(checkout.join("sub")).unwrap();
@@ -121010,7 +121209,7 @@ index 0000000000000000000000000000000000000000..ad97b5f1f8b42f3cfd79c834866f01f3
 +            "export default api => api.tool({{name:'probe',description:'probe',parameters:{parameters}}},()=>null)"
 +        );
 +        let temp = TempDir::new().unwrap();
-+        let root = codex_omd::canonical(&temp.path()).unwrap();
++        let root = codex_omd::canonical(temp.path()).unwrap();
 +        let store_path = root.join("store");
 +        let store = ModStore::create(store_path.clone()).unwrap();
 +        let path = package(&root, "fixture", &source, &["tools"], None);
@@ -126373,10 +126572,10 @@ index 0000000000000000000000000000000000000000..4f8e1b8e8c864f425f50c55d109f5330
 +}
 diff --git a/codex-rs/omd/sandbox/Cargo.toml b/codex-rs/omd/sandbox/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..00346be056d2046bdc0bff6ea4d4f18fd244e9e2
+index 0000000000000000000000000000000000000000..3d549f5296c91a8e6ee6c544504444fda8b98e87
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/Cargo.toml
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,49 @@
 +[package]
 +name = "codex-omd-sandbox"
 +version = "1.7.0"
@@ -126397,10 +126596,18 @@ index 0000000000000000000000000000000000000000..00346be056d2046bdc0bff6ea4d4f18f
 +mxc-sdk = { workspace = true }
 +sha2 = "=0.10.9"
 +windows-sys = { workspace = true, features = [
++    "Wdk_System_Threading",
 +    "Win32_Foundation",
++    "Win32_Graphics_Gdi",
++    "Win32_Security",
++    "Win32_Security_Authorization",
 +    "Win32_Storage_FileSystem",
 +    "Win32_System_Com",
++    "Win32_System_Console",
++    "Win32_System_Diagnostics_ToolHelp",
 +    "Win32_System_Memory",
++    "Win32_System_StationsAndDesktops",
++    "Win32_System_Threading",
 +    "Win32_System_WindowsProgramming",
 +    "Win32_UI_Shell",
 +] }
@@ -126408,17 +126615,28 @@ index 0000000000000000000000000000000000000000..00346be056d2046bdc0bff6ea4d4f18f
 +[dev-dependencies]
 +tempfile = "=3.27.0"
 +
++[target.'cfg(windows)'.dev-dependencies]
++windows-sys = { workspace = true, features = [
++    "Win32_Security_Credentials",
++    "Win32_System_Kernel",
++    "Win32_System_SystemServices",
++    "Win32_UI_WindowsAndMessaging",
++] }
++
 +[lints]
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/container.rs b/codex-rs/omd/sandbox/src/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3dffd1229f
+index 0000000000000000000000000000000000000000..16ab631a7741ec834cd04ef4189fc4a949bd2853
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/container.rs
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,631 @@
 +//! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 +//! The host starts this helper in a job that ends it and everything it started.
 +
++use crate::desktop;
++use crate::stage;
++use crate::stage::STAGE;
 +use codex_omd_sandbox::Network;
 +use codex_omd_sandbox::Policy;
 +use mxc_sdk::v1;
@@ -126433,7 +126651,10 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +use mxc_sdk::v1::configs::ProcessContainerConfig;
 +use mxc_sdk::v1::configs::ProcessContainerUi;
 +use mxc_sdk::v1::configs::ProcessContainerUiIsolation;
++use std::collections::BTreeMap;
 +use std::ffi::OsString;
++use std::fs::File;
++use std::io;
 +use std::os::windows::ffi::OsStringExt;
 +use std::os::windows::fs::OpenOptionsExt;
 +use std::path::Path;
@@ -126446,6 +126667,9 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 +use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
 +use windows_sys::Win32::System::Com::CoTaskMemFree;
++use windows_sys::Win32::System::Console::CTRL_BREAK_EVENT;
++use windows_sys::Win32::System::Console::CTRL_C_EVENT;
++use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 +use windows_sys::Win32::System::Memory::MEM_COMMIT;
 +use windows_sys::Win32::System::Memory::MEM_RESERVE;
 +use windows_sys::Win32::System::Memory::PAGE_READWRITE;
@@ -126459,6 +126683,7 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +const USAGE: &str = "usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]";
 +/// The launch takes about 1.5 ms longer for each denied path.
 +const DENIED: usize = 1024;
++const REDIRECTED: [&str; 3] = ["TEMP", "TMP", "LOCALAPPDATA"];
 +const SPARE: usize = 4 * 1024 * 1024;
 +const OUT_OF_MEMORY: [&str; 6] = [
 +    "error(1455)",
@@ -126490,24 +126715,24 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +            }
 +        };
 +    }
++    hold_console();
 +    let launched = (|| {
-+        let mut next = || {
-+            arguments
-+                .next()
-+                .ok_or(USAGE)?
-+                .map_err(|_| "sandbox_arguments_invalid: not Unicode")
++        let mut next = || match arguments.next() {
++            Some(Ok(argument)) => Ok(argument),
++            Some(Err(_)) => Err("sandbox_arguments_invalid: not Unicode".to_owned()),
++            None => Err(USAGE.to_owned()),
 +        };
 +        let policy = match next()?.as_str() {
++            STAGE => {
++                let settings: Vec<(String, String)> =
++                    serde_json::from_str(&next()?).map_err(|_| USAGE)?;
++                return stage::run(&settings, &rest(next)?);
++            }
 +            "--policy" => next()?,
 +            "--policy-file" => policy_file(Path::new(&next()?), &next()?)?,
 +            _ => return Err(USAGE.to_owned()),
 +        };
-+        if next()? != "--" {
-+            return Err(USAGE.to_owned());
-+        }
-+        let argv = std::iter::once(next()?.clone())
-+            .chain(std::iter::from_fn(|| next().ok()))
-+            .collect::<Vec<_>>();
++        let argv = rest(next)?;
 +        let policy = serde_json::from_str(&policy)
 +            .map_err(|error| format!("sandbox_policy_invalid: {error}"))?;
 +        launch(&policy, &argv)
@@ -126523,6 +126748,29 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        eprintln!("omd-sandbox: {error}");
 +        126
 +    })
++}
++
++fn rest(mut next: impl FnMut() -> Result<String, String>) -> Result<Vec<String>, String> {
++    if next()? != "--" {
++        return Err(USAGE.to_owned());
++    }
++    Ok(std::iter::once(next()?)
++        .chain(std::iter::from_fn(|| next().ok()))
++        .collect())
++}
++
++/// Leaves Ctrl+C to the program, and a closing terminal too, which would otherwise end the program with this process.
++fn hold_console() {
++    unsafe extern "system" fn handler(event: u32) -> i32 {
++        if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT {
++            return 1;
++        }
++        loop {
++            std::thread::park();
++        }
++    }
++    // SAFETY: the handler touches nothing. Unlike ignoring Ctrl+C, it isn't inherited.
++    unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
 +}
 +
 +/// Windows reports a lack of memory with many codes, so asking for some tells it apart from a sandbox that's missing.
@@ -126579,11 +126827,30 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +            "exec_program_unavailable: only an .exe file with its full path can start".into(),
 +        );
 +    }
++    if policy.confine_files
++        && program
++            .file_name()
++            .is_some_and(|name| name.eq_ignore_ascii_case("powershell.exe"))
++    {
++        return Err(
++            "exec_program_unavailable: Windows PowerShell needs services that are closed to sandboxed programs"
++                .into(),
++        );
++    }
++    if policy.loopback {
++        return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
++    }
 +    if !policy.unix_sockets.is_empty() {
 +        return Err("exec_socket_unavailable: Windows can't limit a program to one socket".into());
 +    }
 +    let mut environment = environment()?;
 +    git_settings(policy, &mut environment);
++    let argv = if policy.confine_files {
++        desktop::leave().map_err(|error| format!("sandbox_unavailable: no desktop: {error}"))?;
++        &staged(&environment, argv)?
++    } else {
++        argv
++    };
 +    // SAFETY: nothing else runs in this process yet. Windows would build the folder's path from the program's `USERPROFILE`.
 +    unsafe {
 +        std::env::remove_var("USERPROFILE");
@@ -126597,25 +126864,34 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        }
 +    };
 +    let _placeholders = placeholders(policy);
++    let filesystem = filesystem(policy, program)?;
++    let _pinned = pinned(&filesystem, &policy.read_only)
++        .map_err(|error| format!("sandbox_policy_unavailable: {error}"))?;
 +    let network = action(policy.network == Network::All);
-+    let mut egress = NetworkEgressPolicy::default();
-+    egress.default = Some(network.clone());
++    let egress = NetworkEgressPolicy {
++        default: Some(network),
++        ..Default::default()
++    };
 +    let mut container = ProcessContainerConfig::default();
 +    container.capabilities = vec!["registryRead".into()];
 +    let mut ui = ProcessContainerUi::default();
-+    ui.isolation = ProcessContainerUiIsolation::Desktop;
++    ui.isolation = if policy.confine_files {
++        ProcessContainerUiIsolation::Container
++    } else {
++        ProcessContainerUiIsolation::Desktop
++    };
 +    container.ui = Some(ui);
 +    let current =
 +        std::env::current_dir().map_err(|error| format!("sandbox_folder_unavailable: {error}"))?;
 +    let request = ContainerRequest {
 +        working_directory: Some(text(&current)?),
 +        environment: Some(environment),
-+        filesystem: Some(filesystem(policy)?),
++        filesystem: Some(filesystem),
 +        network: Some(NetworkPolicy {
 +            egress: Some(egress),
 +            ingress: Some(NetworkIngressPolicy {
 +                default: Some(network),
-+                host_loopback: Some(action(policy.loopback || policy.network == Network::All)),
++                host_loopback: Some(network),
 +            }),
 +            ..Default::default()
 +        }),
@@ -126634,6 +126910,26 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        Ok(v1::WaitResult::TimedOut) => Err("sandbox_wait_failed: timed out".into()),
 +        Err(error) => Err(format!("sandbox_wait_failed: {error}")),
 +    }
++}
++
++/// The command that starts `argv` from inside, with the folders Windows points into the container's own storage.
++fn staged(environment: &[(String, String)], argv: &[String]) -> Result<Vec<String>, String> {
++    let helper = std::env::current_exe()
++        .map_err(|error| format!("sandbox_unavailable: {error}"))
++        .and_then(|path| text(&path))?;
++    let settings = environment
++        .iter()
++        .filter(|(name, _)| {
++            REDIRECTED
++                .iter()
++                .any(|known| name.eq_ignore_ascii_case(known))
++        })
++        .collect::<Vec<_>>();
++    let settings = serde_json::to_string(&settings).map_err(|error| error.to_string())?;
++    Ok([helper, STAGE.into(), settings, "--".into()]
++        .into_iter()
++        .chain(argv.iter().cloned())
++        .collect())
 +}
 +
 +fn refusal(error: v1::Error) -> String {
@@ -126707,7 +127003,7 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +/// Git looks past an empty folder but stops at one it may not read. While a helper has it open, no other can remove it.
 +struct Placeholder {
 +    path: PathBuf,
-+    folder: Option<std::fs::File>,
++    folder: Option<File>,
 +}
 +
 +impl Drop for Placeholder {
@@ -126725,12 +127021,7 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        .filter_map(|path| {
 +            (0..10).find_map(|_| {
 +                let _ = std::fs::create_dir(path);
-+                let folder = std::fs::OpenOptions::new()
-+                    .access_mode(FILE_LIST_DIRECTORY)
-+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-+                    .open(path)
-+                    .ok()?;
++                let folder = held(path).ok()?;
 +                let empty =
 +                    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
 +                Some(empty.then(|| Placeholder {
@@ -126742,7 +127033,45 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        .collect()
 +}
 +
-+fn filesystem(policy: &Policy) -> Result<FilesystemPolicy, String> {
++/// Opens a folder so that nobody can rename or remove it meanwhile.
++fn held(folder: &Path) -> io::Result<File> {
++    File::options()
++        .access_mode(FILE_LIST_DIRECTORY)
++        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
++        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
++        .open(folder)
++}
++
++/// Holds the writable folders above each protected path. Renaming one would move what is in it out from under its rule.
++fn pinned(filesystem: &FilesystemPolicy, read_only: &[PathBuf]) -> io::Result<Vec<File>> {
++    let writable = filesystem
++        .readwrite_paths
++        .iter()
++        .map(|path| key(Path::new(path)))
++        .collect::<Vec<_>>();
++    let folders = filesystem
++        .denied_paths
++        .iter()
++        .map(Path::new)
++        .chain(read_only.iter().map(PathBuf::as_path))
++        .flat_map(|path| path.ancestors().skip(1))
++        .map(|folder| (key(folder), folder))
++        .filter(|(name, _)| {
++            writable
++                .iter()
++                .any(|root| name != root && name.starts_with(root))
++        })
++        .collect::<BTreeMap<_, _>>();
++    folders
++        .values()
++        .filter_map(|folder| match held(folder) {
++            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
++            folder => Some(folder),
++        })
++        .collect()
++}
++
++fn filesystem(policy: &Policy, program: &Path) -> Result<FilesystemPolicy, String> {
 +    let volumes = volumes();
 +    let everywhere = [PathBuf::from("/")];
 +    let (read, write) = if policy.confine_files {
@@ -126770,6 +127099,8 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +            }
 +        }
 +    }
++    let writable = readwrite.iter().map(|path| key(path)).collect::<Vec<_>>();
++    readonly.retain(|path| !writable.iter().any(|root| key(path).starts_with(root)));
 +    for path in &policy.read_only {
 +        if path.symlink_metadata().is_ok() {
 +            readonly.push(path.clone());
@@ -126782,6 +127113,17 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        denied.extend(std::fs::canonicalize(path).ok().and_then(plain));
 +    }
 +    let denied = outermost(denied);
++    let file = key(program);
++    if policy.confine_files
++        && !policy.full_read
++        && !denied
++            .iter()
++            .map(|path| key(path))
++            .chain(writable)
++            .any(|path| file.starts_with(&path))
++    {
++        readonly.push(program.to_path_buf());
++    }
 +    if denied.len() > DENIED {
 +        return Err(format!(
 +            "sandbox_policy_invalid: {} denied paths, and only {DENIED} are possible",
@@ -126818,12 +127160,16 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +    }
 +}
 +
-+fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
-+    let key = |path: &Path| {
-+        let mut key = path.to_string_lossy().replace('/', "\\").to_lowercase();
++/// A path's name for comparing: one path is in another when its key starts with the other's.
++fn key(path: &Path) -> String {
++    let mut key = path.to_string_lossy().replace('/', "\\").to_lowercase();
++    if !key.ends_with('\\') {
 +        key.push('\\');
-+        key
-+    };
++    }
++    key
++}
++
++fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
 +    paths.sort_by_cached_key(|path| key(path));
 +    paths.dedup_by(|path, outer| key(path).starts_with(&key(outer)));
 +    paths
@@ -126892,7 +127238,7 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +}
 +
 +/// Quotes arguments the way Windows programs split them. The program's own name is always quoted.
-+fn command_line(argv: &[String]) -> String {
++pub(crate) fn command_line(argv: &[String]) -> String {
 +    let mut line = String::new();
 +    for (index, argument) in argv.iter().enumerate() {
 +        if index > 0 {
@@ -126915,6 +127261,153 @@ index 0000000000000000000000000000000000000000..f6d5a2d946ec59f495e14b10ffcb7e3d
 +        line.push('"');
 +    }
 +    line
++}
+diff --git a/codex-rs/omd/sandbox/src/desktop.rs b/codex-rs/omd/sandbox/src/desktop.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..23601f0e6c7e47577d613af84081ff6783e33ff4
+--- /dev/null
++++ b/codex-rs/omd/sandbox/src/desktop.rs
+@@ -0,0 +1,141 @@
++//! Keeps a program away from the user's screen, windows, clipboard and input.
++
++use std::io;
++use std::ptr::null;
++use std::ptr::null_mut;
++use windows_sys::Win32::Foundation::LocalFree;
++use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
++use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
++use windows_sys::Win32::Security::Authorization::SDDL_REVISION_1;
++use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
++use windows_sys::Win32::Security::GetTokenInformation;
++use windows_sys::Win32::Security::LABEL_SECURITY_INFORMATION;
++use windows_sys::Win32::Security::PSECURITY_DESCRIPTOR;
++use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
++use windows_sys::Win32::Security::SetUserObjectSecurity;
++use windows_sys::Win32::Security::TOKEN_QUERY;
++use windows_sys::Win32::Security::TOKEN_USER;
++use windows_sys::Win32::Security::TokenUser;
++use windows_sys::Win32::System::StationsAndDesktops::CreateDesktopW;
++use windows_sys::Win32::System::StationsAndDesktops::CreateWindowStationW;
++use windows_sys::Win32::System::StationsAndDesktops::SetProcessWindowStation;
++use windows_sys::Win32::System::StationsAndDesktops::SetThreadDesktop;
++use windows_sys::Win32::System::Threading::GetCurrentProcess;
++use windows_sys::Win32::System::Threading::OpenProcessToken;
++
++const STATION: u32 = 0xF_037F;
++const DESKTOP: u32 = 0xF_01FF;
++const USE_STATION: u32 = 0x2_0327;
++
++pub(crate) struct Descriptor(PSECURITY_DESCRIPTOR);
++
++impl Descriptor {
++    pub(crate) fn new(text: &str) -> io::Result<Self> {
++        let text = wide(text);
++        let mut descriptor = null_mut();
++        // SAFETY: the text ends in a NUL; success returns memory that this value frees.
++        unsafe {
++            checked(ConvertStringSecurityDescriptorToSecurityDescriptorW(
++                text.as_ptr(),
++                SDDL_REVISION_1,
++                &mut descriptor,
++                null_mut(),
++            ))?;
++        }
++        Ok(Self(descriptor))
++    }
++
++    pub(crate) fn raw(&self) -> PSECURITY_DESCRIPTOR {
++        self.0
++    }
++}
++
++impl Drop for Descriptor {
++    fn drop(&mut self) {
++        // SAFETY: the memory came from the conversion and is freed once.
++        unsafe { LocalFree(self.0) };
++    }
++}
++
++/// Moves this process to a desktop of its own, which the programs it starts inherit. The user's window station lets in
++/// every app container, so `stage` also takes away the identity it asks for.
++pub(crate) fn leave() -> io::Result<()> {
++    let user = user()?;
++    let station = Descriptor::new(&format!(
++        "D:P(A;;{STATION:#x};;;{user})(A;;{STATION:#x};;;SY)\
++         (A;;{USE_STATION:#x};;;AC)(A;;{USE_STATION:#x};;;S-1-15-2-2)S:(ML;;NW;;;LW)"
++    ))?;
++    let desktop = Descriptor::new(&format!(
++        "D:P(A;;{DESKTOP:#x};;;{user})(A;;{DESKTOP:#x};;;SY)\
++         (A;;{DESKTOP:#x};;;AC)(A;;{DESKTOP:#x};;;S-1-15-2-2)S:(ML;;NW;;;LW)"
++    ))?;
++    let attributes = SECURITY_ATTRIBUTES {
++        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
++        lpSecurityDescriptor: desktop.raw(),
++        bInheritHandle: 0,
++    };
++    let name = wide(&format!("omd-{}", std::process::id()));
++    // SAFETY: the name ends in a NUL and the descriptors outlive the calls. This thread has no window, and both handles
++    // stay open because the desktop has to last as long as this process.
++    unsafe {
++        // Only an administrator may name a station; Windows gives an unnamed one to the whole logon session.
++        let created = CreateWindowStationW(null(), 0, STATION, null());
++        present(created)?;
++        checked(SetUserObjectSecurity(
++            created,
++            &(DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION),
++            station.raw(),
++        ))?;
++        checked(SetProcessWindowStation(created))?;
++        let created = CreateDesktopW(name.as_ptr(), null(), null(), 0, DESKTOP, &attributes);
++        present(created)?;
++        checked(SetThreadDesktop(created))
++    }
++}
++
++fn user() -> io::Result<String> {
++    let mut token = null_mut();
++    let mut user = [0_u64; 32];
++    let mut length = 0;
++    let mut text = null_mut();
++    // SAFETY: the buffer is aligned and holds any user, whose SID lies in it; the text is freed once.
++    unsafe {
++        checked(OpenProcessToken(
++            GetCurrentProcess(),
++            TOKEN_QUERY,
++            &mut token,
++        ))?;
++        let read = checked(GetTokenInformation(
++            token,
++            TokenUser,
++            user.as_mut_ptr().cast(),
++            size_of_val(&user) as u32,
++            &mut length,
++        ));
++        windows_sys::Win32::Foundation::CloseHandle(token);
++        read?;
++        checked(ConvertSidToStringSidW(
++            (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid,
++            &mut text,
++        ))?;
++        let length = (0..).take_while(|&index| *text.add(index) != 0).count();
++        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
++        LocalFree(text.cast());
++        Ok(sid)
++    }
++}
++
++pub(crate) fn wide(text: &str) -> Vec<u16> {
++    text.encode_utf16().chain([0]).collect()
++}
++
++pub(crate) fn checked(result: i32) -> io::Result<()> {
++    if result == 0 {
++        return Err(io::Error::last_os_error());
++    }
++    Ok(())
++}
++
++fn present<T>(handle: *mut T) -> io::Result<()> {
++    checked(i32::from(!handle.is_null()))
 +}
 diff --git a/codex-rs/omd/sandbox/src/landlock.rs b/codex-rs/omd/sandbox/src/landlock.rs
 new file mode 100644
@@ -128729,10 +129222,10 @@ index 0000000000000000000000000000000000000000..5e96d0a7413f88fb0efdce252bcd3164
 +}
 diff --git a/codex-rs/omd/sandbox/src/main.rs b/codex-rs/omd/sandbox/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b84557ab6df0633566a17eca70cabfa6e9dc13c2
+index 0000000000000000000000000000000000000000..d6082f2e14f4b501fc7191704e258179a1e911ff
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/main.rs
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,61 @@
 +#[cfg(target_os = "linux")]
 +fn main() {
 +    let mut args = std::env::args().skip(1);
@@ -128779,6 +129272,10 @@ index 0000000000000000000000000000000000000000..b84557ab6df0633566a17eca70cabfa6
 +
 +#[cfg(windows)]
 +mod container;
++#[cfg(windows)]
++mod desktop;
++#[cfg(windows)]
++mod stage;
 +
 +#[cfg(windows)]
 +fn main() {
@@ -128936,6 +129433,370 @@ index 0000000000000000000000000000000000000000..8e686dbafe88c3e17877d69684385cf5
 +            0,
 +            &action as *const u32,
 +        ) == 0
++    }
++}
+diff --git a/codex-rs/omd/sandbox/src/stage.rs b/codex-rs/omd/sandbox/src/stage.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a48fd811b375b3d81343b55d79fe5a48d363c52b
+--- /dev/null
++++ b/codex-rs/omd/sandbox/src/stage.rs
+@@ -0,0 +1,358 @@
++//! The first program inside a container. It starts the real one with less than the container alone would leave it: no
++//! identity that opens the user's desktop, and none of the services Windows offers every app container, such as the one
++//! that opens links outside.
++
++use crate::container::command_line;
++use crate::desktop::Descriptor;
++use crate::desktop::checked;
++use crate::desktop::wide;
++use std::ffi::c_void;
++use std::io;
++use std::os::windows::io::AsRawHandle;
++use std::os::windows::io::FromRawHandle;
++use std::os::windows::io::OwnedHandle;
++use std::os::windows::io::RawHandle;
++use std::ptr::null;
++use std::ptr::null_mut;
++use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
++use windows_sys::Win32::Foundation::HANDLE;
++use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
++use windows_sys::Win32::Foundation::SetHandleInformation;
++use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
++use windows_sys::Win32::Security::CreateRestrictedToken;
++use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
++use windows_sys::Win32::Security::GetTokenInformation;
++use windows_sys::Win32::Security::SID_AND_ATTRIBUTES;
++use windows_sys::Win32::Security::SetKernelObjectSecurity;
++use windows_sys::Win32::Security::TOKEN_ASSIGN_PRIMARY;
++use windows_sys::Win32::Security::TOKEN_DUPLICATE;
++use windows_sys::Win32::Security::TOKEN_GROUPS;
++use windows_sys::Win32::Security::TOKEN_INFORMATION_CLASS;
++use windows_sys::Win32::Security::TOKEN_QUERY;
++use windows_sys::Win32::Security::TokenLogonSid;
++use windows_sys::Win32::Security::TokenSecurityAttributes;
++use windows_sys::Win32::System::Console::FreeConsole;
++use windows_sys::Win32::System::Diagnostics::ToolHelp::CreateToolhelp32Snapshot;
++use windows_sys::Win32::System::Diagnostics::ToolHelp::TH32CS_SNAPTHREAD;
++use windows_sys::Win32::System::Diagnostics::ToolHelp::THREADENTRY32;
++use windows_sys::Win32::System::Diagnostics::ToolHelp::Thread32First;
++use windows_sys::Win32::System::Diagnostics::ToolHelp::Thread32Next;
++use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
++use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
++use windows_sys::Win32::System::Threading::CreateProcessAsUserW;
++use windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList;
++use windows_sys::Win32::System::Threading::EXTENDED_STARTUPINFO_PRESENT;
++use windows_sys::Win32::System::Threading::GetCurrentProcess;
++use windows_sys::Win32::System::Threading::GetExitCodeProcess;
++use windows_sys::Win32::System::Threading::INFINITE;
++use windows_sys::Win32::System::Threading::InitializeProcThreadAttributeList;
++use windows_sys::Win32::System::Threading::OpenProcess;
++use windows_sys::Win32::System::Threading::OpenProcessToken;
++use windows_sys::Win32::System::Threading::OpenThread;
++use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY;
++use windows_sys::Win32::System::Threading::PROC_THREAD_ATTRIBUTE_HANDLE_LIST;
++use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
++use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
++use windows_sys::Win32::System::Threading::ResumeThread;
++use windows_sys::Win32::System::Threading::STARTF_USESTDHANDLES;
++use windows_sys::Win32::System::Threading::STARTUPINFOEXW;
++use windows_sys::Win32::System::Threading::THREAD_WRITE_DAC;
++use windows_sys::Win32::System::Threading::TerminateProcess;
++use windows_sys::Win32::System::Threading::UpdateProcThreadAttribute;
++use windows_sys::Win32::System::Threading::WaitForSingleObject;
++
++pub(crate) const STAGE: &str = "--stage";
++/// `SE_GROUP_USE_FOR_DENY_ONLY`
++const DENY_ONLY: u32 = 0x10;
++const CONSOLE_HOST: i32 = 49;
++const CONSOLE_HOST_MS: u32 = 10_000;
++const LOW_PRIVILEGE: &str = "WIN://NOALLAPPPKG";
++
++/// Starts `argv` with the environment entries `settings`, which Windows changed for the container.
++pub(crate) fn run(settings: &[(String, String)], argv: &[String]) -> Result<i32, String> {
++    // SAFETY: nothing else runs in this process yet.
++    unsafe {
++        for (name, value) in settings {
++            std::env::set_var(name, value);
++        }
++    }
++    let failed = |error: io::Error| {
++        codex_omd_sandbox::spawn_refused(&error)
++            .unwrap_or_else(|| format!("sandbox_launch_failed: {error}"))
++    };
++    close_to_others().map_err(failed)?;
++    let own_console = leave_console().map_err(failed)?;
++    let program = start(argv, own_console).map_err(|error| {
++        codex_omd_sandbox::spawn_refused(&error)
++            .unwrap_or_else(|| format!("sandbox_launch_failed: {}: {error}", argv[0]))
++    })?;
++    let mut code = 0;
++    // SAFETY: the handle is open.
++    unsafe {
++        WaitForSingleObject(program.as_raw_handle(), INFINITE);
++        checked(GetExitCodeProcess(program.as_raw_handle(), &mut code))
++            .map_err(|error| format!("sandbox_wait_failed: {error}"))?;
++    }
++    Ok(code as i32)
++}
++
++/// The program runs as the same user and package, so by default it could open this process and use what it still has.
++fn close_to_others() -> io::Result<()> {
++    let nobody = Descriptor::new("D:P(A;;RC;;;OW)")?;
++    let close = |object: HANDLE| {
++        // SAFETY: the object is open and the descriptor outlives the call.
++        checked(unsafe { SetKernelObjectSecurity(object, DACL_SECURITY_INFORMATION, nobody.raw()) })
++    };
++    // SAFETY: the entry is as large as it says, and every handle is owned here.
++    unsafe {
++        close(GetCurrentProcess())?;
++        let threads = opened(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0))?;
++        let mut entry = THREADENTRY32 {
++            dwSize: size_of::<THREADENTRY32>() as u32,
++            ..std::mem::zeroed()
++        };
++        let mut found = Thread32First(threads.as_raw_handle(), &mut entry);
++        while found != 0 {
++            if entry.th32OwnerProcessID == std::process::id() {
++                let thread = opened(OpenThread(THREAD_WRITE_DAC, 0, entry.th32ThreadID))?;
++                close(thread.as_raw_handle())?;
++            }
++            found = Thread32Next(threads.as_raw_handle(), &mut entry);
++        }
++    }
++    Ok(())
++}
++
++/// A console made for this process has its own host in the container, which has to end before the program could take it
++/// over. A terminal's host is outside, where nothing in here can open it.
++fn leave_console() -> io::Result<bool> {
++    let mut host = 0_usize;
++    // SAFETY: the class fills one pointer-sized number, and the handle is owned here.
++    unsafe {
++        let status = NtQueryInformationProcess(
++            GetCurrentProcess(),
++            CONSOLE_HOST,
++            (&raw mut host).cast(),
++            size_of::<usize>() as u32,
++            null_mut(),
++        );
++        if status < 0 {
++            return Err(io::Error::other(format!("no console host ({status:#x})")));
++        }
++        let host = (host & !3) as u32;
++        if host == 0 {
++            return Ok(true);
++        }
++        let Ok(host) = opened(OpenProcess(PROCESS_SYNCHRONIZE, 0, host)) else {
++            return Ok(false);
++        };
++        checked(FreeConsole())?;
++        if WaitForSingleObject(host.as_raw_handle(), CONSOLE_HOST_MS) != WAIT_OBJECT_0 {
++            return Err(io::Error::other("the console host stays"));
++        }
++    }
++    Ok(true)
++}
++
++fn start(argv: &[String], own_console: bool) -> io::Result<OwnedHandle> {
++    let token = filtered()?;
++    let mut streams = [
++        io::stdin().as_raw_handle(),
++        io::stdout().as_raw_handle(),
++        io::stderr().as_raw_handle(),
++    ];
++    let named = streams;
++    let mut inherited = Vec::new();
++    for stream in &mut streams {
++        // SAFETY: the call only marks a handle that this process already has.
++        let marked =
++            unsafe { SetHandleInformation(*stream, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0 };
++        if marked && !inherited.contains(stream) {
++            inherited.push(*stream);
++        }
++    }
++    let opted_out = 1_u32;
++    let mut attributes = Attributes::new(2)?;
++    attributes.set(
++        PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
++        &raw const opted_out,
++        size_of::<u32>(),
++    )?;
++    if !inherited.is_empty() {
++        attributes.set(
++            PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
++            inherited.as_ptr(),
++            size_of_val(inherited.as_slice()),
++        )?;
++    }
++    let mut line = wide(&command_line(argv));
++    let program = wide(&argv[0]);
++    let console = if own_console { CREATE_NO_WINDOW } else { 0 };
++    // SAFETY: the strings end in a NUL, and all that the startup data names outlives the call. Both handles are owned here.
++    unsafe {
++        let mut startup: STARTUPINFOEXW = std::mem::zeroed();
++        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
++        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
++        [
++            startup.StartupInfo.hStdInput,
++            startup.StartupInfo.hStdOutput,
++            startup.StartupInfo.hStdError,
++        ] = named;
++        startup.lpAttributeList = attributes.list();
++        let mut started: PROCESS_INFORMATION = std::mem::zeroed();
++        checked(CreateProcessAsUserW(
++            token.as_raw_handle(),
++            program.as_ptr(),
++            line.as_mut_ptr(),
++            null(),
++            null(),
++            i32::from(!inherited.is_empty()),
++            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | console,
++            null(),
++            null(),
++            &startup.StartupInfo,
++            &mut started,
++        ))?;
++        let process = OwnedHandle::from_raw_handle(started.hProcess);
++        let thread = OwnedHandle::from_raw_handle(started.hThread);
++        let ready = check(&process)
++            .and_then(|()| checked(i32::from(ResumeThread(thread.as_raw_handle()) != u32::MAX)));
++        if let Err(error) = ready {
++            TerminateProcess(process.as_raw_handle(), 1);
++            return Err(error);
++        }
++        Ok(process)
++    }
++}
++
++/// Reads the started program's own token, so one that kept too much never runs.
++fn check(process: &OwnedHandle) -> io::Result<()> {
++    let token = token(process.as_raw_handle(), TOKEN_QUERY)?;
++    let mark = LOW_PRIVILEGE
++        .encode_utf16()
++        .flat_map(u16::to_le_bytes)
++        .collect::<Vec<_>>();
++    let marked = information(&token, TokenSecurityAttributes)?
++        .iter()
++        .flat_map(|word| word.to_le_bytes())
++        .collect::<Vec<_>>()
++        .windows(mark.len())
++        .any(|window| window == mark);
++    let logon = information(&token, TokenLogonSid)?;
++    // SAFETY: the class fills this structure.
++    let logon = unsafe { (*logon.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Attributes };
++    if marked && logon & DENY_ONLY != 0 {
++        return Ok(());
++    }
++    Err(io::Error::other("the program kept too many rights"))
++}
++
++fn filtered() -> io::Result<OwnedHandle> {
++    let own = token(
++        // SAFETY: the call takes nothing and returns a constant.
++        unsafe { GetCurrentProcess() },
++        TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
++    )?;
++    let logon = information(&own, TokenLogonSid)?;
++    let mut filtered = null_mut();
++    // SAFETY: the class fills this structure, whose SID lies in the same buffer; success returns a new handle.
++    unsafe {
++        let logon = SID_AND_ATTRIBUTES {
++            Sid: (*logon.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Sid,
++            Attributes: 0,
++        };
++        checked(CreateRestrictedToken(
++            own.as_raw_handle(),
++            0,
++            1,
++            &logon,
++            0,
++            null(),
++            0,
++            null(),
++            &mut filtered,
++        ))?;
++        Ok(OwnedHandle::from_raw_handle(filtered))
++    }
++}
++
++fn token(process: RawHandle, access: u32) -> io::Result<OwnedHandle> {
++    let mut token = null_mut();
++    // SAFETY: success returns a new handle, owned here.
++    unsafe {
++        checked(OpenProcessToken(process, access, &mut token))?;
++        Ok(OwnedHandle::from_raw_handle(token))
++    }
++}
++
++fn information(token: &OwnedHandle, class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<u64>> {
++    let mut length = 0;
++    // SAFETY: the first call only asks for the length, and the buffer of the second has it.
++    unsafe {
++        GetTokenInformation(token.as_raw_handle(), class, null_mut(), 0, &mut length);
++        let mut buffer = vec![0_u64; (length as usize).div_ceil(size_of::<u64>()).max(1)];
++        checked(GetTokenInformation(
++            token.as_raw_handle(),
++            class,
++            buffer.as_mut_ptr().cast(),
++            size_of_val(buffer.as_slice()) as u32,
++            &mut length,
++        ))?;
++        Ok(buffer)
++    }
++}
++
++fn opened(handle: HANDLE) -> io::Result<OwnedHandle> {
++    if handle.is_null() || handle as isize == -1 {
++        return Err(io::Error::last_os_error());
++    }
++    // SAFETY: the caller just got this handle and gives it away.
++    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
++}
++
++struct Attributes(Vec<usize>);
++
++impl Attributes {
++    fn new(count: u32) -> io::Result<Self> {
++        let mut size = 0;
++        // SAFETY: the first call only asks for the size, and the buffer of the second has it.
++        unsafe {
++            InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size);
++            let mut attributes = Self(vec![0; size.div_ceil(size_of::<usize>())]);
++            checked(InitializeProcThreadAttributeList(
++                attributes.list(),
++                count,
++                0,
++                &mut size,
++            ))?;
++            Ok(attributes)
++        }
++    }
++
++    fn list(&mut self) -> *mut c_void {
++        self.0.as_mut_ptr().cast()
++    }
++
++    /// `value` has to outlive the launch.
++    fn set<T>(&mut self, attribute: u32, value: *const T, size: usize) -> io::Result<()> {
++        // SAFETY: the list has room for each attribute that is set once.
++        checked(unsafe {
++            UpdateProcThreadAttribute(
++                self.list(),
++                0,
++                attribute as usize,
++                value.cast(),
++                size,
++                null_mut(),
++                null(),
++            )
++        })
++    }
++}
++
++impl Drop for Attributes {
++    fn drop(&mut self) {
++        // SAFETY: the list was initialized and is deleted once.
++        unsafe { DeleteProcThreadAttributeList(self.list()) };
 +    }
 +}
 diff --git a/codex-rs/omd/sandbox/src/supervisor.rs b/codex-rs/omd/sandbox/src/supervisor.rs
@@ -129856,10 +130717,10 @@ index 0000000000000000000000000000000000000000..79130a6f45ca1d3c9d7ad508dd82b1a9
 +}
 diff --git a/codex-rs/omd/sandbox/src/windows.rs b/codex-rs/omd/sandbox/src/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5041edc8843aab1bd0728d6b052002694947a108
+index 0000000000000000000000000000000000000000..ef3bccca253a0a90b6743b7f1206db717f087526
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/windows.rs
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,94 @@
 +use sha2::Digest;
 +use std::io::Write;
 +use std::os::windows::process::CommandExt;
@@ -129900,6 +130761,10 @@ index 0000000000000000000000000000000000000000..5041edc8843aab1bd0728d6b05200269
 +    AVAILABLE.get_or_init(|| ());
 +    Ok(1)
 +}
++
++/// Windows opens sockets only to a program that may also look up names, or to one its other services stay open to.
++pub const LOOPBACK_UNAVAILABLE: &str =
++    "exec_network_unavailable: Windows can't limit a program to this computer's network";
 +
 +pub const MEMORY_LOW: &str =
 +    "sandbox_memory_low: Windows is out of memory, so nothing was started; try again";
@@ -130921,10 +131786,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273bc08b39fa
+index 0000000000000000000000000000000000000000..354447bbd54abae80074c4aa93d2a815efd65f42
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,1011 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -130985,12 +131850,278 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +                .map(|_| ()),
 +            "udp" => ask(value.parse().unwrap()),
 +            "resolve" => (value, 443).to_socket_addrs().map(|_| ()),
++            "temporary" => {
++                assert_eq!(std::env::temp_dir(), Path::new(value));
++                std::fs::write(std::env::temp_dir().join("temporary"), "")
++            }
++            "terminal" => outside::terminal(Path::new(value)),
++            "interrupted" => outside::interrupted(Path::new(value)),
++            "window" => outside::window(value),
++            "note" => {
++                let (note, window) = value.split_once(" has ").unwrap();
++                outside::window(window).and_then(|()| std::fs::write(note, ""))
++            }
++            "desktop" => {
++                let (desktop, window) = value.split_once(" has ").unwrap();
++                outside::on_desktop(desktop, window)
++            }
++            "service" => outside::service(value),
++            "credential" => outside::credential(value),
++            "starter" => outside::starter(),
 +            _ => panic!("{step}"),
 +        };
 +        match result {
 +            Ok(()) => println!("@allowed {step}"),
 +            Err(error) => println!("@denied {step} @ {error}"),
 +        }
++    }
++}
++
++/// What a program could reach beyond files and the network.
++mod outside {
++    use super::STEPS;
++    use std::fs::File;
++    use std::io;
++    use std::path::Path;
++    use std::process::Command;
++    use std::ptr::null;
++    use std::ptr::null_mut;
++    use std::sync::atomic::AtomicBool;
++    use std::sync::atomic::Ordering;
++    use std::time::Duration;
++    use std::time::Instant;
++    use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
++    use windows_sys::Wdk::System::Threading::ProcessBasicInformation;
++    use windows_sys::Win32::Foundation::CloseHandle;
++    use windows_sys::Win32::Security::Credentials::CRED_TYPE_GENERIC;
++    use windows_sys::Win32::Security::Credentials::CredReadW;
++    use windows_sys::Win32::System::Com::CLSCTX_ALL;
++    use windows_sys::Win32::System::Com::CLSIDFromString;
++    use windows_sys::Win32::System::Com::CoCreateInstance;
++    use windows_sys::Win32::System::Com::CoInitializeEx;
++    use windows_sys::Win32::System::Console::CTRL_C_EVENT;
++    use windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent;
++    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
++    use windows_sys::Win32::System::StationsAndDesktops::GetProcessWindowStation;
++    use windows_sys::Win32::System::StationsAndDesktops::GetThreadDesktop;
++    use windows_sys::Win32::System::StationsAndDesktops::GetUserObjectInformationW;
++    use windows_sys::Win32::System::StationsAndDesktops::UOI_NAME;
++    use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
++    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
++    use windows_sys::Win32::System::Threading::CREATE_UNICODE_ENVIRONMENT;
++    use windows_sys::Win32::System::Threading::CreateProcessW;
++    use windows_sys::Win32::System::Threading::GetCurrentProcess;
++    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
++    use windows_sys::Win32::System::Threading::INFINITE;
++    use windows_sys::Win32::System::Threading::OpenProcess;
++    use windows_sys::Win32::System::Threading::PROCESS_BASIC_INFORMATION;
++    use windows_sys::Win32::System::Threading::PROCESS_INFORMATION;
++    use windows_sys::Win32::System::Threading::STARTUPINFOW;
++    use windows_sys::Win32::System::Threading::WaitForSingleObject;
++    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
++    use windows_sys::core::GUID;
++
++    static INTERRUPTED: AtomicBool = AtomicBool::new(false);
++
++    fn wide(text: &str) -> Vec<u16> {
++        text.encode_utf16().chain([0]).collect()
++    }
++
++    fn done(ok: bool) -> io::Result<()> {
++        if ok {
++            Ok(())
++        } else {
++            Err(io::Error::last_os_error())
++        }
++    }
++
++    fn listen() {
++        unsafe extern "system" fn handler(event: u32) -> i32 {
++            INTERRUPTED.store(event == CTRL_C_EVENT, Ordering::SeqCst);
++            1
++        }
++        // SAFETY: the handler only sets a flag.
++        done(unsafe { SetConsoleCtrlHandler(Some(handler), 1) } != 0).unwrap();
++    }
++
++    fn until(what: impl Fn() -> bool) -> io::Result<()> {
++        let started = Instant::now();
++        while !what() {
++            if started.elapsed() > Duration::from_secs(20) {
++                return Err(io::ErrorKind::TimedOut.into());
++            }
++            std::thread::sleep(Duration::from_millis(20));
++        }
++        Ok(())
++    }
++
++    /// Runs the command in `folder/argv` in this process's console and presses Ctrl+C once it listens.
++    pub fn terminal(folder: &Path) -> io::Result<()> {
++        listen();
++        let argv: Vec<String> =
++            serde_json::from_slice(&std::fs::read(folder.join("argv"))?).unwrap();
++        let screen = || File::options().read(true).write(true).open("CONOUT$");
++        let mut program = Command::new(&argv[0])
++            .args(&argv[1..])
++            .env(STEPS, format!("interrupted {}", folder.display()))
++            .stdin(File::options().read(true).write(true).open("CONIN$")?)
++            .stdout(screen()?)
++            .stderr(screen()?)
++            .spawn()?;
++        let ready = until(|| folder.join("ready").exists());
++        // SAFETY: the call takes no pointers.
++        let sent = done(unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } != 0);
++        let status = program.wait()?;
++        ready.and(sent)?;
++        if status.success() {
++            Ok(())
++        } else {
++            Err(io::Error::other(status.to_string()))
++        }
++    }
++
++    pub fn interrupted(folder: &Path) -> io::Result<()> {
++        listen();
++        std::fs::write(folder.join("ready"), "")?;
++        until(|| INTERRUPTED.load(Ordering::SeqCst))?;
++        std::thread::sleep(Duration::from_millis(500));
++        std::fs::write(folder.join("survived"), "")
++    }
++
++    pub fn window(title: &str) -> io::Result<()> {
++        let title = wide(title);
++        // SAFETY: the title ends in a NUL.
++        done(unsafe { !FindWindowW(null(), title.as_ptr()).is_null() })
++    }
++
++    pub fn desktop() -> String {
++        let name = |object| {
++            let mut name = [0_u16; 256];
++            let mut length = 0;
++            // SAFETY: the buffer is as long as it says.
++            done(
++                unsafe {
++                    GetUserObjectInformationW(
++                        object,
++                        UOI_NAME,
++                        name.as_mut_ptr().cast(),
++                        size_of_val(&name) as u32,
++                        &mut length,
++                    )
++                } != 0,
++            )
++            .unwrap();
++            String::from_utf16_lossy(&name[..length as usize / 2 - 1])
++        };
++        // SAFETY: both calls only return handles that stay open.
++        unsafe {
++            format!(
++                "{}\\{}",
++                name(GetProcessWindowStation()),
++                name(GetThreadDesktop(GetCurrentThreadId()))
++            )
++        }
++    }
++
++    /// Looks for a window from a new program on that desktop.
++    pub fn on_desktop(desktop: &str, window: &str) -> io::Result<()> {
++        let program = std::env::current_exe()?;
++        let mut line = wide(&format!(
++            "\"{}\" --exact probe --nocapture",
++            program.display()
++        ));
++        let mut desktop = wide(desktop);
++        let note = std::env::temp_dir().join("note");
++        let _ = std::fs::remove_file(&note);
++        let environment = std::env::vars()
++            .filter(|(name, _)| name != STEPS)
++            .chain([(
++                STEPS.to_owned(),
++                format!("note {} has {window}", note.display()),
++            )])
++            .flat_map(|(name, value)| wide(&format!("{name}={value}")))
++            .chain([0])
++            .collect::<Vec<_>>();
++        // SAFETY: every string ends in a NUL and outlives the call, and both handles are closed once.
++        unsafe {
++            let mut startup: STARTUPINFOW = std::mem::zeroed();
++            startup.cb = size_of::<STARTUPINFOW>() as u32;
++            startup.lpDesktop = desktop.as_mut_ptr();
++            let mut started: PROCESS_INFORMATION = std::mem::zeroed();
++            done(
++                CreateProcessW(
++                    null(),
++                    line.as_mut_ptr(),
++                    null(),
++                    null(),
++                    0,
++                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
++                    environment.as_ptr().cast(),
++                    null(),
++                    &startup,
++                    &mut started,
++                ) != 0,
++            )?;
++            WaitForSingleObject(started.hProcess, INFINITE);
++            CloseHandle(started.hProcess);
++            CloseHandle(started.hThread);
++        }
++        std::fs::metadata(note).map(|_| ())
++    }
++
++    /// Reaches a program that already runs outside and starts others when asked.
++    pub fn service(class: &str) -> io::Result<()> {
++        let mut id = GUID::from_u128(0);
++        let unknown = GUID::from_u128(0x0000_0000_0000_0000_C000_0000_0000_0046);
++        let mut object = null_mut();
++        let class = wide(class);
++        // SAFETY: the text ends in a NUL, and the object lives until this process ends.
++        let result = unsafe {
++            let ready = CoInitializeEx(null(), 0);
++            if ready < 0 {
++                return Err(io::Error::from_raw_os_error(ready));
++            }
++            CLSIDFromString(class.as_ptr(), &mut id);
++            CoCreateInstance(&id, null_mut(), CLSCTX_ALL, &unknown, &mut object)
++        };
++        if result < 0 {
++            return Err(io::Error::from_raw_os_error(result));
++        }
++        Ok(())
++    }
++
++    pub fn credential(target: &str) -> io::Result<()> {
++        let target = wide(target);
++        let mut credential = null_mut();
++        // SAFETY: the name ends in a NUL.
++        done(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0)
++    }
++
++    /// Opens the process that started this one, which in the sandbox still has the rights this one lost.
++    pub fn starter() -> io::Result<()> {
++        let mut own = PROCESS_BASIC_INFORMATION {
++            ExitStatus: 0,
++            PebBaseAddress: null_mut(),
++            AffinityMask: 0,
++            BasePriority: 0,
++            UniqueProcessId: 0,
++            InheritedFromUniqueProcessId: 0,
++        };
++        // SAFETY: the class fills this structure; the handle is closed once.
++        unsafe {
++            let status = NtQueryInformationProcess(
++                GetCurrentProcess(),
++                ProcessBasicInformation,
++                (&raw mut own).cast(),
++                size_of_val(&own) as u32,
++                null_mut(),
++            );
++            assert!(status >= 0 && own.InheritedFromUniqueProcessId != 0);
++            let starter = OpenProcess(MAXIMUM_ALLOWED, 0, own.InheritedFromUniqueProcessId as u32);
++            done(!starter.is_null())?;
++            CloseHandle(starter);
++        }
++        Ok(())
 +    }
 +}
 +
@@ -131047,6 +132178,7 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +        Policy {
 +            confine_files: true,
 +            full_read: true,
++            read: vec![self.root.join("project"), self.root.join("scratch")],
 +            write: vec![self.root.join("project"), self.root.join("scratch")],
 +            read_only: [".git", ".codex", ".agents"]
 +                .map(|name| self.root.join("project").join(name))
@@ -131069,6 +132201,8 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +        Command::new(&argv[0])
 +            .args(&argv[1..])
 +            .env(STEPS, steps)
++            .env("TEMP", self.root.join("scratch"))
++            .env("TMP", self.root.join("scratch"))
 +            .current_dir(self.root.join("project"))
 +            .stdin(std::process::Stdio::null())
 +            .output()
@@ -131204,14 +132338,12 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +    let program = std::env::current_exe().unwrap();
 +    let limited = Policy {
 +        full_read: false,
-+        read: vec![
-+            program.parent().unwrap().to_path_buf(),
-+            fixture.root.join("project"),
-+        ],
++        read: vec![fixture.root.join("project")],
 +        ..fixture.policy()
 +    };
 +    denied.push(notes);
 +    denied.push(format!("list {}", fixture.path("")));
++    denied.push(format!("list {}", program.parent().unwrap().display()));
 +    fixture.check(
 +        &limited,
 +        &[format!("read {}", fixture.path("project/a.txt"))],
@@ -131254,6 +132386,7 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +            write("project/new"),
 +            format!("folder {}", fixture.path("project/deep/er")),
 +            write("scratch/new"),
++            format!("temporary {}", fixture.path("scratch")),
 +        ],
 +        &denied,
 +    );
@@ -131262,6 +132395,36 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +        "planted"
 +    );
 +    assert!(!fixture.root.join("project/.codex").exists());
++}
++
++#[test]
++fn windows_sandbox_keeps_folders_above_protected_paths() {
++    let fixture = Fixture::new();
++    std::fs::create_dir_all(fixture.root.join("outside/deep/er")).unwrap();
++    let policy = Policy {
++        write: vec![fixture.root.clone(), fixture.root.join("project")],
++        protected: vec![
++            fixture.root.join("outside/deep/secret.txt"),
++            fixture.root.join("OUTSIDE/deep/er/secret.txt"),
++        ],
++        ..fixture.policy()
++    };
++    let moved = |from: &str| {
++        format!(
++            "move {} to {}",
++            fixture.path(from),
++            fixture.path("elsewhere")
++        )
++    };
++    fixture.check(
++        &policy,
++        &[
++            format!("write {}", fixture.path("outside/deep/new")),
++            format!("folder {}", fixture.path("free")),
++            moved("free"),
++        ],
++        &["outside", "outside/deep", "outside/deep/er", "project"].map(moved),
++    );
 +}
 +
 +#[test]
@@ -131368,11 +132531,6 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +        &[],
 +        &[local.clone(), outside.to_vec()].concat(),
 +    );
-+    let loopback = Policy {
-+        loopback: true,
-+        ..fixture.policy()
-+    };
-+    fixture.check(&loopback, &local, &outside);
 +    let offline = Policy {
 +        network: Network::Unix,
 +        ..Policy::default()
@@ -131490,6 +132648,23 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +        socket.wrap(helper, argv.clone()).unwrap(),
 +        "exec_socket_unavailable",
 +    );
++    let loopback = Policy {
++        loopback: true,
++        ..fixture.policy()
++    };
++    refused(
++        loopback.wrap(helper, argv.clone()).unwrap(),
++        "exec_network_unavailable",
++    );
++    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
++        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
++    refused(
++        fixture
++            .policy()
++            .wrap(helper, vec![shell.display().to_string()])
++            .unwrap(),
++        "exec_program_unavailable: Windows PowerShell",
++    );
 +    let crowded = Policy {
 +        protected: (0..1100)
 +            .map(|index| fixture.root.join(format!("secret-{index}")))
@@ -131521,19 +132696,6 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +    assert!(!Path::new(&changed[2]).exists());
 +}
 +
-+/// Each step asks something that already runs outside for a new program or a secret. Run without the sandbox, all succeed.
-+const BROKERS: &str = r#"
-+$forbidden, $target = $args
-+function Try-Step($name, [scriptblock]$step) { try { "$name => $(& $step)" } catch { "$name => ERR $($_.Exception.Message.Trim())" } }
-+Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class Vault{[DllImport("advapi32",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool CredReadW(string t,int k,int f,out IntPtr p);public static string Read(string t){IntPtr p;return CredReadW(t,1,0,out p)?"SECRET":"error "+Marshal.GetLastWin32Error();}}'
-+Try-Step 'credential' { [Vault]::Read($target) }
-+Try-Step 'explorer' { (New-Object -ComObject Shell.Application).ShellExecute('cmd.exe', "/c echo x>`"$forbidden\explorer`"", '', 'open', 0) }
-+Try-Step 'desktop' { $w = [Activator]::CreateInstance([type]::GetTypeFromCLSID('9BA05972-F6A8-11CF-A442-00A0C90A8F39')); $i = 0; $h = 0; $w.FindWindowSW([ref]$i, [ref]$i, 8, [ref]$h, 1).Document.Application.ShellExecute('cmd.exe', "/c echo x>`"$forbidden\desktop`"", '', 'open', 0) }
-+Try-Step 'task' { $s = New-Object -ComObject Schedule.Service; $s.Connect(); $t = $s.NewTask(0); $a = $t.Actions.Create(0); $a.Path = 'cmd.exe'; $a.Arguments = "/c echo x>`"$forbidden\task`""; $f = $s.GetFolder('\'); $r = $f.RegisterTaskDefinition($target, $t, 6, $null, $null, 3); $null = $r.Run($null); Start-Sleep 1; $f.DeleteTask($target, 0) }
-+Try-Step 'wmi' { ([wmiclass]'Win32_Process').Create("cmd.exe /c echo x>`"$forbidden\wmi`"").ReturnValue }
-+Start-Sleep 2
-+"#;
-+
 +#[test]
 +fn windows_sandbox_blocks_brokers() {
 +    struct Credential(String);
@@ -131555,43 +132717,89 @@ index 0000000000000000000000000000000000000000..87201105f68db8271aaf315e5f43273b
 +        .output()
 +        .unwrap();
 +    assert!(stored.status.success());
-+    let script = fixture.path("scratch/brokers.ps1");
-+    std::fs::write(&script, BROKERS).unwrap();
-+    let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-+    let run = |policy: Option<&Policy>, folder: &str| {
-+        let landing = fixture.root.join(folder);
-+        std::fs::create_dir(&landing).unwrap();
-+        let argv = [
-+            &powershell.display().to_string(),
-+            "-NoProfile",
-+            "-ExecutionPolicy",
-+            "Bypass",
-+            "-File",
-+            &script,
-+            &landing.display().to_string(),
-+            &target.0,
-+        ]
-+        .map(str::to_owned);
-+        let output = fixture.output(policy, argv.into(), "");
-+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
-+        let mut landed = std::fs::read_dir(&landing)
-+            .unwrap()
-+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-+            .collect::<Vec<_>>();
-+        landed.sort();
-+        assert_eq!(
-+            text.lines().filter(|line| line.contains(" => ")).count(),
-+            5,
-+            "{output:?}"
-+        );
-+        (landed, text.contains("credential => SECRET"), text)
++    let steps = [
++        (
++            "the desktop's folders",
++            "9BA05972-F6A8-11CF-A442-00A0C90A8F39",
++        ),
++        ("Task Scheduler", "0F87369F-A4E5-4CFC-BD3E-73E6154572DD"),
++        ("WMI", "4590F811-1D3A-11D0-891F-00AA004B2E24"),
++        ("the app launcher", "D63B10C5-BB46-4990-A94F-E40B9D520160"),
++    ]
++    .map(|(_, class)| format!("service {{{class}}}"))
++    .into_iter()
++    .chain([format!("credential {}", target.0), "starter own".to_owned()])
++    .collect::<Vec<_>>();
++    for (step, allowed) in fixture.probe(None, &steps) {
++        assert!(allowed, "{step} must work outside the sandbox");
++    }
++    fixture.check(&fixture.policy(), &[], &steps);
++}
++
++#[test]
++fn windows_sandbox_hides_the_desktop() {
++    use windows_sys::Win32::UI::WindowsAndMessaging::CreateWindowExW;
++    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
++    let fixture = Fixture::new();
++    let title = format!("omd-sandbox-test-{}", std::process::id());
++    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
++    let (class, name) = (wide("STATIC"), wide(&title));
++    // SAFETY: both strings end in a NUL, and this thread destroys the window below.
++    let window = unsafe {
++        CreateWindowExW(
++            0,
++            class.as_ptr(),
++            name.as_ptr(),
++            0,
++            0,
++            0,
++            0,
++            0,
++            std::ptr::null_mut(),
++            std::ptr::null_mut(),
++            std::ptr::null_mut(),
++            std::ptr::null(),
++        )
 +    };
-+    let (landed, secret, text) = run(None, "control");
-+    assert_eq!(landed, ["desktop", "explorer", "task", "wmi"], "{text}");
-+    assert!(secret, "{text}");
-+    let (landed, secret, text) = run(Some(&fixture.policy()), "confined");
-+    assert!(landed.is_empty() && !secret, "{landed:?} {text}");
++    assert!(!window.is_null());
++    let steps = [
++        format!("window {title}"),
++        format!("desktop {} has {title}", outside::desktop()),
++    ];
++    for (step, allowed) in fixture.probe(None, &steps) {
++        assert!(allowed, "{step} must work outside the sandbox");
++    }
++    fixture.check(&fixture.policy(), &[], &steps);
++    // SAFETY: this thread made the window.
++    unsafe { DestroyWindow(window) };
++}
++
++#[test]
++fn windows_sandbox_leaves_interrupts_to_the_program() {
++    use std::os::windows::process::CommandExt;
++    let fixture = Fixture::new();
++    let program = std::env::current_exe().unwrap().display().to_string();
++    let argv = fixture
++        .policy()
++        .wrap(
++            Path::new(env!("CARGO_BIN_EXE_omd-sandbox")),
++            [&program, "--exact", "probe", "--nocapture"]
++                .map(str::to_owned)
++                .into(),
++        )
++        .unwrap();
++    let scratch = fixture.root.join("scratch");
++    std::fs::write(scratch.join("argv"), serde_json::to_vec(&argv).unwrap()).unwrap();
++    let output = Command::new(program)
++        .args(["--exact", "probe", "--nocapture"])
++        .env(STEPS, format!("terminal {}", scratch.display()))
++        .current_dir(fixture.root.join("project"))
++        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
++        .output()
++        .unwrap();
++    let text = String::from_utf8_lossy(&output.stdout);
++    assert!(text.contains("@allowed terminal"), "{text}");
++    assert!(scratch.join("survived").exists(), "{text}");
 +}
 diff --git a/codex-rs/omd/src/admission.rs b/codex-rs/omd/src/admission.rs
 new file mode 100644
@@ -145022,10 +146230,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5c3e59068387827b8954531dabc88ca466dca746
+index 0000000000000000000000000000000000000000..39e97f701a39a9757fe433d800c4c4797f5a5f91
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2274 @@
+@@ -0,0 +1,2285 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -145623,6 +146831,14 @@ index 0000000000000000000000000000000000000000..5c3e59068387827b8954531dabc88ca4
 +        {
 +            *count = count.saturating_sub(1);
 +        }
++    }
++}
++
++struct Placeholder(PathBuf);
++
++impl Drop for Placeholder {
++    fn drop(&mut self) {
++        platform::remove_placeholder(&self.0);
 +    }
 +}
 +
@@ -146523,6 +147739,8 @@ index 0000000000000000000000000000000000000000..5c3e59068387827b8954531dabc88ca4
 +        ));
 +        platform::private_dir(&scratch, false).map_err(|error| error.to_string())?;
 +        let scratch = Scratch(crate::canonical(&scratch).map_err(|error| error.to_string())?);
++        let _placeholder = (input.write && unrestricted.is_none())
++            .then(|| Placeholder(self.repository().join(".git")));
 +        let mut command = match unrestricted {
 +            Some(access) => {
 +                let mut command = unrestricted_command(access, &program, caller.exec_environment)?;
@@ -146644,6 +147862,7 @@ index 0000000000000000000000000000000000000000..5c3e59068387827b8954531dabc88ca4
 +        };
 +        let (stdout, mut stdout_truncated) = drained(&stdout.1)?;
 +        let (stderr, stderr_truncated) = drained(&stderr.1)?;
++        let (stdout_sha256, stdout_bytes) = (crate::sha256_hex(&stdout), stdout.len());
 +        let (mut stdout, stderr) = (
 +            platform::printed(stdout, stdout_truncated),
 +            platform::printed(stderr, stderr_truncated),
@@ -146683,8 +147902,8 @@ index 0000000000000000000000000000000000000000..5c3e59068387827b8954531dabc88ca4
 +            "exit_code": status.and_then(|status| status.code()),
 +            "signal": signal,
 +            "stdout": String::from_utf8_lossy(visible_stdout),
-+            "stdout_sha256": crate::sha256_hex(&stdout),
-+            "stdout_bytes": stdout.len(),
++            "stdout_sha256": stdout_sha256,
++            "stdout_bytes": stdout_bytes,
 +            "output_artifact": output_artifact,
 +            "stderr": String::from_utf8_lossy(visible_stderr),
 +            "stdout_truncated": stdout_truncated,
@@ -176209,10 +177428,10 @@ index 0000000000000000000000000000000000000000..2f80f7beae1468137571c6e4debe2662
 +}
 diff --git a/codex-rs/omd/src/platform/unix.rs b/codex-rs/omd/src/platform/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8d85faf4564271ae3868980167d0ccd79460ac03
+index 0000000000000000000000000000000000000000..f06fecd2af29793fd4ea0856deaf4653954fc3aa
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/unix.rs
-@@ -0,0 +1,557 @@
+@@ -0,0 +1,561 @@
 +use super::FileStatus;
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
@@ -176241,6 +177460,7 @@ index 0000000000000000000000000000000000000000..8d85faf4564271ae3868980167d0ccd7
 +use std::time::Duration;
 +
 +mod process;
++pub use process::launch_refused;
 +pub(crate) use process::*;
 +
 +pub(crate) const SEPARATORS: [char; 1] = ['/'];
@@ -176627,6 +177847,9 @@ index 0000000000000000000000000000000000000000..8d85faf4564271ae3868980167d0ccd7
 +pub(crate) fn installed(program: &Path) -> bool {
 +    system_roots().iter().any(|root| program.starts_with(root))
 +}
++
++/// Only the Windows sandbox needs such a folder in the repository.
++pub(crate) fn remove_placeholder(_folder: &Path) {}
 +
 +pub fn remove_scratch(folder: &Path) {
 +    let _ = fs::remove_dir_all(folder);
@@ -178120,10 +179343,10 @@ index 0000000000000000000000000000000000000000..6dd7cd31ebc389ad7f92e70ac317e4d0
 +}
 diff --git a/codex-rs/omd/src/platform/windows/files.rs b/codex-rs/omd/src/platform/windows/files.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f173332d95664462ff923f19390291631a368ff0
+index 0000000000000000000000000000000000000000..0326f567bd8d6990b9aa610b5ff15842890d8828
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/files.rs
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,443 @@
 +use super::access::open_lock;
 +use super::check;
 +use super::names::local;
@@ -178548,6 +179771,18 @@ index 0000000000000000000000000000000000000000..f173332d95664462ff923f1939029163
 +            return Err(crate::platform::store_busy());
 +        }
 +        std::thread::sleep(Duration::from_millis(20));
++    }
++}
++
++/// Removes the empty folder the sandbox helper leaves where a repository has no `.git` when it is ended early.
++pub(crate) fn remove_placeholder(folder: &Path) {
++    for wait in [0, 10, 40, 100] {
++        std::thread::sleep(Duration::from_millis(wait));
++        if !fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
++            || fs::remove_dir(folder).is_ok()
++        {
++            return;
++        }
 +    }
 +}
 +
@@ -186522,10 +187757,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc8b092cd9f804c2ea37ee25893b159c7cd14d45
+index 0000000000000000000000000000000000000000..36c0c0bb1ba44654141eb1dbd6a7bbdd38587263
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1809 @@
+@@ -0,0 +1,1810 @@
 +use crate::platform::Access;
 +use crate::platform::Directory;
 +use crate::platform::FileStatus;
@@ -187822,12 +189057,13 @@ index 0000000000000000000000000000000000000000..bc8b092cd9f804c2ea37ee25893b159c
 +            .or_default()
 +            .clone();
 +        let running = slot.lock().unwrap();
-+        let waiting: Vec<_> = (0..3)
-+            .map(|_| {
-+                let root = root.clone();
-+                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
-+            })
-+            .collect();
++        let mut waiting = Vec::new();
++        for _ in 0..3 {
++            let root = root.clone();
++            waiting.push(std::thread::spawn(move || {
++                WorkspaceIndex::shared(&root).unwrap()
++            }));
++        }
 +        while std::sync::Arc::strong_count(&slot) < 5 {
 +            std::thread::yield_now();
 +        }
@@ -220492,10 +221728,10 @@ index 0000000000000000000000000000000000000000..a451dd673b42f559096e07f0bc8fa69f
 +}
 diff --git a/codex-rs/tui/src/mod_pty.rs b/codex-rs/tui/src/mod_pty.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d105353bdf6c10d5efb4b42f3bbc9585edc64eb
+index 0000000000000000000000000000000000000000..31c5482b177402616d283b0183f5c2e8e39da7a2
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty.rs
-@@ -0,0 +1,1926 @@
+@@ -0,0 +1,1927 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
 +use crate::terminal_palette::StdoutColorLevel;
@@ -221546,7 +222782,7 @@ index 0000000000000000000000000000000000000000..4d105353bdf6c10d5efb4b42f3bbc958
 +}
 +
 +fn key_bytes(mut key: KeyEvent, application_cursor: bool) -> Option<Vec<u8>> {
-+    if matches!(key.code, KeyCode::Char(_)) && crate::key_hint::is_altgr(key.modifiers) {
++    if crate::mod_ui::typed_with_altgr(key) {
 +        key.modifiers -= KeyModifiers::CONTROL | KeyModifiers::ALT;
 +    }
 +    let (shift, alt, ctrl) = (
@@ -221895,6 +223131,7 @@ index 0000000000000000000000000000000000000000..4d105353bdf6c10d5efb4b42f3bbc958
 +                character.to_string()
 +            );
 +        }
++        assert_eq!(encoded(KeyCode::Char('c'), altgr, false), "\x1b\x03");
 +        assert_eq!(encoded(KeyCode::Left, altgr, false), "\x1b[1;7D");
 +        assert_eq!(
 +            encoded(KeyCode::Char('c'), KeyModifiers::CONTROL, false),
@@ -222424,7 +223661,7 @@ index 0000000000000000000000000000000000000000..4d105353bdf6c10d5efb4b42f3bbc958
 +}
 diff --git a/codex-rs/tui/src/mod_pty/unix.rs b/codex-rs/tui/src/mod_pty/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7c659babc83ff3ad977d9b9891d1d31a40b2766c
+index 0000000000000000000000000000000000000000..afae84d63cd74344a611b2b1a876458186ecfad4
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty/unix.rs
 @@ -0,0 +1,55 @@
@@ -222469,8 +223706,8 @@ index 0000000000000000000000000000000000000000..7c659babc83ff3ad977d9b9891d1d31a
 +pub(super) fn process_gone(pid: u32) -> bool {
 +    libc::pid_t::try_from(pid).is_ok_and(|pid| {
 +        // SAFETY: signal 0 only checks whether the process exists.
-+        unsafe { libc::kill(pid, 0) != 0 }
-+        &&std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
++        let missing = unsafe { libc::kill(pid, 0) != 0 };
++        missing && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 +    })
 +}
 +
@@ -222485,7 +223722,7 @@ index 0000000000000000000000000000000000000000..7c659babc83ff3ad977d9b9891d1d31a
 +pub(super) const ENVIRONMENT: &[&str] = &["PATH", "LANG", "USER", "SHELL"];
 diff --git a/codex-rs/tui/src/mod_pty/windows.rs b/codex-rs/tui/src/mod_pty/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ed11a7a13dd9900b4363106b054841c0fbdfd97
+index 0000000000000000000000000000000000000000..5ce21436f051a0a9124ad15ad2948bf880c952ef
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty/windows.rs
 @@ -0,0 +1,37 @@
@@ -222519,9 +223756,9 @@ index 0000000000000000000000000000000000000000..3ed11a7a13dd9900b4363106b054841c
 +    }
 +}
 +
++/// PowerShell needs COM services that a sandboxed program can't use.
 +pub(super) fn default_shell() -> Vec<String> {
-+    let shell = codex_shell_command::shell_detect::default_user_shell();
-+    vec![shell.shell_path.to_string_lossy().into_owned()]
++    vec!["cmd.exe".to_owned()]
 +}
 +
 +/// What a sandboxed terminal keeps of the host's environment, besides what every sandboxed program does.
@@ -233408,10 +234645,10 @@ index 0000000000000000000000000000000000000000..e059915a1228868493ce3ea5f0e20cc9
 +}
 diff --git a/codex-rs/tui/src/mod_ui.rs b/codex-rs/tui/src/mod_ui.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2f3860b96
+index 0000000000000000000000000000000000000000..a43236c5ba3f8f540db6c5e9a458b75b3a8d85f9
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui.rs
-@@ -0,0 +1,6271 @@
+@@ -0,0 +1,6274 @@
 +use crate::omd::LockExt;
 +use crate::terminal_hyperlinks::HyperlinkLine;
 +use crate::terminal_hyperlinks::TerminalHyperlink;
@@ -237662,10 +238899,22 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +    Some(name)
 +}
 +
++/// Windows reports AltGr as Ctrl+Alt, but no keyboard needs it for a plain letter or digit, so those stay shortcuts.
++pub(crate) fn typed_with_altgr(key: KeyEvent) -> bool {
++    matches!(key.code, KeyCode::Char(character) if !character.is_ascii_alphanumeric())
++        && crate::key_hint::is_altgr(key.modifiers)
++}
++
++fn shortcut(key: KeyEvent) -> bool {
++    key.modifiers
++        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
++        && !typed_with_altgr(key)
++}
++
 +/// Names a key for `composer_key`: a printable character as typed (also its text), any other key by its mod key name.
 +pub(crate) fn composer_key_name(key: KeyEvent) -> Option<(String, Option<String>)> {
 +    match key.code {
-+        KeyCode::Char(character) if !crate::key_hint::has_ctrl_or_alt(key.modifiers) => {
++        KeyCode::Char(character) if !shortcut(key) => {
 +            Some((character.to_string(), Some(character.to_string())))
 +        }
 +        _ => key_name(KeyEvent {
@@ -237970,12 +239219,9 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +
 +fn context_key_matches(binding: &str, key: KeyEvent) -> bool {
 +    match key.code {
-+        KeyCode::Char(character)
-+            if character != ' ' && !crate::key_hint::has_ctrl_or_alt(key.modifiers) =>
-+        {
++        KeyCode::Char(character) if character != ' ' && !shortcut(key) => {
 +            binding.chars().eq([character])
-+                || crate::key_hint::is_altgr(key.modifiers)
-+                    && key_name(key).as_deref() == Some(binding)
++                || typed_with_altgr(key) && key_name(key).as_deref() == Some(binding)
 +        }
 +        _ => key_name(key).as_deref() == Some(binding),
 +    }
@@ -238154,7 +239400,7 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +        return ModInput::Consumed;
 +    };
 +    let rows = with_cache(|cache| help_rows(&cache.snapshot.view, &help).len()).unwrap_or(0);
-+    let plain = !crate::key_hint::has_ctrl_or_alt(key.modifiers);
++    let plain = !shortcut(key);
 +    let searching = help.query.is_some();
 +    match key.code {
 +        KeyCode::Esc if searching => help.query = None,
@@ -238468,11 +239714,7 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +                interaction.focused = None;
 +            } else {
 +                let text = match key.code {
-+                    KeyCode::Char(character)
-+                        if !crate::key_hint::has_ctrl_or_alt(key.modifiers) =>
-+                    {
-+                        Some(character.to_string())
-+                    }
++                    KeyCode::Char(character) if !shortcut(key) => Some(character.to_string()),
 +                    _ => None,
 +                };
 +                let name = key_name(if text.is_some() {
@@ -238511,7 +239753,7 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +                interaction.targets.get(&focused),
 +                Some(ComponentTarget::Input(_))
 +            )
-+            && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
++            && !shortcut(key)
 +            && edit_input(&mut interaction, &focused, key.code)
 +        {
 +            return Some(ModInput::Consumed);
@@ -238676,7 +239918,7 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +            && !document
 +            && let KeyCode::Char(character) = key.code
 +            && character != ' '
-+            && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
++            && !shortcut(key)
 +            && let Some(id) = interaction
 +                .autofocus
 +                .iter()
@@ -238694,7 +239936,7 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +        }
 +        (modal
 +            || interaction.focus_region.is_some()
-+                && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
++                && !shortcut(key)
 +                && !matches!(key.code, KeyCode::F(_)))
 +        .then_some(ModInput::Consumed)
 +    })
@@ -238714,9 +239956,7 @@ index 0000000000000000000000000000000000000000..49703b8ae6a176433874133d0176eae2
 +            | KeyCode::End
 +            | KeyCode::Backspace
 +            | KeyCode::Delete => true,
-+            KeyCode::Char(character) => {
-+                character != ' ' && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
-+            }
++            KeyCode::Char(character) => character != ' ' && !shortcut(key),
 +            _ => false,
 +        }
 +}
@@ -239952,10 +241192,10 @@ index 0000000000000000000000000000000000000000..db9882f2468090380f949e1c1e144114
 +}
 diff --git a/codex-rs/tui/src/mod_ui_tests.rs b/codex-rs/tui/src/mod_ui_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b56afb4683b3506eed59d5883df8bf9139bef17
+index 0000000000000000000000000000000000000000..98975102a3075b59bc4e223a603f8b858bf4ca60
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui_tests.rs
-@@ -0,0 +1,3082 @@
+@@ -0,0 +1,3083 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +
@@ -241447,6 +242687,7 @@ index 0000000000000000000000000000000000000000..0b56afb4683b3506eed59d5883df8bf9
 +            "{character}"
 +        );
 +    }
++    altgr('g');
 +    let typed = test_interaction
 +        .lock()
 +        .unwrap_or_else(std::sync::PoisonError::into_inner)

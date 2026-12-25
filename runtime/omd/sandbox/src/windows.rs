@@ -39,6 +39,10 @@ pub fn probe() -> Result<u32, String> {
     Ok(1)
 }
 
+/// Windows opens sockets only to a program that may also look up names, or to one its other services stay open to.
+pub const LOOPBACK_UNAVAILABLE: &str =
+    "exec_network_unavailable: Windows can't limit a program to this computer's network";
+
 pub const MEMORY_LOW: &str =
     "sandbox_memory_low: Windows is out of memory, so nothing was started; try again";
 

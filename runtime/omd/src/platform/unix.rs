@@ -26,6 +26,7 @@ use std::process::Command;
 use std::time::Duration;
 
 mod process;
+pub use process::launch_refused;
 pub(crate) use process::*;
 
 pub(crate) const SEPARATORS: [char; 1] = ['/'];
@@ -412,6 +413,9 @@ pub(crate) fn stays_local(_path: &Path) -> io::Result<()> {
 pub(crate) fn installed(program: &Path) -> bool {
     system_roots().iter().any(|root| program.starts_with(root))
 }
+
+/// Only the Windows sandbox needs such a folder in the repository.
+pub(crate) fn remove_placeholder(_folder: &Path) {}
 
 pub fn remove_scratch(folder: &Path) {
     let _ = fs::remove_dir_all(folder);

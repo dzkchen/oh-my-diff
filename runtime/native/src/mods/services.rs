@@ -516,7 +516,7 @@ impl Services {
                 .read_to_end(&mut bytes)
                 .map_err(|_| "service_source_unavailable")?;
             if !path.is_absolute()
-                || codex_omd::canonical(&path).map_err(|_| "service_source_unavailable")? != *path
+                || codex_omd::canonical(path).map_err(|_| "service_source_unavailable")? != *path
                 || bytes.len() > 4 * 1024 * 1024
                 || codex_omd::sha256_hex(&bytes) != *expected
             {
@@ -568,7 +568,7 @@ impl Services {
         if grant.read_paths.len() > 16 {
             return Err("service_read_path_limit".into());
         }
-        let canonical = |path: &Path| codex_omd::canonical(&path).ok();
+        let canonical = |path: &Path| codex_omd::canonical(path).ok();
         let codex_home = canonical(parent.codex_home.as_path());
         let root = canonical(&host.root);
         let routes = root
@@ -1204,14 +1204,14 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         let user_temp = std::env::current_dir().unwrap();
         let store = tempfile::tempdir_in(user_temp).unwrap();
-        let root = codex_omd::canonical(&repository.path()).unwrap();
-        let store = codex_omd::canonical(&store.path()).unwrap();
+        let root = codex_omd::canonical(repository.path()).unwrap();
+        let store = codex_omd::canonical(store.path()).unwrap();
         let endpoint = store.join("pane.json");
         let private = store.join("vault.json");
         std::fs::write(&endpoint, "endpoint-token\n").unwrap();
         std::fs::write(&private, "private-cookie").unwrap();
         let parent = Config::load_default_with_cli_overrides_for_codex_home(
-            codex_omd::canonical(&home.path()).unwrap(),
+            codex_omd::canonical(home.path()).unwrap(),
             vec![],
         )
         .await

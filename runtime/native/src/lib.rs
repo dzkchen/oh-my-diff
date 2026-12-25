@@ -220,7 +220,7 @@ fn canonical_store_root(root: &std::path::Path) -> Result<PathBuf, String> {
     if !root.is_absolute() {
         return Err("the mod store must be absolute and outside the repository".into());
     }
-    codex_omd::canonical(&root).map_err(|error| error.to_string())
+    codex_omd::canonical(root).map_err(|error| error.to_string())
 }
 
 fn inactive(root: &std::path::Path, error: String) -> Result<(), String> {
@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn canonical_store_root_normalizes_aliases_and_refuses_relative_paths() {
         let store = tempfile::tempdir().unwrap();
-        let canonical = codex_omd::canonical(&store.path()).unwrap();
+        let canonical = codex_omd::canonical(store.path()).unwrap();
         assert_eq!(
             canonical_store_root(&canonical.join(".")).unwrap(),
             canonical
@@ -866,7 +866,7 @@ mod tests {
         assert_eq!(config.limits.exposure_microusd, 0);
         assert_eq!(config.worker_limits.exposure_microusd, 0);
         let directory = tempfile::tempdir().unwrap();
-        let root = codex_omd::canonical(&directory.path()).unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         assert!(
             HostConfig::load(&root, &root.join("repo"))
                 .unwrap()

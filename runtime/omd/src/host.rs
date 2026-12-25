@@ -598,6 +598,14 @@ impl Drop for Running {
     }
 }
 
+struct Placeholder(PathBuf);
+
+impl Drop for Placeholder {
+    fn drop(&mut self) {
+        platform::remove_placeholder(&self.0);
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -1495,6 +1503,8 @@ impl Host<'_> {
         ));
         platform::private_dir(&scratch, false).map_err(|error| error.to_string())?;
         let scratch = Scratch(crate::canonical(&scratch).map_err(|error| error.to_string())?);
+        let _placeholder = (input.write && unrestricted.is_none())
+            .then(|| Placeholder(self.repository().join(".git")));
         let mut command = match unrestricted {
             Some(access) => {
                 let mut command = unrestricted_command(access, &program, caller.exec_environment)?;
@@ -1616,6 +1626,7 @@ impl Host<'_> {
         };
         let (stdout, mut stdout_truncated) = drained(&stdout.1)?;
         let (stderr, stderr_truncated) = drained(&stderr.1)?;
+        let (stdout_sha256, stdout_bytes) = (crate::sha256_hex(&stdout), stdout.len());
         let (mut stdout, stderr) = (
             platform::printed(stdout, stdout_truncated),
             platform::printed(stderr, stderr_truncated),
@@ -1655,8 +1666,8 @@ impl Host<'_> {
             "exit_code": status.and_then(|status| status.code()),
             "signal": signal,
             "stdout": String::from_utf8_lossy(visible_stdout),
-            "stdout_sha256": crate::sha256_hex(&stdout),
-            "stdout_bytes": stdout.len(),
+            "stdout_sha256": stdout_sha256,
+            "stdout_bytes": stdout_bytes,
             "output_artifact": output_artifact,
             "stderr": String::from_utf8_lossy(visible_stderr),
             "stdout_truncated": stdout_truncated,
