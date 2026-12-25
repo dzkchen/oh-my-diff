@@ -2,7 +2,11 @@ use super::Result;
 use super::code_cache::CacheRoot;
 use super::code_cache::CodeCache;
 use super::failure;
-use crate::host::Child;
+use crate::platform::Child;
+use crate::platform::Interrupt;
+use crate::platform::footprint;
+use crate::platform::spawn_runner;
+use crate::platform::terminate;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -11,12 +15,7 @@ use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -28,59 +27,16 @@ use std::time::Duration;
 use std::time::Instant;
 
 /// The runner installed beside the host executable, as release artifacts and cargo targets lay them out.
-pub(super) fn runner_path() -> Result<PathBuf> {
-    let host = std::env::current_exe()?.canonicalize()?;
-    let runner = host.with_file_name("omd-runner");
-    match runner.canonicalize() {
+pub(crate) fn runner_path() -> Result<PathBuf> {
+    let host = crate::canonical(&std::env::current_exe()?)?;
+    let runner = host.with_file_name(format!("omd-runner{}", std::env::consts::EXE_SUFFIX));
+    match crate::canonical(&runner) {
         Ok(runner) if runner.is_file() => Ok(runner),
         _ => Err(failure(format!(
             "runner_unavailable: {} is missing; reinstall Oh My Diff",
             runner.display()
         ))),
     }
-}
-
-#[cfg(target_os = "linux")]
-fn sandboxed(program: &Path) -> Result<Command> {
-    let boundary = codex_omd_sandbox::container_boundary();
-    if !boundary {
-        codex_omd_sandbox::probe().map_err(|error| {
-            failure(error.replacen("sandbox_unavailable", "runner_sandbox_unavailable", 1))
-        })?;
-    }
-    let mut command = Command::new(program);
-    command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .current_dir("/");
-    if boundary {
-        command.env(codex_omd_sandbox::BOUNDARY_ENV, "container");
-    }
-    if let Some(abi) = std::env::var_os("OMD_SANDBOX_ABI") {
-        command.env("OMD_SANDBOX_ABI", abi);
-    }
-    Ok(command)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn sandboxed(program: &Path) -> Result<Command> {
-    if !cfg!(target_os = "macos") {
-        return Err(failure(
-            "unsupported_platform: mods require macOS Seatbelt or Linux Landlock",
-        ));
-    }
-    let literal = serde_json::to_string(program)?;
-    let profile = format!(
-        "(version 1)(deny default)(allow process-exec (literal {literal}))(allow process-info* (target self))(allow sysctl-read)(allow signal (target self))(allow file-read* (literal \"/\")(literal {literal})(subpath \"/System/Library\")(subpath \"/usr/lib\")(literal \"/dev/null\")(literal \"/dev/urandom\")(literal \"/dev/random\"))(allow file-write* (literal \"/dev/null\"))"
-    );
-    let mut command = Command::new("/usr/bin/sandbox-exec");
-    command
-        .args(["-p", &profile])
-        .arg(program)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .current_dir("/");
-    Ok(command)
 }
 
 type Spares = (Vec<Child>, Option<Instant>);
@@ -152,37 +108,6 @@ fn memory_failure() -> std::io::Error {
     ))
 }
 
-#[cfg(target_os = "macos")]
-fn footprint(pid: u32) -> Option<u64> {
-    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
-    // SAFETY: `info` is a writable `rusage_info_v4`, the size `RUSAGE_INFO_V4` asks for.
-    let status = unsafe {
-        libc::proc_pid_rusage(
-            pid as libc::c_int,
-            libc::RUSAGE_INFO_V4,
-            info.as_mut_ptr().cast(),
-        )
-    };
-    // SAFETY: a zero status filled `info`.
-    (status == 0).then(|| unsafe { info.assume_init() }.ri_lifetime_max_phys_footprint)
-}
-
-/// Lifetime peak resident memory minus file-backed pages, the closest match to macOS's peak physical footprint.
-#[cfg(target_os = "linux")]
-fn footprint(pid: u32) -> Option<u64> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    let field = |name: &str| -> Option<u64> {
-        let line = status.lines().find_map(|line| line.strip_prefix(name))?;
-        Some(line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? << 10)
-    };
-    Some(field("VmHWM:")?.saturating_sub(field("RssFile:").unwrap_or(0)))
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn footprint(_pid: u32) -> Option<u64> {
-    None
-}
-
 /// Checked on every reply because a callback can allocate and answer between two watchdog polls.
 fn overran(child: &Child) -> bool {
     footprint(child.id()).is_some_and(|bytes| bytes > MEMORY_LIMIT)
@@ -209,7 +134,7 @@ fn track(child: &Child) {
                 {
                     if footprint(*pid).is_some_and(|bytes| bytes > MEMORY_LIMIT) {
                         // SAFETY: an unreaped child's pid cannot be reused, and reaping waits for this lock.
-                        unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };
+                        terminate(*pid);
                         *exceeded = true;
                     }
                 }
@@ -256,7 +181,7 @@ fn reap() {
 
 fn spawn() -> Result<Child> {
     let runner = runner_path()?;
-    let child = crate::host::spawn_child(&sandboxed(&runner)?, true, false)?;
+    let child = spawn_runner(&runner)?;
     track(&child);
     Ok(child)
 }
@@ -361,62 +286,18 @@ pub(super) fn kept_line(request: &impl serde::Serialize) -> Result<Vec<u8>> {
 
 const DIAGNOSTIC_BYTES: usize = 769;
 
-struct RunnerPipe<R> {
-    pipe: R,
-    shutdown: Arc<UnixStream>,
-    remaining_after_shutdown: usize,
-}
-
-impl<R: AsFd + Read> Read for RunnerPipe<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        use rustix::event::{PollFd, PollFlags, poll};
-        let mut fds = [
-            PollFd::new(&self.pipe, PollFlags::IN),
-            PollFd::new(&*self.shutdown, PollFlags::IN),
-        ];
-        loop {
-            match poll(&mut fds, None) {
-                Err(rustix::io::Errno::INTR) => continue,
-                result => {
-                    result?;
-                    break;
-                }
-            }
-        }
-        if fds[1].revents().is_empty() {
-            return self.pipe.read(buf);
-        }
-        if self.remaining_after_shutdown == 0 || fds[0].revents().is_empty() {
-            return Ok(0);
-        }
-        let limit = buf.len().min(self.remaining_after_shutdown);
-        let count = self.pipe.read(&mut buf[..limit])?;
-        self.remaining_after_shutdown -= count;
-        Ok(count)
-    }
-}
-
 struct RunnerOutput {
-    shutdown: UnixStream,
+    interrupt: Interrupt,
     lines: mpsc::Receiver<Vec<u8>>,
     reader: std::thread::JoinHandle<()>,
     errors: std::thread::JoinHandle<Vec<u8>>,
 }
 
 impl RunnerOutput {
-    fn new(stdout: File, stderr: File, wake: UnixStream, shutdown: UnixStream) -> Self {
-        let wake = Arc::new(wake);
-        let (lines, reader) = lines(RunnerPipe {
-            pipe: stdout,
-            shutdown: wake.clone(),
-            remaining_after_shutdown: 0,
-        });
+    fn new(stdout: File, stderr: File, interrupt: Interrupt) -> Self {
+        let (lines, reader) = lines(interrupt.reader(stdout, 0));
+        let mut pipe = interrupt.reader(stderr, DIAGNOSTIC_BYTES);
         let errors = std::thread::spawn(move || {
-            let mut pipe = RunnerPipe {
-                pipe: stderr,
-                shutdown: wake,
-                remaining_after_shutdown: DIAGNOSTIC_BYTES,
-            };
             let mut output = Vec::new();
             let mut chunk = [0; 1024];
             loop {
@@ -431,7 +312,7 @@ impl RunnerOutput {
             output
         });
         Self {
-            shutdown,
+            interrupt,
             lines,
             reader,
             errors,
@@ -439,14 +320,14 @@ impl RunnerOutput {
     }
 
     fn finish(self) -> Vec<u8> {
-        let _ = self.shutdown.shutdown(std::net::Shutdown::Write);
-        let _ = self.reader.join();
-        self.errors.join().unwrap_or_default()
+        self.interrupt.fire();
+        let _ = self.interrupt.join(self.reader);
+        self.interrupt.join(self.errors).unwrap_or_default()
     }
 }
 
 fn start_runner(event: &Value) -> Result<(Child, File, RunnerOutput)> {
-    let (wake, shutdown) = UnixStream::pair()?;
+    let interrupt = Interrupt::new()?;
     let mut child = runner(event)?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -454,11 +335,7 @@ fn start_runner(event: &Value) -> Result<(Child, File, RunnerOutput)> {
         stop(child);
         return Err(failure("missing_runner_pipe"));
     };
-    Ok((
-        child,
-        stdin,
-        RunnerOutput::new(stdout, stderr, wake, shutdown),
-    ))
+    Ok((child, stdin, RunnerOutput::new(stdout, stderr, interrupt)))
 }
 
 fn lines(
@@ -645,7 +522,12 @@ pub(super) fn runner_usage() -> (usize, u64) {
         .filter(|(pid, (_, reaped))| !*reaped && !spares.contains(pid))
         .map(|(pid, _)| *pid)
         .collect();
-    (live.len(), live.into_iter().filter_map(footprint).sum())
+    (
+        live.len(),
+        live.into_iter()
+            .filter_map(footprint)
+            .fold(0, u64::saturating_add),
+    )
 }
 
 static SESSION_BINDINGS: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());

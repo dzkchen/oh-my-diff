@@ -63,8 +63,8 @@ impl ScopedDataHost {
         source_sha256: String,
     ) -> io::Result<Self> {
         let root = store.root().to_path_buf();
-        if repository.canonicalize()? != repository
-            || root.canonicalize()? != root
+        if crate::canonical(&repository)? != repository
+            || crate::canonical(&root)? != root
             || crate::inside_repository(&root, &repository)
         {
             return Err(io::Error::other("data_scope_invalid"));
@@ -90,9 +90,9 @@ impl ScopedDataHost {
     }
 
     fn authorize(&mut self, name: &str) -> io::Result<crate::mods::ModSelection> {
-        let stamp = std::fs::metadata(self.root.join("mods.json"))
+        let stamp = crate::FileStatus::followed(&self.root.join("mods.json"))
             .ok()
-            .map(|metadata| crate::file_stamp(&metadata));
+            .map(|status| status.stamp);
         let (generation, selection, packages) = match self.selected.take() {
             Some((seen, selection, packages))
                 if stamp == Some(seen)

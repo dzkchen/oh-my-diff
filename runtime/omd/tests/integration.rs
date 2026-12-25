@@ -57,14 +57,14 @@ fn trust(store: &ModStore, path: &Path, capabilities: &[&str]) {
 
 fn host(temp: &TempDir) -> ModHost {
     ModHost::open(
-        temp.path().canonicalize().unwrap().join("store"),
+        codex_omd::canonical(temp.path()).unwrap().join("store"),
         ModOpenOptions::default(),
     )
     .unwrap()
 }
 
 fn workspace(temp: &TempDir) -> (PathBuf, ModStore) {
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     (root, store)
 }

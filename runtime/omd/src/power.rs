@@ -1,3 +1,4 @@
+use codex_utils_sleep_inhibitor::SleepInhibitor;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -23,10 +24,16 @@ fn sleep_after(duration: Duration, expire: impl FnOnce() + Send + 'static) -> mp
     cancel
 }
 
+struct Idle(#[expect(dead_code, reason = "dropping it ends the request")] SleepInhibitor);
+
+// SAFETY: on Windows it holds a power request handle, which belongs to the process and not to the thread that made it.
+#[cfg(windows)]
+unsafe impl Send for Idle {}
+
 struct Lease {
     owner: String,
     source: String,
-    _idle: codex_utils_sleep_inhibitor::SleepInhibitor,
+    _idle: Idle,
     _expiry: mpsc::Sender<()>,
 }
 
@@ -64,7 +71,7 @@ impl Leases {
         {
             return Err("power_lease_limit".into());
         }
-        let mut idle = codex_utils_sleep_inhibitor::SleepInhibitor::new(true);
+        let mut idle = SleepInhibitor::new(true);
         idle.set_turn_running(true);
         let lease = format!("power-{}", self.next.fetch_add(1, Ordering::Relaxed) + 1);
         let end = {
@@ -82,7 +89,7 @@ impl Leases {
             Lease {
                 owner: owner.to_owned(),
                 source: source.to_owned(),
-                _idle: idle,
+                _idle: Idle(idle),
                 _expiry: sleep_after(Duration::from_millis(duration), end),
             },
         );

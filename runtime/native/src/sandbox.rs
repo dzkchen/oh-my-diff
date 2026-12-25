@@ -114,7 +114,7 @@ pub fn linux_policy(
             );
         }
     }
-    let mut protected = codex_omd::host::protected_paths(protected);
+    let mut protected = codex_omd::host::protected_paths(protected)?;
     protected.extend(
         policy
             .get_unreadable_roots_with_cwd(cwd)
@@ -140,7 +140,7 @@ pub fn linux_policy(
         protected,
         network,
         container_boundary: codex_omd_sandbox::container_boundary(),
-        directories: codex_omd::host::credential_directories(),
+        directories: codex_omd::host::credential_directories()?,
         ..codex_omd_sandbox::Policy::default()
     })
 }

@@ -1,14 +1,13 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Policy = Option<Arc<BTreeMap<String, Option<PathBuf>>>>;
-type Stamp = Vec<Option<(std::time::SystemTime, u64, u64)>>;
+type Stamp = Vec<Option<crate::FileStamp>>;
 
 static CACHE: Mutex<BTreeMap<(PathBuf, PathBuf), (Stamp, Policy)>> = Mutex::new(BTreeMap::new());
 
@@ -18,8 +17,7 @@ fn stamp(database: &Path) -> Stamp {
         .map(|suffix| {
             let mut path = database.as_os_str().to_owned();
             path.push(suffix);
-            let metadata = std::fs::metadata(path).ok()?;
-            Some((metadata.modified().ok()?, metadata.len(), metadata.ino()))
+            Some(crate::FileStatus::followed(Path::new(&path)).ok()?.stamp)
         })
         .collect()
 }
@@ -62,7 +60,8 @@ pub(crate) fn permitted(
         }
         return Ok(None);
     }
-    if database.canonicalize()? != database || !std::fs::symlink_metadata(&database)?.is_file() {
+    if crate::canonical(&database)? != database || !std::fs::symlink_metadata(&database)?.is_file()
+    {
         return Err(io::Error::other("session_policy_scope_invalid"));
     }
     if !active() {
@@ -105,7 +104,9 @@ fn query(
     let sql = format!(
         "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; SELECT id,memory_mode,rollout_path FROM threads WHERE cwd=CAST(X'{hex}' AS TEXT) ORDER BY id LIMIT 4097;"
     );
-    let mut child = Command::new("/usr/bin/sqlite3")
+    let sqlite = crate::platform::SQLITE
+        .ok_or_else(|| io::Error::other("session_policy_backend_unavailable"))?;
+    let mut child = Command::new(sqlite)
         .args([
             "-batch",
             "-json",

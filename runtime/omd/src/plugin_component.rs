@@ -13,7 +13,7 @@ pub fn inspect(root: &Path) -> io::Result<Value> {
         component: String,
         sha256: String,
     }
-    if root.canonicalize()? != root {
+    if crate::canonical(root)? != root {
         return Err(io::Error::other("plugin_root_not_canonical"));
     }
     let snapshot = crate::Snapshot::capture(
@@ -40,7 +40,7 @@ pub fn inspect(root: &Path) -> io::Result<Value> {
     let mut path = root.to_owned();
     for part in Path::new(&descriptor.component).components() {
         path.push(part);
-        if path.canonicalize()? != path || !std::fs::symlink_metadata(&path)?.is_dir() {
+        if crate::canonical(&path)? != path || !std::fs::symlink_metadata(&path)?.is_dir() {
             return Err(io::Error::other("plugin_component_scope_invalid"));
         }
     }
@@ -56,8 +56,7 @@ pub fn inspect(root: &Path) -> io::Result<Value> {
 pub(crate) fn cached(path: &Path) -> bool {
     crate::host::codex_home()
         .and_then(|home| {
-            home.join(codex_core_plugin_common::installed::PLUGINS_CACHE_DIR)
-                .canonicalize()
+            crate::canonical(&home.join(codex_core_plugin_common::installed::PLUGINS_CACHE_DIR))
                 .ok()
         })
         .is_some_and(|cache| path.starts_with(cache))
@@ -109,7 +108,7 @@ pub fn components(store: &ModStore, codex_home: &Path) -> io::Result<Value> {
     let components = installed
         .into_iter()
         .map(|(plugin, marketplace, version, root)| {
-            let inspected = root.canonicalize().and_then(|root| inspect(&root));
+            let inspected = crate::canonical(&root).and_then(|root| inspect(&root));
             let package = inspected
                 .as_ref()
                 .map_or(&Value::Null, |inspected| &inspected["package"]);
@@ -147,7 +146,7 @@ pub fn resolve(
             "plugin_marketplace_required: {plugin}"
         )));
     }
-    let inspected = inspect(&root.canonicalize()?)?;
+    let inspected = inspect(&crate::canonical(&root)?)?;
     Ok((
         serde_json::from_value(inspected["component"].clone())?,
         inspected["package"]["sha256"]

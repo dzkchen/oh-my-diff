@@ -14,6 +14,9 @@ use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
 
+#[path = "support/files.rs"]
+mod files;
+
 fn mod_package(
     root: &Path,
     id: &str,
@@ -42,7 +45,7 @@ fn mod_package(
     )
     .unwrap();
     std::fs::write(path.join("main.ts"), "export default () => {}\n").unwrap();
-    path.canonicalize().unwrap()
+    codex_omd::canonical(&path).unwrap()
 }
 
 fn store(temp: &TempDir) -> ModStore {
@@ -86,7 +89,7 @@ fn request(path: &Path, capabilities: &[&str]) -> ModInstallRequest {
 #[test]
 fn plugin_components_read_selections_only_for_installed_components() {
     let temp = TempDir::new().unwrap();
-    let home = temp.path().canonicalize().unwrap();
+    let home = codex_omd::canonical(temp.path()).unwrap();
     let store = store(&temp);
     let plugin = home.join("plugins/cache/local/fixture/1.0.0");
     let descriptor = plugin.join(".codex-plugin");
@@ -127,7 +130,7 @@ fn plugin_components_read_selections_only_for_installed_components() {
 #[test]
 fn local_updates_preview_preserve_edits_settings_and_rollback() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = store(&temp);
     let first = request(&package, &["commands"]);
@@ -263,7 +266,6 @@ fn local_updates_preview_preserve_edits_settings_and_rollback() {
     assert!(package.exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
     for protection in [
@@ -278,7 +280,7 @@ fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
         "cache_symlink",
     ] {
         let temp = TempDir::new().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
         let store = store(&temp);
         let install = request(&package, &[]);
@@ -299,7 +301,7 @@ fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
         match protection {
             "selection_alias" => {
                 let alias = root.join("retained-alias");
-                std::os::unix::fs::symlink(&oldest.cache_path, &alias).unwrap();
+                files::link_folder(&oldest.cache_path, &alias);
                 let mut config = store.configuration().unwrap();
                 let mut selection = config.mods[0].clone();
                 selection.path = alias;
@@ -351,7 +353,7 @@ fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
                 };
                 let external = root.join("external-cache");
                 std::fs::rename(&boundary, &external).unwrap();
-                std::os::unix::fs::symlink(&external, &boundary).unwrap();
+                files::link_folder(&external, &boundary);
                 preserved = external.join(oldest.cache_path.strip_prefix(&boundary).unwrap());
             }
         }
@@ -377,7 +379,7 @@ fn local_revision_cache_retention_protects_references_and_symlink_boundaries() {
 #[test]
 fn dependency_resolution_requires_separate_exact_trust_and_rejects_cycles() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let dependency = mod_package(&root, "dependency", "1.2.0", &["context"], json!([]));
     let root_package = mod_package(
         &root,
@@ -509,7 +511,7 @@ fn dependency_resolution_requires_separate_exact_trust_and_rejects_cycles() {
 #[test]
 fn repository_revision_is_immutable_and_cached_for_offline_reuse() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let repository = root.join("repository");
     std::fs::create_dir(&repository).unwrap();
     mod_package(&repository, "repo_mod", "2.0.0", &[], json!([]));
@@ -537,7 +539,7 @@ fn repository_revision_is_immutable_and_cached_for_offline_reuse() {
         repository.join("repo_mod/src/main.ts"),
     )
     .unwrap();
-    manifest["provenance"] = json!({"maintainer":"Fixture Author","source":repository.canonicalize().unwrap().display().to_string()});
+    manifest["provenance"] = json!({"maintainer":"Fixture Author","source":codex_omd::canonical(&repository).unwrap().display().to_string()});
     std::fs::write(
         &manifest_path,
         serde_json::to_vec_pretty(&manifest).unwrap(),
@@ -555,7 +557,10 @@ fn repository_revision_is_immutable_and_cached_for_offline_reuse() {
 
     let store = store_with_node(&temp);
     let source = ModPackageSource::Repository {
-        repository: repository.canonicalize().unwrap().display().to_string(),
+        repository: codex_omd::canonical(&repository)
+            .unwrap()
+            .display()
+            .to_string(),
         revision: revision.clone(),
         subdirectory: "repo_mod".into(),
     };
@@ -705,7 +710,7 @@ fn repository_revision_is_immutable_and_cached_for_offline_reuse() {
 #[test]
 fn repository_blobs_are_refused_while_reading_past_the_package_limits() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let repository = root.join("repository");
     std::fs::create_dir(&repository).unwrap();
     let package = mod_package(&repository, "large", "1.0.0", &[], json!([]));
@@ -750,7 +755,7 @@ fn repository_blobs_are_refused_while_reading_past_the_package_limits() {
 #[test]
 fn lifecycle_scripts_are_exactly_trusted_and_host_sandboxed() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "scripted", "1.0.0", &[], json!([]));
     let manifest_path = package.join("mod.json");
     let mut manifest: serde_json::Value =
@@ -834,7 +839,7 @@ fn lifecycle_scripts_are_exactly_trusted_and_host_sandboxed() {
 #[test]
 fn stale_plans_and_interrupted_transactions_preserve_the_previous_lock() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
     let store = store(&temp);
     let install = request(&package, &[]);
@@ -995,17 +1000,9 @@ fn tarball(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
         }
     }
     tar.extend_from_slice(&[0; 1024]);
-    let mut gzip = Command::new("/usr/bin/gzip")
-        .args(["-c", "-n"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = gzip.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(&tar).unwrap());
-    let output = gzip.wait_with_output().unwrap().stdout;
-    writer.join().unwrap();
-    output
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&tar).unwrap();
+    gzip.finish().unwrap()
 }
 
 fn sri(bytes: &[u8]) -> String {
@@ -1051,10 +1048,9 @@ fn publish(origin: &str, routes: &Routes, versions: &[(&str, Vec<u8>)]) {
         metadata["dist-tags"]["latest"] = json!(version);
         routes.insert(path, archive.clone());
     }
-    routes.insert(
-        "/@fixture%2fomd-npm".into(),
-        serde_json::to_vec(&metadata).unwrap(),
-    );
+    for path in ["/@fixture%2fomd-npm", "/@fixture%2Fomd-npm"] {
+        routes.insert(path.into(), serde_json::to_vec(&metadata).unwrap());
+    }
 }
 
 fn npm_archive(version: &str, capabilities: &[&str]) -> Vec<u8> {
@@ -1124,8 +1120,7 @@ fn npm_packages_resolve_exact_verified_versions_and_reinstall_offline() {
     assert!(!lock.packages["npm_mod"].enabled);
     assert!(
         lock.packages["npm_mod"].path.starts_with(
-            temp.path()
-                .canonicalize()
+            codex_omd::canonical(temp.path())
                 .unwrap()
                 .join("store/package-cache")
         )
@@ -1292,7 +1287,7 @@ fn hostile_npm_archives_and_registry_substitution_are_refused() {
 #[test]
 fn adversarial_local_packages_cannot_escape_escalate_or_forge_approval() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = store_with_node(&temp);
     let package = mod_package(&root, "hostile", "1.0.0", &["commands"], json!([]));
     let manifest = |change: &dyn Fn(&mut serde_json::Value)| {
@@ -1309,18 +1304,18 @@ fn adversarial_local_packages_cannot_escape_escalate_or_forge_approval() {
     let outside = root.join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("credentials.json"), b"{\"token\":\"secret\"}").unwrap();
-    std::os::unix::fs::symlink(&outside, package.join("lib")).unwrap();
+    files::link_folder(&outside, &package.join("lib"));
     manifest(&|value| value["assets"] = json!(["lib/credentials.json"]));
     assert!(refusal(&store, request(&package, &["commands"])).contains("package_path_escape"));
     manifest(&|value| value["assets"] = json!([]));
     std::fs::remove_file(package.join("main.ts")).unwrap();
-    std::os::unix::fs::symlink(outside.join("credentials.json"), package.join("main.ts")).unwrap();
+    files::link_folder(&outside.join("credentials.json"), &package.join("main.ts"));
     assert!(
         store
             .package_plan(request(&package, &["commands"]))
             .is_err()
     );
-    std::fs::remove_file(package.join("main.ts")).unwrap();
+    files::unlink_folder(&package.join("main.ts"));
     std::fs::write(package.join("main.ts"), "export default () => {}\n").unwrap();
 
     manifest(&|value| {
@@ -1530,17 +1525,14 @@ fn install(store: &ModStore, request: ModInstallRequest) -> codex_omd::ModPackag
 #[test]
 fn staging_sweeps_only_leftovers_older_than_an_hour() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["exec"], json!([]));
     let store = store(&temp);
     let data = root.join("store");
     let cache = data.join("package-cache/fixture");
     let leftover = |path: PathBuf, age: u64| {
         std::fs::create_dir_all(&path).unwrap();
-        std::fs::File::open(&path)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
-            .unwrap();
+        files::age_folder(&path, age);
         path
     };
     let old_npm = leftover(data.join(".npm-0123456789ab.old.tmp"), 7200);
@@ -1557,7 +1549,7 @@ fn staging_sweeps_only_leftovers_older_than_an_hour() {
 #[test]
 fn an_update_keeps_activation_only_when_every_approval_input_is_unchanged() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["exec"], json!([]));
     let store = store(&temp);
     install(&store, request(&package, &["exec"]));
@@ -1585,7 +1577,7 @@ fn an_update_keeps_activation_only_when_every_approval_input_is_unchanged() {
 #[test]
 fn package_requests_refuse_a_wrong_action_another_scope_and_nested_index_sources() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
     let store = store(&temp);
     let mut wrong = request(&package, &[]);
@@ -1632,7 +1624,7 @@ fn package_requests_refuse_a_wrong_action_another_scope_and_nested_index_sources
 #[test]
 fn one_copy_of_a_mod_is_on_and_removing_the_package_keeps_the_bundled_copy() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["exec"], json!([]));
     let bundled = mod_package(
         &root.join("sources"),
@@ -1678,7 +1670,7 @@ fn one_copy_of_a_mod_is_on_and_removing_the_package_keeps_the_bundled_copy() {
 #[test]
 fn a_store_written_by_1_0_0_is_read_and_its_node_entry_dropped() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = store(&temp);
     let file = store.root().join("mods.json");
     let mut config: serde_json::Value =
@@ -1703,7 +1695,7 @@ fn a_store_written_by_1_0_0_is_read_and_its_node_entry_dropped() {
 #[test]
 fn mods_list_names_quarantined_and_revoked_mods_and_the_command_that_restores_them() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = store(&temp);
     install(&store, request(&package, &["commands"]));
@@ -1760,7 +1752,7 @@ fn mods_list_names_quarantined_and_revoked_mods_and_the_command_that_restores_th
 #[test]
 fn mods_update_reviews_a_trusted_copy_again_after_its_source_changes_or_is_revoked() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = store(&temp);
     let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
@@ -1828,7 +1820,7 @@ fn omd_cli(store: &Path, arguments: &[&str]) -> String {
 #[test]
 fn reviewing_a_trusted_copy_shows_a_newly_requested_secret_and_respects_the_scope() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["exec"], json!([]));
     let store = store(&temp);
     let sha256 = ModStore::inspect_package(&package).unwrap()["sha256"]
@@ -1899,7 +1891,7 @@ fn approving_a_revoked_npm_package_again_keeps_its_pinned_version_offline() {
 #[test]
 fn installing_a_folder_mod_turns_it_on_unless_off_is_passed() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = root.join("store");
     ModStore::create(store.clone()).unwrap();
@@ -1928,7 +1920,7 @@ fn omd_cli_install(store: &Path, arguments: &[&str]) -> String {
 #[test]
 fn install_previews_name_os_access_codex_config_and_exec_environment() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["exec", "os"], json!([]));
     edit_manifest(&package, |manifest| {
         manifest["os_access"] = json!({"programs": ["/bin/echo"]});
@@ -1963,7 +1955,7 @@ fn install_previews_name_os_access_codex_config_and_exec_environment() {
 #[test]
 fn updating_a_mod_installed_at_another_scope_names_that_scope() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands"], json!([]));
     let store = store(&temp);
     install(
@@ -1983,7 +1975,7 @@ fn updating_a_mod_installed_at_another_scope_names_that_scope() {
 #[test]
 fn edited_user_folder_reenables_without_retrust_but_new_secrets_do_not() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let package = mod_package(&root, "fixture", "1.0.0", &["commands", "exec"], json!([]));
     let store = store(&temp);
     let install = request(&package, &["commands", "exec"]);

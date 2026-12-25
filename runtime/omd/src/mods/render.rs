@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::MetadataExt;
 
 const CACHE_LIMIT: usize = 512;
 const TREE_BYTES: usize = 262_144;
@@ -68,9 +67,10 @@ impl ModHost {
                 let selected = if files {
                     self.store
                         .state_file(&location)
-                        .and_then(|path| std::fs::metadata(path).ok())
-                        .map_or(Value::Null, |file| {
-                            json!([file.ino(), file.len(), file.mtime(), file.mtime_nsec()])
+                        .and_then(|path| FileStatus::followed(&path).ok())
+                        .map_or(Value::Null, |status| {
+                            let (_, id, size, seconds, nanoseconds, ..) = status.stamp;
+                            json!([id.to_string(), size, seconds, nanoseconds])
                         })
                 } else {
                     let state = self

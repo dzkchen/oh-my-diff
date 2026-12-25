@@ -49,7 +49,7 @@ impl NpmConfig {
     fn load() -> Self {
         let path = std::env::var_os("NPM_CONFIG_USERCONFIG")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".npmrc")));
+            .or_else(|| crate::platform::home().map(|home| home.join(".npmrc")));
         let text = path
             .filter(|path| {
                 std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= 65_536)
@@ -145,13 +145,13 @@ impl ModPackageSource {
             return Ok(Self::Repository {
                 repository: repository
                     .strip_prefix("file://")
-                    .unwrap_or(repository)
+                    .map_or(repository, crate::platform::url_path)
                     .to_owned(),
                 revision: revision.to_owned(),
                 subdirectory: subdirectory.to_owned(),
             });
         }
-        if reference.starts_with('/') {
+        if Path::new(reference).is_absolute() {
             return Ok(Self::Local {
                 path: reference.into(),
             });
@@ -708,7 +708,7 @@ impl ModStore {
             .chain(lock.history.values().flatten())
             .flat_map(|package| [&package.path, &package.cache_path])
             .chain(config.mods.iter().map(|selection| &selection.path))
-            .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+            .map(|path| crate::canonical(path).unwrap_or_else(|_| path.clone()))
             .collect::<Vec<_>>();
         for package in evicted {
             let ModPackageSource::Local { path: source } = &package.source else {
@@ -718,9 +718,7 @@ impl ModStore {
                 || !crate::is_sha256_hex(&package.integrity)
                 || !source.is_absolute()
                 || source.starts_with(&self.root)
-                || source
-                    .canonicalize()
-                    .is_ok_and(|path| path.starts_with(&self.root))
+                || crate::canonical(source).is_ok_and(|path| path.starts_with(&self.root))
             {
                 continue;
             }
@@ -731,7 +729,7 @@ impl ModStore {
                 || [&cache, &base, &expected].iter().any(|path| {
                     !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
                 })
-                || !expected.canonicalize().is_ok_and(|path| path == expected)
+                || !crate::canonical(&expected).is_ok_and(|path| path == expected)
                 || paths.iter().any(|path| path.starts_with(&expected))
                 || integrities.contains(&package.integrity)
                 || !store::package(&expected).is_ok_and(|(manifest, _, integrity)| {
@@ -1120,7 +1118,7 @@ impl ModStore {
                 self.write_staged(name, bytes, || Ok(()))?;
             }
             std::fs::remove_file(self.root.join("package-transaction.json"))?;
-            std::fs::File::open(&self.root)?.sync_all()?;
+            crate::platform::sync_directory(&self.root)?;
             Ok(lock)
         })();
         if result.is_err() {
@@ -1172,7 +1170,7 @@ impl ModStore {
         self.write("mods.json", &config)?;
         self.write("packages.lock.json", &transaction["old_lock"])?;
         std::fs::remove_file(path)?;
-        std::fs::File::open(&self.root)?.sync_all()
+        crate::platform::sync_directory(&self.root)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1366,7 +1364,7 @@ impl ModStore {
     ) -> Result<(PathBuf, ModPackageSource, Option<String>)> {
         match source {
             ModPackageSource::Local { path } => {
-                let path = path.canonicalize()?;
+                let path = crate::canonical(path)?;
                 if path.starts_with(&self.root) {
                     return Err(failure("local_package_must_be_outside_store"));
                 }
@@ -1389,7 +1387,7 @@ impl ModStore {
                 }
                 let local = PathBuf::from(repository);
                 let (repository_path, repository_source, _repository_view) = if local.exists() {
-                    let path = local.canonicalize()?;
+                    let path = crate::canonical(&local)?;
                     let source = path.display().to_string();
                     (path, source, None)
                 } else {
@@ -1404,7 +1402,7 @@ impl ModStore {
                         })
                     {
                         return Ok((
-                            package.cache_path.canonicalize()?,
+                            crate::canonical(&package.cache_path)?,
                             package.source.clone(),
                             Some(package.integrity.clone()),
                         ));
@@ -1492,7 +1490,7 @@ impl ModStore {
                 ))
             }
             ModPackageSource::Package { index, id, version } => {
-                let index_path = match index.canonicalize() {
+                let index_path = match crate::canonical(index) {
                     Ok(index) => index,
                     Err(_error) if offline => {
                         if let Some(package) =
@@ -1505,7 +1503,7 @@ impl ModStore {
                             })
                         {
                             return Ok((
-                                package.cache_path.canonicalize()?,
+                                crate::canonical(&package.cache_path)?,
                                 package.source.clone(),
                                 Some(package.integrity.clone()),
                             ));
@@ -1601,7 +1599,7 @@ impl ModStore {
                 })
                 .ok_or_else(|| failure("npm_package_unavailable_offline_and_not_cached"))?;
             return Ok((
-                package.cache_path.canonicalize()?,
+                crate::canonical(&package.cache_path)?,
                 package.source.clone(),
                 Some(package.integrity.clone()),
             ));
@@ -1742,7 +1740,7 @@ impl ModStore {
         std::fs::create_dir_all(&base)?;
         let destination = base.join(integrity);
         if destination.exists() {
-            let destination = destination.canonicalize()?;
+            let destination = crate::canonical(&destination)?;
             if store::package(&destination)?.2 != integrity {
                 return Err(failure("cached_package_integrity_failure"));
             }
@@ -1765,12 +1763,12 @@ impl ModStore {
             for script in package.lifecycle.values() {
                 copy_file(source, &staging, script, store::PACKAGE_FILE_LIMIT)?;
             }
-            if store::package(&staging.canonicalize()?)?.2 != integrity {
+            if store::package(&crate::canonical(&staging)?)?.2 != integrity {
                 return Err(failure("package_integrity_changed_during_copy"));
             }
-            std::fs::rename(&staging, &destination)?;
-            std::fs::File::open(&base)?.sync_all()?;
-            destination.canonicalize()
+            crate::platform::rename(&staging, &destination)?;
+            crate::platform::sync_directory(&base)?;
+            crate::canonical(&destination)
         })();
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&staging);
@@ -1893,8 +1891,8 @@ fn repository_view(
         Ok(view)
     };
     let view = fresh()?;
-    std::fs::remove_dir_all(view.path().join("objects"))?;
-    std::os::unix::fs::symlink(cached.join("objects"), view.path().join("objects"))?;
+    let objects = cached.join("objects");
+    crate::platform::share_objects(view.path(), &objects)?;
     if !offline {
         let fetched = fresh()?;
         // A stalled transfer under the store lock gives up after 30 s below 1 byte/s.
@@ -1913,16 +1911,12 @@ fn repository_view(
                 &format!("{revision}:refs/heads/pinned"),
             ],
         )?;
-        git(
-            view.path(),
-            &[
-                "fetch",
-                "--force",
-                "--no-tags",
-                "--",
-                &fetched.path().display().to_string(),
-                "refs/heads/pinned",
-            ],
+        completed(
+            git_command(view.path())?
+                .envs(crate::platform::object_store(&objects))
+                .args(["fetch", "--force", "--no-tags", "--"])
+                .arg(fetched.path())
+                .arg("refs/heads/pinned"),
         )?;
         return Ok(fetched);
     }
@@ -1933,24 +1927,23 @@ fn git(repository: &Path, arguments: &[&str]) -> Result<String> {
     String::from_utf8(git_bytes(repository, arguments)?).map_err(failure)
 }
 
-fn git_command(repository: &Path) -> Command {
-    let mut command = Command::new("git");
+fn git_command(repository: &Path) -> Result<Command> {
+    let mut command = crate::platform::system_command("git")?;
     command
         .arg("--no-replace-objects")
+        .args(crate::platform::GIT_OPTIONS)
         .arg("-C")
         .arg(repository)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes");
-    command
+    Ok(command)
 }
 
 fn git_blob(repository: &Path, object: &str, limit: usize) -> Result<Vec<u8>> {
     bounded_output(
-        git_command(repository).args(["show", object]),
+        git_command(repository)?.args(["show", object]),
         None,
         limit,
         "repository_read_failed",
@@ -1958,7 +1951,11 @@ fn git_blob(repository: &Path, object: &str, limit: usize) -> Result<Vec<u8>> {
 }
 
 fn git_bytes(repository: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
-    let output = git_command(repository).args(arguments).output()?;
+    completed(git_command(repository)?.args(arguments))
+}
+
+fn completed(command: &mut Command) -> Result<Vec<u8>> {
+    let output = command.output()?;
     if !output.status.success() {
         return Err(failure(format!(
             "repository_read_failed: {}",
@@ -2193,8 +2190,8 @@ fn npm_fetch(url: &str, limit: usize, accept: &str, token: Option<&str>) -> Resu
     }) {
         return Err(failure("npm_token_invalid: check _authToken in .npmrc"));
     }
-    let mut command = Command::new("/usr/bin/curl");
-    command.env_clear().env("PATH", "/usr/bin:/bin").envs(
+    let mut command = crate::platform::system_command("/usr/bin/curl")?;
+    command.envs(
         [
             "HTTPS_PROXY",
             "https_proxy",
@@ -2238,8 +2235,9 @@ fn npm_fetch(url: &str, limit: usize, accept: &str, token: Option<&str>) -> Resu
     )
 }
 
-fn npm_archive_files(archive: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-    let tar = bounded_output(
+#[cfg(unix)]
+fn unpacked(archive: &Path) -> Result<Vec<u8>> {
+    bounded_output(
         Command::new("/usr/bin/gzip")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -2248,7 +2246,26 @@ fn npm_archive_files(archive: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
         None,
         NPM_UNPACKED_LIMIT,
         "npm_archive_invalid",
-    )?;
+    )
+}
+
+#[cfg(windows)]
+fn unpacked(archive: &Path) -> Result<Vec<u8>> {
+    let mut tar = Vec::new();
+    flate2::read::MultiGzDecoder::new(std::fs::File::open(archive)?)
+        .take(NPM_UNPACKED_LIMIT as u64 + 1)
+        .read_to_end(&mut tar)
+        .map_err(|error| failure(format!("npm_archive_invalid: {error}")))?;
+    if tar.len() > NPM_UNPACKED_LIMIT {
+        return Err(failure(format!(
+            "npm_archive_invalid: larger than {NPM_UNPACKED_LIMIT} bytes"
+        )));
+    }
+    Ok(tar)
+}
+
+fn npm_archive_files(archive: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let tar = unpacked(archive)?;
     let field = |bytes: &[u8]| {
         String::from_utf8_lossy(
             &bytes[..bytes
@@ -2511,7 +2528,7 @@ mod repository_tests {
     #[test]
     fn online_repository_content_does_not_trust_cached_objects_or_origins() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
         let origin = root.join("origin");
         let other = root.join("other");
         for (path, value) in [(&origin, "good"), (&other, "evil")] {

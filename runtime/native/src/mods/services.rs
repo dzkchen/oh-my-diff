@@ -579,7 +579,7 @@ impl Services {
         let routes = root
             .as_ref()
             .map(|root| root.join("routes").join(&grant.mod_id));
-        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[])
+        let credentials: Vec<PathBuf> = codex_omd::host::protected_paths(&[])?
             .iter()
             .filter_map(|path| canonical(path))
             .collect();

@@ -13,7 +13,6 @@ serde_yaml = { workspace = true }
 base64 = "=0.22.1"
 image = { workspace = true, features = ["jpeg", "png"] }
 sha2 = "=0.10.9"
-rustix = { version = "=1.1.4", features = ["event", "fs", "process"] }
 ignore = "=0.4.30"
 toml = "=0.9.11"
 quick-xml = "=0.41.0"
@@ -25,6 +24,39 @@ codex-core-plugin-common = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-omd-sandbox = { workspace = true }
 unicode-width = "=0.2.1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.4", features = ["event", "fs", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+codex-utils-path = { workspace = true }
+dunce = { workspace = true }
+flate2 = { workspace = true }
+windows-sys = { workspace = true, features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp"] }
 
 [lints]
 workspace = true

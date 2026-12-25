@@ -1,8 +1,8 @@
 # Develop on Windows
 
-OMD doesn't run on Windows yet. This page sets up a Windows 11 checkout for porting it and lists what the port has
-to replace. The portable checks pass and `omd-runner` builds and runs mods; `codex-omd`, the mod host, doesn't
-compile. For the rest of the workflow, follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the
+OMD doesn't run on Windows yet. This page sets up a Windows 11 checkout for porting it and lists what is left. The
+mod host, `codex-omd`, builds, passes its tests and runs mods in a sandbox; the app around it doesn't compile. For
+the rest of the workflow, follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the
 [runtime guide](runtime.md).
 
 ## Set up
@@ -10,10 +10,11 @@ compile. For the rest of the workflow, follow [CONTRIBUTING.md](../../CONTRIBUTI
 You need Git, Python 3.12 or later, [rustup](https://rustup.rs), [mise](https://mise.jdx.dev) and the Visual Studio
 2022 Build Tools with the C++ workload. Allow 20 GB for a build target.
 
-1. Clone without line-ending conversion. The patch and lock checks compare exact bytes, so CRLF files fail them:
+1. Clone the repository. Git for Windows' default settings work: `.gitattributes` keeps line endings exact, and the
+   scratch tree has its own Git settings.
 
    ```powershell
-   git clone -c core.autocrlf=false -c core.longpaths=true https://github.com/dzkchen/oh-my-diff
+   git clone https://github.com/dzkchen/oh-my-diff
    ```
 
 2. Python for Windows has no `python3` command, and the `python3` in `WindowsApps` only opens the Store. From the
@@ -36,15 +37,10 @@ You need Git, Python 3.12 or later, [rustup](https://rustup.rs), [mise](https://
    CARGO_HOME = "D:/cargo"
    CARGO_BUILD_JOBS = "6"
    AWS_LC_SYS_PREBUILT_NASM = "1"
-   GIT_CONFIG_COUNT = "2"
-   GIT_CONFIG_KEY_0 = "core.autocrlf"
-   GIT_CONFIG_VALUE_0 = "false"
-   GIT_CONFIG_KEY_1 = "core.longpaths"
-   GIT_CONFIG_VALUE_1 = "true"
    ```
 
-   The `GIT_CONFIG_*` values apply the Git settings to the scratch tree too. `CARGO_HOME` must be this short: Cargo
-   ignores those values, and V8's vendored files pass the 260-character path limit under `C:\Users\NAME\.cargo`.
+   `CARGO_HOME` must be this short: V8's vendored files pass the 260-character path limit under
+   `C:\Users\NAME\.cargo`.
    `AWS_LC_SYS_PREBUILT_NASM` uses the assembly objects `aws-lc-sys` ships, so you don't need NASM. Use the pnpm
    version in `mods/package.json`.
 
@@ -71,26 +67,44 @@ mise run dev:check win codex-omd
 mise run check:changed
 ```
 
-The runner doesn't depend on the host, so you can build it now:
+Test the mod host with a Cargo command, which also builds the runner:
 
 ```powershell
-mise exec -- python .github/scripts/build.py cargo win D:/omd-work/runner.log build --locked -p codex-omd-runner --bin omd-runner
+mise exec -- python .github/scripts/build.py cargo win D:/omd-work/omd.log nextest run --locked -p codex-omd
 ```
 
-`mise run dev:mods win` and `mise run dev:run win` start working as the crates below compile. Don't run
-`mise run mods:test` yet: `tests/mod_runner.mjs` starts the runner through `mkfifo` and `sh`, so the suite hangs. Write
-native edits back with `mise exec -- python .github/scripts/build.py sync win`.
+Write native edits back with `mise exec -- python .github/scripts/build.py sync win`.
 
-`codex-core` and `codex-tui` depend on `codex-omd`, so the app can't build until that crate does. Port in this order:
+### Where Windows code goes
+
+Everything that differs between systems in `codex-omd` is behind `platform.rs`: `platform/unix.rs` and
+`platform/windows.rs` offer the same functions for private files, folder handles, path checks and child processes. Call
+those from the rest of the crate and keep `cfg(windows)` out of it where you can.
+
+- Compare and check paths after `canonical`, which returns the name Windows stores. A folder has other names too: 8.3
+  short names, other letter case, junctions and `\\?\` forms.
+- Keep names that are stored, hashed or given to mods with `/`, as on macOS and Linux.
+- Link folders with junctions in tests (`tests/support/files.rs`). Symbolic links need a privilege most users don't have.
+
+### How mods are confined
+
+A runner starts in an app container without capabilities, in a job that ends with the host, limits its memory and allows
+no children. The host reads the started process's token before it resumes it and refuses to run mods if any part is
+missing. The code is in `platform/windows/process/container.rs`, and `omd-runner`'s debug-only `probe` tries the escapes
+its tests expect to fail. Windows creates one app container profile, `ohmydiff.runner`, for each user.
+
+Never add a way to run mods without it: they are untrusted code, and running them unconfined drops the boundary
+described in [Trust and permissions](../trust-and-permissions.md).
+
+### What is left
+
+`codex-core` and `codex-tui` depend on `codex-omd`, so port in this order:
 
 | Step | Crate | Replace |
 | --- | --- | --- |
-| 1 | `codex-omd` | Private files and directories (`mode`, `O_NOFOLLOW`, owner checks), `flock`, `renameat` and directory handles from `rustix`, in `workspace.rs`, `workspace_lease.rs`, `data_store.rs` and `mods/store.rs` |
-| 2 | `codex-omd` | Child processes: `posix_spawn`, `setsid`, process-group kills and `waitpid` in `host.rs`; `UnixStream` wakeups, `poll` and the memory watchdog in `mods/process.rs`. A job object covers group kills and memory limits |
-| 3 | Tests | `mkfifo`, `sh` and `flock` in `tests/mod_runner.mjs`, so the mod tests can use the Windows runner |
-| 4 | `codex-omd-extension` | `waitid` in `managed_process.rs`, `/dev/urandom` in `credential_gateway.rs` and the Unix program paths in `execution.rs` |
-| 5 | All | The mod sandbox. `sandboxed` in `mods/process.rs` refuses every platform but macOS and Linux. Upstream's `windows-sandbox-rs` and `sandboxing/src/windows.rs` are the starting point |
-| 6 | Scripts | The installer and `scripts/profiles.py`, which use `fcntl`, user ids, symlinks and shell launchers |
+| 1 | `codex-omd-extension` | `waitid` in `managed_process.rs`, `/dev/urandom` in `credential_gateway.rs` and the Unix program paths in `execution.rs` |
+| 2 | `codex-tui` | Mod terminals in `mod_pty.rs` and the terminal handling in `app/mod_surface.rs` |
+| 3 | All | A sandbox for the programs mods start. `exec.run` refuses with `exec_sandbox_unavailable` until there is one |
+| 4 | Scripts | The installer and `scripts/profiles.py`, which use `fcntl`, user ids, symlinks and shell launchers |
 
-Keep step 5's refusal until a Windows sandbox exists: mods are untrusted code, and running them without one drops the
-boundary described in [Trust and permissions](../trust-and-permissions.md).
+`mise run dev:run win` starts working after step 2.

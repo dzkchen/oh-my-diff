@@ -4,6 +4,9 @@ use codex_omd::MOD_API_VERSION;
 use codex_omd::ModHostCallback;
 use codex_omd::ModInvokeOptions;
 use codex_omd::ModOpenOptions;
+
+#[path = "support/files.rs"]
+mod files;
 const CURRENT_API: &str = MOD_API_VERSION;
 use codex_omd::MOD_HOST_FEATURES;
 use codex_omd::MOD_PACKAGE_SCHEMA_VERSION;
@@ -70,7 +73,7 @@ fn service_package(
 
 fn fixture(source: &str, capabilities: &[&str]) -> (TempDir, ModStore, PathBuf) {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(&root, "fixture", source, capabilities);
     trust(&store, &path, capabilities);
@@ -113,7 +116,7 @@ fn trust_duplicate(store: &ModStore, path: &std::path::Path, capabilities: &[&st
 
 fn activation_error(temp: &TempDir, id: &str) -> String {
     let runtime = ModHost::open(
-        temp.path().canonicalize().unwrap().join("store"),
+        codex_omd::canonical(temp.path()).unwrap().join("store"),
         ModOpenOptions::default(),
     )
     .unwrap();
@@ -141,7 +144,7 @@ fn contended<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> T {
 
 fn host(temp: &TempDir) -> ModHost {
     ModHost::open(
-        temp.path().canonicalize().unwrap().join("store"),
+        codex_omd::canonical(temp.path()).unwrap().join("store"),
         ModOpenOptions::default(),
     )
     .unwrap()
@@ -356,7 +359,7 @@ fn terminal_shared_command_previews_supersede_pending_renders() {
 #[test]
 fn terminal_shared_retries_only_the_conflicting_participant() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let first = package(
         &root,
@@ -540,7 +543,7 @@ fn callbacks_refuse_registrations_that_differ_from_the_inspection() {
 #[test]
 fn session_runners_omit_unchanged_registrations_and_refuse_differently_activated_ones() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -609,7 +612,7 @@ fn state_fingerprint_changes_only_when_mod_state_changes() {
 fn conflict_retries_replay_host_results_and_refuse_divergent_callbacks() {
     let source = "export default api => { api.command('count', () => { api.state.set(Number(api.state.get() ?? 0)+1); return api.state.get(); }); api.command('slow', key => { const value = Number(api.state.get() ?? 0); const read = key === 'write' ? api.host.tryCall('store.put', { key: `k${value}`, value: 1, expected_revision: null }) : key === 'os' ? api.host.tryCall('exec.run', { program: '/bin/echo', argv: [`${value}`], sandbox: 'none' }) : api.host.tryCall('store.get', { key: key === 'state' ? `k${value}` : 'fixed' }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); api.state.set(value + 100); return read.ok; }); }";
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let capabilities = ["commands", "store", "exec", "os"];
     let path = package(&root, "fixture", source, &capabilities);
@@ -696,7 +699,7 @@ fn conflict_retries_replay_host_results_and_refuse_divergent_callbacks() {
 fn scoped_state_follows_the_session_thread_or_the_git_checkout() {
     let source = "export default api => { api.command('count', () => { api.state.set(Number(api.state.get() ?? 0)+1); return api.state.get(); }); api.command('fill', size => { api.state.set('x'.repeat(Number(size))); return null; }); }";
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let checkout = root.join("checkout");
     std::fs::create_dir_all(checkout.join(".git")).unwrap();
     std::fs::create_dir_all(checkout.join("sub")).unwrap();
@@ -939,7 +942,7 @@ fn hosts_opened_in_one_process_share_inspections_of_unchanged_selections() {
         "export default api => api.command(`c${String(Math.random()).slice(2, 10)}`, () => 1)",
         &["commands"],
     );
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let open = || {
         ModHost::open(
             root.join("store"),
@@ -1009,7 +1012,7 @@ fn mod_capabilities_source_tamper_and_symlinks_are_rejected() {
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     assert!(store.enable(&path, true).is_err());
     std::fs::remove_file(path.join("index.ts")).unwrap();
-    std::os::unix::fs::symlink("mod.json", path.join("index.ts")).unwrap();
+    files::link_folder(Path::new("mod.json"), &path.join("index.ts"));
     assert!(ModStore::inspect_package(&path).is_err());
 }
 
@@ -1055,7 +1058,7 @@ fn mod_cancellation_discards_state_and_explicit_reload_recovers() {
 #[test]
 fn late_host_calls_fail_their_own_callback_and_never_reach_another_mod() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let leaving = package(
         &root,
@@ -1104,7 +1107,7 @@ fn mod_context_is_bounded_and_callback_failure_is_isolated() {
         "export default api => api.on('context', () => ({text:'x'.repeat(1025)}))",
         &["context"],
     );
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let other = package(
         &root,
         "healthy",
@@ -1197,7 +1200,7 @@ fn mod_duplicate_id_cannot_replace_an_active_package() {
     let (temp, store, _) = fixture(COUNTER, &["commands", "store"]);
     let mut runtime = host(&temp);
     let other = package(
-        &temp.path().canonicalize().unwrap(),
+        &codex_omd::canonical(temp.path()).unwrap(),
         "other",
         "export default () => {}",
         &[],
@@ -1399,7 +1402,7 @@ fn migration_is_explicit_bounded_and_preserves_previous_state() {
 #[test]
 fn incompatible_host_schema_api_and_features_are_rejected_before_activation() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let path = package(&root, "incompatible", "export default () => {}", &[]);
     let manifest_path = path.join("mod.json");
     let base: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
@@ -1802,7 +1805,7 @@ fn terminal_validation_rejects_control_sequences_reserved_keys_and_unbounded_vie
 #[test]
 fn thread_scoped_terminal_handlers_wait_for_a_thread_without_diagnostics() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -1887,7 +1890,7 @@ fn startup_terminal_preview_rejects_native_task_operations_at_host_boundary() {
 #[test]
 fn terminal_client_sites_reach_only_the_mod_that_owns_them() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for id in ["alpha", "beta", "gamma"] {
         let path = package(
@@ -1923,7 +1926,7 @@ fn terminal_client_sites_reach_only_the_mod_that_owns_them() {
 #[test]
 fn terminal_components_compose_in_dependency_order_and_observers_contribute_status() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let workspace = packaged(
         &root,
@@ -2014,7 +2017,7 @@ fn terminal_components_compose_in_dependency_order_and_observers_contribute_stat
 #[test]
 fn ui_state_invalidates_render_hooks_without_durable_reads() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let frame = package(
         &root,
@@ -2075,7 +2078,7 @@ fn render_runner_keys_separate_numeric_state_and_ui_state() {
     let open = |owner: &str| {
         std::sync::Mutex::new(
             ModHost::open(
-                temp.path().canonicalize().unwrap().join("store"),
+                codex_omd::canonical(temp.path()).unwrap().join("store"),
                 ModOpenOptions {
                     configuration_overrides: codex_omd::terminal_configuration_owner(owner),
                     ..ModOpenOptions::default()
@@ -2114,7 +2117,7 @@ fn render_runner_keys_separate_numeric_state_and_ui_state() {
 #[test]
 fn render_hooks_compose_rewrite_props_and_rerender_only_when_read_keys_change() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let frame = package(
         &root,
@@ -2297,7 +2300,7 @@ fn ui_state_is_separate_per_terminal_and_only_saved_state_is_announced() {
     let (temp, _, _) = fixture(source, &["commands", "store", "terminal"]);
     let open = |token: &str| {
         ModHost::open(
-            temp.path().canonicalize().unwrap().join("store"),
+            codex_omd::canonical(temp.path()).unwrap().join("store"),
             ModOpenOptions {
                 configuration_overrides: codex_omd::terminal_configuration_owner(token),
                 ..ModOpenOptions::default()
@@ -2458,7 +2461,7 @@ fn an_underlay_never_takes_a_raster_another_mod_already_draws() {
         "export default api => api.on('terminal', () => ({sites:{dialog:{mode:'replace',components:[{type:'raster',id:'shared',label:'Chart',alt:'chart',width:4,height:2}]}}}));",
         &["terminal"],
     );
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let other = package(
         &root,
         "other",
@@ -2490,7 +2493,7 @@ fn a_later_welcome_writer_keeps_the_underlay_owners_hidden_welcome() {
         "export default api => api.on('terminal', () => ({underlay:{raster:'scene'},welcome:{hidden:true}}));",
         &["terminal"],
     );
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let other = package(
         &root,
         "other",
@@ -2506,7 +2509,7 @@ fn a_later_welcome_writer_keeps_the_underlay_owners_hidden_welcome() {
         "export default api => api.on('terminal', () => ({underlay:{raster:'scene'},welcome:{hidden:true,show_while_composing:true}}));",
         &["terminal"],
     );
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let other = package(
         &root,
         "other",
@@ -2526,7 +2529,7 @@ fn a_later_welcome_writer_keeps_the_underlay_owners_hidden_welcome() {
 fn ui_state_command_views_validate_ownership_and_preserve_other_contributions() {
     let source = "export default api => { api.command('view', () => { api.uiState.set('open'); return {terminal:{sites:{dialog:{mode:'replace',components:[{type:'text',id:'own',label:'Own',text:'Visible'}]}}}}; }); api.command('close', () => ({terminal:null})); api.command('change', () => api.uiState.set('changed')); api.command('durable', () => api.state.set('changed')); api.command('bad', () => { api.uiState.set('bad'); return {terminal:{title:'x'.repeat(10000)}}; }); api.on('terminal', () => ({title:'First'})); };";
     let (temp, store, _) = fixture(source, &["commands", "terminal", "store"]);
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let other = package(
         &root,
         "other",
@@ -2703,7 +2706,7 @@ fn ui_state_command_views_validate_ownership_and_preserve_other_contributions() 
 #[test]
 fn typed_services_are_host_routed_versioned_and_generate_installed_types() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let contract = json!({"name":"example.echo","version":"1.1.0",
         "methods":{"echo":{"input":"string","output":"string"}}});
@@ -2747,7 +2750,7 @@ fn typed_services_are_host_routed_versioned_and_generate_installed_types() {
 #[test]
 fn service_host_operations_keep_provider_identity_and_grants() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let contract = json!({"name":"example.owned","version":"1.0.0",
         "methods":{"read":{"input":"null","output":"object"}}});
@@ -2831,7 +2834,7 @@ fn missing_incompatible_optional_cyclic_and_colliding_services_fail_independentl
         )
     };
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let first = service_package(
         &root,
@@ -2951,7 +2954,7 @@ fn missing_incompatible_optional_cyclic_and_colliding_services_fail_independentl
     );
 
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let a = service_package(
         &root,
@@ -3160,7 +3163,7 @@ fn source_use_rejects_undeclared_authority_and_reports_unused_grants() {
     assert_eq!(host(&temp).status()["mods"][0]["unused_grants"], json!([]));
     let capabilities = ["commands", "exec", "os", "pty"];
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -3292,7 +3295,7 @@ fn host_call_replay_is_not_charged_against_the_per_evaluation_hook_budget() {
     package["hook_budget_ms"] = json!(250);
     std::fs::write(&manifest, serde_json::to_vec_pretty(&package).unwrap()).unwrap();
     trust(
-        &ModStore::open(temp.path().canonicalize().unwrap().join("store")).unwrap(),
+        &ModStore::open(codex_omd::canonical(temp.path()).unwrap().join("store")).unwrap(),
         &path,
         &["tools", "agents"],
     );
@@ -3322,7 +3325,7 @@ fn host_call_replay_is_not_charged_against_the_per_evaluation_hook_budget() {
 #[test]
 fn native_discovery_prefers_project_packages_without_trust() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let user = root.join("user");
     let project = root.join("project");
     std::fs::create_dir_all(&user).unwrap();
@@ -3383,7 +3386,7 @@ fn native_schema_validation_applies_to_reload_before_activation() {
     let source = "export default api => api.tool({name:'probe',description:'probe',parameters:{type:'object',properties:{}}},()=>null)";
     let (temp, store, path) = fixture(source, &["tools"]);
     let mut runtime = ModHost::open(
-        temp.path().canonicalize().unwrap().join("store"),
+        codex_omd::canonical(temp.path()).unwrap().join("store"),
         ModOpenOptions {
             tool_validator: |schema| {
                 if schema["properties"].get("invalid").is_some() {
@@ -3428,7 +3431,7 @@ fn a_mod_that_throws_while_activating_is_disabled_with_a_source_located_error() 
         "export default api => { throw new Error('ACTIVATION_SENTINEL') }",
         &["context"],
     );
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let healthy = package(
         &root,
         "healthy",
@@ -3467,7 +3470,7 @@ fn a_mod_that_throws_while_activating_is_disabled_with_a_source_located_error() 
 #[test]
 fn codex_config_is_allowlisted_and_reported_for_active_mods() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let write = |directory: &str, extra: Value| {
         let path = packaged(
@@ -3562,7 +3565,7 @@ fn context_mod(id: &str) -> String {
 }
 
 fn composed(temp: &TempDir, packages: &[(&str, &[&str])]) -> ModStore {
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for (id, requires) in packages {
         let path = packaged(&root, id, id, &context_mod(id), &["context"], requires);
@@ -3638,7 +3641,7 @@ fn an_unavailable_dependency_disables_only_the_dependent_chain() {
 #[test]
 fn project_scope_takes_precedence_over_user_scope_without_sharing_state() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let counter = "export default api => api.command('count', () => { api.state.set(Number(api.state.get() ?? 0)+1); return api.state.get(); })";
     let user = packaged(
@@ -3692,7 +3695,7 @@ fn project_scope_takes_precedence_over_user_scope_without_sharing_state() {
 #[test]
 fn a_shadowed_request_policy_is_enforced_by_its_project_copy() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let source =
         "export default api => api.intercept('model_send', {required: true}, (e, next) => next(e))";
@@ -3715,7 +3718,7 @@ fn a_shadowed_request_policy_is_enforced_by_its_project_copy() {
 #[test]
 fn two_selections_of_one_id_in_the_same_scope_both_fail_closed() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for directory in ["first-copy", "second-copy"] {
         let path = packaged(
@@ -3755,7 +3758,7 @@ fn two_selections_of_one_id_in_the_same_scope_both_fail_closed() {
 #[test]
 fn contested_exclusive_replacement_disables_every_claimant_and_keeps_the_rest() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for id in ["first", "second"] {
         let path = packaged(
@@ -3880,23 +3883,21 @@ fn exclusive_decisions_require_a_replacement_registration_while_observers_compos
     assert_eq!(runtime.replacement_owner("context"), None);
 }
 
-#[cfg(unix)]
 #[test]
 fn reopening_an_unchanged_store_keeps_its_generated_types() {
-    use std::os::unix::fs::MetadataExt;
     let (temp, _, _) = fixture(
         "export default api => api.command('ok', () => 'ok')",
         &["commands"],
     );
     let store = temp.path().join("store");
-    let inodes = || {
+    let stamps = || {
         ["active-host.d.ts", "installed-contracts.d.ts"]
-            .map(|name| std::fs::metadata(store.join(name)).unwrap().ino())
+            .map(|name| codex_omd::file_stamp(&store.join(name)).unwrap())
     };
     drop(host(&temp));
-    let before = inodes();
+    let before = stamps();
     drop(host(&temp));
-    assert_eq!(inodes(), before);
+    assert_eq!(stamps(), before);
 }
 
 #[test]
@@ -3946,7 +3947,7 @@ fn author_declarations_source_maps_telemetry_and_redacted_diagnostics_are_host_o
 #[test]
 fn sdk_helpers_run_offline_on_virtual_time_and_mocked_host_views() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let capabilities = ["commands", "events", "store", "fs.read", "agents"];
     let sdk = package(
@@ -4294,7 +4295,7 @@ fn rich_lines_and_boxes_are_bounded() {
 #[test]
 fn secret_like_exec_environment_needs_explicit_trust_by_name() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(&root, "fixture", "export default () => {}", &["exec"]);
     let manifest = path.join("mod.json");
@@ -4375,7 +4376,7 @@ fn settings_write_explicit_scope_requires_package_authority() {
 #[test]
 fn settings_write_merges_schema_checked_values_over_defaults() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -4438,7 +4439,7 @@ fn settings_write_merges_schema_checked_values_over_defaults() {
 #[test]
 fn settings_file_overrides_saved_settings_and_an_invalid_file_is_skipped_whole() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -4453,7 +4454,7 @@ fn settings_file_overrides_saved_settings_and_an_invalid_file_is_skipped_whole()
         "additionalProperties":false});
     std::fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
     trust(&store, &path, &["commands"]);
-    let directory = root.join("store/settings");
+    let directory = store.root().join("settings");
     std::fs::create_dir_all(&directory).unwrap();
     let file = |extension: &str| directory.join(format!("fixture.{extension}"));
     let mut runtime = host(&temp);
@@ -4519,7 +4520,7 @@ fn settings_file_overrides_saved_settings_and_an_invalid_file_is_skipped_whole()
 #[test]
 fn settings_a_newer_package_no_longer_declares_are_dropped() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -4573,7 +4574,7 @@ fn settings_a_newer_package_no_longer_declares_are_dropped() {
 #[test]
 fn terminal_identity_reports_profile_mode_and_mod_counts() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let active = package(
         &root,
@@ -4610,7 +4611,7 @@ fn terminal_identity_reports_profile_mode_and_mod_counts() {
 
 fn interceptors(packages: &[(&str, &str, &[&str])]) -> (TempDir, std::sync::Mutex<ModHost>) {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for (id, source, capabilities) in packages {
         let path = package(&root, id, source, capabilities);
@@ -4919,8 +4920,13 @@ fn continuation_failures_skip_keep_catch_or_fail_closed() {
         );
     }
     assert!(error_of(&runtime.lock().unwrap(), "policy").contains("policy down"));
-    let store = ModStore::open(temp.path().canonicalize().unwrap().join("store")).unwrap();
-    contended(|| store.enable(&temp.path().canonicalize().unwrap().join("policy"), false));
+    let store = ModStore::open(codex_omd::canonical(temp.path()).unwrap().join("store")).unwrap();
+    contended(|| {
+        store.enable(
+            &codex_omd::canonical(temp.path()).unwrap().join("policy"),
+            false,
+        )
+    });
     runtime.lock().unwrap().reload().unwrap();
     assert_eq!(
         dispatch(&mut |_| Ok(json!({"output":"ran","success":true})))
@@ -4933,7 +4939,7 @@ fn continuation_failures_skip_keep_catch_or_fail_closed() {
 #[test]
 fn host_operation_continuations_retry_and_answer_under_the_actual_caller() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let guard = package(
         &root,
@@ -5016,7 +5022,7 @@ fn host_operation_continuations_retry_and_answer_under_the_actual_caller() {
 #[test]
 fn host_operation_events_mask_store_credential_and_exec_payloads() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let watcher = package(
         &root,
@@ -5086,7 +5092,7 @@ fn host_operation_events_mask_store_credential_and_exec_payloads() {
 #[test]
 fn command_and_config_interceptors_compose_transform_and_keep_floors() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for (id, source, capabilities) in [
         (
@@ -5215,7 +5221,7 @@ fn command_and_config_interceptors_compose_transform_and_keep_floors() {
 #[test]
 fn admission_policy_refuses_withholds_rejudges_and_fails_closed() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let write_guard = |source: &str| {
         let path = root.join("guard");
@@ -5372,7 +5378,7 @@ fn admission_policy_refuses_withholds_rejudges_and_fails_closed() {
 #[test]
 fn interceptor_dependencies_keep_consumer_priority_beyond_32_levels() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let mut previous: Option<String> = None;
     for depth in 0..34 {
@@ -5425,7 +5431,7 @@ fn interceptor_dependencies_keep_consumer_priority_beyond_32_levels() {
 #[test]
 fn continuation_order_cancellation_and_reload_are_explicit() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for (id, other) in [("a", "b"), ("b", "a")] {
         let source = format!(
@@ -5436,7 +5442,7 @@ fn continuation_order_cancellation_and_reload_are_explicit() {
     }
     assert!(activation_error(&temp, "a").contains("interceptor_order_conflict: a, b"));
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for (id, order) in [
         ("c", "{before: ['d'], after: ['e']}"),
@@ -5493,7 +5499,7 @@ fn continuation_order_cancellation_and_reload_are_explicit() {
     })
     .unwrap_err();
     assert!(error.to_string().contains("callback_cancelled"), "{error}");
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::open(root.join("store")).unwrap();
     store.enable(&root.join("y"), false).unwrap();
     let drained = dispatch(&|| true, &mut |_| {
@@ -5635,7 +5641,7 @@ fn input_and_model_request_continuations_pass_downstream_results_or_deny() {
 #[test]
 fn authority_grants_are_declared_scoped_expiring_and_revocable() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let write = |id: &str, extra: Value, capabilities: &[&str]| {
         let path = root.join(id);
@@ -5832,7 +5838,7 @@ fn authority_grants_are_declared_scoped_expiring_and_revocable() {
 #[test]
 fn history_persist_interceptors_rewrite_only_entry_text() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let plain = package(
         &root,
@@ -5902,7 +5908,7 @@ fn history_persist_interceptors_rewrite_only_entry_text() {
 #[test]
 fn component_change_interceptors_answer_only_for_the_components_owner() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for (id, source) in [
         (
@@ -6125,7 +6131,7 @@ fn component_runners_belong_to_their_owner_and_cannot_sleep() {
 #[test]
 fn refused_component_host_calls_never_reach_host_operation_interceptors() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let guard = package(
         &root,
@@ -6158,7 +6164,7 @@ fn refused_component_host_calls_never_reach_host_operation_interceptors() {
 #[test]
 fn entrypoints_import_assets_whose_code_counts_toward_source_use() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = root.join("fixture");
     std::fs::create_dir_all(path.join("lib")).unwrap();
@@ -6427,7 +6433,7 @@ fn configuration_owner_missed_revocation_does_not_restore_old_overrides() {
 #[test]
 fn configuration_owner_missed_package_lifecycle_discards_overrides() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let source = package(&root, "fixture", "export default api => {}", &[]);
     let manifest = source.join("mod.json");
@@ -6639,7 +6645,7 @@ fn terminal_configuration_controls_are_atomic_and_reset_to_current_defaults() {
 #[test]
 fn owned_package_listing_keeps_independent_settings_for_the_same_path_at_two_scopes() {
     let (temp, store, _) = schema_fixture(mode_schema(), &[]);
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let config_path = store.root().join("mods.json");
     let mut config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
     let entries = config["mods"].as_array_mut().unwrap();
@@ -6662,7 +6668,7 @@ fn owned_package_listing_keeps_independent_settings_for_the_same_path_at_two_sco
 #[test]
 fn owned_package_list_observes_epoch_and_settings_file_changes() {
     let (temp, store, path) = schema_fixture(mode_schema(), &[]);
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let mut runtime = host(&temp);
     let rows = |runtime: &ModHost| {
         let actual = runtime.owned_package_listing(&root, None).unwrap();
@@ -6720,7 +6726,7 @@ fn owned_package_list_observes_epoch_and_settings_file_changes() {
 #[test]
 fn terminal_configuration_same_id_listing_keeps_project_and_user_authority_separate() {
     let (temp, store, user) = fixture("export default api => {}", &[]);
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let project = packaged(
         &root,
         "project-copy",
@@ -6783,7 +6789,7 @@ fn terminal_configuration_same_id_listing_keeps_project_and_user_authority_separ
 #[test]
 fn terminal_configuration_installed_save_defaults_is_validated_before_shared_mutation() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let source = package(&root, "fixture", "export default api => {}", &[]);
     let manifest = source.join("mod.json");
@@ -7008,7 +7014,7 @@ fn configuration_owner_open_must_not_inherit_failed_activation_controls() {
 #[test]
 fn terminal_configuration_preview_reviews_effective_values_and_rejects_changes() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let source = package(&root, "fixture", "export default api => {}", &[]);
     let manifest = source.join("mod.json");
@@ -7088,7 +7094,7 @@ fn terminal_configuration_preview_reviews_effective_values_and_rejects_changes()
 #[test]
 fn terminal_configuration_settings_scope_uses_each_copys_schema_and_authority() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let user = packaged(
         &root,
@@ -7310,7 +7316,7 @@ fn settings_write_preserves_interceptors_notifications_and_atomic_terminal_chang
     std::fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
     trust(&store, &path, &[]);
     let guard = package(
-        &temp.path().canonicalize().unwrap(),
+        &codex_omd::canonical(temp.path()).unwrap(),
         "guard",
         "export default api => { api.intercept('config_set', (e, next) => e.value === 'denied' ? {deny:'blocked'} : next({...e,value:typeof e.value === 'string' ? e.value.toLowerCase() : e.value})); api.on('config_change', e => api.state.set(e)); api.command('last', () => api.state.get()); }",
         &["config", "config.write", "store", "commands"],
@@ -7442,7 +7448,7 @@ fn settings_write_preserves_interceptors_notifications_and_atomic_terminal_chang
 #[test]
 fn background_jobs_cross_host_instances_and_keep_session_variables() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let path = package(
         &root,
@@ -7772,7 +7778,7 @@ fn save_defaults_refuses_a_stale_configuration_revision() {
 #[test]
 fn terminal_enable_checks_required_service_providers() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let missing = service_package(
         &root,

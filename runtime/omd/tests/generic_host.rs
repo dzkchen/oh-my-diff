@@ -28,6 +28,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
 
+#[path = "support/files.rs"]
+mod files;
+use files::link_folder;
+
 struct TestAuthority {
     repository: PathBuf,
     read_denied: Vec<PathBuf>,
@@ -73,7 +77,7 @@ impl Authority for TestAuthority {
 
 fn setup() -> (TempDir, PathBuf, PathBuf, TestAuthority) {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let repository = root.join("repo");
     let data = root.join("data");
     std::fs::create_dir_all(repository.join("src")).unwrap();
@@ -276,8 +280,31 @@ fn scoped_environment_snapshot_and_evidence_bind_values_without_disclosing_secre
 }
 
 fn exec_slot() -> std::sync::MutexGuard<'static, ()> {
-    EXEC.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    let slot = EXEC
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(windows)]
+    use_git_tools();
+    slot
+}
+
+/// Puts the POSIX programs that Git for Windows installs on `PATH`, so these tests run the same scripts there.
+#[cfg(windows)]
+fn use_git_tools() {
+    let path = std::env::var_os("PATH").unwrap();
+    let git = std::env::split_paths(&path)
+        .find(|folder| folder.join("git.exe").is_file())
+        .expect("Git for Windows is on PATH");
+    let tools = git
+        .ancestors()
+        .map(|folder| folder.join("usr").join("bin"))
+        .find(|folder| folder.join("sh.exe").is_file())
+        .expect("Git for Windows has its tools");
+    if std::env::split_paths(&path).all(|folder| folder != tools) {
+        let folders = std::iter::once(tools).chain(std::env::split_paths(&path));
+        // SAFETY: only the holder of the slot reads or changes the variable.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(folders).unwrap()) };
+    }
 }
 
 fn owner() -> PolicyOwner {
@@ -475,9 +502,52 @@ fn exec_output_pages_a_multibyte_artifact_without_splitting_characters() {
     );
 }
 
+/// Runs `attempt` while one byte of a file is changed and its stamp isn't.
+#[cfg(unix)]
+fn with_changed_byte<T>(file: &std::fs::File, attempt: impl FnOnce() -> T) -> T {
+    use std::os::fd::AsRawFd;
+    let map = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            100_000,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(map, libc::MAP_FAILED);
+    unsafe { *map.cast::<u8>().add(2) = 0x80 };
+    let result = attempt();
+    unsafe { libc::munmap(map, 100_000) };
+    result
+}
+
+#[cfg(windows)]
+fn with_changed_byte<T>(file: &std::fs::File, attempt: impl FnOnce() -> T) -> T {
+    use std::os::windows::fs::FileExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let mut times = FILE_BASIC_INFO::default();
+    let size = size_of::<FILE_BASIC_INFO>() as u32;
+    // SAFETY: `times` is the structure this class reads and writes.
+    unsafe {
+        let info = (&raw mut times).cast();
+        assert_ne!(
+            GetFileInformationByHandleEx(file.as_raw_handle(), FileBasicInfo, info, size),
+            0
+        );
+        assert_eq!(file.seek_write(&[0x80], 2).unwrap(), 1);
+        assert_ne!(
+            SetFileInformationByHandle(file.as_raw_handle(), FileBasicInfo, info, size),
+            0
+        );
+    }
+    attempt()
+}
+
 #[test]
 fn exec_output_page_rejects_bytes_changed_without_a_new_file_stamp() {
-    use std::os::fd::AsRawFd;
     let _exec = exec_slot();
     let (_temp, repository, data, authority) = setup();
     let active = || true;
@@ -518,26 +588,13 @@ fn exec_output_page_rejects_bytes_changed_without_a_new_file_stamp() {
         .write(true)
         .open(&path)
         .unwrap();
-    let map = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            100_000,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_SHARED,
-            file.as_raw_fd(),
-            0,
-        )
-    };
-    assert_ne!(map, libc::MAP_FAILED);
-    unsafe { *map.cast::<u8>().add(2) = 0x80 };
-    let tampered = (page(2), page(0), page(70_000));
-    unsafe { libc::munmap(map, 100_000) };
+    let tampered = with_changed_byte(&file, || (page(2), page(0), page(70_000)));
     assert_eq!(tampered.0.unwrap_err(), "exec_output_integrity_failed");
     assert_eq!(tampered.1.unwrap_err(), "exec_output_integrity_failed");
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     assert_eq!(tampered.2.unwrap()["text"], "0000");
     // Linux stamps shared-mapping writes with a new ctime, so every page is re-verified.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     assert_eq!(tampered.2.unwrap_err(), "exec_output_integrity_failed");
 }
 
@@ -772,6 +829,7 @@ fn workspace_access_checks_named_paths_and_guarded_write_authority() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn exec_run_admits_only_inherited_user_sockets() {
     let _exec = exec_slot();
@@ -784,7 +842,9 @@ fn exec_run_admits_only_inherited_user_sockets() {
         active: &active,
         record_changes: false,
     };
-    let socket = temp.path().canonicalize().unwrap().join("integration.sock");
+    let socket = codex_omd::canonical(temp.path())
+        .unwrap()
+        .join("integration.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
     let inside = repository.join("integration.sock");
     let _inside = std::os::unix::net::UnixListener::bind(&inside).unwrap();
@@ -865,8 +925,14 @@ fn exec_run_bounds_program_environment_output_time_and_authority() {
         )
         .unwrap();
     let stdout = result["stdout"].as_str().unwrap();
+    #[cfg(unix)]
     assert!(
         stdout.starts_with(&format!("value|{}|", repository.join("src").display())),
+        "{stdout}"
+    );
+    #[cfg(windows)]
+    assert!(
+        stdout.starts_with("value|") && stdout.contains("/src|"),
         "{stdout}"
     );
     assert!(!stdout.ends_with(&repository.display().to_string()));
@@ -1017,8 +1083,8 @@ fn workspace_stat_hash_reads_contained_regular_files_only() {
     };
     let capabilities = strings(&["fs.read"]);
     let reader = caller(&capabilities, &[], Origin::Tool);
-    std::os::unix::fs::symlink("README.md", repository.join("link.md")).unwrap();
-    std::os::unix::fs::symlink(&data, repository.join("outside")).unwrap();
+    link_folder(Path::new("README.md"), &repository.join("link.md"));
+    link_folder(&data, &repository.join("outside"));
     let stat = host
         .call(
             &reader,
@@ -1809,7 +1875,7 @@ fn error_of(host: &ModHost, id: &str) -> String {
 #[test]
 fn current_api_packages_use_authority_classes_builtins_contracts_and_adapters() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let accepted = package(
         &root,
@@ -1951,7 +2017,7 @@ fn current_api_packages_use_authority_classes_builtins_contracts_and_adapters() 
 #[test]
 fn registration_primitives_need_their_capability_and_withdraw_on_disable_or_with_no_mods() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let empty = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
     assert!(empty.builtin_controls().is_empty());
@@ -2080,16 +2146,18 @@ fn contract_select_writes_the_user_selection_and_needs_the_plan_confirmation_to_
 
 #[test]
 fn unrestricted_programs_never_resolve_inside_the_repository() {
-    use std::os::unix::fs::PermissionsExt;
     let _exec = exec_slot();
     let (temp, repository, _data, _authority) = setup();
-    let outside = temp.path().canonicalize().unwrap().join("outside");
-    let planted = repository.join("bin/omd-fixture-tool");
-    let system = outside.join("omd-fixture-tool");
+    let outside = codex_omd::canonical(temp.path()).unwrap().join("outside");
+    let file = format!("omd-fixture-tool{}", std::env::consts::EXE_SUFFIX);
+    let planted = repository.join("bin").join(&file);
+    let system = outside.join(&file);
     for program in [&planted, &system] {
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(program, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
     }
     let path = std::env::var_os("PATH").unwrap();
     let directories = [repository.join("bin"), outside];
@@ -2121,6 +2189,7 @@ fn unrestricted_programs_never_resolve_inside_the_repository() {
     assert_eq!(listed.unwrap(), planted);
 }
 
+#[cfg(unix)]
 #[test]
 fn exec_children_lead_their_own_session_without_the_terminal() {
     let _exec = exec_slot();
@@ -2159,7 +2228,7 @@ fn exec_children_lead_their_own_session_without_the_terminal() {
 fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
     let _exec = exec_slot();
     let (temp, repository, data, authority) = setup();
-    let outside = temp.path().canonicalize().unwrap().join("outside");
+    let outside = codex_omd::canonical(temp.path()).unwrap().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("dummy-secret"), "isolated dummy secret\n").unwrap();
     let active = || true;
@@ -2180,7 +2249,8 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         ..caller(&capabilities, &[], Origin::Tool)
     };
     let trust = |access: &codex_omd::ModOsAccess, name: &str| {
-        let program = codex_omd::host::unrestricted_program(access, name, &repository).unwrap();
+        let program = codex_omd::host::unrestricted_program(access, name, &repository)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
         let hash = codex_omd::host::program_hash(&program).unwrap();
         codex_omd::program_trust::pin(&data, granted.id, &program, &hash).unwrap();
     };
@@ -2206,7 +2276,8 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         )
         .unwrap();
     let environment = environment["stdout"].as_str().unwrap();
-    assert!(environment.contains(&format!("HOME={}", std::env::var("HOME").unwrap())));
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    assert!(environment.contains(&format!("{home}={}", std::env::var(home).unwrap())));
     assert!(!environment.contains("CODEX_HOME=") && !environment.contains("OPENAI_API_KEY="));
     let refused = |caller: &Caller<'_>, arguments: Value| {
         host.call(caller, "exec.run", arguments).unwrap_err()
@@ -2236,11 +2307,17 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         programs: strings(&["*"]),
         network: false,
     };
+    #[cfg(unix)]
     trust(&offline, "/usr/bin/nc");
     let offline = Caller {
         os_access: Some(&offline),
         ..caller(&capabilities, &[], Origin::Tool)
     };
+    let read = json!({"program": "cat", "argv": [outside.join("dummy-secret")], "sandbox": "none"});
+    if cfg!(windows) {
+        assert_eq!(refused(&offline, read), "exec_sandbox_unavailable");
+        return;
+    }
     let fetched = host
         .call(
             &offline,
@@ -2253,12 +2330,7 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         "os_access.network false denies IP networking"
     );
     assert_eq!(
-        host.call(
-            &offline,
-            "exec.run",
-            json!({"program": "cat", "argv": [outside.join("dummy-secret")], "sandbox": "none"})
-        )
-        .unwrap()["stdout"],
+        host.call(&offline, "exec.run", read).unwrap()["stdout"],
         "isolated dummy secret\n",
         "denying the network still leaves user-readable files exposed"
     );
@@ -2268,7 +2340,7 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
 #[test]
 fn external_roots_keep_canonical_paths_expected_versions_and_grant_scope() {
     let (temp, repository, data, mut authority) = setup();
-    let outside = temp.path().canonicalize().unwrap().join("outside");
+    let outside = codex_omd::canonical(temp.path()).unwrap().join("outside");
     let notes = outside.join("notes");
     let readonly = outside.join("readonly");
     let shared = outside.join("shared");
@@ -2278,8 +2350,8 @@ fn external_roots_keep_canonical_paths_expected_versions_and_grant_scope() {
     std::fs::create_dir_all(&readonly).unwrap();
     std::fs::write(notes.join("a.md"), "a\n").unwrap();
     std::fs::write(readonly.join("r.md"), "r\n").unwrap();
-    std::os::unix::fs::symlink(&repository, notes.join("escape")).unwrap();
-    std::os::unix::fs::symlink(&notes, outside.join("linked")).unwrap();
+    link_folder(&repository, &notes.join("escape"));
+    link_folder(&notes, &outside.join("linked"));
     let path = |path: &Path| path.to_str().unwrap().to_owned();
     let access = codex_omd::ModFsAccess {
         roots: [

@@ -2,7 +2,7 @@ use super::*;
 
 fn profiles() -> (tempfile::TempDir, CredentialProfiles) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let profiles = CredentialProfiles::open(&root).unwrap();
     (temp, profiles)
 }
@@ -25,9 +25,10 @@ fn profiles_get_private_homes_and_one_default() {
     );
     assert_eq!(key.destination(), Some("https://openrouter.ai"));
     let home = profiles.home(&key.id).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     assert_eq!(
-        fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&home).unwrap().permissions())
+            & 0o777,
         0o700
     );
     assert_ne!(home, profiles.home(&work.id).unwrap());
@@ -172,7 +173,8 @@ fn secrets_are_origin_bound_and_readable_only_by_their_owner() {
 
 #[test]
 fn credential_files_are_replaced_privately_and_atomically() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::test_files::link_folder;
+    use crate::test_files::set_writable;
     let (_temp, profiles) = profiles();
     let secret = profiles
         .create_secret("site", "https://example.com", "vault")
@@ -203,9 +205,9 @@ fn credential_files_are_replaced_privately_and_atomically() {
         let read = || profiles.secret(id, origin, owner).unwrap().token;
         let home = profiles.root.join(id);
         store(&tokens[0]).unwrap();
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
+        set_writable(&home, false);
         let staged = store(&tokens[1]);
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        set_writable(&home, true);
         assert!(staged.is_err());
         assert_eq!(read(), tokens[0]);
         assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
@@ -226,12 +228,15 @@ fn credential_files_are_replaced_privately_and_atomically() {
             assert!(reader.join().unwrap() > 0);
         });
         let path = home.join(file);
+        #[cfg(unix)]
         assert_eq!(
-            fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(
+                &fs::symlink_metadata(&path).unwrap().permissions()
+            ) & 0o777,
             0o600
         );
         fs::remove_file(&path).unwrap();
-        std::os::unix::fs::symlink(home.join("elsewhere"), &path).unwrap();
+        link_folder(&home.join("elsewhere"), &path);
         assert!(store(&tokens[0]).is_err());
         assert!(fs::symlink_metadata(home.join("elsewhere")).is_err());
     }

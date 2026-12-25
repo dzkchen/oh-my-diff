@@ -6,8 +6,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -54,13 +52,6 @@ pub struct Peers {
     sent: Mutex<BTreeMap<String, Sent>>,
 }
 
-fn private_directory(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-}
-
 /// Opens each complete `.json` entry before removing it; a failure keeps it queued and ends the pass with what was taken.
 fn drain<T>(
     directory: &Path,
@@ -99,13 +90,9 @@ impl Peers {
             return Err(failure("peer_session_invalid"));
         }
         let root = store.join("peers");
-        private_directory(&root.join("sessions"))?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(root.join("sessions").join(format!("{session}.lock")))?;
+        crate::platform::private_dir(&root.join("sessions"), true)?;
+        let lock =
+            crate::platform::open_lock(&root.join("sessions").join(format!("{session}.lock")))?;
         lock.try_lock()
             .map_err(|_| failure("peer_session_already_registered"))?;
         Ok(Self {
@@ -230,7 +217,7 @@ impl Peers {
                 "package": from.package, "sha256": from.sha256},
             "to": {"session": to, "package": package}, "correlation": correlation, "data": data,
             "sent_at_ms": sent_at_ms, "expires_at_ms": sent_at_ms + ttl_ms});
-        private_directory(&inbox)?;
+        crate::platform::private_dir(&inbox, true)?;
         write_json(&inbox.join(format!("{id}.json")), &message)?;
         if let Ok(mut sent) = self.sent.lock() {
             sent.insert(
@@ -304,7 +291,7 @@ impl Peers {
             "by": {"session": self.session, "package": message["to"]["package"]},
             "correlation": message["correlation"]});
         let receipts = self.root.join("receipts").join(sender);
-        private_directory(&receipts)?;
+        crate::platform::private_dir(&receipts, true)?;
         write_json(&receipts.join(format!("{id}.json")), &receipt)
     }
 

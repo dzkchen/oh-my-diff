@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
+#[path = "support/files.rs"]
+mod files;
+
 fn record(path: &Path, repo: &Path, id: &str, memory: &str) {
     let rows = [
         json!({"type":"session_meta","payload":{"id":id,"session_id":"task-a","cwd":repo,"timestamp":"2026-09-26T12:00:00Z","memory_mode":memory}}),
@@ -24,7 +27,7 @@ fn record(path: &Path, repo: &Path, id: &str, memory: &str) {
 
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let repo = root.join("repo");
     let sessions = root.join("sessions");
     fs::create_dir(&repo).unwrap();
@@ -217,7 +220,7 @@ fn bounds_symlinks_and_changed_turn_scope_fail_closed() {
     let (_temp, repo, sessions) = fixture();
     let outside = repo.join("outside.jsonl");
     record(&outside, &repo, "external-session", "enabled");
-    std::os::unix::fs::symlink(&outside, sessions.join("link.jsonl")).unwrap();
+    files::link_folder(&outside, &sessions.join("link.jsonl"));
     let index = SessionIndex {
         database: None,
         root: &sessions,
@@ -262,7 +265,7 @@ fn bounds_symlinks_and_changed_turn_scope_fail_closed() {
 }
 
 #[test]
-fn later_metadata_and_state_database_opt_out_override_earlier_records() {
+fn later_metadata_opt_out_overrides_earlier_records() {
     let (_temp, repo, sessions) = fixture();
     let path = sessions.join("a.jsonl");
     record(&path, &repo, "session-a", "enabled");
@@ -273,7 +276,6 @@ fn later_metadata_and_state_database_opt_out_override_earlier_records() {
         enabled: true,
         tools: true,
     };
-    let old = index.call("sessions.list", json!({}), || true).unwrap()["sessions"][0].clone();
     let before = fs::read_to_string(&path).unwrap();
     let mut meta: Value = serde_json::from_str(before.lines().next().unwrap()).unwrap();
     meta["payload"]["memory_mode"] = json!("disabled");
@@ -282,7 +284,21 @@ fn later_metadata_and_state_database_opt_out_override_earlier_records() {
         index.call("sessions.list", json!({}), || true).unwrap()["sessions"],
         json!([])
     );
-    fs::write(&path, &before).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn state_database_opt_out_overrides_the_record() {
+    let (_temp, repo, sessions) = fixture();
+    record(&sessions.join("a.jsonl"), &repo, "session-a", "enabled");
+    let index = SessionIndex {
+        database: None,
+        root: &sessions,
+        repository: &repo,
+        enabled: true,
+        tools: true,
+    };
+    let old = index.call("sessions.list", json!({}), || true).unwrap()["sessions"][0].clone();
     let sqlite = sessions.parent().unwrap().join("separate-state");
     fs::create_dir(&sqlite).unwrap();
     let db = sqlite.join("state_5.sqlite");
@@ -387,7 +403,7 @@ fn projection_truncation_requires_an_extra_visible_record() {
         "payload": {"type": "message", "role": "assistant", "channel": "analysis", "content": [{"type": "output_text", "text": "hidden"}]}
     });
     let alias = repo.with_file_name("alias");
-    std::os::unix::fs::symlink(&sessions, &alias).unwrap();
+    files::link_folder(&sessions, &alias);
     let outside = json!({"type":"turn_context","payload":{"turn_id":"outside","cwd":alias}});
     let hidden_context = json!({"type":"turn_context","payload":{"turn_id":"hidden","cwd":repo}});
     for (id, additional, truncated) in
@@ -417,8 +433,8 @@ fn projection_truncation_requires_an_extra_visible_record() {
         };
         assert_eq!(read()["projection_truncated"], truncated, "{id}");
         if !truncated {
-            fs::remove_file(&alias).unwrap();
-            std::os::unix::fs::symlink(&repo, &alias).unwrap();
+            files::unlink_folder(&alias);
+            files::link_folder(&repo, &alias);
             assert_eq!(read()["projection_truncated"], true);
         }
     }

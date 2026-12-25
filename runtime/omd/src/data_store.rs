@@ -5,8 +5,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -93,15 +91,15 @@ fn remember(path: &Path, stamp: crate::FileStamp, bytes: usize, document: &Arc<D
 }
 
 fn load(path: &Path) -> io::Result<Arc<Document>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() && metadata.len() <= SCOPE_BYTES as u64 => metadata,
+    let status = match crate::FileStatus::at(path) {
+        Ok(status) if status.is_file() && status.size() <= SCOPE_BYTES as u64 => status,
         Ok(_) => return Err(failure("store_document_invalid")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Arc::new(Document::empty()));
         }
         Err(error) => return Err(error),
     };
-    let stamp = crate::file_stamp(&metadata);
+    let stamp = status.stamp;
     if let Some(cached) = DOCUMENTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -115,19 +113,12 @@ fn load(path: &Path) -> io::Result<Arc<Document>> {
         return Err(failure("store_schema_unsupported"));
     }
     let document = Arc::new(document);
-    remember(path, stamp, metadata.len() as usize, &document);
+    remember(path, stamp, status.size() as usize, &document);
     Ok(document)
 }
 
 fn open_lock(directory: &Path) -> io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(directory.join(".store.lock"))
+    crate::platform::open_lock(&directory.join(".store.lock"))
 }
 
 fn existing_directory(root: &Path, components: &[&str]) -> io::Result<Option<PathBuf>> {
@@ -253,17 +244,14 @@ pub fn prune_thread_directories(directory: &Path, keep: impl Fn(&str) -> bool) {
 }
 
 fn thread_directory(root: &Path, thread: &str) -> io::Result<PathBuf> {
-    if !crate::resource_data::token(thread) || root.canonicalize()? != root {
+    if !crate::resource_data::token(thread) || crate::canonical(root)? != root {
         return Err(failure("store_thread_invalid"));
     }
     Ok(root.join("data").join("threads").join(thread))
 }
 
 fn copy_regular_tree(from: &Path, to: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(to)?;
+    crate::platform::private_dir(to, true)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -290,17 +278,10 @@ pub fn fork_thread_data(root: &Path, from: &str, to: &str) -> io::Result<bool> {
             let threads = target
                 .parent()
                 .ok_or_else(|| failure("store_thread_invalid"))?;
-            let stage = tempfile::Builder::new()
-                .prefix(".fork-")
-                .tempdir_in(threads)?;
+            let stage = crate::platform::private_tempdir(".fork-", threads)?;
             copy_regular_tree(&source, stage.path())?;
             // A writer may create the target directory meanwhile; an exclusive rename never replaces even an empty one.
-            crate::workspace::rename_exclusive(
-                rustix::fs::CWD,
-                stage.path(),
-                rustix::fs::CWD,
-                target.as_path(),
-            )?;
+            crate::platform::rename_new(stage.path(), &target)?;
             let _ = stage.keep();
             Ok(true)
         }
@@ -348,7 +329,7 @@ impl DataStore<'_> {
         };
         if !crate::resource_data::token(self.owner)
             || !(scope != "repository" || crate::is_sha256_hex(self.repository_key))
-            || self.root.canonicalize()? != self.root
+            || crate::canonical(self.root)? != self.root
         {
             return Err(failure("store_root_invalid"));
         }
@@ -392,7 +373,7 @@ impl DataStore<'_> {
             return Err(failure("store_quota"));
         }
         crate::fsio::write_bytes(&path, &bytes, crate::fsio::Durability::Ordered)?;
-        let stamp = crate::file_stamp(&fs::symlink_metadata(&path)?);
+        let stamp = crate::file_stamp(&path)?;
         remember(&path, stamp, bytes.len(), &document);
         Ok(value)
     }

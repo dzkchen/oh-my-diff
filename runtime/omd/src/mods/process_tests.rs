@@ -1,20 +1,28 @@
 use super::WARM;
 use super::evaluate_warm;
-use super::sandboxed;
 use serde_json::json;
 #[cfg(target_os = "macos")]
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Stdio;
 use std::time::Duration;
 
 const BUDGET: Duration = Duration::from_secs(2);
 use super::exclusive_pools;
 
+#[cfg(unix)]
+fn file(pipe: std::io::PipeReader) -> std::fs::File {
+    std::os::fd::OwnedFd::from(pipe).into()
+}
+
+#[cfg(windows)]
+fn file(pipe: std::io::PipeReader) -> std::fs::File {
+    std::os::windows::io::OwnedHandle::from(pipe).into()
+}
+
 #[test]
 fn teardown_joins_both_readers_with_writers_still_open() {
     use std::io::Write;
-    use std::os::fd::OwnedFd;
-    use std::os::unix::net::UnixStream;
     use std::sync::mpsc;
 
     for (completed, hold_stdout, hold_stderr) in [
@@ -24,14 +32,12 @@ fn teardown_joins_both_readers_with_writers_still_open() {
     ] {
         let (stdout, mut stdout_writer) = std::io::pipe().unwrap();
         let (stderr, mut stderr_writer) = std::io::pipe().unwrap();
-        let (wake, shutdown) = UnixStream::pair().unwrap();
-        let duplicate_shutdown = shutdown.try_clone().unwrap();
-        let output = super::RunnerOutput::new(
-            OwnedFd::from(stdout).into(),
-            OwnedFd::from(stderr).into(),
-            wake,
-            shutdown,
-        );
+        let interrupt = super::Interrupt::new().unwrap();
+        #[cfg(unix)]
+        let duplicate_shutdown = interrupt.shutdown.try_clone().unwrap();
+        #[cfg(windows)]
+        let duplicate_shutdown = ();
+        let output = super::RunnerOutput::new(file(stdout), file(stderr), interrupt);
         if completed {
             stdout_writer.write_all(b"result\n").unwrap();
             assert_eq!(output.lines.recv_timeout(BUDGET).unwrap(), b"result\n");
@@ -59,7 +65,7 @@ fn concurrent_inspections_keep_admitted_runners_for_the_first_callback() {
     use crate::ModStore;
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let ids = ["first", "second", "third", "fourth", "rejected"];
     for id in ids {
@@ -255,8 +261,7 @@ fn watchdog_kill(key: &str) {
         .child
         .id();
     let mut tracked = super::TRACKED.lock().unwrap();
-    // SAFETY: the pooled runner is an unreaped child of this process.
-    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    super::terminate(pid);
     tracked.get_mut(&pid).unwrap().0 = true;
     drop(tracked);
     std::thread::sleep(Duration::from_millis(100));
@@ -434,6 +439,32 @@ fn a_host_call_batch_is_one_exchange_answered_in_order() {
     assert_eq!(reply["calls"].as_array().map(Vec::len), Some(3));
 }
 
+#[cfg(windows)]
+#[test]
+fn runner_over_memory_limit_reports_out_of_memory() {
+    let _pools = exclusive_pools();
+    for fill in [
+        "for (let i = 0; i < 700; i++) kept.push(new Uint8Array(1 << 20).fill(1));",
+        "for (let i = 0; i < 2048; i++) { try { kept.push(new Uint8Array(1 << 20).fill(1)); } catch {} }",
+        "for (;;) kept.push({ index: kept.length, text: String(kept.length) });",
+    ] {
+        let request = json!({"source":format!("export default api => api.command('fill', () => {{ const kept = []; {fill} return kept.length; }});"),
+            "filename":"/fixture/memory/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
+            "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
+            "state":null,"settings":{},"event":"command","name":"fill","reuse":false,"hook_budget_ms":10_000,"payload":null});
+        let error = super::evaluate(
+            &request,
+            None,
+            Duration::from_secs(10),
+            &|| true,
+            &mut |_| unreachable!(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("mod_out_of_memory:"), "{fill}: {error}");
+    }
+}
+
 #[test]
 fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
     let _pools = exclusive_pools();
@@ -568,7 +599,7 @@ fn os_sandbox_denies_host_files_network_and_children() {
         .arg("30")
         .spawn()
         .unwrap();
-    let mut command = sandboxed(&super::runner_path().unwrap()).unwrap();
+    let mut command = crate::platform::confined(&super::runner_path().unwrap()).unwrap();
     let output = command
         .env(
             "OMD_RUNNER_PROBE",
@@ -626,7 +657,7 @@ fn os_sandbox_denies_host_files_network_and_children() {
             .unwrap();
         String::from_utf8_lossy(&result.stdout).into_owned()
     };
-    let output = probe(sandboxed(Path::new("/bin/bash")).unwrap());
+    let output = probe(crate::platform::confined(Path::new("/bin/bash")).unwrap());
     let denied = format!("{}: Operation not permitted", secret.display());
     assert!(output.starts_with("started\n"), "{output}");
     assert_eq!(output.matches(&denied).count(), 2, "{output}");

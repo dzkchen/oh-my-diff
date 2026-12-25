@@ -252,7 +252,7 @@ impl std::ops::Index<&str> for Request<'_> {
 }
 
 fn metadata(loaded: &Loaded) -> Result<(Value, String, [u8; 32])> {
-    let mut request = json!({"source": loaded.source.as_ref(), "filename": loaded.selection.path.join(&loaded.package.entrypoint),
+    let mut request = json!({"source": loaded.source.as_ref(), "filename": crate::platform::module_name(&loaded.selection.path.join(&loaded.package.entrypoint)),
         "api": MOD_API_VERSION,
         "assets": loaded.assets.as_ref(),
         "entrypoint": loaded.package.entrypoint,

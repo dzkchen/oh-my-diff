@@ -5,7 +5,7 @@ use std::fs;
 #[test]
 fn immutable_resources_bind_owner_repository_thread_generation_and_bytes() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let binding = ResourceBinding {
         repository: codex_omd::sha256_hex(b"repo"),
         owner: "fixture".into(),

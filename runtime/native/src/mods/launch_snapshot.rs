@@ -57,8 +57,8 @@ pub(super) fn capture(root: &Path) -> Result<Tree, String> {
                     .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
                     .open(&path)
                     .map_err(|error| error.to_string())?;
-                let metadata = file.metadata().map_err(|error| error.to_string())?;
-                if !metadata.is_file() {
+                let status = codex_omd::FileStatus::of(&file).map_err(|error| error.to_string())?;
+                if !status.is_file() {
                     return Err("service_dependency_type_invalid".into());
                 }
                 (&file)
@@ -69,11 +69,9 @@ pub(super) fn capture(root: &Path) -> Result<Tree, String> {
                 if bytes.len() > 64 * 1024 * 1024 || total > 128 * 1024 * 1024 {
                     return Err("service_source_limit".into());
                 }
-                let stamp = codex_omd::file_stamp(&metadata);
-                tree.stable &= file
-                    .metadata()
-                    .is_ok_and(|after| codex_omd::file_stamp(&after) == stamp);
-                tree.stamps.insert(path.clone(), stamp);
+                tree.stable &=
+                    codex_omd::FileStatus::of(&file).is_ok_and(|after| after.stamp == status.stamp);
+                tree.stamps.insert(path.clone(), status.stamp);
                 tree.files.insert(path, bytes);
             } else {
                 return Err("service_dependency_type_invalid".into());

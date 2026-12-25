@@ -27,17 +27,8 @@ fn agent_writable(
     repository: &Path,
     writable: &dyn Fn(&Path) -> bool,
 ) -> bool {
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let temporary = [
-        "/tmp",
-        "/private/tmp",
-        "/var/folders",
-        "/private/var/folders",
-    ]
-    .map(PathBuf::from)
-    .into_iter()
-    .chain(std::env::var_os("TMPDIR").map(PathBuf::from))
-    .collect::<Vec<_>>();
+    let canonical = |path: &Path| crate::canonical(path).unwrap_or_else(|_| path.to_owned());
+    let temporary = crate::platform::temporary_roots();
     [program, target].into_iter().any(|program| {
         program.starts_with(repository)
             || program.starts_with(canonical(repository))
@@ -46,18 +37,9 @@ fn agent_writable(
                     && (program.starts_with(root) || program.starts_with(canonical(root)))
             })
             || writable(program)
-                && ![
-                    "/bin",
-                    "/sbin",
-                    "/usr/bin",
-                    "/usr/sbin",
-                    "/System",
-                    "/usr/local",
-                    "/opt/homebrew",
-                    "/home/linuxbrew/.linuxbrew",
-                ]
-                .iter()
-                .any(|root| program.starts_with(root))
+                && !crate::platform::system_roots()
+                    .iter()
+                    .any(|root| program.starts_with(root))
     })
 }
 
@@ -69,23 +51,15 @@ pub fn trusted(
     repository: &Path,
     writable: &dyn Fn(&Path) -> bool,
 ) -> bool {
-    let target = program
-        .canonicalize()
-        .unwrap_or_else(|_| program.to_owned());
+    let target = crate::canonical(program).unwrap_or_else(|_| program.to_owned());
     !agent_writable(program, &target, repository, writable)
         || pinned(store, owner, program).as_deref() == Some(hash)
 }
 
 pub fn pin(store: &Path, owner: &str, program: &Path, hash: &str) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("program_pin_failed: {error}");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(store.join("program-pins.lock"))
-        .map_err(failed)?;
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
-        .map_err(|error| failed(error.into()))?;
+    let lock = crate::platform::open_lock(&store.join("program-pins.lock")).map_err(failed)?;
+    lock.lock().map_err(failed)?;
     let path = pins_path(store);
     let mut pins = read_pins(&path).unwrap_or_else(|| json!({"pins": {}}));
     let programs = &mut pins["pins"][owner];
@@ -111,7 +85,13 @@ pub fn allow(
         .file_name()
         .and_then(|base| base.to_str())
         .unwrap_or(name);
-    if !access.allows(name, &program) && !access.allows(base, &program) {
+    let command = base
+        .strip_suffix(std::env::consts::EXE_SUFFIX)
+        .unwrap_or(base);
+    if ![name, base, command]
+        .iter()
+        .any(|name| access.allows(name, &program))
+    {
         return Err(format!("os_access_denied: {name}"));
     }
     let hash = crate::host::program_hash(&program)?;
@@ -235,20 +215,23 @@ mod tests {
             repository,
             &|path| path.starts_with("/Users/me/tools")
         ));
-        assert!(!agent_writable(
-            Path::new("/opt/homebrew/bin/tool"),
-            Path::new("/opt/homebrew/Cellar/tool/bin/tool"),
-            repository,
-            &|_| true
-        ));
+        for root in crate::platform::system_roots() {
+            assert!(!agent_writable(
+                &root.join("bin/tool"),
+                &root.join("Cellar/tool/bin/tool"),
+                repository,
+                &|_| true
+            ));
+        }
         assert!(!trusted("/Users/me/work/repo/bin/tool"));
-        assert!(!trusted("/private/tmp/tool"));
+        let temporary = std::env::temp_dir().join("tool");
+        assert!(!trusted(temporary.to_str().unwrap()));
         assert!(!trusted("/Users/me/tools/tool"));
         assert!(trusted("/Users/me/read-only/tool"));
         assert!(super::trusted(
             store.path(),
             "m",
-            Path::new("/opt/homebrew/bin/lazygit"),
+            &crate::platform::system_roots()[0].join("lazygit"),
             "aa",
             repository,
             &|_| true
@@ -263,26 +246,31 @@ mod tests {
             repository,
             &|_| true
         ));
-        pin(store.path(), "m", Path::new("/private/tmp/tool"), "aa").unwrap();
-        assert!(trusted("/private/tmp/tool"));
+        pin(store.path(), "m", &temporary, "aa").unwrap();
+        assert!(trusted(temporary.to_str().unwrap()));
     }
 
     #[test]
     fn allow_pins_the_resolved_program_hash() {
+        let [shell, other] = if cfg!(windows) {
+            ["cmd", "where"]
+        } else {
+            ["sh", "ls"]
+        };
         let store = tempfile::tempdir().unwrap();
         let access = crate::ModOsAccess {
-            programs: vec!["sh".to_owned()],
+            programs: vec![shell.to_owned()],
             network: false,
         };
-        let (program, hash) = allow(store.path(), "m", &access, "sh").unwrap();
+        let (program, hash) = allow(store.path(), "m", &access, shell).unwrap();
         assert_eq!(pinned(store.path(), "m", &program), Some(hash.clone()));
         assert_eq!(
             allow(store.path(), "m", &access, &program.to_string_lossy()),
             Ok((program, hash))
         );
         assert_eq!(
-            allow(store.path(), "m", &access, "ls"),
-            Err("os_access_denied: ls".to_owned())
+            allow(store.path(), "m", &access, other),
+            Err(format!("os_access_denied: {other}"))
         );
     }
 

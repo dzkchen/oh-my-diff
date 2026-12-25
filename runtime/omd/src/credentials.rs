@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const PROFILE_LIMIT: usize = 32;
@@ -122,7 +121,7 @@ pub fn origin(value: &str) -> bool {
 
 impl CredentialProfiles {
     pub fn open(store: &Path) -> io::Result<Self> {
-        if store.canonicalize()? != store {
+        if crate::canonical(store)? != store {
             return Err(failure("credential_root_invalid"));
         }
         let root =
@@ -135,14 +134,7 @@ impl CredentialProfiles {
         write: bool,
         change: impl FnOnce(&mut Index) -> io::Result<T>,
     ) -> io::Result<T> {
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(self.root.join(".profiles.lock"))?;
+        let lock = crate::platform::open_lock(&self.root.join(".profiles.lock"))?;
         lock.lock()?;
         let path = self.root.join("profiles.json");
         let mut index = match fs::read(&path) {
