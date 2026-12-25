@@ -444,6 +444,14 @@ impl Curve {
         }
     }
 
+    fn jwk_alg(self) -> &'static str {
+        match self {
+            Curve::P256 => "ES256",
+            Curve::P384 => "ES384",
+            Curve::P521 => "ES512",
+        }
+    }
+
     fn oid(self) -> &'static [u8] {
         match self {
             Curve::P256 => &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
@@ -1174,6 +1182,9 @@ fn import_ec<'a>(
             if jwk["kty"] != "EC" || jwk["crv"] != curve.name() {
                 return fail("DataError", "Invalid JWK kty or crv");
             }
+            if name == "ECDSA" && !jwk["alg"].is_null() && jwk["alg"] != curve.jwk_alg() {
+                return fail("DataError", "JWK alg does not match the curve");
+            }
             let mut public = vec![4];
             public.extend(padded(&from_base64url(&jwk["x"])?, curve.scalar()));
             public.extend(padded(&from_base64url(&jwk["y"])?, curve.scalar()));
@@ -1266,6 +1277,13 @@ fn import_okp<'a>(
             let jwk = jwk()?;
             if jwk["kty"] != "OKP" || jwk["crv"] != name {
                 return fail("DataError", "Invalid JWK kty or crv");
+            }
+            if curve == Okp::Ed25519
+                && !jwk["alg"].is_null()
+                && jwk["alg"] != "Ed25519"
+                && jwk["alg"] != "EdDSA"
+            {
+                return fail("DataError", "JWK alg does not match the algorithm");
             }
             let public = from_base64url(&jwk["x"])?;
             if jwk["d"].is_null() {

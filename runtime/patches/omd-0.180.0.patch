@@ -120595,10 +120595,10 @@ index 0000000000000000000000000000000000000000..cc3fc4ce146003349ea5227a4a9d5264
 +  }, serve, base, component: step };
 diff --git a/codex-rs/omd/runner/src/crypto.rs b/codex-rs/omd/runner/src/crypto.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b4a5a52b01f74bb66786210894be3d62e46dcc2
+index 0000000000000000000000000000000000000000..7bfa20a44a05cd217c081f670ecfa1d2c48fbb5b
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/crypto.rs
-@@ -0,0 +1,2146 @@
+@@ -0,0 +1,2164 @@
 +use crate::wipe;
 +use aws_lc_rs::aead;
 +use aws_lc_rs::agreement;
@@ -121042,6 +121042,14 @@ index 0000000000000000000000000000000000000000..6b4a5a52b01f74bb66786210894be3d6
 +            Curve::P256 => "P-256",
 +            Curve::P384 => "P-384",
 +            Curve::P521 => "P-521",
++        }
++    }
++
++    fn jwk_alg(self) -> &'static str {
++        match self {
++            Curve::P256 => "ES256",
++            Curve::P384 => "ES384",
++            Curve::P521 => "ES512",
 +        }
 +    }
 +
@@ -121775,6 +121783,9 @@ index 0000000000000000000000000000000000000000..6b4a5a52b01f74bb66786210894be3d6
 +            if jwk["kty"] != "EC" || jwk["crv"] != curve.name() {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if name == "ECDSA" && !jwk["alg"].is_null() && jwk["alg"] != curve.jwk_alg() {
++                return fail("DataError", "JWK alg does not match the curve");
++            }
 +            let mut public = vec![4];
 +            public.extend(padded(&from_base64url(&jwk["x"])?, curve.scalar()));
 +            public.extend(padded(&from_base64url(&jwk["y"])?, curve.scalar()));
@@ -121867,6 +121878,13 @@ index 0000000000000000000000000000000000000000..6b4a5a52b01f74bb66786210894be3d6
 +            let jwk = jwk()?;
 +            if jwk["kty"] != "OKP" || jwk["crv"] != name {
 +                return fail("DataError", "Invalid JWK kty or crv");
++            }
++            if curve == Okp::Ed25519
++                && !jwk["alg"].is_null()
++                && jwk["alg"] != "Ed25519"
++                && jwk["alg"] != "EdDSA"
++            {
++                return fail("DataError", "JWK alg does not match the algorithm");
 +            }
 +            let public = from_base64url(&jwk["x"])?;
 +            if jwk["d"].is_null() {

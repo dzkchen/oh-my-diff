@@ -233,6 +233,9 @@ test('importKey rejects unsupported RSA keys and JWKs that do not allow the requ
   const verify = [{ name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, ['verify']];
   const sign = [verify[0], ['sign']];
   const ecdh = [{ name: 'ECDH', namedCurve: 'P-256' }, ['deriveBits']];
+  const ecdsa = [{ name: 'ECDSA', namedCurve: 'P-256' }, ['sign']];
+  const edwards = jwk(generateKeyPairSync('ed25519').privateKey);
+  const montgomery = jwk(generateKeyPairSync('x25519').privateKey);
   const aes = [{ name: 'AES-GCM' }, ['encrypt']];
   const secret = { kty: 'oct', k: 'AAAAAAAAAAAAAAAAAAAAAA' };
   const cases = [
@@ -254,6 +257,13 @@ test('importKey rejects unsupported RSA keys and JWKs that do not allow the requ
     ['DataError', 'jwk', { kty: 'RSA', e: 'AQAB' }, ...verify],
     ['private', 'jwk', { ...ec, use: 'enc' }, ...ecdh],
     ['DataError', 'jwk', { ...ec, use: 'sig' }, ...ecdh],
+    ['private', 'jwk', { ...ec, alg: 'ES384' }, ...ecdh],
+    ['private', 'jwk', { ...ec, alg: 'ES256' }, ...ecdsa],
+    ['DataError', 'jwk', { ...ec, alg: 'ES384' }, ...ecdsa],
+    ['private', 'jwk', { ...edwards, alg: 'EdDSA' }, 'Ed25519', ['sign']],
+    ['private', 'jwk', { ...edwards, alg: 'Ed25519' }, 'Ed25519', ['sign']],
+    ['DataError', 'jwk', { ...edwards, alg: 'ES256' }, 'Ed25519', ['sign']],
+    ['private', 'jwk', { ...montgomery, alg: 'ES256' }, 'X25519', ['deriveBits']],
     ['secret', 'jwk', { ...secret, use: 'enc' }, ...aes],
     ['DataError', 'jwk', { ...secret, use: 'sig' }, ...aes],
   ];
