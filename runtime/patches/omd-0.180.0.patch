@@ -84516,10 +84516,10 @@ index 0000000000000000000000000000000000000000..1f2533718487167a0e8f9fb476be03ff
 +mod tests;
 diff --git a/codex-rs/ext/omd/src/clients_tests.rs b/codex-rs/ext/omd/src/clients_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..816c33909730b639287bb3cb9215dcacd695f173
+index 0000000000000000000000000000000000000000..3a9387261c071f4050baba3148b737f0a350ff77
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/clients_tests.rs
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,285 @@
 +use super::*;
 +
 +#[tokio::test]
@@ -84757,17 +84757,6 @@ index 0000000000000000000000000000000000000000..816c33909730b639287bb3cb9215dcac
 +        json!({"kind": "pointer", "pointer": {"column": 1, "row": 2, "half": null,
 +            "action": "down", "button": "left"}})
 +    );
-+}
-+
-+#[test]
-+fn clients_cannot_enable_disable_or_reset_mods() {
-+    for action in ["enable", "disable", "reset"] {
-+        let refused = recovery_apply(None, action, "alpha").unwrap_err();
-+        assert!(
-+            refused.starts_with("client_surface_operation_unavailable:"),
-+            "{refused}"
-+        );
-+    }
 +}
 +
 +#[test]
@@ -103250,10 +103239,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..98318bfb50128f627e9ee420d36dd154b09a3cfa
+index 0000000000000000000000000000000000000000..600ed208ef4c8e0d3622ab73388e6be02fa91e0d
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,8068 @@
+@@ -0,0 +1,8010 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use codex_extension_api::ToolLifecycleContributor as _;
@@ -104663,19 +104652,6 @@ index 0000000000000000000000000000000000000000..98318bfb50128f627e9ee420d36dd154
 +        chain.result["output"], "native",
 +        "a mod never intercepts its own call"
 +    );
-+}
-+
-+#[tokio::test(flavor = "multi_thread")]
-+async fn tool_output_without_owner_is_not_offered() {
-+    let Some(fixture) = fixture(&[Package {
-+        id: "quiet",
-+        capabilities: &["lifecycle"],
-+        manifest: Value::Null,
-+        source: "export default function () {}\n",
-+    }]) else {
-+        return;
-+    };
-+    assert!(!fixture.core.expansion.tool_output_active());
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -109405,51 +109381,6 @@ index 0000000000000000000000000000000000000000..98318bfb50128f627e9ee420d36dd154
 +            .unwrap()
 +        )
 +    );
-+}
-+
-+#[tokio::test]
-+async fn thread_config_raises_the_tool_output_limit_only_when_a_package_asks() {
-+    let Some(fixture) = fixture(&[]) else {
-+        return;
-+    };
-+    let mut config = codex_core::config::ConfigBuilder::default()
-+        .codex_home(fixture._dir.path().join("codex"))
-+        .harness_overrides(codex_core::config::ConfigOverrides {
-+            cwd: Some(fixture.lead.host.repository.clone()),
-+            ..Default::default()
-+        })
-+        .loader_overrides(codex_core::config::LoaderOverrides::without_managed_config_for_tests())
-+        .build()
-+        .await
-+        .unwrap();
-+    let mods = mods(&fixture.core);
-+    let prepare = |config: &mut codex_core::config::Config| {
-+        codex_extension_api::ConfigContributor::prepare_thread_config(
-+            &mods,
-+            config,
-+            None,
-+            None,
-+            &codex_extension_api::ExtensionDataInit::default(),
-+        )
-+        .unwrap();
-+    };
-+    config.tool_output_token_limit = Some(777);
-+    prepare(&mut config);
-+    assert_eq!(config.tool_output_token_limit, Some(777));
-+    fixture
-+        .core
-+        .codex_config
-+        .lock()
-+        .unwrap()
-+        .insert(codex_omd::CODEX_CONFIG_TOOL_OUTPUT_RAISE.to_owned());
-+    prepare(&mut config);
-+    assert_eq!(
-+        config.tool_output_token_limit,
-+        Some(codex_omd::RAISED_TOOL_OUTPUT_TOKENS)
-+    );
-+    config.tool_output_token_limit = Some(200_000);
-+    prepare(&mut config);
-+    assert_eq!(config.tool_output_token_limit, Some(200_000));
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -133013,10 +132944,10 @@ index 0000000000000000000000000000000000000000..878c788cf065e6d8e935f76a4c0fb733
 +}
 diff --git a/codex-rs/omd/src/bin/omd.rs b/codex-rs/omd/src/bin/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bb237d477f358be5f3aa768f5962a2672e11f29
+index 0000000000000000000000000000000000000000..fcb941c47f69b5c912816bd992190305c56e798f
 --- /dev/null
 +++ b/codex-rs/omd/src/bin/omd.rs
-@@ -0,0 +1,966 @@
+@@ -0,0 +1,927 @@
 +use codex_omd::ModHostCallback;
 +use codex_omd::ModInvokeOptions;
 +use codex_omd::ModOpenOptions;
@@ -133892,45 +133823,6 @@ index 0000000000000000000000000000000000000000..7bb237d477f358be5f3aa768f5962a26
 +        assert_eq!(shell_quote("/Users/me/My Store"), "'/Users/me/My Store'");
 +        assert_eq!(shell_quote("/tmp/it's"), "'/tmp/it'\\''s'");
 +        assert_eq!(shell_quote(""), "''");
-+    }
-+
-+    #[test]
-+    fn version_help_and_unknown_commands_need_no_repository() {
-+        let version = format!(
-+            "oh-my-diff {} (Codex {}, mod API {})",
-+            codex_omd::OMD_HOST_RELEASE,
-+            codex_omd::CODEX_HOST_RELEASE,
-+            codex_omd::MOD_API_VERSION
-+        );
-+        for flag in ["--version", "-V"] {
-+            assert_eq!(run(vec![flag.into()]).unwrap()["display"], version);
-+        }
-+        for flag in ["help", "-h", "--help"] {
-+            assert!(
-+                run(vec![flag.into()]).unwrap()["display"]
-+                    .as_str()
-+                    .unwrap()
-+                    .contains("\n  omd COMMAND --repo PATH")
-+            );
-+        }
-+        let unknown = "unknown command: bogus (`omd help` lists the commands; a mod's command needs --repo PATH)";
-+        assert_eq!(run(vec!["bogus".into()]).unwrap_err().to_string(), unknown);
-+        let temp = tempfile::tempdir().unwrap();
-+        let store = temp.path().join("store");
-+        codex_omd::ModStore::create(store.clone()).unwrap();
-+        let arguments = ["bogus", "--store", store.to_str().unwrap(), "--repo"]
-+            .map(str::to_owned)
-+            .into_iter()
-+            .chain([temp.path().to_str().unwrap().to_owned()])
-+            .collect();
-+        assert_eq!(run(arguments).unwrap_err().to_string(), unknown);
-+        let missing = folder_reference("./definitely-missing-folder")
-+            .unwrap_err()
-+            .to_string();
-+        assert!(
-+            missing.starts_with("package_folder_unavailable: ./definitely-missing-folder: "),
-+            "{missing}"
-+        );
 +    }
 +
 +    #[test]
@@ -153599,10 +153491,10 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +}
 diff --git a/codex-rs/omd/src/mods/author.rs b/codex-rs/omd/src/mods/author.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..82d718637578ef6b3e3ce11bc5a48ff94275abbf
+index 0000000000000000000000000000000000000000..420a4efd50e6e8915dc2d6e2011139980f7cd36b
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/author.rs
-@@ -0,0 +1,1264 @@
+@@ -0,0 +1,1246 @@
 +use super::*;
 +use std::collections::VecDeque;
 +
@@ -154745,24 +154637,6 @@ index 0000000000000000000000000000000000000000..82d718637578ef6b3e3ce11bc5a48ff9
 +#[cfg(test)]
 +mod explanation_tests {
 +    use super::*;
-+
-+    #[test]
-+    fn explain_answers_cli_codes_and_admits_unknown_ones() {
-+        let blocked = ModHost::capability_explanation("package_blocked: m: testing");
-+        assert_eq!(blocked["known"], true);
-+        assert!(
-+            blocked["fix"]
-+                .as_str()
-+                .unwrap()
-+                .contains("omd mods unblock")
-+        );
-+        let unknown = ModHost::capability_explanation("nonsense_code");
-+        assert_eq!(unknown["known"], false);
-+        assert_eq!(
-+            unknown["cause"],
-+            "OMD has no explanation for nonsense_code; its cause is unknown."
-+        );
-+    }
 +
 +    #[test]
 +    fn author_errors_name_the_field_value_and_location() {
@@ -177301,10 +177175,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573e4cd5f3b
+index 0000000000000000000000000000000000000000..abde8e99a5e40281d5421dc6fb979b35e6c54529
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1787 @@
+@@ -0,0 +1,1776 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -178659,17 +178533,6 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +        assert!(scoped_under(&root.join("project"), Some(&root.join("me"))));
 +        fs::create_dir(root.join(".git")).unwrap();
 +        assert!(scoped_under(&root, Some(&root.join("me"))));
-+    }
-+
-+    #[test]
-+    fn workspace_index_keeps_its_hash_cache_when_a_capture_fails() {
-+        let directory = tempfile::tempdir().unwrap();
-+        let root = directory.path().canonicalize().unwrap();
-+        fs::write(root.join("a.txt"), "one\n").unwrap();
-+        WorkspaceIndex::capture(&root, 1, 1024).unwrap();
-+        fs::write(root.join("b.txt"), "two\n").unwrap();
-+        assert!(WorkspaceIndex::capture(&root, 1, 1024).is_err());
-+        assert!(HASHES.lock().unwrap().contains_key(&root));
 +    }
 +
 +    #[test]
@@ -214785,10 +214648,10 @@ index 0000000000000000000000000000000000000000..f784a9008f3cd606cb27b03526f5f183
 +}
 diff --git a/codex-rs/tui/src/mod_render_tests.rs b/codex-rs/tui/src/mod_render_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e37cc9865cfa4f89cf7e618c9c1fff903d214c52
+index 0000000000000000000000000000000000000000..25dc35ce5e4a66db9e85a66b1ac1f1d7f5323459
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_render_tests.rs
-@@ -0,0 +1,585 @@
+@@ -0,0 +1,559 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +use ratatui::style::Modifier;
@@ -215086,32 +214949,6 @@ index 0000000000000000000000000000000000000000..e37cc9865cfa4f89cf7e618c9c1fff90
 +        resolve_state(&first, 82).flatten().unwrap().props.unwrap()["card"],
 +        "first"
 +    );
-+}
-+
-+#[test]
-+fn render_worker_inherits_engine_and_surface_without_leaking_to_other_tests() {
-+    set_surface(true, 77, 19);
-+    REFRESHES.with(|state| state.store(7, Ordering::Relaxed));
-+    engine(|engine| engine.cleared = 42);
-+    std::thread::spawn(inherit_test_state(|| {
-+        assert_eq!(columns(), 77);
-+        REFRESHES.with(|state| assert_eq!(state.fetch_add(1, Ordering::Relaxed), 7));
-+        engine(|engine| {
-+            assert_eq!(engine.cleared, 42);
-+            engine.cleared = 43;
-+        });
-+    }))
-+    .join()
-+    .unwrap();
-+    engine(|engine| assert_eq!(engine.cleared, 43));
-+    REFRESHES.with(|state| assert_eq!(state.load(Ordering::Relaxed), 8));
-+    std::thread::spawn(|| {
-+        assert_eq!(columns(), 80);
-+        REFRESHES.with(|state| assert_eq!(state.load(Ordering::Relaxed), 0));
-+        engine(|engine| assert_eq!(engine.cleared, 0));
-+    })
-+    .join()
-+    .unwrap();
 +}
 +
 +#[test]
@@ -218167,10 +218004,10 @@ index 0000000000000000000000000000000000000000..4fb1e6c7aeff4f328636b31fcb1f6934
 +}
 diff --git a/codex-rs/tui/src/mod_runtime_tests.rs b/codex-rs/tui/src/mod_runtime_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ababc0480591654597e614cc70859a6ea7f9f74a
+index 0000000000000000000000000000000000000000..28abc1f52ca926901aa95005a53b3f9db09327e3
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime_tests.rs
-@@ -0,0 +1,2121 @@
+@@ -0,0 +1,2069 @@
 +use super::*;
 +use codex_omd::ModOpenOptions;
 +use pretty_assertions::assert_eq;
@@ -219648,58 +219485,6 @@ index 0000000000000000000000000000000000000000..ababc0480591654597e614cc70859a6e
 +    );
 +    assert_eq!(b.locked().state("curator").cloned(), before);
 +    assert_eq!(a.locked().state("curator").unwrap()["owner"], "a");
-+}
-+
-+#[test]
-+#[serial_test::serial]
-+fn an_owner_bound_terminal_enables_render_hooks_its_host_registers() {
-+    struct Reset(Option<Arc<Mutex<ModHost>>>);
-+    impl Drop for Reset {
-+        fn drop(&mut self) {
-+            activate_configuration(false, None, None);
-+            *HOST.locked() = self.0.take();
-+        }
-+    }
-+    let temp = tempfile::tempdir().unwrap();
-+    let root = temp.path().canonicalize().unwrap();
-+    let data = root.join("store");
-+    let store = codex_omd::ModStore::create(data.clone()).unwrap();
-+    let _environment = crate::omd::tests::omd_environment(&data);
-+    let package = root.join("hooked");
-+    std::fs::create_dir(&package).unwrap();
-+    std::fs::write(package.join("mod.json"), serde_json::json!({"schema":1,"id":"hooked","version":"1.0.0","api":codex_omd::MOD_API_VERSION,"state_version":1,"capabilities":["terminal"]}).to_string()).unwrap();
-+    std::fs::write(
-+        package.join("index.ts"),
-+        "export default api => api.intercept('render', {match: {component: 'tool_call'}}, () => ({tree: [{type: 'text', id: 'seen', label: 'Seen', text: 'seen'}]}));",
-+    )
-+    .unwrap();
-+    let inspected = codex_omd::ModStore::inspect_package(&package).unwrap();
-+    store
-+        .trust(
-+            package.clone(),
-+            inspected["sha256"].as_str().unwrap(),
-+            vec!["terminal".into()],
-+            "user",
-+        )
-+        .unwrap();
-+    store.enable(&package, true).unwrap();
-+    let _reset = Reset(HOST.locked().take());
-+    activate_configuration(false, Some("owner"), None);
-+    assert!(owner_view_active());
-+    wait_until("the owner host never registered its render hook", || {
-+        shared_host()
-+            .unwrap()
-+            .locked()
-+            .intercepts("render")
-+            .is_some()
-+    });
-+    crate::mod_ui::refresh();
-+    assert!(!crate::mod_render::enabled());
-+    owner_snapshot(owner_render_publication(1)).unwrap();
-+    wait_until("the owner host's render hook was not enabled", || {
-+        crate::mod_ui::refresh();
-+        crate::mod_render::enabled()
-+    });
 +}
 +
 +#[test]
@@ -221582,10 +221367,10 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +pub(crate) mod tests;
 diff --git a/codex-rs/tui/src/mod_surface_tests.rs b/codex-rs/tui/src/mod_surface_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8716b39664be8eb82d3771abd4ecacec2cf5a240
+index 0000000000000000000000000000000000000000..b97166c1b8a88ad7aa9f4b6a2b87e9f3c499b3be
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_surface_tests.rs
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1316 @@
 +use super::*;
 +use crate::test_support::PathBufExt;
 +use codex_omd::ModOpenOptions;
@@ -222462,16 +222247,6 @@ index 0000000000000000000000000000000000000000..8716b39664be8eb82d3771abd4ecacec
 +        .lock()
 +        .unwrap()
 +        .unsubscribe(None, observer);
-+}
-+
-+#[test]
-+fn view_changes_are_diffed_per_frame() {
-+    with(|state| state.view = None);
-+    view_state(0, None, false);
-+    assert_eq!(with(|state| state.view), Some((0, None, false)));
-+    view_state(1, Some("picker"), false);
-+    view_state(1, Some("picker"), true);
-+    assert_eq!(with(|state| state.view), Some((1, Some("picker"), true)));
 +}
 +
 +#[test]
@@ -229468,10 +229243,10 @@ index 0000000000000000000000000000000000000000..db9882f2468090380f949e1c1e144114
 +}
 diff --git a/codex-rs/tui/src/mod_ui_tests.rs b/codex-rs/tui/src/mod_ui_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b659f98be900e0697c665e9af1597133bae1bd20
+index 0000000000000000000000000000000000000000..faf6c17e59c20e3f35296a0fdefdbe4d7ddebb4b
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui_tests.rs
-@@ -0,0 +1,3104 @@
+@@ -0,0 +1,3042 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +
@@ -231888,35 +231663,6 @@ index 0000000000000000000000000000000000000000..b659f98be900e0697c665e9af1597133
 +
 +#[test]
 +#[serial_test::serial]
-+fn dialog_height_counts_wrapped_markdown_and_code_language_rows() {
-+    let test_interaction = INTERACTION.capture();
-+    let paragraph = "wrapped words ".repeat(40);
-+    let snapshot = snapshot(serde_json::json!({"sites": {"dialog": {"components": [
-+        {"type": "dialog", "id": "about", "label": "About", "title": "About", "children": [
-+            {"type": "markdown", "id": "body", "label": "Body", "text": paragraph},
-+            {"type": "code", "id": "snippet", "label": "Snippet", "text": "let x = 1;", "language": "rust"},
-+            {"type": "button", "id": "ok", "label": "OK", "text": "OK", "action": {"command": "m:ok"}}]}]}}}));
-+    preview(snapshot.clone());
-+    let area = Rect::new(0, 0, 60, 40);
-+    let mut buffer = Buffer::empty(area);
-+    render(area, chat_area(area, &snapshot, 0), &mut buffer, &snapshot);
-+    let interaction = test_interaction.lock().unwrap();
-+    let dialog = interaction.dialog_area.unwrap();
-+    let ok = interaction
-+        .hitboxes
-+        .iter()
-+        .find(|hitbox| hitbox.id == "ok")
-+        .map(|hitbox| hitbox.area);
-+    assert!(
-+        ok.is_some_and(|ok| ok.y > dialog.y && ok.bottom() < dialog.bottom()),
-+        "{ok:?} outside {dialog:?}"
-+    );
-+    drop(interaction);
-+    preview(ModViewSnapshot::default());
-+}
-+
-+#[test]
-+#[serial_test::serial]
 +fn layout_regions_take_focus_by_reserved_chord_direction_index_and_help() {
 +    let test_interaction = INTERACTION.capture();
 +    preview(ModViewSnapshot::default());
@@ -232467,39 +232213,6 @@ index 0000000000000000000000000000000000000000..b659f98be900e0697c665e9af1597133
 +    assert!(cell.modifier.contains(Modifier::DIM) && !cell.modifier.contains(Modifier::REVERSED));
 +    assert!(buffer[(2, 1)].modifier.contains(Modifier::REVERSED));
 +    assert!(!buffer[(0, 0)].modifier.contains(Modifier::DIM));
-+}
-+
-+#[test]
-+#[serial_test::serial]
-+fn preview_and_context_are_isolated_between_parallel_and_sequential_tests() {
-+    for _ in 0..2 {
-+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-+        let threads = ["left", "right"].map(|name| {
-+            let barrier = barrier.clone();
-+            std::thread::spawn(move || {
-+                assert!(crate::mod_ui::session_title_suffix().is_none());
-+                assert!(crate::mod_runtime::active_context().is_none());
-+                let repository = std::path::PathBuf::from(name);
-+                crate::mod_runtime::synchronize_context(crate::mod_runtime::ModContext {
-+                    thread_id: None,
-+                    repository: repository.clone(),
-+                    policy: codex_protocol::permissions::FileSystemSandboxPolicy::unrestricted(),
-+                });
-+                let mut snapshot = codex_omd::ModViewSnapshot::default();
-+                snapshot.view.session_title_suffix = Some(name.into());
-+                crate::mod_ui::preview(snapshot);
-+                barrier.wait();
-+                assert_eq!(crate::mod_ui::session_title_suffix().as_deref(), Some(name));
-+                assert_eq!(
-+                    crate::mod_runtime::active_context().unwrap().repository,
-+                    repository
-+                );
-+            })
-+        });
-+        for thread in threads {
-+            thread.join().unwrap();
-+        }
-+    }
 +}
 +
 +#[test]

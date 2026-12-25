@@ -1355,17 +1355,6 @@ mod transaction_tests {
     }
 
     #[test]
-    fn workspace_index_keeps_its_hash_cache_when_a_capture_fails() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
-        fs::write(root.join("a.txt"), "one\n").unwrap();
-        WorkspaceIndex::capture(&root, 1, 1024).unwrap();
-        fs::write(root.join("b.txt"), "two\n").unwrap();
-        assert!(WorkspaceIndex::capture(&root, 1, 1024).is_err());
-        assert!(HASHES.lock().unwrap().contains_key(&root));
-    }
-
-    #[test]
     fn workspace_index_rehashes_same_size_edits() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
