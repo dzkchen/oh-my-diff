@@ -751,13 +751,13 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "5c95443123ce04c24d4f14c14a983ae99aa9e8099ee5ece8ef69851d0040a37d",
+        "index.ts": "be3a9f6a9e15382afa3e46af7f25949f48765b100556cdf69776d9d024a83bf3",
         "mod.json": "b451137eab0c994dc696f9c0b98a5a9431874ec97c5b8a235595ca53cbe21848",
         "segments.ts": "361e44264ff6788fa519ba62f5d45dfa5cc3e9b4b9dc2947cc2cc21bb4493cd6",
         "sources.ts": "c751a1a1867ffc88c0bd502e06b6f10e2c633d234d84ae96478a8e6da59f9413"
       },
       "id": "omd_statusline",
-      "package_sha256": "3b81ea3cb34dc8a4136ca8edfccdedd25a5446d736038502b4185c0ef54827e5",
+      "package_sha256": "59eccb4a0771784d7679971451050eb9ce8fcc902dfae28ba496af24cbedab07",
       "source": "mods/first-party/omd_statusline",
       "version": "1.0.2"
     },

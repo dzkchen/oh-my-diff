@@ -42951,7 +42951,7 @@ index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..27f60b6c4ad26bb9cb5ca0d4581b52a2
  uuid = { workspace = true }
  wiremock = { workspace = true }
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242bd69f2ae 100644
+index 3264dcf217a26edea15bf998aac3d1a685a5234e..e03cbc011fc8d1c9db306238f09a2f1347b94439 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
 @@ -253,6 +253,10 @@ mod link_hover;
@@ -43089,7 +43089,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
              tui.clipboard.advance(tui.frame_requester());
          }
          Ok(AppRunControl::Continue)
-@@ -1768,6 +1810,92 @@ impl App {
+@@ -1768,6 +1810,102 @@ impl App {
          protocol
      }
 
@@ -43105,6 +43105,13 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +            &self.app_event_tx,
 +            self.current_displayed_thread_id()
 +                .map(|thread| thread.to_string()),
++        );
++        let thread_changed = crate::mod_surface::set_session_threads(
++            self.current_displayed_thread_id()
++                .into_iter()
++                .chain(self.root_thread_id())
++                .map(|thread| thread.to_string())
++                .collect(),
 +        );
 +        self.chat_widget.run_held_mod_commands();
 +        let (depth, view_id) = self.chat_widget.mod_view_state();
@@ -43128,7 +43135,10 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +        }
 +        if crate::omd::disabled_surfaces_changed() {
 +            self.chat_widget.refresh_status_surfaces();
-+        } else if crate::mod_ui::notices_changed() || crate::mod_ui::status_segments_stale() {
++        } else if crate::mod_ui::notices_changed()
++            || crate::mod_ui::status_segments_stale()
++            || thread_changed
++        {
 +            self.chat_widget.refresh_status_line();
 +        }
 +    }
@@ -43182,7 +43192,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
      fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, screen_size: Size) -> Result<Rect> {
          self.render_chat_frame(tui, screen_size, /*preserve_pet*/ false)
      }
-@@ -1779,6 +1907,23 @@ impl App {
+@@ -1779,6 +1917,23 @@ impl App {
          preserve_pet: bool,
      ) -> Result<Rect> {
          self.chat_widget.begin_prompt_draw();
@@ -43206,7 +43216,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
          self.chat_widget
              .set_sparkle_terminal_focus(tui.is_terminal_focused());
-@@ -1802,12 +1947,21 @@ impl App {
+@@ -1802,12 +1957,21 @@ impl App {
              &mut self.agents_overview.rendered_full_screen,
              dashboard_visible,
          );
@@ -43230,7 +43240,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  < screen_size.height;
          if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
              self.schedule_immediate_resize_reflow(tui);
-@@ -1817,21 +1971,21 @@ impl App {
+@@ -1817,21 +1981,21 @@ impl App {
          self.chat_widget.begin_steer_hint_draw();
          let mut rendered_area = Rect::default();
          let mut welcome = None;
@@ -43260,7 +43270,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  if let Some((offer, gap)) = hint {
                      let mut row = gap.area.get();
                      row.width = row.width.min(self.chat_widget.history_wrap_width(width));
-@@ -1840,16 +1994,28 @@ impl App {
+@@ -1840,16 +2004,28 @@ impl App {
                  if let Some(previews) = &self.chat_widget.composer_images {
                      frame.image_placements = previews.placements.take();
                  }
@@ -43292,7 +43302,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.finish_steer_hint_draw();
          Ok(rendered_area)
      }
-@@ -1872,6 +2038,7 @@ impl App {
+@@ -1872,6 +2048,7 @@ impl App {
              Option<(model_welcome::Offer, &crate::bottom_pane::ComposerGap)>,
          ) -> T,
      ) -> T {
@@ -220504,10 +220514,10 @@ index 0000000000000000000000000000000000000000..ababc0480591654597e614cc70859a6e
 +}
 diff --git a/codex-rs/tui/src/mod_surface.rs b/codex-rs/tui/src/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec91167c36e595
+index 0000000000000000000000000000000000000000..eae725b4b1eff0303461aef1d4bddd063e177975
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_surface.rs
-@@ -0,0 +1,1282 @@
+@@ -0,0 +1,1308 @@
 +use crate::app_event::AppEvent;
 +use crate::app_event_sender::AppEventSender;
 +use crate::omd::LockExt;
@@ -220588,6 +220598,7 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +    registration: Option<Registration>,
 +    saved_state: Option<Registration>,
 +    thread: Option<String>,
++    session_threads: Vec<String>,
 +    checked: Option<Instant>,
 +    subscribers: Vec<(String, Vec<String>)>,
 +    events: BTreeSet<String>,
@@ -220633,13 +220644,25 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +}
 +
 +#[cfg(test)]
-+pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
-+    struct Restore(Option<State>);
-+    impl Drop for Restore {
-+        fn drop(&mut self) {
-+            *STATE.locked() = self.0.take();
-+        }
++struct Restore(Option<State>);
++
++#[cfg(test)]
++impl Drop for Restore {
++    fn drop(&mut self) {
++        *STATE.locked() = self.0.take();
 +    }
++}
++
++#[cfg(test)]
++pub(crate) fn test_threads(thread: &str, root: &str) -> impl Drop {
++    Restore(STATE.locked().replace(State {
++        session_threads: vec![thread.to_owned(), root.to_owned()],
++        ..Default::default()
++    }))
++}
++
++#[cfg(test)]
++pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
 +    Restore(STATE.locked().replace(State {
 +        checked: Some(Instant::now()),
 +        completers: [id.to_owned()].into(),
@@ -220685,6 +220708,19 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +            json!({"phase": "opened", "view": "thread", "view_id": thread}),
 +        );
 +    }
++}
++
++/// Sets the displayed thread and then the root whose session its sub-agents share; returns whether they changed.
++pub(crate) fn set_session_threads(threads: Vec<String>) -> bool {
++    with(|state| {
++        let changed = state.session_threads != threads;
++        state.session_threads = threads;
++        changed
++    })
++}
++
++pub(crate) fn session_threads() -> Vec<String> {
++    with(|state| state.session_threads.clone())
 +}
 +
 +pub(crate) fn current_thread() -> Option<String> {
@@ -232910,10 +232946,10 @@ index 0000000000000000000000000000000000000000..32cc507259823594a76703cb33669b8e
 +}
 diff --git a/codex-rs/tui/src/omd.rs b/codex-rs/tui/src/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c34907203f9f658
+index 0000000000000000000000000000000000000000..caeea7fa9dc43c5237da3fda0afd845f356f709c
 --- /dev/null
 +++ b/codex-rs/tui/src/omd.rs
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1033 @@
 +use codex_omd::FileStamp;
 +
 +#[cfg(not(test))]
@@ -233458,15 +233494,16 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +    Cow::Owned(rendered)
 +}
 +
-+/// The newest session directory, rescanned only when `sessions/` gains or loses an entry.
-+fn latest_session(root: &Path) -> Option<PathBuf> {
-+    type Cached = (PathBuf, FileStamp, Option<PathBuf>);
++/// The newest session directory of the first thread that has one, rescanned only when `sessions/` gains or loses an entry.
++fn latest_session(root: &Path, threads: &[String]) -> Option<PathBuf> {
++    type Cached = (PathBuf, Vec<String>, FileStamp, Option<PathBuf>);
 +    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
 +    let sessions = root.join("sessions");
 +    let stamp = file_stamp(&sessions)?;
 +    let mut cache = CACHE.locked();
-+    if let Some((cached_root, cached, latest)) = cache.as_ref()
++    if let Some((cached_root, cached_threads, cached, latest)) = cache.as_ref()
 +        && *cached_root == sessions
++        && cached_threads == threads
 +        && *cached == stamp
 +    {
 +        return latest.clone();
@@ -233475,10 +233512,19 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        .ok()?
 +        .filter_map(Result::ok)
 +        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-+        .max_by_key(|(modified, _)| *modified)
++        .filter_map(|entry| {
++            let name = entry.file_name();
++            let name = name.to_str()?;
++            let rank = threads.iter().position(|thread| {
++                name.strip_prefix(thread.as_str())
++                    .is_some_and(|rest| rest.starts_with('-'))
++            })?;
++            let modified = entry.metadata().ok()?.modified().ok()?;
++            Some(((std::cmp::Reverse(rank), modified), entry.path()))
++        })
++        .max_by_key(|(order, _)| *order)
 +        .map(|(_, path)| path);
-+    *cache = Some((sessions, stamp, latest.clone()));
++    *cache = Some((sessions, threads.to_vec(), stamp, latest.clone()));
 +    latest
 +}
 +
@@ -233528,7 +233574,8 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        None
 +    } else {
 +        let paths = mod_paths().ok_or_else(|| "Oh My Diff mod host is not active".to_string())?;
-+        latest_session(&paths.store).and_then(|session| contract_label(&session))
++        latest_session(&paths.store, &crate::mod_surface::session_threads())
++            .and_then(|session| contract_label(&session))
 +    };
 +    Ok(Snapshot {
 +        active_mods,
@@ -233663,7 +233710,7 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +            serde_json::json!({"mods":[{"id":"fixture"}],"rejected":[]}).to_string(),
 +        )
 +        .unwrap();
-+        let session = store.join("sessions").join("thread-1");
++        let session = store.join("sessions").join("thread-1-1-a");
 +        std::fs::create_dir_all(&session).unwrap();
 +        std::fs::write(
 +            session.join("contract.json"),
@@ -233880,28 +233927,49 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +
 +    #[test]
 +    #[serial]
-+    fn status_contract_follows_rewrites_and_new_sessions() {
++    fn status_contract_follows_the_displayed_threads_newest_session() {
 +        let root = TempDir::new().unwrap();
 +        let store = store_fixture(&root);
 +        let _omd = omd_environment(&store);
++        let _thread = crate::mod_surface::test_threads("thread-1", "thread-1");
 +        let contract = |status: &str| {
 +            compact_status()
 +                .unwrap()
 +                .ends_with(&format!(" · contract {status}"))
 +        };
++        let session = |name: &str, status: &str| {
++            let directory = store.join("sessions").join(name);
++            std::fs::create_dir_all(&directory).unwrap();
++            std::fs::write(
++                directory.join("contract.json"),
++                serde_json::json!({"status": status}).to_string(),
++            )
++            .unwrap();
++        };
 +        assert!(contract("reviewed@1 (separately_reviewed)"));
 +        std::fs::write(
-+            store.join("sessions/thread-1/contract.json"),
++            store.join("sessions/thread-1-1-a/contract.json"),
 +            serde_json::json!({"status":"active","active":{"id":"reviewed","version":12,
 +                "assurance":"separately_reviewed"}})
 +            .to_string(),
 +        )
 +        .unwrap();
 +        assert!(contract("reviewed@12 (separately_reviewed)"));
-+        let newer = store.join("sessions").join("thread-2");
-+        std::fs::create_dir_all(&newer).unwrap();
-+        std::fs::write(newer.join("contract.json"), br#"{"status":"pending"}"#).unwrap();
++        session("thread-2-2-b", "other");
++        session("thread-10-2-c", "other");
++        assert!(contract("reviewed@12 (separately_reviewed)"));
++        session("thread-1-3-d", "pending");
 +        assert!(contract("pending"));
++        {
++            let _child = crate::mod_surface::test_threads("child", "thread-1");
++            assert!(contract("pending"));
++        }
++        {
++            let _other = crate::mod_surface::test_threads("thread-2", "thread-1");
++            assert!(contract("other"));
++        }
++        let _unknown = crate::mod_surface::test_threads("thread-3", "thread-3");
++        assert!(!compact_status().unwrap().contains("contract"));
 +    }
 +
 +    #[test]
