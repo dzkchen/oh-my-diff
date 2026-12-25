@@ -6315,7 +6315,8 @@ compacts it.
 - Codex replays an item id to the next provider only when the id contains `_`. Give items ids without `_`, and mark
   plaintext function arguments with `encrypted_function_args: []`.
 - A compaction checkpoint that only another provider can read is first rewritten as a plaintext summary by that
-  provider, in one request on its account. If that fails, the turn shows a warning and runs without the summary.
+  provider, in one request on its account. If that fails or the provider is no longer available, the turn shows a
+  warning and runs without the summary.
 
 #### `providers.unregister`
 
