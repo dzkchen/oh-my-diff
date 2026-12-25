@@ -594,3 +594,8 @@ test('native setup errors reach the transcript with their original discovery rea
   assert.equal(result.state, null);
   assert.equal(w.procs.size, 0);
 });
+
+test('watch and cancel refuse null arguments, which the host passes through unchecked', () => {
+  assert.deepEqual(tool(world(), 'watch', null).value, { error: 'source must be process, files or github' });
+  assert.deepEqual(tool(world(), 'cancel', null).value, { error: 'no active monitor with that id' });
+});

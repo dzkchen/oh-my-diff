@@ -81,7 +81,7 @@ export default function activate(api: ModAPI) {
     steps(terminal, topic, palette(prefs), prefs.scene, family || DEFAULT_FONT);
 
   const read = (): State => ({ prefs: null, view: null, run: 0, switched: null, busy: false, ...api.state.get() as Partial<State> | null });
-  const write = (patch: Partial<State>) => api.state.set({ ...read(), ...patch } as unknown as Json);
+  const write = (patch: Partial<State>) => api.state.set({ ...read(), ...patch });
   const bindThread = (s: State, thread: string | null | undefined) => {
     if (!thread || thread === s.thread) return s;
     const raster = s.view?.raster;
@@ -129,7 +129,7 @@ export default function activate(api: ModAPI) {
   };
   const save = (prefs: Prefs, patch: Partial<State> = {}) => {
     const value = { ...prefs, library: (prefs.library ?? []).map(file => sceneKeys.get(file.id)!) };
-    const saved = api.host.call('store.put', { key: 'prefs', value: value as unknown as { [key: string]: Json }, expected_revision: prefsRevision, scope: 'user' });
+    const saved = api.host.call('store.put', { key: 'prefs', value: value, expected_revision: prefsRevision, scope: 'user' });
     prefsRevision = saved.revision;
     applyPrefs(prefs, { switched: reveal(prefs), ...patch });
   };
@@ -297,8 +297,8 @@ export default function activate(api: ModAPI) {
     const s = bindThread(current, input.ledger?.thread_id ?? current.thread ?? input.presentation?.thread_id);
     const client = input.client;
     if (typeof client?.active === 'boolean' && s.inactive !== !client.active) {
-      write({ inactive: client.active === false, idle: false });
-      if (s.inactive && client.active !== false) restart(true);
+      write({ inactive: !client.active, idle: false });
+      if (s.inactive && client.active) restart(true);
     }
     const view: View | null = client ? { columns: client.columns, rows: client.rows, reduced: client.reduced_motion, color: client.graphics !== 'text', colors: client.colors ?? 'truecolor',
       phase: input.presentation?.phase ?? null, surface: input.presentation?.surface ?? null, chat: client.chat ?? null,
@@ -412,7 +412,7 @@ export default function activate(api: ModAPI) {
     const next = { ...prefs, library: [...library, imported], scene: `custom:${imported.id}` };
     const key = `scene:${imported.id}:${file.sha256}`;
     const previous = api.host.call('store.get', { key, scope: 'user' });
-    const saved = api.host.call('store.put', { key, value: imported as unknown as { [key: string]: Json }, expected_revision: previous?.revision ?? null, scope: 'user' });
+    const saved = api.host.call('store.put', { key, value: imported, expected_revision: previous?.revision ?? null, scope: 'user' });
     sceneKeys.set(imported.id, key);
     try {
       save(next);

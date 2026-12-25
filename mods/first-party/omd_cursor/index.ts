@@ -16,20 +16,29 @@ const OUTPUT_BYTES = 12_288;
 export const ACCOUNT = /^[a-z][a-z0-9_-]{0,23}$/;
 const NODE_MISSING = 'Node.js was not found on PATH. Install it with your package manager or from nodejs.org, restart OMD, then try again';
 
-type Row = Record<string, any>;
 type Settle = { thread: string; applied: string[]; polls: number };
+type Account = { name: string; account: string | null; expires: number | null; default: string; secret: string; models: number };
+type SetupRun = { out: string; shown: boolean; account: string };
+type State = { sdk?: string; data?: string; accounts?: Account[]; models?: ProviderModel[]; published?: boolean; mod?: string; setup?: SetupRun | null; settle?: Settle };
+type Slot = { usedPercent?: number; windowDurationMins?: number | null; resetsAt?: number | null };
+type Usage = { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number };
+type Plan = { kind: 'plan'; account: string; observed_at: number; unavailable?: string; billing_cycle_start?: string; billing_cycle_end?: string; plan_usage?: Json; spend_limit_usage?: Json; message?: string; auto_bucket_models?: string[] };
+type Settlement = { kind: 'settlement'; status?: string; thread?: string; request_id?: string; source: string; agent_id: string; model: string; at: number; usage?: Usage; cost?: { raw_cents: number; charged_cents: number } };
 
-const plain = (value: unknown): value is Row => value !== null && typeof value === 'object' && !Array.isArray(value);
+const plain = (value: unknown): value is Record<string, Json> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const expired = (account: Account) => typeof account.expires === 'number' && account.expires < Date.now();
+const setupCommand = (name: string) => `/cursor setup${name === 'default' ? '' : ` ${name}`}`;
+const marker = (out: string, kind: 'RESULT' | 'ERROR') => new RegExp(`^OMD_CURSOR_${kind} (.+)$`, 'm').exec(out)?.[1];
 
-function lines(text: string): Row[] {
-  return text.split('\n').flatMap(line => { try { const row = JSON.parse(line); return row && typeof row === 'object' ? [row] : []; } catch { return []; } });
+function lines(text: string): (Plan | Settlement)[] {
+  return text.split('\n').flatMap(line => { try { const row: unknown = JSON.parse(line); return row && typeof row === 'object' ? [row as Plan | Settlement] : []; } catch { return []; } });
 }
 
 export const accountRoute = (name: string) => name === 'default' ? 'cursor' : `cursor-${name}`;
 // Codex looks a family's headers up with `_` as `-` and reports its limit id with `-` as `_`.
 export const limitFamily = (name: string) => accountRoute(name).replaceAll('_', '-');
 export const limitId = (name: string) => limitFamily(name).replaceAll('-', '_');
-export const usageWindows = (limits: Row): RouteUsageWindow[] => {
+export const usageWindows = (limits: { primary?: Slot }): RouteUsageWindow[] => {
   const slot = limits.primary;
   if (typeof slot?.usedPercent !== 'number') return [];
   return [{ label: 'billing cycle', used_percent: Math.min(100, Math.max(0, slot.usedPercent)),
@@ -44,7 +53,7 @@ function leaves(value: unknown, prefix: string): string[] {
   return value === null || value === undefined || value === '' ? [] : [`${prefix}: ${value}`];
 }
 
-function planReport(plan: Row): string[] {
+function planReport(plan: Plan): string[] {
   const heading = `Plan of account ${plan.account} (undocumented Cursor dashboard RPC, ${new Date(plan.observed_at).toISOString()})`;
   if (plan.unavailable) return [heading, `  unavailable: ${plan.unavailable}`, ''];
   return [heading, ...leaves({ billing_cycle: [plan.billing_cycle_start, plan.billing_cycle_end].filter(Boolean).join(' – '),
@@ -54,14 +63,14 @@ function planReport(plan: Row): string[] {
 
 // Settled runs of one session thread that its ledger has not received yet, as `ledger.settle` arguments.
 export function pendingSettlements(log: string, thread: string, applied: string[]): { request_id: string; microusd: number; source: string }[] {
-  return lines(log).filter(row => row.kind === 'settlement' && row.status === 'settled' && row.thread === thread
-    && typeof row.request_id === 'string' && !applied.includes(row.request_id))
-    .map(row => ({ request_id: row.request_id, microusd: Math.round(row.cost.charged_cents * 10_000), source: row.source }));
+  return lines(log).flatMap(row => row.kind === 'settlement' && row.status === 'settled' && row.thread === thread && row.cost
+    && typeof row.request_id === 'string' && !applied.includes(row.request_id)
+    ? [{ request_id: row.request_id, microusd: Math.round(row.cost.charged_cents * 10_000), source: row.source }] : []);
 }
 
 export function usageReport(log: string): string {
-  const settlements: Row[] = [];
-  const plans = new Map<string, Row>();
+  const settlements: Settlement[] = [];
+  const plans = new Map<string, Plan>();
   for (const row of lines(log)) {
     if (row.kind === 'plan') plans.set(row.account, row);
     else if (row.kind === 'settlement') settlements.push(row);
@@ -86,7 +95,7 @@ export function usageReport(log: string): string {
 }
 
 export default function activate(api: ModAPI): void {
-  const saved = (): Row => plain(api.state.get()) ? api.state.get() as Row : {};
+  const saved = (): State => plain(api.state.get()) ? api.state.get() as State : {};
   const say = (text: string, error = false) =>
     api.host.tryCall('terminal.notice', { text, kind: error ? 'error' : 'info', placement: 'transcript' });
   const ensure = (restart = false) => {
@@ -95,12 +104,12 @@ export default function activate(api: ModAPI): void {
     if (status.ok) api.host.tryCall('providers.unregister', { id: service });
     const models = saved().models;
     const profiles = api.host.tryCall('credentials.list', null);
-    const owned = new Set(((saved().accounts ?? []) as Row[]).map(account => account.secret));
+    const owned = new Set((saved().accounts ?? []).map(account => account.secret));
     const secrets = profiles.ok ? profiles.value.filter(profile => profile.kind === 'secret' && owned.has(profile.id) && profile.status === 'ready')
       .map(profile => profile.id) : [];
     const recovered = saved().published !== true;
     const published = Array.isArray(models) && api.host.tryCall('providers.register', { id: service, secrets }).ok &&
-      api.host.tryCall('providers.models', { provider, name: 'Cursor', models: models as ProviderModel[] }).ok;
+      api.host.tryCall('providers.models', { provider, name: 'Cursor', models }).ok;
     api.state.set({ ...saved(), published });
     if (published && recovered) report(statuses());
     return published;
@@ -112,30 +121,29 @@ export default function activate(api: ModAPI): void {
   };
   const report = (known: Map<string, RouteStatus | null> | null) => {
     const state = saved();
-    const accounts = (state.accounts ?? []) as Row[];
+    const accounts = state.accounts ?? [];
     if (!known || !accounts.length) return;
     const profiles = api.host.tryCall('credentials.list', null);
     if (!profiles.ok) return;
     const ready = new Set(profiles.value.filter(profile => profile.kind === 'secret' && profile.status === 'ready').map(profile => profile.id));
-    const slugs = (Array.isArray(state.models) ? state.models as Row[] : []).map(model => String(model.slug));
+    const slugs = (Array.isArray(state.models) ? state.models : []).map(model => model.slug);
     const installed = typeof state.sdk === 'string';
     const now = Date.now();
     for (const account of accounts) {
       const route = accountRoute(account.name);
-      const setup = `run /cursor setup${account.name === 'default' ? '' : ` ${account.name}`}`;
-      const expired = typeof account.expires === 'number' && account.expires < Date.now();
-      const signed = ready.has(account.secret) && !expired;
+      const setup = `run ${setupCommand(account.name)}`;
+      const signed = ready.has(account.secret) && !expired(account);
       const models = slugs.filter(slug => account.name === 'default'
         ? !accounts.some(other => other.name !== 'default' && slug.endsWith(`.${other.name}`)) : slug.endsWith(`.${account.name}`));
       const usage = known.get(route)?.usage?.filter(slot => (slot.resets_at ?? 0) > now);
-      const detail = !installed ? `the Cursor SDK is not installed; ${setup}` : expired ? `the API key expired; ${setup}`
+      const detail = !installed ? `the Cursor SDK is not installed; ${setup}` : expired(account) ? `the API key expired; ${setup}`
         : !signed ? `no API key is stored; ${setup}` : state.published !== true ? 'the provider did not start; restart OMD+ and run /cursor' : null;
       api.host.tryCall('routes.status', { route, installed, signed_in: signed, ...installed ? { version: String(state.sdk).slice(0, 128) } : {},
         ...models.length && models.length <= 64 ? { models } : {}, ...usage?.length ? { usage } : {}, ...detail ? { detail: detail.slice(0, 256) } : {} });
     }
   };
   const refresh = () => {
-    const accounts = (saved().accounts ?? []) as Row[];
+    const accounts = saved().accounts ?? [];
     const known = statuses();
     if (!known) return false;
     if (!accounts.every(account => (known.get(accountRoute(account.name))?.checked_at ?? 0) > Date.now() - PROBE_MS)) report(known);
@@ -151,7 +159,7 @@ export default function activate(api: ModAPI): void {
     if (typeof data !== 'string') return;
     const thread = api.session().thread_id;
     const previous = saved().settle;
-    const current: Settle = plain(previous) && previous.thread === thread ? previous as Settle : { thread, applied: [], polls: 0 };
+    const current: Settle = plain(previous) && previous.thread === thread ? previous : { thread, applied: [], polls: 0 };
     const log = tail(`${data}/usage.jsonl`);
     const applied = [...current.applied];
     const pending = log ? pendingSettlements(log, thread, applied) : [];
@@ -160,16 +168,16 @@ export default function activate(api: ModAPI): void {
       if (result.ok || result.error.includes('not_awaiting_settlement')) applied.push(settlement.request_id);
     }
     const polls = poll ? Math.min(current.polls + 1, SETTLE_POLLS) : 0;
-    const recent = log === null ? null : new Set(lines(log).filter(row => row.thread === thread).map(row => row.request_id));
+    const recent = log === null ? null : new Set(lines(log).flatMap(row => row.kind === 'settlement' && row.thread === thread ? [row.request_id] : []));
     api.state.set({ ...saved(), settle: { thread, applied: recent ? applied.filter(id => recent.has(id)) : applied, polls } });
     if (polls < SETTLE_POLLS || pending.length > 8 && applied.length > current.applied.length)
       api.host.tryCall('events.schedule', { key: settleKey, delay_ms: polls < SETTLE_POLLS ? 60_000 : 1_000 });
   };
-  const output = (run: Row) => {
+  const output = (run: SetupRun) => {
     let out = String(run.out);
     for (let reads = 0; reads < 16; reads++) {
       const read = api.host.tryCall('process.exchange', { session, wait_ms: 0 });
-      const chunks = read.ok ? read.value.messages as Row[] : [];
+      const chunks = read.ok ? read.value.messages as { data?: string }[] : [];
       if (!chunks.length) break;
       out = (out + chunks.map(chunk => chunk.data ?? '').join('')).slice(-OUTPUT_BYTES);
     }
@@ -188,30 +196,30 @@ export default function activate(api: ModAPI): void {
     api.host.tryCall('process.stop', { session });
     api.host.tryCall('events.cancel', { key: setupKey });
     api.state.set({ ...saved(), setup: null });
-    const result = /^OMD_CURSOR_RESULT (.+)$/m.exec(out)?.[1];
+    const result = marker(out, 'RESULT');
     if (!result) {
-      const failure = /^OMD_CURSOR_ERROR (.+)$/m.exec(out)?.[1] ?? out.trim().split('\n').pop() ?? '';
+      const failure = marker(out, 'ERROR') ?? out.trim().split('\n').pop() ?? '';
       return void say(`Cursor setup failed: ${failure || 'no output'}`, true);
     }
-    let done: Row;
+    let done: Required<Pick<State, 'sdk' | 'data' | 'accounts' | 'models'>>;
     try { done = JSON.parse(result); } catch { return void say('Cursor setup returned an unreadable result; run /cursor setup again', true); }
     api.state.set({ ...saved(), ...done });
     const started = ensure(true);
     report(statuses());
     if (!started) return void say('Cursor setup finished, but the provider did not start; restart OMD+ and run /cursor', true);
-    const account = (done.accounts as Row[]).find(item => item.name === run.account);
+    const account = done.accounts.find(item => item.name === run.account);
     say(`Cursor account ${run.account} is ready${account?.account ? ` for ${account.account}` : ''}; pick its models with /model or switch with /profile`);
   });
   api.on('channel', ({ channel, data }) => {
-    const name = String((data as Row | null)?.account ?? 'default');
-    if (channel === `${api.package.id}/removed`) {
-      api.state.set({ ...saved(), ...(data as Row).result });
-      if ((data as Row).result.accounts.length) { ensure(true); return void report(statuses()); }
+    const { account: name = 'default', result } = (data ?? {}) as { account?: string; result?: State & { accounts: Account[] } };
+    if (channel === `${api.package.id}/removed` && result) {
+      api.state.set({ ...saved(), ...result });
+      if (result.accounts.length) { ensure(true); return void report(statuses()); }
       api.host.tryCall('providers.unregister', { id: service });
       return void api.state.set({ ...saved(), published: false });
     }
     if (channel !== `${api.package.id}/setup`) return;
-    const twin = ((saved().accounts ?? []) as Row[]).find(item => item.name !== name && limitId(item.name) === limitId(name));
+    const twin = (saved().accounts ?? []).find(item => item.name !== name && limitId(item.name) === limitId(name));
     if (twin) return void say(`Cursor setup did not start: account ${name} would share usage limits with account ${twin.name}; pick a name that differs by more than _ and -`, true);
     const installed = api.host.tryCall('packages.list', { fields: ['id', 'path'] });
     const mod = installed.ok ? installed.value.packages.find(item => item.id === api.package.id)?.path : null;
@@ -235,8 +243,8 @@ export default function activate(api: ModAPI): void {
     api.host.tryCall('events.schedule', { key: probeKey, delay_ms: 1000 });
   });
   api.on('app_notification', ({ method, params }) => {
-    const limits = method === 'account/rateLimits/updated' ? (params as Row | null)?.rateLimits ?? {} : {};
-    const account = ((saved().accounts ?? []) as Row[]).find(item => limitId(item.name) === limits.limitId);
+    const limits = method === 'account/rateLimits/updated' ? (params as { rateLimits?: { limitId?: string; primary?: Slot } } | null)?.rateLimits ?? {} : {};
+    const account = (saved().accounts ?? []).find(item => limitId(item.name) === limits.limitId);
     const route = account ? accountRoute(account.name) : null;
     const current = route ? statuses()?.get(route) : null;
     const seen = usageWindows(limits);
@@ -273,29 +281,26 @@ export default function activate(api: ModAPI): void {
       return { display: `Starting Cursor setup for account ${account}: it installs the Cursor SDK, then asks you to approve Oh My Diff in the browser; progress shows below` };
     }
     if (action === 'remove' && name && extra === undefined) {
-      const account = ((state.accounts ?? []) as Row[]).find(item => item.name === name);
+      const account = (state.accounts ?? []).find(item => item.name === name);
       const mod = state.mod;
       if (!account || typeof mod !== 'string') return { display: account ? 'Run /cursor setup once in this OMD install, then try again' : `Unknown Cursor account ${name}` };
       const run = api.host.tryCall('exec.run', { program: 'node', argv: [`${mod}/setup.mjs`, name, '--remove'], sandbox: 'none', timeout_ms: 120_000 });
-      const result = run.ok ? /^OMD_CURSOR_RESULT (.+)$/m.exec(run.value.stdout)?.[1] : undefined;
-      if (!result) return { display: `Cursor account ${name} was not removed: ${run.ok ? /^OMD_CURSOR_ERROR (.+)$/m.exec(run.value.stdout)?.[1] ?? 'no result' : run.error.startsWith('exec_program_unavailable') ? NODE_MISSING : run.error}` };
-      api.host.tryCall('events.publish', { channel: 'removed', data: { result: JSON.parse(result) } });
-      const forgot = api.host.tryCall('credentials.request', { action: 'remove', profile: String(account.secret) });
+      const result = run.ok ? marker(run.value.stdout, 'RESULT') : undefined;
+      if (!result) return { display: `Cursor account ${name} was not removed: ${run.ok ? marker(run.value.stdout, 'ERROR') ?? 'no result' : run.error.startsWith('exec_program_unavailable') ? NODE_MISSING : run.error}` };
+      api.host.tryCall('events.publish', { channel: 'removed', data: { result: JSON.parse(result) as Json } });
+      const forgot = api.host.tryCall('credentials.request', { action: 'remove', profile: account.secret });
       const revoke = 'the key stays valid at Cursor until you revoke "Oh My Diff" under API keys in your Cursor dashboard';
       return { display: `Removed Cursor account ${name}${forgot.ok && forgot.value.status === 'completed' ? ` and OMD's copy of its key; ${revoke}` : `; OMD kept its copy of the key, and ${revoke}`}` };
     }
     if (action !== 'usage' && action !== 'doctor') return { display: usage };
     if (typeof state.data !== 'string') return { display: 'Cursor is not set up; run /cursor setup.' };
     if (action === 'usage') return { display: usageReport(tail(`${state.data}/usage.jsonl`) ?? '') };
-    const models = Array.isArray(state.models) ? state.models as ProviderModel[] : [];
-    const accounts = (state.accounts ?? []) as Row[];
+    const models = Array.isArray(state.models) ? state.models : [];
+    const accounts = state.accounts ?? [];
     report(statuses());
     return { display: [
       `Cursor SDK ${state.sdk}`,
-      ...accounts.map(account => {
-        const expired = typeof account.expires === 'number' && account.expires < Date.now();
-        return `account ${account.name}: ${account.account ?? 'not reported'}; key expires ${typeof account.expires === 'number' ? new Date(account.expires).toISOString() : 'not reported'}${expired ? ` (expired; run /cursor setup${account.name === 'default' ? '' : ` ${account.name}`})` : ''}; default ${account.default}`;
-      }),
+      ...accounts.map(account => `account ${account.name}: ${account.account ?? 'not reported'}; key expires ${typeof account.expires === 'number' ? new Date(account.expires).toISOString() : 'not reported'}${expired(account) ? ` (expired; run ${setupCommand(account.name)})` : ''}; default ${account.default}`),
       `models: ${state.published === true ? `${models.length} published to /model` : 'none published'}: ${models.map(model => model.slug).join(', ')}`,
       'tools: Cursor built-ins, ambient settings and MCP servers disabled; only OMD tools under OMD approvals',
       'billing: provider-billed route; charges settle into the OMD ledger as provider_reported costs',

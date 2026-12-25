@@ -56,7 +56,7 @@ export function createSemantic(api: ModAPI, client: Client) {
     const rawScope = input?.scope;
     const declared = object(input?.expected ?? null);
     if (!Array.isArray(rawScope) || !rawScope.length || rawScope.length > 16 || !rawScope.every(item => typeof item === 'string') || !declared) return fallback('edit_scope_invalid');
-    const scope = rawScope as string[];
+    const scope = rawScope;
     if (new Set(scope).size !== scope.length || Object.keys(declared).length !== scope.length || scope.some(name => adapterFor(name) !== adapter || !pathFromUri('/repository', uri('/repository', name)) || !/^[0-9a-f]{64}$/.test(string(declared[name] ?? null) ?? ''))) return fallback('edit_scope_invalid');
     const expected = declared as Record<string, string>;
     if (!s.repository) return fallback('repository_unobserved');
@@ -73,7 +73,7 @@ export function createSemantic(api: ModAPI, client: Client) {
     if (kind === 'rename_symbol') {
       const name = string(input?.new_name ?? null);
       const position = { line: number(input?.line ?? null), character: number(input?.character ?? null) };
-      if (!name || name.length > 512 || offset(file.text, linesOf(file.text), position as Json) === null) return fallback('rename_input_invalid');
+      if (!name || name.length > 512 || offset(file.text, linesOf(file.text), position) === null) return fallback('rename_input_invalid');
       const capability = object(s.capabilities)?.renameProvider;
       if (capability !== true && !object(capability ?? null)) return fallback('server_rename_symbol_unsupported');
       const params = { ...doc(s, path), position };
@@ -131,7 +131,7 @@ export function createSemantic(api: ModAPI, client: Client) {
     if (kind === 'code_actions') {
       range = checkedRange(source.text, input?.range ?? null);
       if (!range) return fallback('invalid_range');
-    } else if (offset(source.text, lines, position as Json) === null) return fallback('invalid_position');
+    } else if (offset(source.text, lines, position) === null) return fallback('invalid_position');
     const params: Json = kind === 'code_actions'
       ? { ...doc(s, path), range, context: { diagnostics: [] } }
       : kind === 'references'

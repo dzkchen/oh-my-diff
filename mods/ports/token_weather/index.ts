@@ -1,4 +1,4 @@
-import type { Json, ModAPI, TerminalSpan } from '@oh-my-diff/mod-api';
+import type { ModAPI, TerminalSpan } from '@oh-my-diff/mod-api';
 
 type Reading = { tokens: number; window: number };
 type State = { readings: Reading[]; pending: Reading | null };
@@ -19,7 +19,7 @@ const short = (n: number) =>
 
 export default function activate(api: ModAPI) {
   const saved = (): State => ({ readings: [], pending: null, ...(api.state.get() as Partial<State> | null) });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
 
   api.on('app_notification', ({ method, params, thread_id }) => {
     if (method !== 'thread/tokenUsage/updated') return;
@@ -49,7 +49,7 @@ export default function activate(api: ModAPI) {
     ];
     if ((input.client?.columns ?? 80) >= 60) {
       const top = Math.max(...readings.map(r => r.tokens), 1);
-      const delta = readings.length > 1 ? now.tokens - readings[readings.length - 2]!.tokens : 0;
+      const delta = readings.length > 1 ? now.tokens - readings[readings.length - 2].tokens : 0;
       spans.push({ text: '   last turns ', tone: 'muted' });
       spans.push({ text: readings.map(r => BARS[Math.min(BARS.length - 1, Math.floor((r.tokens / top) * (BARS.length - 1)))]).join(''), fg: forecast.color });
       if (readings.length > 1) spans.push({ text: delta > 0 ? `  ▲ +${short(delta)} last turn` : delta < 0 ? `  ▼ ${short(-delta)} last turn` : '  steady', tone: 'muted' });
