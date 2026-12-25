@@ -174,6 +174,11 @@ export default function activate(api: ModAPI) {
     if ('rateLimits' in object(value)) data.limits = windows;
     const credits = object(snapshot.credits);
     if (Object.keys(credits).length) data.credits = credits.unlimited ? 'unlimited' : credits.hasCredits ? 'credits' : 'none';
+    if ('individualLimit' in snapshot) {
+      const cap = object(snapshot.individualLimit);
+      data.spend = typeof cap.used === 'string' && typeof cap.limit === 'string'
+        ? { used: visible(cap.used, 16), limit: visible(cap.limit, 16), usd: cap.unit === 'usd', left: number(cap.remainingPercent) ?? 100 } : null;
+    }
   };
   const tierFor = (configured: unknown, model: string | null, provider: string | null, fallback = false): Data['model']['tier'] => {
     if ((typeof configured !== 'string' || !configured) && !fallback) return null;
@@ -272,6 +277,7 @@ export default function activate(api: ModAPI) {
   api.on('agent', ({ agent }) => update(data => {
     const id = agent.agent_id ?? agent.thread_id;
     if (!shows(['agents'], data)) { delete data.agents[id]; return; }
+    delete data.agents[id];
     data.agents[id] = agent.status;
     for (const old of Object.keys(data.agents).slice(0, -16)) delete data.agents[old];
   }));
@@ -292,7 +298,7 @@ export default function activate(api: ModAPI) {
   api.on('app_notification', ({ method, params, thread_id }) => {
     const update_ = object(params);
     if (method === 'account/updated') {
-      update(data => { data.limits = []; data.credits = null; });
+      update(data => { data.limits = []; data.credits = null; data.spend = null; });
       return workspace();
     }
     if (method === 'account/rateLimits/updated') return update(data => limits(data, update_));

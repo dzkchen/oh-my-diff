@@ -742,6 +742,7 @@ impl ModHost {
 #[cfg(test)]
 #[test]
 fn owner_package_listing_avoids_duplicate_inspection_and_validates_warm_store() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let store = ModStore::create(root.join("store")).unwrap();

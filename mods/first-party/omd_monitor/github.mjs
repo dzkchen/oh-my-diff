@@ -13,7 +13,7 @@ const emit = line => console.log(JSON.stringify({ seq: ++seq, ...line, observed_
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const gh = () => {
-  const dirs = [...(process.env.PATH ?? '').split(':').filter(Boolean), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+  const dirs = [...(process.env.PATH ?? '').split(':').filter(Boolean), '/opt/homebrew/bin', '/home/linuxbrew/.linuxbrew/bin', '/usr/local/bin', '/usr/bin'];
   return dirs.map(dir => join(dir, 'gh')).find(path => existsSync(path));
 };
 

@@ -72,7 +72,6 @@ impl WorkspaceAuthority {
             .map(|environment| codex_extension_api::TurnInputEnvironment {
                 environment_id: environment.environment_id.clone(),
                 cwd: environment.cwd.clone(),
-                is_primary: false,
                 fs: environment.fs(),
             })
             .collect::<Vec<_>>();

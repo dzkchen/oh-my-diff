@@ -138,27 +138,32 @@ export function pack(frame: Canvas, rect: Rect): string {
   return base64(new Uint8Array(view.buffer));
 }
 
-/** Changed cells as bands of adjacent rows up to `limit` cells; the host drops the unchanged cells a band repeats. */
-export function changed(previous: Canvas, next: Canvas, limit = Infinity): Rect[] {
-  const out: Rect[] = [];
-  for (let y = 0; y < next.height; y++) {
-    let left = -1, right = -1;
-    for (let x = 0; x < next.width; x++) {
-      const at = y * next.width + x;
-      if (previous.glyph[at] === next.glyph[at] && previous.fg[at] === next.fg[at] && previous.bg[at] === next.bg[at]) continue;
-      if (left < 0) left = x;
-      right = x;
+export function rowDigests(frame: Canvas): number[] {
+  const out: number[] = [];
+  for (let y = 0; y < frame.height; y++) {
+    let hash = 0x811c9dc5;
+    for (let at = y * frame.width; at < (y + 1) * frame.width; at++) {
+      hash = Math.imul(hash ^ frame.glyph[at], 0x01000193);
+      hash ^= hash >>> 15;
+      hash = Math.imul(hash ^ frame.fg[at], 0x01000193);
+      hash ^= hash >>> 15;
+      hash = Math.imul(hash ^ frame.bg[at], 0x01000193);
+      hash ^= hash >>> 15;
     }
-    if (left < 0) continue;
-    const last = out.at(-1);
-    if (last && last.y + last.height === y) {
-      const x = Math.min(last.x, left), end = Math.max(last.x + last.width, right + 1);
-      if ((end - x) * (last.height + 1) <= limit) {
-        Object.assign(last, { x, width: end - x, height: last.height + 1 });
-        continue;
-      }
-    }
-    out.push({ x: left, y, width: right - left + 1, height: 1 });
+    out.push(hash >>> 0);
   }
+  return out;
+}
+
+/** Rows whose digest changed, as full-width bands of adjacent rows up to `limit` cells. */
+export function changedRows(previous: number[], next: number[], width: number, limit = Infinity): Rect[] {
+  const rows = Math.max(1, Math.floor(limit / width));
+  const out: Rect[] = [];
+  next.forEach((digest, y) => {
+    if (previous[y] === digest) return;
+    const last = out.at(-1);
+    if (last && last.y + last.height === y && last.height < rows) last.height += 1;
+    else out.push({ x: 0, y, width, height: 1 });
+  });
   return out;
 }

@@ -82,7 +82,7 @@ export default function activate(api: ModAPI) {
     let text = '';
     let cursor: number | undefined;
     for (let page = 0; page < 4; page++) {
-      const response = api.host.tryCall('evidence.read', { reference, ...(cursor === undefined ? {} : { cursor }), max_bytes: 12288 });
+      const response = api.host.tryCall('evidence.read', { reference, ...(cursor === undefined ? {} : { cursor }), max_bytes: 65_536 });
       if (!response.ok) return { ok: false as const, error: response.error };
       text += response.value.text;
       if (response.value.cursor === null) return { ok: true as const, text };
@@ -114,11 +114,12 @@ export default function activate(api: ModAPI) {
     return lead;
   };
   const newest = (text: string, limit: number) => {
-    // The tail read can begin mid-array, so try each `,{"` record boundary until a suffix parses as a whole array.
-    const starts = [...(text.startsWith('[') ? [1] : []), ...Array.from(text.matchAll(/,\{"/g), match => match.index + 1)];
+    // The tail read can begin mid-array, so try each `[{"` or `,{"` record boundary until a suffix parses as a whole array.
+    const starts = Array.from(text.matchAll(/[[,]\{"/g), match => match.index + 1);
+    if (!starts.length && /"records":\[\]/.test(text)) return 'empty';
     for (const start of starts) {
       let parsed: unknown;
-      try { parsed = JSON.parse(`[${text.slice(start)}`); } catch { continue; }
+      try { parsed = JSON.parse(`[${text.slice(start, text.lastIndexOf(']') + 1)}`); } catch { continue; }
       if (!Array.isArray(parsed)) continue;
       const kept: string[] = [];
       let used = 0;

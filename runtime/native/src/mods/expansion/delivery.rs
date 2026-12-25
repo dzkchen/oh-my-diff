@@ -67,6 +67,39 @@ pub(super) fn push(state: &State, pending: Pending) -> bool {
         {
             *total = total.saturating_add(*bytes);
             admitted = true;
+        } else if let (
+            Pending::Watch {
+                thread,
+                owner,
+                watch,
+                paths,
+                include_ignored,
+            },
+            Some(Pending::Watch {
+                thread: last_thread,
+                owner: last_owner,
+                watch: last_watch,
+                paths: last_paths,
+                include_ignored: last_include_ignored,
+            }),
+        ) = (&pending, queue.back_mut())
+            && thread == last_thread
+            && include_ignored == last_include_ignored
+            && owner == last_owner
+            && watch == last_watch
+            && !super::activity::over_batch_limit(
+                last_paths
+                    .iter()
+                    .chain(paths.iter().filter(|path| !last_paths.contains(path)))
+                    .map(String::as_str),
+            )
+        {
+            for path in paths {
+                if !last_paths.contains(path) {
+                    last_paths.push(path.clone());
+                }
+            }
+            admitted = true;
         } else if queue.len() < 1024 {
             queue.push_back(pending);
             admitted = true;
@@ -334,25 +367,16 @@ async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending
             let (git, paths): (Vec<String>, Vec<String>) = paths
                 .into_iter()
                 .partition(|path| path.starts_with(".git/"));
-            let mut changes: Vec<Value> = git
-                .into_iter()
-                .take(super::activity::MAX_CHANGES)
-                .map(|path| json!({"path": path, "before": null, "after": null}))
-                .collect();
-            if !paths.is_empty() {
-                let room = super::activity::MAX_CHANGES - changes.len();
-                changes.extend(
-                    super::activity::external_changes(core, &lead, &paths, include_ignored)
-                        .await
-                        .into_iter()
-                        .take(room),
-                );
-            }
-            if changes.is_empty() {
-                return;
-            }
+            let (status, changes, reason) =
+                match super::activity::external_changes(core, &lead, git, paths, include_ignored)
+                    .await
+                {
+                    Ok(changes) if changes.is_empty() => return,
+                    Ok(changes) => ("observed", changes, None),
+                    Err(reason) => ("unavailable", Vec::new(), Some(reason)),
+                };
             let payload = json!({"repository": lead.host.repository, "source": "external",
-                "call_id": null, "watch_id": watch, "changes": changes, "status": "observed", "reason": null});
+                "call_id": null, "watch_id": watch, "changes": changes, "status": status, "reason": reason});
             invoke_one(core, &lead, owner, "workspace_change", payload).await;
         }
         Pending::Broadcast { event, payload } => {
@@ -550,6 +574,7 @@ pub(in crate::mods) fn watch(
         .watch(
             caller.id,
             caller.source,
+            &lead.thread.to_string(),
             &input.paths,
             input.recursive,
             input.git,
@@ -722,6 +747,11 @@ pub(in crate::mods) fn release_owner(core: &Core, owner: &str) {
 
 pub(in crate::mods) fn release_thread(core: &Core, thread: ThreadId) {
     clear_timers(core, Some(thread), None);
+    if let Ok(watches) = core.expansion.watches.lock()
+        && let Some(watches) = watches.as_ref()
+    {
+        watches.release_thread(&thread.to_string());
+    }
     if let Ok(runtime) = core.runtime.lock() {
         runtime.release_thread_activations(&thread.to_string());
     }

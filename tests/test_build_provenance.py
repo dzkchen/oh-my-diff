@@ -24,6 +24,36 @@ class BuildProvenanceTests(unittest.TestCase):
             config.write_text('[env]\nRUSTC = { value = "override", force = true }\n')
             with self.assertRaisesRegex(ValueError, 'overrides'):
                 provenance.inputs(tree, ['build', '--locked', '--release'], environment)
+            config.unlink()
+            for arguments in (['--target', 'x86_64-unknown-linux-gnu'], ['--target=aarch64-unknown-linux-musl'],
+                              ['--target', 'aarch64-unknown-linux-musl', '--target', 'x86_64-unknown-linux-musl'], ['--target']):
+                with self.subTest(arguments=arguments), self.assertRaisesRegex(ValueError, 'target overrides'):
+                    provenance.inputs(tree, ['build', '--locked', '--release', *arguments], environment)
+
+    def test_a_musl_record_must_declare_its_target_and_cross_toolchain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            target = 'aarch64-unknown-linux-musl'
+            identity = provenance.identity(target)
+            cross = {'linker': '/usr/bin/aarch64-linux-musl-gcc', 'linker_sha256': 'f' * 64, 'zig': '0.14.0'}
+            inputs = {**identity, 'configuration': {
+                'cargo_arguments': ['build', '--locked', '--release', '--target', target],
+                'compiler': f"release: {identity['rust_toolchain']}\nhost: aarch64-unknown-linux-gnu",
+                'environment': {}, 'cargo_configs': {}, 'cross': cross}}
+            for name in release_artifacts.binaries(target):
+                (directory / name).write_text(name)
+            self.assertIn('omd-sandbox', provenance.record_build(directory, inputs, inputs)['unsigned'])
+            provenance.verify(directory, target, signed=False)
+            for change in ({'cargo_arguments': ['build', '--locked', '--release']},
+                           {'compiler': f"release: {identity['rust_toolchain']}\nhost: x86_64-unknown-linux-gnu"},
+                           {'cross': {**cross, 'zig': ''}}):
+                record = copy.deepcopy(inputs)
+                record['configuration'] |= change
+                provenance.record_build(directory, record, record)
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'configuration is missing'):
+                    provenance.verify(directory, target, signed=False)
+            with self.assertRaisesRegex(ValueError, 'pinned inputs'):
+                provenance.verify(directory, 'x86_64-unknown-linux-musl', signed=False)
 
     def test_only_sccache_may_wrap_nightly_builds(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -49,36 +79,37 @@ class BuildProvenanceTests(unittest.TestCase):
     def test_build_record_binds_inputs_unsigned_and_signed_artifacts(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            identity = provenance.identity()
+            target = release_artifacts.DARWIN
+            identity = provenance.identity(target)
             inputs = {**identity, "configuration": {
                 "cargo_arguments": ["build", "--locked", "--release"],
                 "compiler": f"release: {identity['rust_toolchain']}\nhost: {identity['target']}",
                 "environment": {"CARGO_PROFILE_RELEASE_LTO": "off"}, "cargo_configs": {}}}
-            for name in release_artifacts.BINARIES:
+            for name in release_artifacts.binaries(target):
                 (directory / name).write_text(name)
             unsigned = provenance.record_build(directory, inputs, inputs)
-            self.assertEqual(provenance.verify(directory, signed=False, expected_inputs=inputs), unsigned)
+            self.assertEqual(provenance.verify(directory, target, signed=False, expected_inputs=inputs), unsigned)
             for key in identity:
                 changed = copy.deepcopy(unsigned)
                 changed["inputs"][key] = "different"
                 (directory / provenance.RECORD).write_text(json.dumps(changed))
-                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "pinned inputs"):
-                    provenance.verify(directory, signed=False)
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "pinned inputs|not verified"):
+                    provenance.verify(directory, changed["inputs"]["target"] if key == "target" else target, signed=False)
             (directory / provenance.RECORD).write_text(json.dumps(unsigned))
             changed = copy.deepcopy(inputs)
             changed["configuration"]["environment"]["CARGO_PROFILE_RELEASE_LTO"] = "thin"
             with self.assertRaisesRegex(ValueError, "configuration changed"):
-                provenance.verify(directory, signed=False, expected_inputs=changed)
+                provenance.verify(directory, target, signed=False, expected_inputs=changed)
             with self.assertRaisesRegex(ValueError, "during compilation"):
                 provenance.record_build(directory, inputs, changed)
             (directory / "codex").write_text("signed codex")
             with self.assertRaisesRegex(ValueError, "bytes differ"):
-                provenance.verify(directory, signed=False)
+                provenance.verify(directory, target, signed=False)
             signed = provenance.record_signing(directory, unsigned)
             self.assertEqual(signed["inputs"], inputs)
             self.assertEqual(signed["unsigned"], unsigned["unsigned"])
-            self.assertEqual(provenance.verify(directory), signed)
+            self.assertEqual(provenance.verify(directory, target), signed)
             (directory / "omd").write_text("substituted")
             with self.assertRaisesRegex(ValueError, "bytes differ"):
-                provenance.verify(directory)
+                provenance.verify(directory, target)
 

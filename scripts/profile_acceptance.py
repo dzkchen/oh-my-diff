@@ -32,7 +32,7 @@ def run(artifact_dir, upstream, output):
         raise ValueError("evidence output already exists")
     started = time.monotonic()
     node = Path(call(["mise", "which", "node"], os.environ.copy(), False)).resolve()
-    with tempfile.TemporaryDirectory(prefix="omd-profile-acceptance-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-profile-acceptance-", dir=support.scratch_root()) as temporary:
         base = Path(temporary)
         home = base / "codex-home"
         home.mkdir()

@@ -72,7 +72,7 @@ async function stdio(command, onText, onClose) {
       if (line.trim()) onText(line);
     }
   });
-  child.on('exit', onClose);
+  child.on('close', onClose);
   child.stdin.on('error', () => child.kill());
   return { send: text => child.stdin.write(`${text}\n`), close: () => child.stdin.end() };
 }
@@ -138,7 +138,12 @@ class Session {
   }
 
   receive(text) {
-    const message = JSON.parse(text);
+    let message;
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
     if (message.method && message.id !== undefined) return this.serve(message);
     if (message.method) return this.notification(message.method, message.params);
     const waiter = this.pending.get(message.id);

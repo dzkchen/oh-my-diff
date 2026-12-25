@@ -58,7 +58,8 @@ It has no settings.
   money aside for them before they run.
 - The SDK runs locally, with no cloud agent and no repository upload. Cursor's built-in tools, `.cursor` settings,
   rules and MCP servers are off, so the agent reaches your repository only through OMD tools, under OMD's sandbox,
-  approvals and mods. Hosted web search isn't offered.
+  approvals and mods. Hosted web search isn't offered. On macOS the SDK's own sandbox is on as well. On Linux it is
+  off, because it can't create its user namespace inside the provider service's sandbox.
 - Cursor keeps its own system prompt and context. Codex's base instructions aren't sent. Pending tool calls expire
   after ten minutes. Interrupting Codex, or starting a new turn in the same thread, cancels the earlier Cursor run,
   including one still starting.

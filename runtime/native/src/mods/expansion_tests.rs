@@ -9,6 +9,15 @@ use codex_omd::ModStore;
 use std::path::Path;
 use std::time::Duration;
 
+fn sampling_model() -> Arc<codex_protocol::openai_models::CatalogModel> {
+    Arc::new(codex_protocol::openai_models::CatalogModel {
+        origin: codex_protocol::openai_models::ModelOrigin::ExplicitConfig,
+        model: Arc::new(codex_models_manager::model_info::model_info_from_slug(
+            "test-model",
+        )),
+    })
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     core: Arc<Core>,
@@ -688,12 +697,17 @@ async fn scoped_environment_session_dispatch_rejects_a_different_captured_source
     })
     .unwrap();
     assert_eq!(value["values"]["FIXTURE_VALUE"]["value"], "scoped");
-    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > scoped-policy-proof"], "write": true});
+    std::fs::create_dir_all(fixture.lead.host.repository.join("proof")).unwrap();
+    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > proof/scoped-policy-proof"], "write": true});
     let result = call(&source, "exec.run", write.clone()).unwrap();
     assert_eq!(result["exit_code"], 0);
-    let proof = fixture.lead.host.repository.join("scoped-policy-proof");
+    let proof = fixture
+        .lead
+        .host
+        .repository
+        .join("proof/scoped-policy-proof");
     assert_eq!(std::fs::read_to_string(&proof).unwrap(), "forbidden");
-    std::fs::remove_file(&proof).unwrap();
+    std::fs::remove_dir_all(proof.parent().unwrap()).unwrap();
     let policy =
         serde_json::to_value(codex_protocol::models::PermissionProfile::read_only()).unwrap();
     let read = codex_omd::host::session_call(
@@ -940,7 +954,7 @@ async fn tool_interceptors_wrap_execution_answer_synthetically_and_keep_the_orig
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -1197,7 +1211,7 @@ async fn tool_retries_and_mod_calls_redispatch_through_the_turn_invoker() {
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -1430,7 +1444,7 @@ async fn tools_original_keeps_the_complete_output_past_the_interceptor_cap() {
         arguments: r#"{"path":"a.txt"}"#.to_owned(),
     };
     let start = |call_id: &'static str, tool: &'static ToolName| ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -1739,7 +1753,7 @@ async fn replacement_over_the_core_limit_is_dropped_with_a_diagnostic() {
     };
     static BIG: std::sync::LazyLock<ToolName> = std::sync::LazyLock::new(|| ToolName::plain("big"));
     mods.intercept_tool(ToolStartInput {
-        sampling_model: "test-model",
+        sampling_model: sampling_model(),
         serving_assessment: None,
         guardian_probe: None,
         session_store: &session_store,
@@ -2547,6 +2561,126 @@ fn timer_delivery_budget_coalesces_keys_and_does_not_block_other_owners() {
     assert!(
         matches!(delivery::next_pending(&state, now + std::time::Duration::from_millis(16)), Some(delivery::Pending::Timer { key, .. }) if key == "two")
     );
+}
+
+#[test]
+fn watch_batches_coalesce_so_a_busy_watch_cannot_crowd_out_process_exits() {
+    let state = State::default();
+    let thread = ThreadId::new();
+    for index in 0..1100 {
+        delivery::push(
+            &state,
+            delivery::Pending::Watch {
+                thread,
+                owner: "a".into(),
+                watch: "w".into(),
+                paths: vec![format!("{}.txt", index % 100)],
+                include_ignored: false,
+            },
+        );
+    }
+    assert!(delivery::push(
+        &state,
+        delivery::Pending::Process {
+            thread,
+            owner: "a".into(),
+            session: "s".into(),
+            bytes: None,
+        },
+    ));
+    let pending = state.pending.lock().unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(&pending[0], delivery::Pending::Watch { paths, .. } if paths.len() == 100));
+    drop(pending);
+    for batch in ["a", "b"] {
+        delivery::push(
+            &state,
+            delivery::Pending::Watch {
+                thread,
+                owner: "a".into(),
+                watch: "w".into(),
+                paths: (0..60)
+                    .map(|index| format!("{batch}{index:0>140}"))
+                    .collect(),
+                include_ignored: false,
+            },
+        );
+    }
+    assert_eq!(state.pending.lock().unwrap().len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_batches_past_the_limit_arrive_as_unavailable() {
+    let Some(mut fixture) = fixture(&[Package {
+        id: "observer",
+        capabilities: &["events", "store", "commands", "fs.read"],
+        manifest: Value::Null,
+        source: "export default api => { api.on('workspace_change', e => api.state.set([e.status, e.reason, e.changes.length])); api.command('seen', () => api.state.get()); }",
+    }]) else {
+        return;
+    };
+    let _manager = attach_thread(&mut fixture).await;
+    let (core, lead) = (&fixture.core, &fixture.lead);
+    core.expansion.thread_started(lead);
+    std::fs::write(lead.host.repository.join(".gitignore"), "ignored/\n").unwrap();
+    let files = |count: usize| (0..count).map(|index| format!("{index}.txt"));
+    let git = || std::iter::once(".git/HEAD".to_owned());
+    let ignored = (0..9).map(|index| format!("ignored/{index}.txt"));
+    let long = (0..100).map(|index| format!("{index:0>200}"));
+    let observed = json!(["observed", null, 128]);
+    let unavailable = json!(["unavailable", "workspace_change_batch_limit", 0]);
+    for (paths, expected) in [
+        (files(128).chain(ignored).collect::<Vec<_>>(), &observed),
+        (files(129).collect(), &unavailable),
+        (git().chain(files(127)).collect(), &observed),
+        (git().chain(files(128)).collect(), &unavailable),
+        (long.collect(), &unavailable),
+    ] {
+        delivery::push(
+            &core.expansion,
+            delivery::Pending::Watch {
+                thread: lead.thread,
+                owner: "observer".into(),
+                watch: "w".into(),
+                paths,
+                include_ignored: false,
+            },
+        );
+        delivery::deliver(core).await;
+        let _thread = codex_omd::StateThread::enter(Some(lead.thread.to_string()));
+        assert_eq!(command(core, "observer", "seen"), *expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_threads_watches_end_with_it_unless_another_thread_took_them_over() {
+    let Some(fixture) = fixture(&[]) else {
+        return;
+    };
+    let (core, caller) = (&fixture.core, caller(&fixture.core, "m"));
+    core.expansion.core.set(Arc::downgrade(core)).unwrap();
+    let watch = |thread: ThreadId, arguments: Value| {
+        let lead = Lead {
+            thread,
+            ..fixture.lead.clone()
+        };
+        delivery::watch(core, &lead, &caller, arguments).unwrap()["watch_id"].clone()
+    };
+    let stopped = |id: &Value| {
+        delivery::unwatch(core, "m", &json!({"watch_id": id})).unwrap()["stopped"] == true
+    };
+    let (first, second) = (ThreadId::new(), ThreadId::new());
+    let unkeyed = watch(first, json!({"paths": ["."]}));
+    watch(first, json!({"paths": ["."], "key": "k"}));
+    let taken = watch(second, json!({"paths": ["."], "key": "k"}));
+    delivery::release_thread(core, first);
+    assert!(!stopped(&unkeyed));
+    assert!(stopped(&taken));
+    for _ in 0..=codex_omd::mod_limits::ModLimits::default().watches_per_mod {
+        let thread = ThreadId::new();
+        watch(thread, json!({"paths": ["."]}));
+        delivery::release_thread(core, thread);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3591,6 +3725,19 @@ async fn mod_workers_may_run_on_a_registered_providers_lead_route() {
             None,
         )
         .unwrap();
+    let (host, thread) = (&fixture.lead.host, fixture.lead.thread);
+    let duplicate = host.open_session(ThreadId::new(), false).unwrap();
+    assert!(
+        host.enroll(thread, &duplicate, "lead", Some(&granted), None)
+            .is_err()
+    );
+    assert!(
+        Arc::ptr_eq(
+            &host.accounts.by_thread.lock().unwrap()[&thread.to_string()].task,
+            &fixture.lead.session.task
+        ),
+        "a refused duplicate leaves the running thread's account in place"
+    );
     assert_eq!(
         refused(spawn_model("lead", Some("provider-worker-other")).await),
         "agent_model_requires_provider_lead_route",
@@ -4307,7 +4454,7 @@ async fn agent_definitions_are_offered_wrapped_and_observed_without_control() {
             arguments: arguments.to_owned(),
         }));
         ToolStartInput {
-            sampling_model: "test-model",
+            sampling_model: sampling_model(),
             serving_assessment: None,
             guardian_probe: None,
             session_store: &session_store,
@@ -4965,7 +5112,7 @@ async fn model_spawns_are_refused_past_the_depth_and_concurrency_limits() {
                 arguments: r#"{"message":"go"}"#.to_owned(),
             };
             mods.intercept_tool(ToolStartInput {
-                sampling_model: "test-model",
+                sampling_model: sampling_model(),
                 serving_assessment: None,
                 guardian_probe: None,
                 session_store,
@@ -5756,7 +5903,6 @@ async fn mentioned_files_are_read_after_mention_interceptors_redirect_or_deny_th
         environments: vec![codex_extension_api::TurnInputEnvironment {
             environment_id: "local".into(),
             cwd,
-            is_primary: true,
             fs: &access,
         }],
     };
@@ -5839,7 +5985,6 @@ async fn mentioned_files_use_selected_turn_environment_authority() {
     let local = TurnInputEnvironment {
         environment_id: "local".into(),
         cwd: cwd.clone(),
-        is_primary: true,
         fs: &access,
     };
     let thread_store = ExtensionData::new("thread");
@@ -6131,21 +6276,26 @@ async fn terminal_owner_selects_attached_side_chat_and_returns_to_parent() {
         );
     };
     for (source, feature, forked, admitted) in [
-        (SessionSource::Cli, ATTACHED_SIDE_CHAT_SOURCE, false, false),
+        (
+            SessionSource::Cli,
+            ThreadSource::TUI_SIDE_CHAT,
+            false,
+            false,
+        ),
         (SessionSource::Cli, "other_feature", true, false),
         (
             SessionSource::SubAgent(SubAgentSource::Review),
-            ATTACHED_SIDE_CHAT_SOURCE,
+            ThreadSource::TUI_SIDE_CHAT,
             true,
             false,
         ),
         (
             SessionSource::Internal(codex_protocol::protocol::InternalSessionSource::Guardian),
-            ATTACHED_SIDE_CHAT_SOURCE,
+            ThreadSource::TUI_SIDE_CHAT,
             true,
             false,
         ),
-        (SessionSource::Cli, ATTACHED_SIDE_CHAT_SOURCE, true, true),
+        (SessionSource::Cli, ThreadSource::TUI_SIDE_CHAT, true, true),
     ] {
         let thread = ThreadId::new();
         let store = ExtensionData::new(thread.to_string());

@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callback } from '../../../tests/mod_runner.mjs';
+import { callback, holdStoreLock } from '../../../tests/mod_runner.mjs';
+import { updateHost } from './setup.mjs';
 import { toolTable, chatRequest, anthropicRequest, breakpoint, Emitter, chatEvents, anthropicEvents } from './router.mjs';
 import { origin, profileEntry, routeFor, serviceFor } from './profiles.ts';
 
@@ -336,12 +337,12 @@ test('the session setup waits for the host store lock and reads catalog models f
     mkdirSync(join(store, 'sources'));
     cpSync(fileURLToPath(new URL('.', import.meta.url)), join(store, 'sources', 'omd_profiles'), { recursive: true, filter: path => !path.includes('node_modules') });
     const setup = join(store, 'sources', 'omd_profiles', 'setup.mjs');
-    const held = openSync(join(store, 'store.lock'), constants.O_WRONLY | constants.O_CREAT | 0x20);
+    const release = await holdStoreLock(store);
     const child = spawn(process.execPath, [setup, 'session'], { stdio: ['pipe', 'ignore', 'pipe'] });
     child.stdin.end(JSON.stringify({ profiles: [{ ...profileData('home', false), router: undefined }], allowance: null }));
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.equal(existsSync(join(store, 'host.json')), false);
-    closeSync(held);
+    await release();
     const [code] = await once(child, 'close');
     assert.equal(code, 0);
     assert.deepEqual(JSON.parse(readFileSync(join(store, 'host.json'), 'utf8')).routes.map(route => route.name), ['home']);
@@ -350,6 +351,24 @@ test('the session setup waits for the host store lock and reads catalog models f
     writeFileSync(join(store, 'codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'up', context_window: 5000, default_reasoning_level: 'high', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }] }] }));
     const lookup = model => JSON.parse(spawnSync(process.execPath, [setup, 'catalog', model], { encoding: 'utf8', env: { ...process.env, CODEX_HOME: join(store, 'codex') } }).stdout);
     assert.deepEqual([lookup('up'), lookup('other')], [{ model: 'up', window: 5000, max: 5000, effort: 'high', efforts: ['low', 'high'] }, null]);
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
+});
+
+test('updateHost waits for a concurrent store-lock holder and merges after its write instead of interleaving', async () => {
+  const store = realpathSync(mkdtempSync(join(tmpdir(), 'omd-profiles-update-')));
+  try {
+    const release = await holdStoreLock(store);
+    let finished = false;
+    const update = updateHost(store, host => { host.order = [...host.order ?? [], 'update']; }).then(() => { finished = true; });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(finished, false);
+    writeFileSync(join(store, 'host.json'), JSON.stringify({ order: ['holder'] }));
+    await release();
+    await update;
+    assert.deepEqual(JSON.parse(readFileSync(join(store, 'host.json'), 'utf8')).order, ['holder', 'update']);
+    assert.deepEqual(readdirSync(store).filter(name => name.endsWith('.tmp')), []);
   } finally {
     rmSync(store, { recursive: true, force: true });
   }
@@ -441,7 +460,7 @@ test('/profile add opens one picker; accounts sign in through their own mods and
   answers.length = 0;
   answers.push('gpt-6.1-sol');
   setup = [new Error('exec_program_unavailable')];
-  assert.match(invoke(state, 'command', 'add api_key key2', 'profile').value.display, /brew install node/);
+  assert.match(invoke(state, 'command', 'add api_key key2', 'profile').value.display, /package manager or from nodejs\.org/);
   assert.equal(answers.length, 0);
   answers.push('gpt-6.1-sol', '272000', '1.25:10', '5', 'accepted');
   setup = [catalogued, { exit_code: 0, stdout: 'not json', stderr: '' }];

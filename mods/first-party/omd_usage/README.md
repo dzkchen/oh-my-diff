@@ -27,6 +27,8 @@ omd mods enable omd_usage
 
 With a budget set, a notice appears once at 80% and once at 100%, and the dialog shows spend against the budget. Requests with no price yet (unsettled or unknown cost) are not in the figure; the notice and the dialog say how many.
 
+The Quota windows section also shows the Codex account's monthly spend against its cap when the account has one.
+
 Esc closes the dialog, and Tab moves between its buttons (Refresh, Expanded or Compact, Close). Enter presses the focused button. The dialog's first row lists these keys.
 
 Changes apply from your next message.

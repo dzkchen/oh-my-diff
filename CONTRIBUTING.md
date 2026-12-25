@@ -3,9 +3,6 @@
 OMD welcomes focused bug fixes, docs improvements and mod contributions. Two maintainers review changes, with
 critical fixes taking priority after release. For a large change, open an issue first.
 
-Start with setup below, then read the [code conventions](docs/contributing/code-style.md). For terminal views, use
-the [UI style guide](docs/STYLEGUIDE.md); for regression coverage, read [Tests](tests/README.md#write-a-useful-test).
-
 ## Where your change belongs
 
 - A new feature: write it as a mod, plugin, skill or hook. It doesn't have to be in this repository. Start with
@@ -33,7 +30,8 @@ the [UI style guide](docs/STYLEGUIDE.md); for regression coverage, read [Tests](
 
 ## Set up
 
-You need an Apple Silicon Mac with [mise](https://mise.jdx.dev), [pnpm](https://pnpm.io) 11.14 or later and Python 3.12 or later (macOS ships 3.9).
+You need an Apple Silicon Mac or a [Linux machine](#linux) with [mise](https://mise.jdx.dev), [pnpm](https://pnpm.io)
+11.14 or later and Python 3.12 or later (macOS ships 3.9).
 
 ```sh
 git clone https://github.com/dzkchen/oh-my-diff
@@ -42,8 +40,7 @@ mise install
 pnpm --dir mods install --frozen-lockfile
 ```
 
-Use `pnpm`, never `npm` or `npx`. Runtime versions come from `mise.toml`; pnpm is specified in `mods/package.json`. Python is not pinned; use 3.12 or later. To build without a Mac, use the
-[Linux container](docs/contributing/runtime.md#build-on-linux).
+Use `pnpm`, never `npm` or `npx`. Runtime versions come from `mise.toml`; pnpm is specified in `mods/package.json`. Python is not pinned; use 3.12 or later.
 
 Run commands on this page from the repository root. Dependencies live in `mods/`; there is no root pnpm package.
 The [runtime guide](docs/contributing/runtime.md) covers Rust tools, scratch trees and building a runnable app.
@@ -55,6 +52,22 @@ editing to retain incremental builds. The runtime guide explains when to create 
 To try your checkout in a real session, run `mise run dev:run NAME`. It builds the host from your checkout, starts
 it on your checkout's first-party mods in a separate mod store and reloads a mod when you save it. No release or
 installed OMD at that version is needed; see [Run your checkout](docs/contributing/runtime.md#run-your-checkout).
+
+### Linux
+
+Linux (x86_64 and aarch64) is supported; the
+[compatibility matrix](mods/conformance/COMPATIBILITY.md#linux-environments-tested) lists what was tested.
+Contributors can build and test on Ubuntu 24.04 or Debian 13 (Linux 5.13 or later), or in the Docker image.
+Install the build packages and rustup, run `mise install` and install pnpm with corepack. Build the scratch tree
+with `build.py`, then run the Rust, mod and Python tests against its binaries:
+
+```sh
+python3 .github/scripts/build.py dev-setup NAME
+python3 .github/scripts/build.py cargo NAME LOG test -p codex-omd -p codex-omd-extension -p codex-omd-sandbox
+```
+
+[Build on Linux](docs/contributing/runtime.md#build-on-linux) lists the packages, the test commands, the
+`OMD_SANDBOX_BIN` and `OMD_SANDBOX_ABI` test settings and the Docker image.
 
 ## Check your change
 
@@ -73,19 +86,17 @@ comparison. Renames include both the old and new path.
 
 Markdown-only changes outside `runtime/`, `mods/` and `plugins/` run whitespace and release/docs checks. Other
 changes also run the portable mod, native ownership and source-lock checks, since package docs can be shipped
-assets. Changed Node and Python test files run directly; optional tests in
-`tests/suites.json` remain manual. Workflow changes also run Actionlint. The command checks files without rewriting
-them and stops at the first failure. It does not compile Rust or find tests through imports, fixtures or subprocess
-inputs. Select related tests and any native or terminal checks from the table too:
+assets. Changed test files run directly, with the tests in a changed mod's folder and the Python tests that use a
+changed script. Tests that run mods fail without an `omd-runner`; optional tests in `tests/suites.json` remain manual.
+Workflow changes also run Actionlint. The command checks files without rewriting them and stops at the first
+failure. It does not compile Rust or run scenarios, and it names what it left out. The table lists the rest:
 
 | You changed | Run |
 | --- | --- |
-| A mod or the SDK | `mise run mods:check`, then a related test file with `mise exec -- node --test PATH` |
-| A first-party mod or plugin | The checks for a mod, then `python3 .github/scripts/build.py locks` to regenerate the source locks; commit the result |
+| The SDK | A related test file with `mise exec -- node --test PATH` |
+| A first-party mod or plugin | `python3 .github/scripts/build.py locks` to regenerate the source locks; commit the result |
 | The patched Codex code (`runtime/`) | The steps in [Change the patched Codex code](docs/contributing/runtime.md) |
 | Fullscreen theme rendering | `uv run --script scripts/theme_acceptance.py --binaries /path/to/debug` checks a conversation, a file sidebar, a side chat and a resize to 200 × 70 with a local mock provider. Add `--remote` to exercise a separate app-server through a private socket. |
-| A Python script or the installer | The related module, such as `python3 -m unittest tests.test_install_updates`; see [Tests](tests/README.md) |
-| Docs or the changelog | `mise run release:check` |
 
 Mod, SDK, plugin, Python and documentation edits do not need Rust compilation unless they also change the native
 host. For Rust edits, reuse a scratch tree and start with `mise run dev:check NAME CRATE`; use
@@ -98,8 +109,7 @@ runner runs each kind. Tests that run mods start the `omd-runner` named in `OMD_
 beside `omd-mod`, else the newest one built in a scratch tree (see
 [Change the patched Codex code](docs/contributing/runtime.md)).
 
-Add a test only for behavior nothing else covers. [Write a useful test](tests/README.md#write-a-useful-test) explains
-how to reproduce a bug, choose its layer and avoid brittle assertions. Rerun affected checks after your last edit or
+Add a test only for behavior nothing else covers, and see it fail without your change. Rerun affected checks after your last edit or
 rebase, and report anything you could not verify. A pull request runs a subset of checks, and the full suite runs
 nightly on GitHub. [How CI checks a change](docs/contributing/ci.md) says what runs when.
 
@@ -126,8 +136,8 @@ rendered UI check. Leave release version changes, tags and publication to the ma
 With a squash merge or a merge commit, the title is the pull request's one changelog line, and the branch's own
 commits aren't listed. A rebase merge lists each commit, so give each one a prefix too. Merged branches are kept.
 
-Follow the [code conventions](docs/contributing/code-style.md), including generated files and comments. Don't
-commit secrets, credentials or personal paths.
+Match the file you edit, and write no code comments except one line on genuinely abstract code. Don't commit
+secrets, credentials or personal paths.
 
 AI-assisted changes are welcome. Say which tools you used in the template's AI section, review the result yourself
 and run the checks; you are responsible for every line.

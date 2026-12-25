@@ -72,7 +72,7 @@ def published_drift():
 def main():
     if "--published" not in sys.argv[1:]:
         return support.check_or_write(LOCK, json.dumps(build(), indent=2, sort_keys=True) + "\n", "--write" in sys.argv[1:],
-                                      "first-party mod lock differs from pinned sources")
+                                      "first-party mod lock differs from pinned sources; run `python3 .github/scripts/build.py locks`")
     try:
         problems = published_drift()
     except ValueError as error:

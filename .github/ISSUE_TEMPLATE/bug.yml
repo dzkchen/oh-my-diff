@@ -51,10 +51,13 @@ body:
       options: ["OMD Core", "OMD+"]
     validations:
       required: true
-  - type: input
+  - type: textarea
     id: terminal
     attributes:
-      label: Terminal and macOS version
+      label: Terminal and OS
+      description: |
+        The terminal and its version. On macOS, the macOS version. On Linux, the distribution, the kernel
+        (`uname -r`) and the `sandbox` line of `omd doctor`, which is what `omd-sandbox --status` prints.
       placeholder: Kitty 0.43, macOS 26.1
   - type: textarea
     id: logs

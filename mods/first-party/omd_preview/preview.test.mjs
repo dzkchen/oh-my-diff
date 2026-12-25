@@ -151,6 +151,9 @@ test('preview renders sanitized HTML for responses and files, keeps watched file
     const polled = invoke(repository, synced.state, 'workspace_change', change('docs/a.md'));
     assert.equal(polled.calls.filter(call => call.operation === 'exec.run').length, 1);
     assert.match(readFileSync(join(repository, '.omd/preview/files/docs/a.md.html'), 'utf8'), /Changed <a href="[^"]*docs\/Other%20note\.md">see<\/a>/);
+    writeFileSync(join(repository, 'docs/a.md'), '# Changed in a large batch\n');
+    invoke(repository, polled.state, 'workspace_change', { ...change('docs/a.md'), changes: [], status: 'unavailable', reason: 'workspace_change_batch_limit' });
+    assert.match(readFileSync(join(repository, '.omd/preview/files/docs/a.md.html'), 'utf8'), /Changed in a large batch/);
     command('unwatch');
     assert.deepEqual(watching(repository).watch, []);
     const many = Array.from({ length: 9 }, (_, index) => `docs/w${index}.md`);

@@ -66,7 +66,8 @@ Previews:
 - Directories list up to their first 100 entries.
 - Text files show their first 300 lines (about 16 KB), highlighted in your syntax theme by their extension.
 - PNG, JPEG, GIF, WebP, HEIC, BMP and TIFF images are drawn as pictures (Kitty, iTerm2, Ghostty and WezTerm graphics,
-  or half-block cells) from a JPEG thumbnail that macOS `sips` makes.
+  or half-block cells) from a JPEG thumbnail that `sips` makes on macOS, or ImageMagick (`magick` or `convert`)
+  elsewhere. Without either, an image shows why there's no preview.
 - Other files show their size.
 
 ## Settings
@@ -81,11 +82,12 @@ It has no settings.
   `os`, `composer`, `events`, `lifecycle`, `inventory` and `store` (see
   [Trust and permissions](../../../docs/trust-and-permissions.md#what-a-mod-can-do)).
 - It needs [`omd_workspace`](../omd_workspace/README.md) turned on. Opening a file needs `editor` in `host.json`.
-  Without it, a text, Markdown, PDF or image file opens in its macOS app after you confirm.
+  Without it, a text, Markdown, PDF or image file opens in its default app (`open` on macOS, `xdg-open` on Linux)
+  after you confirm.
 - `d` runs outside the session sandbox, because the Trash is outside the workspace. It uses the `os` grant, limited to
   the Trash commands below. It tries `/usr/bin/trash` (macOS 15 and later), then a `trash` on `PATH`, then Finder
   through `osascript`, which macOS may ask you to allow. If none of them works, `d` says so, and you can use `D`
-  instead. On Linux `d` always says so, because only macOS can keep a program outside the sandbox off the network.
+  instead. On Linux, install a `trash` command on `PATH` such as `trash-cli`'s.
 - Rename, move and `D` run in the session sandbox, so they work only inside the workspace and where the sandbox allows
   writes.
 - A directory lists its first 1,000 entries (fewer when names are long), and the current column shows the 150 around

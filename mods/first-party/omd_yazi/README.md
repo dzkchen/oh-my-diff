@@ -4,8 +4,8 @@ Runs the [yazi](https://yazi-rs.github.io) file manager inside the session. It's
 
 ## Turn it on
 
-Install yazi first, following the [installation guide](https://yazi-rs.github.io/docs/installation) (Homebrew:
-`brew install yazi`). Without it `/yazi` says so. Then turn on `omd_yazi` in `/mods`, or run:
+Install yazi first with your package manager or the [installation guide](https://yazi-rs.github.io/docs/installation).
+Without it `/yazi` says so. Then turn on `omd_yazi` in `/mods`, or run:
 
 ```sh
 omd install omd_yazi

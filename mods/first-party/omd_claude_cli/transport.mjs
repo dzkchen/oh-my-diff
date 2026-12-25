@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { request as httpsRequest } from 'node:https';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,8 @@ const DECODERS = { gzip: promisify(gunzip), deflate: promisify(inflate), br: pro
 class BodyError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
+
+export const scratchRoot = async () => process.platform === 'darwin' ? '/private/tmp' : realpath(tmpdir());
 
 export function cliEnv(values = {}) {
   return { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !CLI_ENV_OVERRIDE.test(name))), ...values };
@@ -441,7 +444,7 @@ export async function runClaude(request, entry, claude, signal, onEvent, {
   const deadline = setTimeout(() => { expired = true; cancel(); }, deadlineMs);
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    root = await mkdtemp('/private/tmp/omd-claude-');
+    root = await mkdtemp(join(await scratchRoot(), 'omd-claude-'));
     cancelled();
     await relay.listen();
     cancelled();

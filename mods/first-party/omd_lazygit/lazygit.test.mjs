@@ -63,7 +63,7 @@ const idle = { running: false, panel: false, docked: false };
 
 test('a missing lazygit shows the install hint and starts nothing', () => {
   const result = command('', { world: { missing: true } });
-  assert.match(result.value.display, /^Cannot run lazygit\. Install it: https:\/\/github\.com\/jesseduffield\/lazygit#installation/);
+  assert.match(result.value.display, /^Cannot run lazygit\. Install it with your package manager, or see https:\/\/github\.com\/jesseduffield\/lazygit#installation/);
   assert.deepEqual(ops(result, 'terminal.pty'), []);
   assert.equal(result.state, null);
   assert.match(command('', { world: { gone: true } }).value.display, /^Cannot run lazygit\. Install it/);

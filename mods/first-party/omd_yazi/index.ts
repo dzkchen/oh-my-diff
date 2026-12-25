@@ -7,7 +7,7 @@ const SITE = 'omd_yazi/main';
 const ID = 'omd_yazi_terminal';
 const PANEL = 'yazi';
 const MENTIONS = 16;
-const HINT = 'Install it: https://yazi-rs.github.io/docs/installation (Homebrew: brew install yazi).';
+const HINT = 'Install it with your package manager, or see https://yazi-rs.github.io/docs/installation.';
 const IDLE = 'yazi is not running in this thread; /yazi starts it.';
 const plain = (path: string) => path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 const mention = (path: string) => (/[\s\x22]|\W$/.test(path) ? `@${JSON.stringify(path)}` : `@${path}`);

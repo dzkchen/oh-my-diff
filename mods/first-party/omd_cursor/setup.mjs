@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { constants } from 'node:fs';
@@ -11,6 +11,8 @@ import { SDK_VERSION, loadSdk, privateDirectory } from './transport.mjs';
 
 const source = dirname(fileURLToPath(import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const MACOS_READS = process.platform === 'darwin' ? ['/System', '/usr/lib', '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld',
+  '/System/Volumes/Preboot/Cryptexes/OS/usr/lib'] : [];
 const WINDOW = 200_000;
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 const LINK = 'OMD_CURSOR_LINK';
@@ -19,17 +21,46 @@ const FAILURE = 'OMD_CURSOR_ERROR';
 const INSTALL_TIMEOUT_MS = 120_000;
 const STORE_SECRET_TIMEOUT_MS = 60_000;
 
-// O_EXLOCK (macOS open(2)) takes the flock the host holds on store.lock while it writes host.json; Node has no flock.
-const O_EXLOCK = 0x20;
-export async function updateHost(store, change) {
-  let lock;
-  for (const deadline = Date.now() + 5000; !lock;) {
-    try { lock = await open(join(store, 'store.lock'), constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_EXLOCK, 0o600); }
-    catch (error) {
-      if (error.code !== 'EAGAIN' || Date.now() > deadline) throw new Error(`host_config_locked: ${error.code}`);
-      await new Promise(done => setTimeout(done, 20));
+// macOS takes the host's flock(2) on store.lock with O_EXLOCK; elsewhere a flock(1) child holds it until its stdin closes.
+async function tryLock(path) {
+  if (process.platform === 'darwin') {
+    try {
+      const lock = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK | 0x20, 0o600);
+      return () => lock.close();
+    } catch (error) {
+      if (error.code === 'EAGAIN') return null;
+      throw new Error(`host_config_locked: ${error.code}`);
     }
   }
+  try { await (await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)).close(); }
+  catch (error) { throw new Error(`host_config_locked: ${error.code}`); }
+  const child = spawn('flock', ['-xn', path, 'sh', '-c', 'echo locked; read _'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => {});
+  const state = await new Promise(done => {
+    child.once('error', error => done(error.code === 'ENOENT' ? 'flock_missing' : error.code));
+    child.stdout.once('data', () => done('locked'));
+    child.once('close', code => done(code === 1 ? 'busy' : `flock_exit_${code}`));
+  });
+  if (state === 'busy') return null;
+  if (state !== 'locked') throw new Error(`host_config_locked: ${state}`);
+  return () => new Promise(done => {
+    if (child.exitCode !== null) return done();
+    child.once('close', done);
+    child.stdin.end();
+  });
+}
+
+async function lockStore(store) {
+  for (const deadline = Date.now() + 5000;;) {
+    const release = await tryLock(join(store, 'store.lock'));
+    if (release) return release;
+    if (Date.now() > deadline) throw new Error('host_config_locked: EAGAIN');
+    await new Promise(done => setTimeout(done, 20));
+  }
+}
+
+export async function updateHost(store, change) {
+  const release = await lockStore(store);
   try {
     const path = join(store, 'host.json');
     let host = {};
@@ -39,7 +70,7 @@ export async function updateHost(store, change) {
     await writeFile(temp, `${JSON.stringify(host, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     try { await rename(temp, path); } catch (error) { await rm(temp, { force: true }); throw error; }
     return result;
-  } finally { await lock.close(); }
+  } finally { await release(); }
 }
 
 async function codeDigest(root) {
@@ -188,7 +219,7 @@ async function finish(sdk, credential, { name, mod, store, directory, entry, cod
 }
 
 async function prepare(directory) {
-  const data = `/private/tmp/omd-cursor-${userInfo().uid}`;
+  const data = join(await realpath(process.platform === 'darwin' ? '/private/tmp' : '/tmp'), `omd-cursor-${userInfo().uid}`);
   await privateDirectory(data);
   const routePath = join(directory, 'route.json');
   const tokenPath = join(directory, 'local-token');
@@ -214,8 +245,7 @@ function check(others, accounts) {
 async function write({ mod, store, directory, entry, codeRoot, accounts, data, routePath, tokenPath, port }) {
   const node = await realpath(process.execPath);
   const readPaths = [];
-  for (const path of [mod, directory, resolve(dirname(node), '..'), '/System', '/usr/lib',
-    '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld', '/System/Volumes/Preboot/Cryptexes/OS/usr/lib']) {
+  for (const path of [mod, directory, resolve(dirname(node), '..'), ...MACOS_READS]) {
     try { const real = await realpath(path); if (!readPaths.includes(real)) readPaths.push(real); } catch {}
   }
   const url = `http://127.0.0.1:${port}/v1`;

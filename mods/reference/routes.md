@@ -5,7 +5,8 @@ a provider service. Route credentials and origins are in [Credentials](credentia
 request is in [Model requests and streams](model-requests.md).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon macOS.
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64).
 
 ## Route fields
 
@@ -278,6 +279,10 @@ Sidecars, [provider services](#provider-services) and [request helpers](#request
 service grant. The host launches each one from a private, read-only snapshot of the package's loaded entrypoint and
 assets, with their relative paths preserved. Original package paths are denied to the child.
 
+On Linux each one, one-shot or long-running, runs under `omd-sandbox`
+([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)) with its grant's paths. A grant with network
+access has no socket restriction; otherwise the service has no network.
+
 A grant may include `code_roots`. Each entry maps a canonical dependency directory to the SHA-256 of its sorted JSON
 `[relativePath, kind, value]` rows. `kind` is `file` with a content SHA-256 or `link` with an internal relative
 target. Verified bytes are copied without reopening the source. `OMD_SERVICE_ROOT` names the snapshot root, under
@@ -346,7 +351,8 @@ compacts it.
 - Codex replays an item id to the next provider only when the id contains `_`. Give items ids without `_`, and mark
   plaintext function arguments with `encrypted_function_args: []`.
 - A compaction checkpoint that only another provider can read is first rewritten as a plaintext summary by that
-  provider, in one request on its account. If that fails, the turn shows a warning and runs without the summary.
+  provider, in one request on its account. If that fails or the provider is no longer available, the turn shows a
+  warning and runs without the summary.
 
 ### `providers.unregister`
 

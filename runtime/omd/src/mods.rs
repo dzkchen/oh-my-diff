@@ -78,6 +78,8 @@ pub use outcome::ModCommandOutcome;
 mod package_manager;
 mod process;
 pub use bridge::ModHostCall;
+#[cfg(test)]
+pub(crate) use process::exclusive_pools;
 mod resources;
 mod store;
 pub use resources::ModVirtualReader;
@@ -122,7 +124,7 @@ pub use store::ModStore;
 pub use store::Trust;
 pub(crate) use store::lock as store_lock;
 
-pub const CODEX_HOST_RELEASE: &str = "0.174.0";
+pub const CODEX_HOST_RELEASE: &str = "0.180.0";
 /// The OMD product release: the `codex-omd` crate version is the release version (`release.py check` enforces it).
 pub const OMD_HOST_RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const MOD_API_VERSION: &str = "1.0.0";
@@ -2566,10 +2568,7 @@ impl ModPackage {
                         byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_'
                     })
                     || name.as_bytes()[0].is_ascii_digit()
-                    || crate::host::RESERVED_EXEC_ENVIRONMENT.contains(&name.as_str())
-                    || crate::host::RESERVED_EXEC_PREFIXES
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix))
+                    || crate::host::reserved_exec_name(name)
             })
             || !self.exec_environment.is_empty() && !self.capabilities.iter().any(|c| c == "exec")
         {
@@ -4860,9 +4859,11 @@ impl ModHost {
         })?;
         let adapters = Self::adapters(&selected);
         let seeded = std::mem::take(&mut self.seeded);
-        let cache_root = || {
+        let cache_root = |sha256: &str, adapter: Option<&Arc<Adapter>>| {
             Arc::new(code_cache::CacheRoot::new(
                 self.store.root.join("cache").join("code"),
+                sha256,
+                adapter.map_or("", |adapter| &adapter.sha256),
             ))
         };
         let mut next = BTreeMap::new();
@@ -4910,7 +4911,12 @@ impl ModHost {
             });
             if let Some(previous) = reused {
                 let mut reused = previous.clone();
-                reused.code_cache = reused.code_cache.take().or_else(|| Some(cache_root()));
+                reused.code_cache = reused.code_cache.take().or_else(|| {
+                    Some(cache_root(
+                        &reused.selection.sha256,
+                        reused.adapter.as_ref(),
+                    ))
+                });
                 next.insert(id, reused);
                 continue;
             }
@@ -4946,16 +4952,17 @@ impl ModHost {
                     .cloned()
                     .ok_or_else(|| failure(format!("adapter_unavailable: {name}")))
             });
+            let resolved = adapter
+                .as_ref()
+                .and_then(|value| value.as_ref().ok().cloned());
             let mut loaded = Loaded {
-                adapter: adapter
-                    .as_ref()
-                    .and_then(|value| value.as_ref().ok().cloned()),
+                code_cache: Some(cache_root(&selection.sha256, resolved.as_ref())),
+                adapter: resolved,
                 package: Arc::new(package),
                 source: source.into(),
                 assets: Arc::new(assets),
                 request_metadata: Arc::new(OnceLock::new()),
                 session_key: None,
-                code_cache: Some(cache_root()),
                 selection: Arc::new(selection),
                 state: Value::Null,
                 state_revision: 0,
@@ -6310,6 +6317,7 @@ impl ModHost {
                 let message = error.to_string();
                 if ![
                     "state_conflict",
+                    "store_busy",
                     "state_thread_unavailable",
                     "state_checkout_unavailable",
                     "callback_cancelled",

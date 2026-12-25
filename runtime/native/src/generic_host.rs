@@ -7,15 +7,7 @@ use codex_omd::host::Caller;
 use codex_omd::host::ExecAccess;
 use codex_omd::host::Host;
 #[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemAccessMode;
-#[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemPath;
-#[cfg(target_os = "macos")]
-use codex_protocol::permissions::FileSystemSandboxEntry;
-#[cfg(target_os = "macos")]
 use codex_protocol::permissions::NetworkSandboxPolicy;
-#[cfg(target_os = "macos")]
-use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Value;
 use std::path::Path;
 use std::path::PathBuf;
@@ -60,7 +52,7 @@ impl Authority for NativeAuthority<'_> {
     }
 }
 
-pub(crate) fn sandboxed_command(
+pub fn sandboxed_command(
     policy: &codex_protocol::permissions::FileSystemSandboxPolicy,
     repository: &Path,
     protected: &[PathBuf],
@@ -72,21 +64,7 @@ pub(crate) fn sandboxed_command(
         use codex_protocol::models::PermissionProfile;
         use codex_sandboxing::SandboxManager;
         use codex_sandboxing::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-        let mut scope = if access.write {
-            policy.clone()
-        } else {
-            crate::managed_process::read_policy(policy, access.scratch)?
-        };
-        if access.write {
-            let scratch = AbsolutePathBuf::from_absolute_path_checked(access.scratch)
-                .map_err(|error| error.to_string())?;
-            scope.entries.push(FileSystemSandboxEntry::new(
-                FileSystemPath::Path {
-                    path: scratch.into(),
-                },
-                FileSystemAccessMode::Write,
-            ));
-        }
+        let scope = scope(policy, access)?;
         let managed = access.loopback || !access.unix_sockets.is_empty();
         let network = managed.then(|| ManagedNetworkSandboxContext {
             allow_local_binding: access.loopback,
@@ -122,11 +100,43 @@ pub(crate) fn sandboxed_command(
             repository,
         )
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let policy = codex_omd_sandbox::Policy {
+            loopback: access.loopback,
+            unix_sockets: access.unix_sockets.to_vec(),
+            ..crate::sandbox::linux_policy(
+                &scope(policy, access)?,
+                repository,
+                protected,
+                codex_omd_sandbox::Network::None,
+            )?
+        };
+        let argv = crate::sandbox::linux_argv(&policy, argv)?;
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).current_dir(repository);
+        Ok(command)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (policy, repository, protected, argv, access);
         Err("exec_sandbox_unavailable".to_owned())
     }
+}
+
+fn scope(
+    policy: &codex_protocol::permissions::FileSystemSandboxPolicy,
+    access: &ExecAccess<'_>,
+) -> Result<codex_protocol::permissions::FileSystemSandboxPolicy, String> {
+    if policy.kind == codex_protocol::permissions::FileSystemSandboxKind::ExternalSandbox {
+        return Err("exec_requires_native_sandbox".to_owned());
+    }
+    if !access.write {
+        return crate::sandbox::read_policy(policy, access.scratch);
+    }
+    let mut scope = policy.clone();
+    crate::sandbox::with_scratch(&mut scope, access.scratch)?;
+    Ok(scope)
 }
 
 #[cfg(target_os = "macos")]

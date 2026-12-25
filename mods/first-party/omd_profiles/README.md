@@ -86,7 +86,7 @@ To launch a session on a profile from the shell, use `omd-package profiles --mod
   Anthropic profiles receive no hosted tools.
 - Limits are the last values each account reported; idle accounts are not probed. Expired windows show `reset`.
 - Each turn restarts a stopped profile router. Turning off a provider mod makes its account unavailable.
-- Alt+s needs Option-as-Alt in Kitty or Ghostty; `/profile next` works in every terminal.
+- On macOS, Alt+s needs Option-as-Alt in Kitty or Ghostty; `/profile next` works in every terminal.
 - Capabilities: `commands`, `terminal`, `exec`, `os`, `credentials`, `packages`, `model`, `threads`, `lifecycle`,
   `events`, `inventory`, `builtins` and `store`.
 

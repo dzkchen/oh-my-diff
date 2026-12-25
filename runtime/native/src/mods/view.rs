@@ -126,11 +126,13 @@ impl Views {
             .map(|(_, diagnostic)| diagnostic.clone())
             .collect();
         state.snapshot.diagnostics = state.diagnostics.values().take(16).cloned().collect();
-        if self.persist {
-            let _ = owner.persist_json("mod-view.json", &state.snapshot);
-        }
-        if let Ok(mut published) = self.published.lock() {
+        let changed = self.published.lock().is_ok_and(|mut published| {
+            let changed = published.as_deref() != Some(&state.snapshot);
             *published = Some(Arc::new(state.snapshot.clone()));
+            changed
+        });
+        if self.persist && changed {
+            let _ = owner.persist_json("mod-view.json", &state.snapshot);
         }
         super::clients::reconcile(self, &state.snapshot);
         codex_omd::client_surface::redraw();

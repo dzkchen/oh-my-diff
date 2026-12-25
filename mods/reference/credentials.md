@@ -6,8 +6,9 @@ bound to, how sidecars reach credentials through the gateway, and the `omd-mod c
 [Authority grants](authority-grants.md#httprequest-redirects-and-credentials).
 
 Entries are frozen in Mod API `1.0.0` unless marked experimental (see the
-[registry table](stability-and-migration.md#experimental-entries-in-the-registry)). Runs on Apple Silicon
-macOS; what protects them is described in [Protected authority](protected-authority.md).
+[registry table](stability-and-migration.md#experimental-entries-in-the-registry)).
+Runs on Apple Silicon macOS and Linux (x86_64 and aarch64);
+[Protected authority (macOS)](protected-authority.md) describes what protects them on macOS.
 
 Credentials live in a local file store with mode 0600 inside the mod store, and mods reach them only through the
 credential gateway: a mod never reads a token, and the host attaches it only to requests for the enrolled origin.

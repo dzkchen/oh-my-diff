@@ -99,12 +99,22 @@ test('files a shell command names are checked directly; a write it cannot name i
   assert.deepEqual(run(write("cat > \"$f\" <<'PY'\nPY"), null, {}, 'model', [null]).listed.length, 1, 'outside a repository it lists once and checks nothing');
 });
 
+test('a patch the shell runs through apply_patch is checked like the apply_patch tool', () => {
+  const body = "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: a.py\n*** Add File: b.json\n+{}\n*** End Patch\nEOF";
+  const shell = run(write(body), null, { 'a.py': [3, 'a.py:1:1: SyntaxError: x'] });
+  assert.deepEqual([shell.listed, shell.runs.map(({ path }) => path), shell.append], [[], ['a.py', 'b.json'], `${INTRODUCED}a.py:1:1: SyntaxError: x`]);
+  const moved = run(write(`cd pkg && ${body}`), null, {}, 'model', [[], [['M', 'pkg/a.py', '5']]]);
+  assert.deepEqual([moved.listed.length, moved.runs.map(({ path }) => path)], [2, ['pkg/a.py']]);
+});
+
 test('errors from a code-mode cell\'s edits are held and appended to the next model-visible output', () => {
   const nested = run(patch('*** Update File: a.py'), null, { 'a.py': [3, 'a.py:1:7: SyntaxError: invalid syntax'] }, 'code_mode');
   assert.equal(nested.append, null);
   const cell = { call_id: 'x', tool: 'exec', arguments: 'await tools.apply_patch(...)', success: true };
   assert.equal(run(cell, nested.state).append, `${INTRODUCED}a.py:1:7: SyntaxError: invalid syntax`);
   assert.equal(run(cell, run(cell, nested.state).state).append, null);
+  const fixed = run(patch('*** Update File: a.py'), nested.state, {}, 'code_mode');
+  assert.equal(run(cell, fixed.state).append, null);
 });
 
 test('the shell-write parser is the same in every harness mod that carries a copy', () => {

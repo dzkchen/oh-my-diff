@@ -49,7 +49,7 @@ test('official CLI request passes through the mod relay once without account tra
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const streamed = [];
     const priorTmp = process.env.TMPDIR;
-    process.env.TMPDIR = '/private/tmp/omd-claude-missing-fixture';
+    if (process.platform === 'darwin') process.env.TMPDIR = '/private/tmp/omd-claude-missing-fixture';
     try {
       const result = await runClaude(opusRequest, opusEntry, process.env.OMD_TEST_CLAUDE,
         new AbortController().signal, event => streamed.push(event),

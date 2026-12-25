@@ -1,7 +1,7 @@
 import { loadCollection, parseScene } from './custom.ts';
 import type { SceneFile } from './custom.ts';
 import type { Json, ModAPI, TerminalPanel, TerminalPanelItem, TerminalPatch } from '../../api.d.ts';
-import { FRAME_SECONDS, catalog, STILL_SECONDS, changed, compose, pack, place, revealProgress, samplePalette, scene, shade } from './scenes.ts';
+import { FRAME_SECONDS, catalog, STILL_SECONDS, changedRows, compose, pack, place, revealProgress, rowDigests, samplePalette, scene, shade } from './scenes.ts';
 import type { Palette, Rect, Sample } from './scenes.ts';
 import { ENVIRONMENT, LABELS, TERMINALS, TOPICS, detect, steps } from './steps.ts';
 import type { Terminal, Topic } from './steps.ts';
@@ -14,7 +14,7 @@ type Area = { x: number; y: number; columns: number; rows: number };
 type View = { columns: number; rows: number; reduced: boolean; color: boolean; colors: string; phase: string | null; surface: string | null; chat: Area | null; raster: string };
 type State = { thread?: string; needsFrame?: boolean; inactive?: boolean; idle?: boolean; prefs: Prefs | null; view: View | null; run: number; origin?: number; frame?: number; switched: { from: string; at: number } | null; busy: boolean; ended?: number; keep?: { id: string; cell: string } };
 type Remembered = { selected?: string; query?: string };
-type Tick = { run: number; drawn: number; rest?: number; width: number; height: number; look: string; misses: number };
+type Tick = { run: number; drawn: number; rest?: number; rows?: number[]; width: number; height: number; look: string; misses: number };
 
 const SPEEDS: Speed[] = ['normal', 'slow', 'off'];
 const DENSITIES: Density[] = ['normal', 'sparse', 'dense'];
@@ -257,22 +257,23 @@ export default function activate(api: ModAPI) {
       const kept = api.host.tryCall('terminal.blit', { key: view.raster, rect: cell, packed: keep.cell });
       reset = restarted(kept);
       if (!reset) {
-        again(poll, { ...shown, drawn: k });
+        again(poll, { ...shown, drawn: k, ...tick.rows && { rows: tick.rows } });
         return;
       }
       bytes += keep.cell.length;
     }
     const next = frame(k);
-    let partial = !reset && (rest !== undefined || !quiet && same && tick.drawn > 0);
+    const rows = rowDigests(next);
+    let partial = !reset && (rest !== undefined || !quiet && same && tick.drawn > 0 && tick.rows?.length === height);
     let rects = rest !== undefined ? bands({ x: 0, y: rest, width, height: height - rest })
-      : partial ? changed(frame(tick.drawn), next, BAND_CELLS) : bands({ x: 0, y: 0, width, height });
+      : partial ? changedRows(tick.rows!, rows, width, BAND_CELLS) : bands({ x: 0, y: 0, width, height });
     if (!rects.length) rects.push({ x: 0, y: 0, width: 1, height: 1 });
     while (rects.length) {
       const band = rects.shift()!;
       const packed = pack(next, band);
       bytes += packed.length;
       if (bytes > BLIT_BYTES) {
-        again(RETRY_MS, { ...shown, drawn: k, rest: band.y });
+        again(RETRY_MS, { ...shown, drawn: k, rest: band.y, rows });
         return;
       }
       const reply = api.host.tryCall('terminal.blit', { key: view.raster, rect: band, packed });
@@ -288,7 +289,7 @@ export default function activate(api: ModAPI) {
       return;
     }
     if (paused(s) && s.frame !== k) write({ frame: k });
-    again(quiet || paused(s) ? poll : origin + (k + 1) * period - now, { ...shown, drawn: k });
+    again(quiet || paused(s) ? poll : origin + (k + 1) * period - now, { ...shown, drawn: k, rows });
   };
 
   api.on('terminal', (input): TerminalPatch | null => {

@@ -60,7 +60,7 @@ test('the workspace panels channel updates the docked flag at once, from the wor
 
 test('a missing yazi shows the install hint and starts nothing', () => {
   const result = command('', { world: { missing: true } });
-  assert.match(result.value.display, /^Cannot run yazi\. Install it: https:\/\/yazi-rs\.github\.io\/docs\/installation/);
+  assert.match(result.value.display, /^Cannot run yazi\. Install it with your package manager, or see https:\/\/yazi-rs\.github\.io\/docs\/installation/);
   assert.equal(result.state, null);
 });
 

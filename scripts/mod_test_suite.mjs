@@ -22,7 +22,7 @@ export function discover(root) {
   const tests = candidates.filter(path => !(path in optional) && /^(mods|tests|plugins)\/.*\.(test|spec)\.(mjs|cjs|js)$/.test(path));
   const suites = {
     python: candidates.filter(path => !(path in optional) && /^tests\/test_[^/]+\.py$/.test(path)),
-    cargo: candidates.filter(path => !(path in optional) && /^runtime\/(omd|native)\/(src\/(?:.*_tests|(?:.*\/)?tests)\.rs|tests\/[^/]+\.rs)$/.test(path)),
+    cargo: candidates.filter(path => !(path in optional) && /^runtime\/(omd|native)\/(?:[^/]+\/)?(src\/(?:.*_tests|(?:.*\/)?tests)\.rs|tests\/[^/]+\.rs)$/.test(path)),
     scenarios: candidates.filter(path => !(path in optional) && /^mods\/(examples|first-party|ports)\/[^/]+\/mod\.test\.json$/.test(path)),
   };
   const classified = new Set([...tests, ...Object.values(suites).flat(), ...Object.keys(optional)]);
@@ -39,16 +39,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (process.argv.includes('--list')) {
       process.stdout.write(`${JSON.stringify(inventory, null, 2)}\n`);
     } else {
-      for (const [suite, paths] of Object.entries(inventory.suites)) {
-        process.stderr.write(`Not executed by mods:test (${suite} suite): ${paths.length} test files\n`);
+      const only = process.argv[2] === '--only' ? process.argv.slice(3) : null;
+      if (!only) {
+        for (const [suite, paths] of Object.entries(inventory.suites)) {
+          process.stderr.write(`Not executed by mods:test (${suite} suite): ${paths.length} test files\n`);
+        }
+        for (const [path, reason] of Object.entries(inventory.optional)) {
+          process.stderr.write(`Not executed (optional/manual): ${path}: ${reason}\n`);
+        }
       }
-      for (const [path, reason] of Object.entries(inventory.optional)) {
-        process.stderr.write(`Not executed (optional/manual): ${path}: ${reason}\n`);
-      }
-      const { runner } = await import('../tests/mod_runner.mjs');
-      const engine = join(dirname(runner), 'omd-mod');
-      const env = { ...process.env, OMD_TEST_RUNNER: runner, ...(!process.env.OMD_MOD_BIN && existsSync(engine) ? { OMD_MOD_BIN: engine } : {}) };
-      const result = spawnSync(process.execPath, ['--test', ...process.argv.slice(2), ...inventory.tests], { cwd: root, stdio: 'inherit', env });
+      const { runner } = await import('../tests/mod_runner.mjs').catch(error => { if (!only) throw error; return {}; });
+      const engine = runner && join(dirname(runner), 'omd-mod');
+      const env = { ...process.env, ...(runner && { OMD_TEST_RUNNER: runner }), ...(!process.env.OMD_MOD_BIN && engine && existsSync(engine) ? { OMD_MOD_BIN: engine } : {}) };
+      const result = spawnSync(process.execPath, ['--test', ...only ?? [...process.argv.slice(2), ...inventory.tests]], { cwd: root, stdio: 'inherit', env });
       if (result.error) throw result.error;
       process.exitCode = result.status ?? 1;
     }

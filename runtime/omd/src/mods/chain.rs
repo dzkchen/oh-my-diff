@@ -137,11 +137,11 @@ pub fn interceptor_may_match(matcher: &Value, input: &Value) -> bool {
 fn may_match(matcher: &Value, value: &Value) -> bool {
     match (matcher, value) {
         (Value::Array(alternatives), _) => alternatives.iter().any(|item| may_match(item, value)),
+        (Value::Object(object), _) if object.contains_key("$not") => true,
         (_, Value::Array(items)) => items.iter().any(|item| may_match(matcher, item)),
         (Value::Object(object), _) if object.contains_key("$regex") => {
             !value.is_object() && !value.is_null()
         }
-        (Value::Object(object), _) if object.contains_key("$not") => true,
         (Value::Object(object), Value::String(text)) if object.contains_key("$glob") => {
             object["$glob"]
                 .as_str()
@@ -149,7 +149,7 @@ fn may_match(matcher: &Value, value: &Value) -> bool {
         }
         (Value::Object(object), Value::Object(value)) => object
             .iter()
-            .all(|(key, item)| value.get(key).is_some_and(|value| may_match(item, value))),
+            .all(|(key, item)| may_match(item, value.get(key).unwrap_or(&Value::Null))),
         (Value::Object(_), _) => false,
         (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
         _ => matcher == value,
@@ -1955,6 +1955,7 @@ mod render_matcher_tests {
 
     #[test]
     fn render_matchers_retain_required_failures_and_unknown_unserved_links() {
+        let _pools = crate::mods::exclusive_pools();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let package = root.join("required_render");
@@ -1985,5 +1986,16 @@ mod render_matcher_tests {
             "not running".into(),
         ));
         assert_eq!(host.interceptor_matchers("render"), None);
+    }
+
+    #[test]
+    fn negated_matchers_pass_empty_and_missing_values() {
+        let matcher = json!({"paths": {"$not": "a.md"}});
+        assert!(interceptor_may_match(&matcher, &json!({"paths": []})));
+        assert!(interceptor_may_match(&matcher, &json!({})));
+        assert!(!interceptor_may_match(
+            &json!({"paths": "a.md"}),
+            &json!({})
+        ));
     }
 }

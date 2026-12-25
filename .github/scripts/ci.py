@@ -16,15 +16,17 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import build
-from scripts import acceptance_environment, install_support as support, package as release_package, profile_acceptance, release_lock
+from scripts import acceptance_environment, install_support as support, package as release_package, profile_acceptance, release_artifacts, release_lock
 from scripts.release_signing import MODS_NAMESPACE, SIGNING_NAMESPACE, verified
 from scripts.release import REPOSITORY, rollback as withdraw
 
 MAX_DOWNLOAD_BYTES = 300_000_000
-WORK = Path(os.environ.get("OMD_NIGHTLY_ROOT", "/private/tmp/omd-nightly"))
+WORK = Path(os.environ.get("OMD_NIGHTLY_ROOT", str(support.scratch_root() / "omd-nightly")))
 TREE = "nightly"
 CRATES = ["codex-omd", "codex-omd-runner", "codex-omd-extension", "codex-tui", "codex-core-plugins", "codex-git-utils"]
 HELPERS = ["codex-omd-runner", "codex-rmcp-client", "codex-cli", "codex-code-mode-host", "codex-message-board-mcp"]
@@ -32,6 +34,8 @@ HELPER_BINS = ["omd-runner", "codex", "codex-code-mode-host", "codex-message-boa
                "test_stdio_server", "test_streamable_http_server", "test_mcp_2026_stdio_server",
                "test_mcp_2026_discovery_stdio_server"]
 SUITE_CRATES = {"native": CRATES, "core": ["codex-core"], "core-integration": ["codex-core"]}
+LINUX_CRATES = ["codex-omd", "codex-omd-extension", "codex-omd-sandbox"]
+DARWIN = release_artifacts.DARWIN
 SOURCE_PATH = re.compile(r"--> ([^:\s]+):\d")
 
 
@@ -82,9 +86,11 @@ def core_env():
             "MISE_DATA_DIR": os.environ.get("MISE_DATA_DIR", str(Path.home() / ".local/share/mise"))}
 
 
-def tree_steps():
+def tree_steps(target=DARWIN):
+    cross = [] if target == DARWIN else ["--target", target]
     return [Step("setup", ["python3", ".github/scripts/build.py", "setup", TREE], fatal=True),
-            Step("verified V8", ["python3", ".github/scripts/build.py", "v8", TREE], fatal=True)]
+            *([Step("musl tools", ["python3", ".github/scripts/build.py", "musl-tools", TREE, *cross], fatal=True)] if cross else []),
+            Step("verified V8", ["python3", ".github/scripts/build.py", "v8", TREE, *cross], fatal=True)]
 
 
 def helpers(suite):
@@ -92,11 +98,22 @@ def helpers(suite):
     return Step("test helper binaries", cargo_step("test-helpers", "build", *packages(scope(suite)), *bins))
 
 
-def job_steps(job):
+def expected_namespaces(status, text):
+    missing = os.environ.get("OMD_EXPECT_NAMESPACES") == "1" and "private mounts, terminals and processes" not in text
+    return (1 if missing else status), text
+
+
+def job_steps(job, target=DARWIN):
     artifact_dir = build.work_dir(TREE) / "artifacts"
     manager = str(artifact_dir / "omd-mod")
     if job == "build":
-        return [*tree_steps(), Step("host binaries", ["python3", ".github/scripts/build.py", "artifacts", TREE])]
+        return [*tree_steps(target),
+                Step("host binaries", ["python3", ".github/scripts/build.py", "artifacts", TREE, "--target", target])]
+    if job == "linux":
+        sandbox = str(build.work_dir(TREE) / "target/debug/omd-sandbox")
+        return [*tree_steps(), Step("cargo test omd crates and sandbox", cargo_step("linux", "test", *packages(LINUX_CRATES))),
+                Step("sandboxed job control", ["python3", "-m", "unittest", "tests.test_linux_sandbox"], env={"OMD_SANDBOX_BIN": sandbox}),
+                Step("sandbox layers", [sandbox, "--status"], check=expected_namespaces)]
     tests = ["python3", ".github/scripts/ci.py", "tests", "--suite"]
     if job == "native":
         return [*tree_steps(), helpers("native"), Step("cargo test native crates", [*tests, "native"])]
@@ -139,7 +156,7 @@ def run_step(step):
     log = WORK / "logs" / (re.sub(r"\W+", "-", step.name) + ".log")
     started = time.monotonic()
     with log.open("w") as output:
-        status = subprocess.run(step.argv, cwd=build.ROOT, env=os.environ | {"TMPDIR": "/private/tmp/"} | step.env,
+        status = subprocess.run(step.argv, cwd=build.ROOT, env=os.environ | {"TMPDIR": f"{support.scratch_root()}/"} | step.env,
                                 stdout=output, stderr=subprocess.STDOUT).returncode
     text = log.read_text(errors="replace")
     if step.check:
@@ -148,13 +165,13 @@ def run_step(step):
     return {"status": status, "seconds": round(time.monotonic() - started), "log": str(log), "tail": tail}
 
 
-def validate(job, release):
+def validate(job, release, target=DARWIN):
     raise_file_limit()
     shutil.rmtree(WORK / "logs", ignore_errors=True)
     (WORK / "logs").mkdir(parents=True)
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=build.ROOT, capture_output=True, text=True, check=True).stdout.strip()
     subprocess.run(["mise", "trust", build.ROOT / "mise.toml"], cwd=build.ROOT, capture_output=True)
-    steps = job_steps(job)
+    steps = job_steps(job, target)
     results = []
     for step in steps:
         results.append((step, run_step(step)))
@@ -164,7 +181,7 @@ def validate(job, release):
     advisory = [step.name for step in failed if release and step.advisory]
     skipped = [step.name for step in steps[len(results):]]
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    lines = [f"# OMD validation ({job}): {stamp} at `{commit}`", "",
+    lines = [f"# OMD validation ({job}{'' if target == DARWIN else ', ' + target}): {stamp} at `{commit}`", "",
              f"{len(results) - len(failed)}/{len(steps)} steps passed."
              + (f" Failed: {', '.join(step.name for step in failed)}." if failed else "")
              + (f" Skipped: {', '.join(skipped)}." if skipped else ""), "",
@@ -231,78 +248,124 @@ def cargo_tests(suite):
     raise SystemExit(int(failed))
 
 
-def nightly_version(frozen):
+def nightly_base(frozen):
     base, _, prerelease = frozen.partition("-")
     if not prerelease:
         major, minor, patch = base.split(".")
         base = f"{major}.{minor}.{int(patch) + 1}"
-    return f"{base}-nightly.{datetime.datetime.now(datetime.UTC):%Y%m%d%H%M%S}.{os.environ['GITHUB_RUN_ID']}.{os.environ['GITHUB_RUN_ATTEMPT']}"
+    return base
 
 
-def package(version=None):
-    work = build.work_dir(TREE)
-    artifact_dir = work / "artifacts"
+def nightly_version(frozen):
+    return (f"{nightly_base(frozen)}-nightly.{datetime.datetime.now(datetime.UTC):%Y%m%d%H%M%S}."
+            f"{os.environ['GITHUB_RUN_ID']}.{os.environ['GITHUB_RUN_ATTEMPT']}")
+
+
+def package_version(version=None):
     frozen = json.loads(release_lock.OUTPUT.read_text())["version"]
     if version is None:
-        version = nightly_version(frozen)
-    elif version != frozen:
+        return nightly_version(frozen)
+    if version != frozen and not re.fullmatch(re.escape(nightly_base(frozen)) + r"-nightly\.\d{14}\.\d+\.\d+", version):
         raise ValueError(f"release {version} does not match the committed release lock version {frozen}")
-    support.output([sys.executable, "-m", "scripts.release_lock", "--artifact-dir", artifact_dir, "--write", "--version", version])
-    output = WORK / "release"
+    return version
+
+
+def package(version, target=DARWIN):
+    work = build.work_dir(TREE)
+    artifact_dir = work / "artifacts"
+    version = package_version(version)
+    support.output([sys.executable, "-m", "scripts.release_lock", "--artifact-dir", artifact_dir, "--write", "--version", version,
+                    "--target", target])
+    output = WORK / "release" / target
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / f"oh-my-diff-{version}-aarch64-apple-darwin.tar.xz"
-    support.output([sys.executable, "-m", "scripts.package", "pack", "--artifact-dir", artifact_dir, "--output", archive])
+    archive = output / release_artifacts.archive_name(version, target)
+    support.output([sys.executable, "-m", "scripts.package", "pack", "--artifact-dir", artifact_dir, "--output", archive,
+                    "--target", target])
     if archive.stat().st_size > MAX_DOWNLOAD_BYTES:
         raise ValueError("nightly archive exceeds the curl installer download limit")
-    pin = build.pin()
-    upstream = upstream_codex(pin["tag"], work / "upstream-bin")
+    upstream = upstream_codex(build.pin()["tag"], work / "upstream-bin", target)
     support.output([sys.executable, "-m", "scripts.profile_acceptance", "--artifact-dir", artifact_dir,
                     "--upstream", upstream, "--output", WORK / "profile-acceptance.json"])
     archive_acceptance(archive, upstream)
-    update_acceptance(archive, version, upstream)
+    update_acceptance(archive, version, upstream, target)
+    shutil.copy2(artifact_dir / "mod-api.tgz", output / "mod-api.tgz")
+
+
+def assemble(parts, output):
+    manifests = {}
+    output.mkdir(parents=True)
+    for target in release_artifacts.TARGETS:
+        directory = parts / target
+        name = release_artifacts.manifest_name(target)
+        manifest = json.loads((directory / name).read_text())
+        if (manifest.get("target") != target or manifest.get("archive") != release_artifacts.archive_name(manifest.get("version"), target)
+                or support.digest(directory / manifest["archive"]) != manifest["sha256"]):
+            raise ValueError(f"the {target} package disagrees with {name}")
+        manifests[target] = manifest
+        shutil.copy2(directory / name, output / name)
+        shutil.copy2(directory / manifest["archive"], output / manifest["archive"])
+    (version,) = {manifest["version"] for manifest in manifests.values()}
+    pin = build.pin()
     provenance = {"schema": 1, "version": version, "commit": support.output(["git", "rev-parse", "HEAD"]),
                   "upstream_commit": pin["commit"], "upstream_tag": pin["tag"],
                   "patch_sha256": json.loads((build.ROOT / "runtime/patches/manifest.json").read_text())["patch"]["sha256"], "profile": "release",
-                  "run_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"}
+                  "run_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+                  "targets": list(release_artifacts.TARGETS)}
     (output / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     shutil.copy2(build.ROOT / "install.sh", output / "install.sh")
     support.output(["git", "archive", "--format=tar.gz", f"--prefix=oh-my-diff-{version}/",
                     "--output", output / f"oh-my-diff-{version}-source.tar.gz", "HEAD"], cwd=build.ROOT)
-    shutil.copy2(artifact_dir / "mod-api.tgz", output / "mod-api.tgz")
+    shutil.copy2(parts / DARWIN / "mod-api.tgz", output / "mod-api.tgz")
     checksums = [f"{support.digest(path)}  {path.name}" for path in sorted(output.iterdir()) if path.is_file()]
     (output / "SHA256SUMS").write_text("\n".join(checksums) + "\n")
 
 
-def upstream_codex(tag, directory):
+def upstream_codex(tag, directory, target=DARWIN):
     pins = json.loads((build.ROOT / "upstream-binaries.lock.json").read_text())
-    expected = pins[tag]["codex-aarch64-apple-darwin.tar.gz"]
+    asset = release_artifacts.upstream_asset(target)
+    expected = pins[tag][asset]
     directory.mkdir(parents=True)
     support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
-                    f"https://github.com/openai/codex/releases/download/{tag}/codex-aarch64-apple-darwin.tar.gz",
+                    f"https://github.com/openai/codex/releases/download/{tag}/{asset}",
                     "--output", directory / "codex.tar.gz"])
     if support.digest(directory / "codex.tar.gz") != expected:
         raise ValueError("upstream Codex archive checksum mismatch")
     support.output(["tar", "-xzf", directory / "codex.tar.gz", "-C", directory])
-    return (directory / "codex-aarch64-apple-darwin").rename(directory / "codex")
+    return (directory / f"codex-{target}").rename(directory / "codex")
 
 
-def update_acceptance(archive, version, upstream):
+def published(url):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60):
+            return True
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
+
+
+def update_acceptance(archive, version, upstream, target=DARWIN):
     archive, upstream = archive.resolve(), upstream.resolve()
-    with tempfile.TemporaryDirectory(prefix="omd-nightly-update-", dir="/private/tmp") as temporary:
+    manifest = release_artifacts.manifest_name(target)
+    latest_url = f"https://github.com/{REPOSITORY}/releases/latest/download"
+    if target != DARWIN and not published(f"{latest_url}/{manifest}"):
+        print(f"The latest release has no {target} package; update acceptance starts with the first one.")
+        return
+    with tempfile.TemporaryDirectory(prefix="omd-nightly-update-", dir=support.scratch_root()) as temporary:
         base = Path(temporary)
         home = base / "home"
         home.mkdir()
-        for name in ("omd-release.json", "omd-release.json.sig"):
+        for name in (manifest, manifest + ".sig"):
             support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
-                            f"https://github.com/{REPOSITORY}/releases/latest/download/{name}", "--output", base / name])
-        body = (base / "omd-release.json").read_bytes()
-        if not verified(body, (base / "omd-release.json.sig").read_bytes()):
+                            f"{latest_url}/{name}", "--output", base / name])
+        body = (base / manifest).read_bytes()
+        if not verified(body, (base / (manifest + ".sig")).read_bytes()):
             raise ValueError("the latest release manifest is not signed by the Oh My Diff release key")
         latest = json.loads(body)
         download = f"https://github.com/{REPOSITORY}/releases/download/v{latest['version']}"
         support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
                         f"{download}/install.sh", "--output", base / "previous-install.sh"])
-        previous = upstream_codex(latest["upstream_tag"], base / "previous-upstream")
+        previous = upstream_codex(latest["upstream_tag"], base / "previous-upstream", target)
         cert, key = base / "cert.pem", base / "key.pem"
         support.output(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
                         "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert])
@@ -339,27 +402,29 @@ def update_acceptance(archive, version, upstream):
             server.server_close()
 
 
-def smoke(version, dry_run=False):
+def smoke(version, target=DARWIN, dry_run=False):
     download = f"https://github.com/{REPOSITORY}/releases/download/v{version}"
     fetch = ["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3"]
-    with tempfile.TemporaryDirectory(prefix="omd-release-smoke-", dir="/private/tmp") as temporary:
+    name = release_artifacts.manifest_name(target)
+    with tempfile.TemporaryDirectory(prefix="omd-release-smoke-", dir=support.scratch_root()) as temporary:
         base = Path(temporary).resolve()
-        for name in ("omd-release.json", "omd-release.json.sig", "install.sh"):
-            support.output([*fetch, f"{download}/{name}", "--output", base / name])
-        body = (base / "omd-release.json").read_bytes()
+        for asset in (name, name + ".sig", "install.sh"):
+            support.output([*fetch, f"{download}/{asset}", "--output", base / asset])
+        body = (base / name).read_bytes()
         manifest = json.loads(body)
         support.output([*fetch, f"{download}/{manifest['archive']}", "--output", base / "release.tar.xz"])
-        upstream = upstream_codex(manifest["upstream_tag"], base / "upstream")
+        upstream = upstream_codex(manifest["upstream_tag"], base / "upstream", target)
 
         def withdrawn(error):
             print(f"v{version} failed the post-publish install check: {error}", file=sys.stderr)
             withdraw(version, dry_run)
             return SystemExit(1)
 
-        if not verified(body, (base / "omd-release.json.sig").read_bytes()) or manifest.get("version") != version:
-            raise withdrawn(f"omd-release.json is not the signed manifest of {version}")
+        if (not verified(body, (base / (name + ".sig")).read_bytes()) or manifest.get("version") != version
+                or manifest.get("target") != target):
+            raise withdrawn(f"{name} is not the signed {target} manifest of {version}")
         if support.digest(base / "release.tar.xz") != manifest["sha256"]:
-            raise withdrawn(f"{manifest['archive']} disagrees with omd-release.json")
+            raise withdrawn(f"{manifest['archive']} disagrees with {name}")
         flags = ["--profile", "full", "--upstream", str(upstream), "--asset-url", f"{download}/{manifest['archive']}",
                  "--asset-sha256", manifest["sha256"]]
         for attempt in (1, 2):
@@ -380,12 +445,12 @@ def smoke(version, dry_run=False):
                 if attempt == 2:
                     raise withdrawn(error) from error
                 print(f"v{version} install attempt {attempt} failed, retrying: {error}", file=sys.stderr)
-    print(f"v{version} installs with the published install.sh")
+    print(f"v{version} installs on {target} with the published install.sh")
 
 
 def archive_acceptance(archive, upstream):
     archive, upstream = archive.resolve(), upstream.resolve()
-    with tempfile.TemporaryDirectory(prefix="omd-nightly-install-", dir="/private/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="omd-nightly-install-", dir=support.scratch_root()) as temporary:
         base = Path(temporary)
         home = base / "home"
         home.mkdir()
@@ -427,6 +492,11 @@ def sign(manifest, namespace=SIGNING_NAMESPACE):
     return signature
 
 
+def platform_list():
+    labels = [release_artifacts.PLATFORMS[target] for target in release_artifacts.TARGETS]
+    return ", ".join(labels[:-1]) + " and " + labels[-1]
+
+
 def publish_mods(directory, dry_run=False):
     manifest = json.loads((directory / "omd-mods.json").read_text())
     if manifest["commit"] != os.environ["GITHUB_SHA"] or Path(manifest["archive"]).name != manifest["archive"]:
@@ -449,15 +519,18 @@ def publish_mods(directory, dry_run=False):
 
 def publish(directory, notes=None, dry_run=False, expected_version=None):
     provenance = json.loads((directory / "provenance.json").read_text())
-    manifest = json.loads((directory / "omd-release.json").read_text())
-    version = manifest["version"]
+    names = [release_artifacts.manifest_name(target) for target in release_artifacts.TARGETS]
+    manifests = [json.loads((directory / name).read_text()) for name in names]
+    version = manifests[0]["version"]
     if expected_version is not None and version != expected_version:
         raise ValueError(f"release package version {version} does not match {expected_version}")
     pattern = r"\d+\.\d+\.\d+(?:-rc\.\d+)?" if notes else r"\d+\.\d+\.\d+-nightly\.\d+\.\d+\.\d+"
     if (provenance["commit"] != os.environ["GITHUB_SHA"] or provenance["version"] != version
-            or not re.fullmatch(pattern, version)
-            or provenance["profile"] != "release" or manifest["target"] != "aarch64-apple-darwin"
-            or Path(manifest["archive"]).name != manifest["archive"]):
+            or not re.fullmatch(pattern, version) or provenance["profile"] != "release"
+            or provenance.get("targets") != list(release_artifacts.TARGETS)
+            or any(manifest["version"] != version or manifest["target"] != target
+                   or manifest["archive"] != release_artifacts.archive_name(version, target)
+                   for target, manifest in zip(release_artifacts.TARGETS, manifests))):
         raise ValueError("release provenance does not match the validated workflow commit")
     tag = "v" + version
     if notes and not dry_run and os.environ.get("GITHUB_REF") != f"refs/tags/{tag}":
@@ -466,20 +539,25 @@ def publish(directory, notes=None, dry_run=False, expected_version=None):
     for digest, name in sums:
         if Path(name).name != name or support.digest(directory / name) != digest:
             raise ValueError(f"release asset checksum mismatch: {name}")
-    if support.digest(directory / manifest["archive"]) != manifest["sha256"]:
-        raise ValueError("release archive disagrees with the installer manifest")
-    signature = (sign(directory / "omd-release.json") if not dry_run
-                 else directory / "omd-release.json.sig")
-    assets = [directory / name for _, name in sums] + [directory / "SHA256SUMS", signature]
+    listed = {name for _, name in sums}
+    for name, manifest in zip(names, manifests):
+        if (name not in listed or manifest["archive"] not in listed
+                or support.digest(directory / manifest["archive"]) != manifest["sha256"]):
+            raise ValueError(f"release archive disagrees with the installer manifest {name}")
+    signatures = [sign(directory / name) if not dry_run else directory / (name + ".sig") for name in names]
+    assets = [directory / name for _, name in sums] + [directory / "SHA256SUMS", *signatures]
     if not notes:
         notes = directory.parent / "notes.md"
         notes.write_text(f"Nightly from `{provenance['commit']}`; pinned {provenance['upstream_tag']}.\n\n"
-                         f"[Hosted validation]({provenance['run_url']}) passed on macOS. "
-                         "Apple Silicon archive installs either OMD Core or OMD+.\n\n"
+                         f"[Hosted validation]({provenance['run_url']}) passed on macOS and Linux. "
+                         f"The archives for {platform_list()} each install either OMD Core or OMD+.\n\n"
                          "Opt in with `sh install.sh --channel nightly` or `omd update channel nightly`. "
                          "Stable releases remain tag-only.\n")
         title = f"Nightly {version}"
     else:
+        stable = directory.parent / "release-notes.md"
+        stable.write_text(notes.read_text().rstrip("\n") + f"\n\nArchives for {platform_list()}.\n")
+        notes = stable
         title = f"Oh My Diff {version}"
     prerelease = "-" in version
     create = ["gh", "release", "create", tag, *assets, "--repo", os.environ["GITHUB_REPOSITORY"],
@@ -497,9 +575,12 @@ def publish(directory, notes=None, dry_run=False, expected_version=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Hosted validation, packaging and publication for nightlies and tagged releases")
-    parser.add_argument("command", choices=("validate", "tests", "package", "publish", "publish-mods", "smoke"))
-    parser.add_argument("--job", choices=("build", "native", "core", "lint", "acceptance"), help="validate: the job's steps")
+    parser.add_argument("command", choices=("validate", "tests", "version", "package", "assemble", "publish", "publish-mods", "smoke"))
+    parser.add_argument("--job", choices=("build", "native", "core", "lint", "acceptance", "linux"), help="validate: the job's steps")
+    parser.add_argument("--target", choices=release_artifacts.TARGETS, default=DARWIN,
+                        help="validate --job build, package and smoke: the release target")
     parser.add_argument("--directory", type=Path, default=Path("release"))
+    parser.add_argument("--parts", type=Path, help="assemble: the per-target package directories")
     parser.add_argument("--suite", choices=("native", "core", "core-integration"))
     parser.add_argument("--release", action="store_true", help="validate: the core integration suite reports but does not gate")
     parser.add_argument("--version", help="package this stable release version, require it when publishing, or smoke-test it")
@@ -509,17 +590,23 @@ def main():
     if args.command == "validate":
         if not args.job:
             parser.error("validate requires --job")
-        raise SystemExit(validate(args.job, args.release))
+        raise SystemExit(validate(args.job, args.release, args.target))
     if args.command == "publish":
         publish(args.directory, args.notes, args.dry_run, args.version)
     elif args.command == "smoke":
         if not args.version:
             parser.error("smoke requires --version")
-        smoke(args.version, args.dry_run)
+        smoke(args.version, args.target, args.dry_run)
     elif args.command == "publish-mods":
         publish_mods(args.directory, args.dry_run)
+    elif args.command == "version":
+        print(f"version={package_version(args.version)}")
     elif args.command == "package":
-        package(args.version)
+        package(args.version, args.target)
+    elif args.command == "assemble":
+        if not args.parts:
+            parser.error("assemble requires --parts")
+        assemble(args.parts, args.directory)
     else:
         if not args.suite:
             parser.error("tests requires --suite")

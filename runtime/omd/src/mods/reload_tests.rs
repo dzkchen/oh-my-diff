@@ -36,6 +36,7 @@ fn only_an_exact_rethrow_of_next_is_excused() {
 
 #[test]
 fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
@@ -60,6 +61,7 @@ fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
 
 #[test]
 fn callback_authority_rechecks_competing_user_packages() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
@@ -106,6 +108,7 @@ fn callback_authority_rechecks_competing_user_packages() {
 
 #[test]
 fn callback_authority_checks_reuse_the_cached_authority() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let package = base.join("hello");
@@ -151,6 +154,7 @@ fn callback_authority_checks_reuse_the_cached_authority() {
 
 #[test]
 fn user_source_edits_keep_authority_and_reload_the_current_digest() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let package = base.join("hello");
@@ -219,6 +223,7 @@ fn user_source_edits_keep_authority_and_reload_the_current_digest() {
 
 #[test]
 fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
@@ -240,6 +245,7 @@ fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic(
 
 #[test]
 fn a_mod_ui_allowlist_keeps_only_dialogs_from_unlisted_mods() {
+    let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap().join("store");
     ModStore::create(root.clone()).unwrap();

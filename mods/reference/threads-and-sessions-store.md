@@ -7,7 +7,8 @@ Messaging live sessions and starting turns are in [Peers, power holds and mod-st
 Host features: `store_thread_v1`, `turn_activity_v1`. The thread-scoped `store.*` operations are in
 [State and storage](state-and-storage.md#store-operations).
 
-Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS.
+Mod API `1.0.0`: every operation on this page is frozen. Platform: Apple Silicon macOS and Linux (x86_64
+and aarch64).
 
 ## `turns.abort`
 
@@ -65,7 +66,8 @@ turn has:
 | `truncated` | The turn's lists were cut |
 
 - File changes come from the same workspace observer as `workspace_change`, which rereads only files whose size,
-  ctime or inode changed.
+  ctime or inode changed. A batch over the [`workspace_change` limits](workspace-files.md#workspace_change-delivery)
+  is not listed.
 - Commands record their exit code when they finish, including commands that outlive their tool call.
 - The log is removed when the thread is deleted.
 

@@ -9,14 +9,18 @@ const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
 const BATTERY = (percent, power = 'Battery Power') => `Now drawing from '${power}'\n -InternalBattery-0 (id=1)\t${percent}%; discharging; 3:00 remaining present: true\n`;
 
-function machine({ battery = BATTERY(80), thermal = 0, lowPower = 0, agents = [] } = {}) {
-  return { battery, thermal, lowPower, agents, leases: 0, live: {} };
+function machine({ battery = BATTERY(80), thermal = 0, lowPower = 0, agents = [], linux = null } = {}) {
+  return { battery, thermal, lowPower, agents, linux, leases: 0, live: {} };
 }
 
 function run(event, payload, state, mac, { settings = {}, now = NOW, name = '' } = {}) {
   const calls = [];
   const exec = ({ program }) => {
     const ok = stdout => ({ exit_code: 0, stdout, timed_out: false });
+    if (mac.linux !== null) {
+      if (program === '/bin/sh') return ok(mac.linux);
+      throw new Error('exec_program_unavailable');
+    }
     if (program === '/usr/bin/pmset') return ok(mac.battery);
     if (program === '/usr/bin/notifyutil') return ok(`com.apple.system.thermalpressurelevel ${mac.thermal}\ncom.apple.system.lowpowermode ${mac.lowPower}\n`);
     throw new Error(`unexpected ${program}`);
@@ -52,7 +56,7 @@ const hold = (max = 4 * 60 * MINUTE, lease) => ['power.hold', { reason: 'Oh My D
 const ops = calls => calls.map(([operation]) => operation);
 const check = delay_ms => ['events.schedule', { key: 'check', delay_ms }];
 
-test('holds while a turn runs, winds down through the grace period and then lets the Mac sleep', () => {
+test('holds while a turn runs, winds down through the grace period and then lets the computer sleep', () => {
   const mac = machine();
   const started = run('turn_start', { turn_id: 't1' }, null, mac);
   assert.deepEqual(started.calls, [hold(), check(MINUTE)]);
@@ -82,13 +86,14 @@ test('a running subagent keeps the hold after the turn ends', () => {
 
 test('safeguards release, notify and stay off until the agents go idle', () => {
   for (const [mac, reason] of [[machine({ battery: BATTERY(20) }), 'battery at 20%'], [machine({ lowPower: 1 }), 'Low Power Mode is on'],
-    [machine({ thermal: 2 }), 'the Mac is under heavy thermal pressure']]) {
+    [machine({ thermal: 2 }), 'the computer is under heavy thermal pressure'], [machine({ linux: 'Discharging 15%\n' }), 'battery at 15%']]) {
     const started = run('turn_start', { turn_id: 't1' }, null, mac);
     assert.deepEqual(ops(started.calls), ['terminal.notice', 'terminal.notify', 'events.schedule'], reason);
-    assert.match(started.calls[0][1].text, new RegExp(`Stopped keeping the Mac awake: ${reason}`));
+    assert.match(started.calls[0][1].text, new RegExp(`Stopped keeping the computer awake: ${reason}`));
     assert.deepEqual(started.status, [`awake off: ${reason}`.slice(0, 40)]);
   }
   assert.deepEqual(ops(run('turn_start', { turn_id: 't1' }, null, machine({ battery: BATTERY(5, 'AC Power') })).calls), ['power.hold', 'events.schedule']);
+  assert.deepEqual(ops(run('turn_start', { turn_id: 't1' }, null, machine({ linux: 'Charging 5%\n' })).calls), ['power.hold', 'events.schedule']);
 
   const settings = { max_hours: 1 };
   const mac = machine();

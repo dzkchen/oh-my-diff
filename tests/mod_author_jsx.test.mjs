@@ -115,6 +115,11 @@ test('text elements without id or label get valid derived ones, unique within th
   assert.match(jsx('text', { children: '' }).id, /^text_[0-9a-f]{8}$/);
   const [lone, repeat] = Fragment({ children: [jsx('text', { children: text }), jsx('text', { children: text })] });
   assert.equal(repeat.id, `${lone.id}_2`);
+  const shared = jsx('text', { children: text });
+  for (let render = 0; render < 3; render += 1) {
+    const view = jsx('box', { id: 'r', children: [shared, jsx('box', { id: 'n', children: [shared, jsx('box', { id: 'm', children: shared })] })] });
+    assert.deepEqual([view.children[0].id, view.children[1].children[0].id, view.children[1].children[1].children[0].id], [first.id, `${first.id}_2`, `${first.id}_3`]);
+  }
 }));
 
 test('the runtime accepts every component kind declared by the API', () => {

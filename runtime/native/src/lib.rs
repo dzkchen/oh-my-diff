@@ -8,9 +8,11 @@ mod ledger;
 mod managed_process;
 mod model_windows;
 mod mods;
+mod sandbox;
 mod workspace_operations;
 mod workspace_watch;
 
+pub use generic_host::sandboxed_command;
 pub use mods::clients;
 pub use mods::validate_tool_schema;
 
@@ -47,7 +49,6 @@ use codex_omd::fsio::Durability;
 use codex_omd::fsio::write_bytes;
 use codex_protocol::ThreadId;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::ATTACHED_SIDE_CHAT_SOURCE;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSource;
@@ -466,7 +467,8 @@ impl Host {
     }
 
     fn protected_paths(&self) -> Vec<PathBuf> {
-        let mut paths = vec![self.root.clone(), codex_omd::workspace_lease::directory()];
+        let mut paths = vec![self.root.clone()];
+        paths.extend(codex_omd::workspace_lease::directories());
         paths.extend(self.config.protected.iter().cloned());
         paths.extend(self.config.secret_refs.values().cloned());
         paths
@@ -608,10 +610,15 @@ impl Host {
             .by_thread
             .lock()
             .map_err(|_| "account lock poisoned")?;
-        if accounts.insert(thread.to_string(), account).is_some() {
-            return Err("duplicate native thread enrollment".into());
+        match accounts.entry(thread.to_string()) {
+            std::collections::btree_map::Entry::Occupied(_) => {
+                Err("duplicate native thread enrollment".into())
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(account);
+                Ok(())
+            }
         }
-        Ok(())
     }
 }
 
@@ -683,7 +690,7 @@ impl Session {
     fn persist_cost_capture(&self) -> Result<(), String> {
         let capture = self
             .task
-            .cost_capture()
+            .cost_summary(0)
             .map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec_pretty(&capture).map_err(|error| error.to_string())?;
         write_bytes(
@@ -698,12 +705,7 @@ impl Session {
 impl Lead {
     /// Every callback receives this, so it carries the totals, the newest attempts and only a count of observed requests.
     fn ledger(&self) -> Value {
-        let summary = self.session.task.cost_summary(LEDGER_ATTEMPTS).ok();
-        let observed = summary.as_ref().map_or(0, |(_, observed)| *observed);
-        let mut cost = json!(summary.map(|(capture, _)| capture));
-        if let Some(cost) = cost.as_object_mut() {
-            cost.insert("observed_requests".into(), observed.into());
-        }
+        let cost = self.session.task.cost_summary(LEDGER_ATTEMPTS).ok();
         json!({"thread_id": self.thread.to_string(), "cwd": self.host.repository, "cost": cost})
     }
 
@@ -734,7 +736,7 @@ fn thread_owner(
             let user_chat = match source.as_deref() {
                 None | Some(ThreadSource::User) => true,
                 Some(ThreadSource::Feature(feature)) => {
-                    feature == ATTACHED_SIDE_CHAT_SOURCE
+                    feature == ThreadSource::TUI_SIDE_CHAT
                         && matches!(input.session_source, SessionSource::Cli)
                         && input
                             .thread_store

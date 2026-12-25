@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "upstream": {
-  "tag": "rust-v0.174.0",
-  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+  "tag": "rust-v0.180.0",
+  "commit": "cc8ab2ea5654c15673ca3095fee461c88429a0c3"
  },
  "requests": {
   "account/bedrock/checkGovCloudRequirements": {
@@ -68,7 +68,9 @@
     "user",
     "event"
    ],
-   "fields": []
+   "fields": [
+    "spokenLanguage"
+   ]
   },
   "account/workspaceMessages/read": {
    "class": "account",
@@ -950,6 +952,21 @@
     "toolCall"
    ]
   },
+  "thread/images/read": {
+   "class": "sessions",
+   "contexts": [
+    "user",
+    "event"
+   ],
+   "scope": "visible",
+   "fields": [
+    "index",
+    "itemId",
+    "sourceKey",
+    "threadId",
+    "turnId"
+   ]
+  },
   "thread/items/list": {
    "class": "sessions",
    "contexts": [
@@ -959,6 +976,7 @@
    "scope": "visible",
    "fields": [
     "cursor",
+    "deferImages",
     "deferOutput",
     "limit",
     "sortDirection",
@@ -974,6 +992,8 @@
    ],
    "scope": "visible",
    "fields": [
+    "deferImages",
+    "deferOutput",
     "itemIds",
     "threadId",
     "turnId"
@@ -1041,6 +1061,20 @@
    "fields": [
     "mode",
     "threadId"
+   ]
+  },
+  "thread/metadata/list": {
+   "class": "sessions",
+   "contexts": [
+    "user",
+    "event"
+   ],
+   "scope": "visible",
+   "fields": [
+    "cursor",
+    "limit",
+    "threadId",
+    "turnId"
    ]
   },
   "thread/metadata/update": {
@@ -1254,13 +1288,13 @@
    "scope": "current",
    "fields": [
     "allowInProgressTurn",
-    "disableMcp",
     "effort",
     "expectedTurnId",
     "interruptOnCancel",
     "model",
     "prompt",
     "responsesapiClientMetadata",
+    "stream",
     "threadId",
     "threadSource",
     "turnTrigger"
@@ -1409,6 +1443,7 @@
    "scope": "visible",
    "fields": [
     "cursor",
+    "deferImages",
     "itemsView",
     "limit",
     "sortDirection",
@@ -1621,6 +1656,7 @@
   "thread/realtime/transcript/done",
   "thread/reverted",
   "thread/rewritten",
+  "thread/sample/textDelta",
   "thread/search/partial",
   "thread/section/changed",
   "thread/settings/updated",
@@ -1682,6 +1718,7 @@
   "features.exec_permission_approvals",
   "features.experimental_windows_sandbox",
   "features.guardian_approval",
+  "features.guardian_audio_transcription",
   "features.guardian_conversation_history_tools",
   "features.guardian_denial_reconsideration",
   "features.guardian_enhanced_node_repl_transcripts",
@@ -1699,6 +1736,7 @@
   "features.guardianv2_decisions_comparison",
   "features.guardianv3",
   "features.login_shell_package_path",
+  "features.mcp_direct_call_mixed_output",
   "features.mcp_oauth_refresh_coordination",
   "features.network_proxy",
   "features.plugin_sharing",
@@ -1709,6 +1747,7 @@
   "features.request_permissions_tool",
   "features.request_rule",
   "features.respect_system_proxy",
+  "features.rollout_image_blobs",
   "features.secret_auth_storage",
   "features.shell_zsh_fork",
   "features.skill_mcp_dependency_install",
@@ -1760,6 +1799,7 @@
   "otel.log_sse_deltas",
   "otel.log_user_prompt",
   "otel.metrics_exporter",
+  "otel.resource_attributes",
   "otel.span_attributes",
   "otel.tool_result",
   "otel.trace_exporter",
@@ -1783,6 +1823,7 @@
   "shell_environment_policy.inherit",
   "shell_environment_policy.set",
   "sqlite_home",
+  "tools.image_generation",
   "tui.default_cloud_environments",
   "tui.default_hosts",
   "tui.status_line_provider",
@@ -1842,6 +1883,7 @@
   "features.browser_use",
   "features.browser_use_external",
   "features.catalog_apps_instructions",
+  "features.chatgpt_account_switching",
   "features.chronicle",
   "features.cli_daybreak",
   "features.code_mode",
@@ -1855,6 +1897,7 @@
   "features.code_mode_only",
   "features.code_mode_only_strict_3p_tools",
   "features.code_mode_prewarm",
+  "features.code_mode_schema_composition",
   "features.code_mode_tool_description_first",
   "features.code_mode_tool_search",
   "features.codex_apps_mcp_2026_07_28",
@@ -1865,8 +1908,10 @@
   "features.command_sessions_world_state",
   "features.compact_filesystem_context",
   "features.compaction_image_budget",
+  "features.compress_skill_paths",
   "features.computer_use",
   "features.concurrent_reasoning_summaries",
+  "features.config_tools",
   "features.connectors",
   "features.content_item_kinds",
   "features.context_management",
@@ -1876,6 +1921,10 @@
   "features.daemon_auto_start",
   "features.daybreak_program_propagation",
   "features.default_mode_request_user_input",
+  "features.defer_async_user_messaging",
+  "features.defer_current_time_tool",
+  "features.defer_environment_context",
+  "features.defer_goal_tools",
   "features.defer_image_generation",
   "features.defer_mailbox_preemption",
   "features.deferred_executor",
@@ -1894,7 +1943,9 @@
   "features.gateway_setup_wizard",
   "features.gcp_setup_wizard",
   "features.goals",
+  "features.hide_model_catalog_in_context",
   "features.hooks",
+  "features.host_skills_read",
   "features.image_detail_original",
   "features.image_generation",
   "features.image_generation_animation",
@@ -1909,7 +1960,6 @@
   "features.incremental_exec_tools",
   "features.incremental_tools",
   "features.incremental_tools_legacy",
-  "features.incremental_tools_legacy_gcp",
   "features.instant_interrupt",
   "features.interrupt_on_cancel",
   "features.item_ids",
@@ -1920,12 +1970,14 @@
   "features.mcp_2026_07_28",
   "features.mcp_connection_sharing",
   "features.mcp_lazy_stdio_startup",
+  "features.mcp_refresh_reason_telemetry",
   "features.mcp_shared_repl_cwd",
   "features.mcp_tool_list_changed",
   "features.memories",
   "features.memory_tool",
   "features.mentions_v2",
   "features.model_catalog_in_context",
+  "features.model_catalog_lookup",
   "features.multi_agent",
   "features.multi_agent_mode",
   "features.multi_agent_v2",
@@ -1936,14 +1988,19 @@
   "features.nonfatal_clock_read_errors",
   "features.omit_app_server_notification_media",
   "features.omit_skill_descriptions",
+  "features.omit_tool_namespace_descriptions",
   "features.output_token_replay",
+  "features.pathless_host_skills",
   "features.per_environment_context",
   "features.personality",
+  "features.pets",
+  "features.pets_creation",
   "features.plugin_discovery_prefetch",
   "features.plugin_hooks",
   "features.plugins",
   "features.powershell_shell_version",
   "features.prediction_preserve_parent_tools",
+  "features.prefer_search_mcp",
   "features.prevent_idle_sleep",
   "features.psp",
   "features.realtime_conversation",
@@ -1958,6 +2015,7 @@
   "features.restored_history_prewarm",
   "features.retain_client_developer_messages",
   "features.retain_client_tool_outputs",
+  "features.reuse_executor_config_for_mcp",
   "features.rollout_budget",
   "features.runtime_agent_instances",
   "features.runtime_metrics",
@@ -1994,6 +2052,7 @@
   "features.tool_suggest",
   "features.transcript_v2",
   "features.tui_app_server",
+  "features.tui_dots",
   "features.tui_extensions_statusline",
   "features.tui_multi_backend",
   "features.tui_workspace",
@@ -2097,6 +2156,7 @@
   "show_raw_agent_reasoning",
   "skills",
   "skills.bundled",
+  "skills.catalog_layout",
   "skills.config",
   "skills.include_instructions",
   "skills.max_context_tokens",
@@ -2115,6 +2175,7 @@
   "tui.alternate_screen",
   "tui.animations",
   "tui.auto_recap",
+  "tui.close_command_center_on_chat_switch",
   "tui.collapse_turn_details",
   "tui.copy_on_select",
   "tui.copy_on_select_clear_selection",
@@ -2122,6 +2183,7 @@
   "tui.effects",
   "tui.fullscreen_transcript",
   "tui.keymap",
+  "tui.max_conversation_width",
   "tui.model_availability_nux",
   "tui.mouse_scroll_speed",
   "tui.notification_condition",
@@ -2132,6 +2194,7 @@
   "tui.presets",
   "tui.question_esc_back",
   "tui.raw_output_mode",
+  "tui.recap_2026_seen",
   "tui.rendering",
   "tui.resume_cwd",
   "tui.right_click_paste",

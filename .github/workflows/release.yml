@@ -102,10 +102,21 @@ jobs:
           python3 .github/scripts/ci.py publish --directory release --notes notes.md --version "$VERSION" ${DRY_RUN:+--dry-run}
 
   smoke:
+    name: smoke-${{ matrix.target }}
     needs: [check, publish]
-    if: github.event_name == 'push' && needs.publish.result == 'success'
-    runs-on: macos-15
+    if: always() && !cancelled() && github.event_name == 'push' && needs.publish.result == 'success'
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
     permissions:
       contents: write
     steps:
@@ -119,4 +130,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
-        run: python3 .github/scripts/ci.py smoke --version "$VERSION"
+          TARGET: ${{ matrix.target }}
+        run: python3 .github/scripts/ci.py smoke --version "$VERSION" --target "$TARGET"

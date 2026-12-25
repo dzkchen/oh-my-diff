@@ -5,7 +5,8 @@ stage that runs on the exact bytes sent is [Final-request policy](final-request-
 model itself uses [One-shot model calls and forks](model-calls.md).
 
 Mod API `1.0.0`: the `model_request` and `response_stream` interceptors and the `model_response` event are frozen.
-Platform: Apple Silicon macOS. OMD's tests cover only the configured fixture providers, not live routes.
+Platform: Apple Silicon macOS and Linux (x86_64 and aarch64). OMD's tests cover only the configured
+fixture providers, not live routes.
 
 Every lead, native subagent and mod worker request passes the `model_request` and `response_stream` interceptors
 (capability `middleware`) before and while it streams; see the

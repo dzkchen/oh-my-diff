@@ -16,7 +16,7 @@ import termios
 import threading
 import time
 
-from scripts import acceptance_environment
+from scripts import acceptance_environment, install_support
 
 ROOT = Path(__file__).resolve().parents[1]
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -85,7 +85,7 @@ def provider(reply=None, headers=None):
 
 
 def fresh(name):
-    root = Path("/private/tmp/omd-pty")
+    root = install_support.scratch_root() / "omd-pty"
     root.mkdir(exist_ok=True)
     return Path(tempfile.mkdtemp(prefix=f"{name}-", dir=root)).resolve()
 

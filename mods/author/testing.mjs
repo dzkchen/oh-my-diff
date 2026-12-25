@@ -42,13 +42,14 @@ export const storeMock = ({ get = [], put = [], delete: remove = [] } = {}) => h
 export function scenario(...parts) {
   /** @type {import('../testing.d.ts').Scenario} */
   const merged = { schema: 1, steps: [] };
-  for (const { host_operations: operations, packages: extra, settings: configured, tiers: tiered, steps, ...fields } of parts) {
+  for (const { host_operations: operations, packages: extra, settings: configured, tiers: tiered, environment, steps, ...fields } of parts) {
     Object.assign(merged, fields);
+    if (environment) merged.environment = { ...merged.environment, ...environment };
     for (const [operation, replies] of Object.entries(operations ?? {})) {
       merged.host_operations = { ...merged.host_operations, [operation]: [...(merged.host_operations?.[operation] ?? []), ...replies] };
     }
     if (extra) merged.packages = [...(merged.packages ?? []), ...extra];
-    if (configured) merged.settings = { ...merged.settings, ...configured };
+    for (const [mod, values] of Object.entries(configured ?? {})) merged.settings = { ...merged.settings, [mod]: { ...merged.settings?.[mod], ...values } };
     if (tiered) merged.tiers = { ...merged.tiers, ...tiered };
     merged.steps.push(...(steps ?? []));
   }

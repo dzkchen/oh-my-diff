@@ -283,3 +283,113 @@ fn explicit_resume_restarts_the_wall_clock() {
     let resumed = Task::open(short, evidence, Some("user")).unwrap();
     resumed.check_active().unwrap();
 }
+
+fn records(evidence: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut paths = std::fs::read_dir(evidence)
+        .unwrap_or_else(|err| panic!("read {}: {err}", evidence.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|err| panic!("read ledger entry: {err}"))
+                .path()
+        })
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn usage_attribution_is_never_recorded_or_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let evidence = dir.path().join("task");
+    let task = Task::create(limits(), evidence.clone()).unwrap();
+    task.authorize_route("openai", "gpt-5.6-sol").unwrap();
+    let kept = json!({"input_tokens": 5, "future_field": "preserved"});
+    let mut usage = kept.clone();
+    usage["attribution"] = json!([{"item": "one", "tokens": 5}]);
+    task.observe("lead", "openai", "main", Some(usage.clone()), "completed")
+        .unwrap();
+    let admit = || {
+        let request = task.admit("lead", "openai", "gpt-5.6-sol", 20).unwrap();
+        task.dispatch(&request, || Ok(())).unwrap();
+        request
+    };
+    let settled = admit();
+    task.retain_usage(&settled, usage.clone()).unwrap();
+    task.settle(&settled, usage.clone(), 10).unwrap();
+    task.settle_reported(&admit(), Some(usage.clone()), Some(10))
+        .unwrap();
+    drop(task);
+    for path in records(&evidence) {
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("attribution"), "{text}");
+        let mut record: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if record["record"]["attempt"]["raw_usage"].is_object() {
+            record["record"]["attempt"]["raw_usage"] = usage.clone();
+            std::fs::write(&path, record.to_string()).unwrap();
+        }
+    }
+    let capture = Task::open(limits(), evidence, Some("user"))
+        .unwrap()
+        .cost_capture()
+        .unwrap();
+    assert_eq!(capture.observed_requests, 1);
+    assert_eq!(capture.settled_task_charge_microusd, 20);
+    let attempts = capture.observed.iter().chain(&capture.attempts);
+    assert_eq!(
+        attempts
+            .map(|attempt| attempt.raw_usage.clone())
+            .collect::<Vec<_>>(),
+        vec![Some(kept); 3]
+    );
+}
+
+#[test]
+fn a_ledger_that_lost_its_newest_informational_record_resumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let evidence = dir.path().join("task");
+    let task = Task::create(limits(), evidence.clone()).unwrap();
+    task.authorize_route("openai", "gpt-5.6-sol").unwrap();
+    let request = task.admit("lead", "openai", "gpt-5.6-sol", 20).unwrap();
+    task.dispatch(&request, || Ok(())).unwrap();
+    task.retain_usage(&request, json!({"input_tokens": 5}))
+        .unwrap();
+    drop(task);
+    std::fs::remove_file(records(&evidence).pop().unwrap()).unwrap();
+    let task = Task::open(limits(), evidence.clone(), Some("user")).unwrap();
+    assert_eq!(task.remaining().unwrap().2, 80);
+    assert_eq!(task.uncertain_requests().unwrap(), vec![1]);
+    task.observe("lead", "openai", "main", None, "completed")
+        .unwrap();
+    drop(task);
+    std::fs::remove_file(records(&evidence).pop().unwrap()).unwrap();
+    let task = Task::open(limits(), evidence, Some("user")).unwrap();
+    assert_eq!(task.cost_capture().unwrap().observed_requests, 0);
+    assert_eq!(task.remaining().unwrap().2, 80);
+}
+
+#[test]
+fn a_ledger_appears_only_once_it_is_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let evidence = dir.path().join("task");
+    let interrupted = Task::create_with(limits(), evidence.clone(), |staging| {
+        assert!(!evidence.exists());
+        std::fs::write(staging.join("identity.json"), "{}")?;
+        Err(std::io::Error::other("interrupted"))
+    });
+    assert!(interrupted.is_err());
+    assert!(records(dir.path()).is_empty());
+    drop(
+        Task::create_with(limits(), evidence.clone(), |staging| {
+            std::fs::write(staging.join("identity.json"), "{}")
+        })
+        .unwrap(),
+    );
+    assert_eq!(records(dir.path()), vec![evidence.clone()]);
+    assert_eq!(
+        records(&evidence),
+        vec![
+            evidence.join("00000001.json"),
+            evidence.join("identity.json")
+        ]
+    );
+}

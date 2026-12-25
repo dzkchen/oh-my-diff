@@ -26,6 +26,22 @@ class DeveloperBuildTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["cwd"], Path("/scratch/codex/codex-rs"))
         self.assertIn("aarch64-apple-darwin", environment["RUSTY_V8_ARCHIVE"])
 
+    def test_a_musl_target_loads_its_tools_and_matching_v8(self):
+        target = "aarch64-unknown-linux-musl"
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
+                build, "run", return_value=b"host: aarch64-unknown-linux-gnu\n"):
+            work = Path(temporary) / "omd-bmusl"
+            with self.assertRaisesRegex(SystemExit, f"build.py musl-tools musl --target {target}"):
+                build.cargo_env(work, ["build", "--target", target])
+            work.mkdir()
+            build.musl_file(work, target).write_text("CC=/tools/zigcc\nCARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=/usr/bin/aarch64-linux-musl-gcc\n")
+            environment = build.cargo_env(work, ["build", "--release", "--target", target])
+            host = build.cargo_env(work, ["build"])
+        self.assertEqual(environment["CC"], "/tools/zigcc")
+        self.assertTrue(environment["RUSTY_V8_ARCHIVE"].endswith(f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz"))
+        self.assertNotIn("CC", host)
+        self.assertIn("aarch64-unknown-linux-gnu", host["RUSTY_V8_ARCHIVE"])
+
     def test_native_tests_started_in_omd_use_their_own_host(self):
         session = {"OMD_MODE": "omd", "OMD_MOD_STORE": "/live", "OMD_INSTALL_PROFILE": "full"}
         with mock.patch.dict(os.environ, session, clear=True), mock.patch.object(

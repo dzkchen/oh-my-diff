@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import release_artifacts
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "runtime/crate-notices.txt"
-TARGET = "aarch64-apple-darwin"
-SHIPPED = {"codex-cli", "codex-code-mode-host", "codex-omd", "codex-omd-extension", "codex-omd-runner"}
+SHIPPED = {artifact.crate for target in release_artifacts.TARGETS for artifact in release_artifacts.artifacts(target)}
 LICENSE_FILE = re.compile(r"(?i)^(licen[cs]e|copying|notice|copyright)")
 COPYRIGHT = re.compile(r"^\s*Copyright\s*(\([cC]\)|©|\d|[A-Z])|^\s*(\([cC]\)|©)\s*\d")
 TEMPLATE = re.compile(r"[\[{<](yyyy|year)[\]}>]", re.I)
@@ -16,7 +19,8 @@ TEMPLATE = re.compile(r"[\[{<](yyyy|year)[\]}>]", re.I)
 
 def shipped_crates(tree):
     metadata = json.loads(subprocess.run(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET],
+        ["cargo", "metadata", "--locked", "--format-version", "1",
+         *(flag for target in release_artifacts.TARGETS for flag in ("--filter-platform", target))],
         cwd=tree / "codex-rs", stdout=subprocess.PIPE, check=True).stdout)
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
@@ -57,7 +61,7 @@ def render(tree):
         header += f"texts {', '.join(map(str, numbers))}" if numbers else (
             "no license file in the crate; authors: " + ("; ".join(package["authors"]) or "not declared"))
         entries.append("\n".join([header, *(f"  {line}" for line in copyrights)]))
-    lines = ["Rust crates built into the Oh My Diff binaries for " + TARGET + ".",
+    lines = ["Rust crates built into the Oh My Diff binaries for " + ", ".join(release_artifacts.TARGETS) + ".",
              "Generated from the patched Codex workspace. Each crate lists its declared",
              "license and copyright lines, then the numbered license and notice texts its crate files contain.",
              "A crate that publishes no license file is under the standard text of its declared license",

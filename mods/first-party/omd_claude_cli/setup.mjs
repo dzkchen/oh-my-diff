@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createNet } from 'node:net';
 import { constants } from 'node:fs';
-import { access, chmod, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, access, chmod, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,9 @@ import { accountEnv, checkCli, cliArgs, cliEnv, eventQueue } from './transport.m
 
 const source = dirname(fileURLToPath(import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const MACOS_READS = process.platform === 'darwin' ? ['/System', '/usr/lib', '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld',
+  '/System/Volumes/Preboot/Cryptexes/OS/usr/lib'] : [];
+const HOMEBREW = process.platform === 'darwin' ? '/opt/homebrew' : '/home/linuxbrew/.linuxbrew';
 
 async function unusedPort() {
   const server = createNet();
@@ -21,17 +24,46 @@ async function unusedPort() {
   return port;
 }
 
-// O_EXLOCK (macOS open(2)) takes the flock the host holds on store.lock while it writes host.json; Node has no flock.
-const O_EXLOCK = 0x20;
-export async function updateHost(store, change, after) {
-  let lock;
-  for (const deadline = Date.now() + 5000; !lock;) {
-    try { lock = await open(join(store, 'store.lock'), constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK | O_EXLOCK, 0o600); }
-    catch (error) {
-      if (error.code !== 'EAGAIN' || Date.now() > deadline) throw new Error(`host_config_locked: ${error.code}`);
-      await new Promise(done => setTimeout(done, 20));
+// macOS takes the host's flock(2) on store.lock with O_EXLOCK; elsewhere a flock(1) child holds it until its stdin closes.
+async function tryLock(path) {
+  if (process.platform === 'darwin') {
+    try {
+      const lock = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK | 0x20, 0o600);
+      return () => lock.close();
+    } catch (error) {
+      if (error.code === 'EAGAIN') return null;
+      throw new Error(`host_config_locked: ${error.code}`);
     }
   }
+  try { await (await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)).close(); }
+  catch (error) { throw new Error(`host_config_locked: ${error.code}`); }
+  const child = spawn('flock', ['-xn', path, 'sh', '-c', 'echo locked; read _'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => {});
+  const state = await new Promise(done => {
+    child.once('error', error => done(error.code === 'ENOENT' ? 'flock_missing' : error.code));
+    child.stdout.once('data', () => done('locked'));
+    child.once('close', code => done(code === 1 ? 'busy' : `flock_exit_${code}`));
+  });
+  if (state === 'busy') return null;
+  if (state !== 'locked') throw new Error(`host_config_locked: ${state}`);
+  return () => new Promise(done => {
+    if (child.exitCode !== null) return done();
+    child.once('close', done);
+    child.stdin.end();
+  });
+}
+
+async function lockStore(store) {
+  for (const deadline = Date.now() + 5000;;) {
+    const release = await tryLock(join(store, 'store.lock'));
+    if (release) return release;
+    if (Date.now() > deadline) throw new Error('host_config_locked: EAGAIN');
+    await new Promise(done => setTimeout(done, 20));
+  }
+}
+
+export async function updateHost(store, change, after) {
+  const release = await lockStore(store);
   try {
     const path = join(store, 'host.json');
     let host = {};
@@ -42,7 +74,7 @@ export async function updateHost(store, change, after) {
     try { await rename(temp, path); } catch (error) { await rm(temp, { force: true }); throw error; }
     await after?.();
     return result;
-  } finally { await lock.close(); }
+  } finally { await release(); }
 }
 
 async function findCli() {
@@ -164,7 +196,7 @@ async function setup(name, action, login) {
     if (!known) throw new Error(`claude_account_unknown: ${name}`);
     if (known.config_dir && await owned(known.config_dir).catch(() => false)) {
       signedOut = signOut(await findCli().catch(() => null), known.config_dir);
-      if (!signedOut) throw new Error(`claude_sign_out_failed: ${name} and its sign-in were kept; check Claude CLI and Keychain access, then retry /claude remove ${name}`);
+      if (!signedOut) throw new Error(`claude_sign_out_failed: ${name} and its sign-in were kept; check the Claude CLI and its saved sign-in, then retry /claude remove ${name}`);
       await rm(known.config_dir, { recursive: true, force: true });
     }
   } else if (action !== 'refresh') {
@@ -172,7 +204,7 @@ async function setup(name, action, login) {
     const config = name === 'default' ? null : login || join(directory, 'accounts', name);
     if (config && !known) discard = async () => {
       if (await owned(config).catch(() => false) && !signOut(await findCli().catch(() => null), config)) {
-        throw new Error(`claude_sign_out_failed: ${name}'s sign-in directory was kept; check Claude CLI and Keychain access, then retry /claude login ${action === 'api' ? 'api ' : ''}${name}`);
+        throw new Error(`claude_sign_out_failed: ${name}'s sign-in directory was kept; check the Claude CLI and its saved sign-in, then retry /claude login ${action === 'api' ? 'api ' : ''}${name}`);
       }
       await rm(join(directory, 'accounts', name), { recursive: true, force: true });
     };
@@ -213,10 +245,16 @@ async function setup(name, action, login) {
     const port = current.port ?? await unusedPort();
     const url = `http://127.0.0.1:${port}/v1`;
     const readPaths = [];
-    for (const path of [mod, directory, join(store, 'mods.json'), ...claude ? [claude, dirname(claude)] : [], resolve(dirname(node), '..'), '/opt/homebrew',
-      join(home, '.claude'), join(home, '.claude.json'), join(home, 'Library/Keychains'), '/System', '/usr/lib',
-      '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld', '/System/Volumes/Preboot/Cryptexes/OS/usr/lib', ...accounts.flatMap(account => account.config_dir ?? [])]) {
+    for (const path of [mod, directory, join(store, 'mods.json'), ...claude ? [claude, dirname(claude)] : [], resolve(dirname(node), '..'), HOMEBREW,
+      join(home, '.claude'), join(home, '.claude.json'), ...process.platform === 'darwin' ? [join(home, 'Library/Keychains')] : [], ...MACOS_READS,
+      ...accounts.flatMap(account => account.config_dir ?? [])]) {
       try { const real = await realpath(path); if (!readPaths.includes(real)) readPaths.push(real); } catch {}
+    }
+    const writePaths = [];
+    if (process.platform === 'linux') {
+      for (const path of [join(home, '.claude/.credentials.json'), ...accounts.flatMap(account => account.config_dir ? [join(account.config_dir, '.credentials.json')] : [])]) {
+        try { const real = await realpath(path); if ((await lstat(real)).isFile() && !writePaths.includes(real)) writePaths.push(real); } catch {}
+      }
     }
     const route = account => ({ name: routeName(account.name), roles: ['lead'], provider: PROVIDER, model: account.default, reasoning_effort: 'high',
       responses_url: `${url}/responses`, rates: rates(account.billing, widest([account])) });
@@ -229,7 +267,7 @@ async function setup(name, action, login) {
     host.services = [...(host.services ?? []).filter(grant => grant.id !== 'claude_cli'), ...accounts.length ? [{
       id: 'claude_cli', mod_id: PROVIDER, program: node, program_sha256: programSha,
       arguments: [join(mod, 'transport.mjs'), 'serve', routePath, home, username],
-      secrets: { OMD_CLAUDE_LOCAL_TOKEN: 'claude_local_token' }, network: true, read_paths: readPaths,
+      secrets: { OMD_CLAUDE_LOCAL_TOKEN: 'claude_local_token' }, network: true, read_paths: readPaths, ...writePaths.length ? { write_paths: writePaths } : {},
       route: { ...route(accounts[0]), rates: rates(accounts.some(account => account.billing === 'api') ? 'api' : 'subscription', widest(accounts)) } }] : []];
     latest = { port, claude, accounts };
   };

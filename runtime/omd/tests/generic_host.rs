@@ -534,7 +534,11 @@ fn exec_output_page_rejects_bytes_changed_without_a_new_file_stamp() {
     unsafe { libc::munmap(map, 100_000) };
     assert_eq!(tampered.0.unwrap_err(), "exec_output_integrity_failed");
     assert_eq!(tampered.1.unwrap_err(), "exec_output_integrity_failed");
+    #[cfg(target_os = "macos")]
     assert_eq!(tampered.2.unwrap()["text"], "0000");
+    // Linux stamps shared-mapping writes with a new ctime, so every page is re-verified.
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(tampered.2.unwrap_err(), "exec_output_integrity_failed");
 }
 
 #[test]

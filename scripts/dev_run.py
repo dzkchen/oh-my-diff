@@ -112,7 +112,7 @@ def run(binaries, store, enable, arguments, log):
     watcher.start()
     environment = {**os.environ, "OMD_MODE": "omd", "OMD_INSTALL_PROFILE": "full", "OMD_MOD_STORE": str(store)}
     try:
-        return subprocess.run([binaries / "codex", "-c", "features.daemon_auto_start=false", *arguments], env=environment).returncode
+        return subprocess.run([binaries / "codex", "--disable", "daemon_auto_start", *arguments], env=environment).returncode
     finally:
         stop.set()
         watcher.join()

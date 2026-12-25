@@ -104,6 +104,7 @@ test('shell writes count when the command succeeded, docs do not, a write to an 
   assert.match(stop(feed(shell("sed -i 's/x/y/' src/a.py && cat > repro.py <<EOF\nx\nEOF\npython repro.py", exited(1)))).value.continue, /edited repro\.py, src\/a\.py[\s\S]*created: repro\.py/, 'a later command failed');
   for (const output of [shell(`python3 - <<'PY'\nprint(a > b.py)\nPY`, exited(0)), { call_id: 'x', tool: 'exec', arguments: 'text(a > b.py)', success: true, text: 'ok', tail: null, bytes: 2 }]) assert.equal(stop(feed(output)).stopped, true, output.tool);
   assert.equal(stop(feed(shell(`cat > "src/app.py" <<'EOF'\nx = 1\nEOF`, exited(0)))).stopped, false, 'a quoted path');
+  assert.match(stop(feed(shell('perl -pi -e s/a/b/ f.py && sed -i "" s/x/y/ g.py && sed --in-place s/x/y/ h.py && echo x &> i.py', exited(1)))).value.continue, /edited i\.py, f\.py, g\.py, h\.py but[\s\S]*\(created: i\.py\)/);
   const written = stop(feed(shell('echo "x = 1" > scratch.py && cp a.py b.py', exited(0))));
   assert.match(written.value.continue, /edited scratch\.py, b\.py/);
   assert.match(written.value.continue, /created: scratch\.py\)/);

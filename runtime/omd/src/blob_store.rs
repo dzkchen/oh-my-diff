@@ -206,15 +206,14 @@ fn prune_rotating(directory: &std::path::Path, limit: u64) -> io::Result<()> {
     }
     // Only blobs that records hold count against the limit: evicting records cannot free the rest, which go once settled.
     let mut held = 0u64;
-    if let Some((newest, _)) = records.last() {
-        let settled = std::time::SystemTime::now() - ORPHAN_GRACE;
-        for (modified, path, size) in bins {
-            let digest = path.file_stem().and_then(|stem| stem.to_str());
-            if digest.is_some_and(|digest| live.contains_key(digest)) {
-                held += size;
-            } else if modified < *newest && modified < settled {
-                let _ = fs::remove_file(&path);
-            }
+    let newest = records.last().map(|(modified, _)| *modified);
+    let settled = std::time::SystemTime::now() - ORPHAN_GRACE;
+    for (modified, path, size) in bins {
+        let digest = path.file_stem().and_then(|stem| stem.to_str());
+        if digest.is_some_and(|digest| live.contains_key(digest)) {
+            held += size;
+        } else if modified < settled && newest.is_none_or(|newest| modified < newest) {
+            let _ = fs::remove_file(&path);
         }
     }
     let by_count = if records.len() > ROTATING_RECORDS {
@@ -222,7 +221,11 @@ fn prune_rotating(directory: &std::path::Path, limit: u64) -> io::Result<()> {
     } else {
         0
     };
-    for (index, (_, path)) in records.iter().enumerate().take(records.len() - 1) {
+    for (index, (_, path)) in records
+        .iter()
+        .enumerate()
+        .take(records.len().saturating_sub(1))
+    {
         if index >= by_count && held <= limit {
             break;
         }
