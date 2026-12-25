@@ -399,7 +399,7 @@ fn git() -> PathBuf {
 #[cfg(windows)]
 fn git() -> PathBuf {
     codex_omd::system_command("git").map_or_else(
-        |_| PathBuf::from("git.exe"),
+        |_| PathBuf::from("git"),
         |command| command.get_program().into(),
     )
 }

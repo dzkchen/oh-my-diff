@@ -86915,7 +86915,7 @@ index 0000000000000000000000000000000000000000..9e97002e0a17061254b32027901cbe43
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b78b38ec33f00c73c1e9b65ad8910417bc864710
+index 0000000000000000000000000000000000000000..898f4752d5a5ad3beca63be34fe6e66a436cd1ad
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
 @@ -0,0 +1,1004 @@
@@ -87320,7 +87320,7 @@ index 0000000000000000000000000000000000000000..b78b38ec33f00c73c1e9b65ad8910417
 +#[cfg(windows)]
 +fn git() -> PathBuf {
 +    codex_omd::system_command("git").map_or_else(
-+        |_| PathBuf::from("git.exe"),
++        |_| PathBuf::from("git"),
 +        |command| command.get_program().into(),
 +    )
 +}
