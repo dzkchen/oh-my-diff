@@ -398,7 +398,7 @@ export default function activate(api: ModAPI) {
     const applied = object(applyTextEdit(s, [path], { [path]: source.value.sha256 }, { changes: { [uri(s.repository, path)]: edits } }));
     return applied?.status === 'applied' ? done([], `Formatted ${path}`) : failed(string(applied?.reason ?? null) ?? 'format_failed');
   };
-  api.provide({ name: 'omd.lsp', version: '1.0.0', methods: { query: { input: 'object', output: 'object' } } }, { query: input => announce(run(object(input) ?? {})) as unknown as Json });
+  api.provide({ name: 'omd.lsp', version: '1.0.0', methods: { query: { input: 'object', output: 'object' } } }, { query: input => announce(run(object(input) ?? {})) });
   const pathProperty = { type: 'string' };
   const positionProperties = { path: pathProperty, line: { type: 'integer', minimum: 0 }, character: { type: 'integer', minimum: 0 } };
   const pointProperty = { type: 'object', properties: { line: { type: 'integer', minimum: 0 }, character: { type: 'integer', minimum: 0 } }, required: ['line', 'character'], additionalProperties: false };

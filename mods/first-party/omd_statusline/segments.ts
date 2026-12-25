@@ -1,4 +1,4 @@
-import type { Json, TerminalSpan, TerminalTone } from '../../api.d.ts';
+import type { TerminalSpan, TerminalTone } from '../../api.d.ts';
 
 export const SEGMENTS = ['model', 'effort', 'tier', 'profile', 'provider', 'workspace', 'context', 'tokens', 'cache', 'cost', 'limits', 'git', 'changes', 'pr', 'ci', 'session', 'tools', 'agents', 'plan', 'cwd', 'omd'] as const;
 export const LABELS: Record<typeof SEGMENTS[number], string> = {
@@ -85,9 +85,9 @@ export const span = (ms: number) => {
 };
 const windowName = (minutes: number | null) => minutes === null ? 'limit' : minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 
-export function settings(raw: Readonly<Record<string, Json>>, fallback: Settings = DEFAULTS): Settings {
-  const pick = <K extends keyof Settings>(key: K, valid: (value: Json) => boolean) => (valid(raw[key]) ? raw[key] : fallback[key]) as Settings[K];
-  const text = (value: Json) => typeof value === 'string' && value.length <= 2048;
+export function settings(raw: Readonly<Record<string, unknown>>, fallback: Settings = DEFAULTS): Settings {
+  const pick = <K extends keyof Settings>(key: K, valid: (value: unknown) => boolean) => (valid(raw[key]) ? raw[key] : fallback[key]) as Settings[K];
+  const text = (value: unknown) => typeof value === 'string' && value.length <= 2048;
   return {
     placement: pick('placement', value => value === 'below' || value === 'above'),
     preset: pick('preset', value => value === 'auto' || value === 'compact' || value === 'detailed' || value === 'custom'),

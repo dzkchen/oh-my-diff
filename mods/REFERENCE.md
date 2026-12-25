@@ -343,8 +343,8 @@ count, and any successful callback resets the count.
 
 These failures don't count:
 
-- errors starting `state_conflict`, `state_thread_unavailable`, `state_checkout_unavailable`, `callback_cancelled`,
-  `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
+- errors starting `state_conflict`, `store_busy`, `state_thread_unavailable`, `state_checkout_unavailable`,
+  `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
 - an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back.
 
@@ -384,6 +384,11 @@ The `crypto` environment provides `getRandomValues`, `randomUUID` and the `crypt
   4,294,967,295. Larger values fail with `OperationError`.
 - `crypto.subtle` results are copied into the mod's context.
 - A `CryptoKey` is a frozen handle with `type`, `extractable`, `algorithm` and `usages`.
+- Importing a JWK whose `use` or `key_ops` doesn't allow the requested usages, or whose `alg` doesn't match the
+  algorithm, fails with `DataError`. ECDH and X25519 ignore `alg`.
+- A `CryptoKey` works only in the context that created it. When a reused runner discards that context, it clears
+  the keys behind its handles. It doesn't clear key bytes the mod itself held, or received in a payload or host
+  result.
 - Failures are plain `Error`s whose `name` is the Web Crypto error name.
 
 There is no `TextDecoder`, `Buffer` or `structuredClone`, and no code is compiled from strings (`eval`, `new

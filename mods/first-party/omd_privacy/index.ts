@@ -33,7 +33,7 @@ const named = (value: string) => value.split(/[_-]/).every(part => part.length <
 function regex(pattern: RegExp, check?: Check, groups: string[] = []): Rule {
   return (text, { exempt }) => [...text.matchAll(pattern)].flatMap(match => {
     const span = groups.map(group => match.indices!.groups![group]).find(Boolean);
-    const [start, end] = span ?? [match.index!, match.index! + match[0].length];
+    const [start, end] = span ?? [match.index, match.index + match[0].length];
     const value = text.slice(start, end);
     return !SAMPLES.has(value) && (!check || check(value, match.groups ?? {}, exempt)) ? [[start, end] as [number, number]] : [];
   });
@@ -50,13 +50,13 @@ function assigned(value: string, groups: Record<string, string | undefined>) {
 }
 
 const pem: Rule = (text, { leftOpen }) => {
-  const ends = [...text.matchAll(PEM_END)].map(match => match.index! + match[0].length);
+  const ends = [...text.matchAll(PEM_END)].map(match => match.index + match[0].length);
   const found: [number, number][] = [];
   let from = 0;
   for (const begin of text.matchAll(PEM_BEGIN)) {
-    if (begin.index! < from) continue;
-    from = ends.find(end => end > begin.index! + begin[0].length) ?? text.length;
-    found.push([begin.index!, from]);
+    if (begin.index < from) continue;
+    from = ends.find(end => end > begin.index + begin[0].length) ?? text.length;
+    found.push([begin.index, from]);
   }
   const orphan = ends.find(end => end <= (found[0]?.[0] ?? text.length));
   if (leftOpen && orphan !== undefined) found.push([0, orphan]);
@@ -403,7 +403,7 @@ export default function activate(api: ModAPI) {
     const refuse = (reason: string) => {
       saved.denied = (saved.denied ?? 0) + 1;
       saved.last = `denied ${reason.split(';')[0]} (${where})`;
-      api.state.set(saved as Json);
+      api.state.set(saved);
       return { deny: `omd_privacy: ${reason}` };
     };
     const unscanned = config.unscanned === 'deny' ? page.opaque.find(item => item.kind !== 'encrypted_content') : undefined;
@@ -429,7 +429,7 @@ export default function activate(api: ModAPI) {
         else merged.push({ ...finding });
       }
       const taken = inner.edits.filter(edit => edit.segment === segment.id);
-      const skip = [...taken, ...[...framed.matchAll(PLACEHOLDER)].map(match => ({ start: match.index! - head.length, end: match.index! + match[0].length - head.length }))]
+      const skip = [...taken, ...[...framed.matchAll(PLACEHOLDER)].map(match => ({ start: match.index - head.length, end: match.index + match[0].length - head.length }))]
         .sort((a, b) => a.start - b.start);
       const own: FinalRequestEdit[] = [];
       for (const { rule, start, end } of merged) {
@@ -469,7 +469,7 @@ export default function activate(api: ModAPI) {
       for (const [rule, count] of Object.entries(counts)) saved.counts[rule] = (saved.counts[rule] ?? 0) + count;
       saved.last = `redacted ${redacted} (${where})`;
     }
-    if (JSON.stringify(saved) !== before) api.state.set(saved as Json);
+    if (JSON.stringify(saved) !== before) api.state.set(saved);
     return { edits: [...inner.edits, ...edits], ...(inner.cache === false ? { cache: false as const } : {}) };
   });
 

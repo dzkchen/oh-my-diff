@@ -1,4 +1,4 @@
-import type { Json, ModAPI, ResourceRef } from '../../api.d.ts';
+import type { ModAPI } from '../../api.d.ts';
 
 type Repo = { top: string; gitdir: string };
 type Snap = { commit: string; tree: string };
@@ -9,6 +9,7 @@ type Entry = {
 };
 type Pending = { turn: string; before: string; tree?: string; at: number };
 type State = { entries: Entry[]; pending: Record<string, Pending>; error: string | null; tidied?: boolean };
+type GitOptions = { env?: Record<string, string>; stdin?: string; timeout?: number };
 type Outcome = { done: string; current: Snap; after: Snap } | { refused: string };
 
 const REFS = 'refs/omd/checkpoints/';
@@ -55,7 +56,7 @@ const space = (r: Repo) => {
 
 export default function activate(api: ModAPI) {
   const load = (): State => ({ entries: [], pending: {}, error: null, ...api.state.get() as Partial<State> | null });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
 
   const here = (): { thread: string | null; cwd?: string } => {
     try {
@@ -65,7 +66,7 @@ export default function activate(api: ModAPI) {
       return { thread: null };
     }
   };
-  const exec = (cwd: string | undefined, argv: string[], options: { env?: Record<string, string>; stdin?: string; timeout?: number; artifact?: boolean } = {}) => {
+  const exec = (cwd: string | undefined, argv: string[], options: GitOptions & { artifact?: boolean } = {}) => {
     const run = api.host.tryCall('exec.run', {
       program: 'git', argv: ['--no-pager', '--literal-pathspecs', '-c', 'core.quotepath=false', ...argv], ...cwd ? { cwd } : {}, sandbox: 'none',
       timeout_ms: options.timeout ?? GIT_MS, ...options.env ? { env: options.env } : {}, ...options.stdin === undefined ? {} : { stdin: options.stdin },
@@ -81,7 +82,7 @@ export default function activate(api: ModAPI) {
     if (result.stdout_truncated) throw new Error(`git ${argv[0]} printed more than OMD can read`);
     return result;
   };
-  const git = (cwd: string | undefined, argv: string[], options: { env?: Record<string, string>; stdin?: string; timeout?: number } = {}) => {
+  const git = (cwd: string | undefined, argv: string[], options: GitOptions = {}) => {
     const result = exec(cwd, argv, options);
     if (result.stdout_preview_truncated) throw new Error(`git ${argv[0]} printed more than OMD can read`);
     return result.stdout;
@@ -93,11 +94,10 @@ export default function activate(api: ModAPI) {
     let text = '';
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: { ok: true; value: { text: string; cursor: number | null } } | { ok: false; error: string } = api.host.tryCall('exec.output_page', { artifact: result.output_artifact as ResourceRef, cursor, max_bytes: PAGE_BYTES });
+      const page: { ok: true; value: { text: string; cursor: number | null } } | { ok: false; error: string } = api.host.tryCall('exec.output_page', { artifact: result.output_artifact, cursor, max_bytes: PAGE_BYTES });
       if (!page.ok) throw new Error(`reading git ${argv[0]} output failed: ${page.error}`);
-      const next: number | null = page.value.cursor;
       text += page.value.text;
-      cursor = next;
+      cursor = page.value.cursor;
     }
     return text;
   };
@@ -119,7 +119,7 @@ export default function activate(api: ModAPI) {
         if (parent && git(r.top, ['write-tree'], { env }).trim() === EMPTY_TREE) git(r.top, ['read-tree', parent], { env });
         git(r.top, ['add', '--all'], { env, timeout: ADD_MS });
         const tree = git(r.top, ['write-tree'], { env }).trim();
-        if (previous && tree === previous.tree) return { commit: previous.commit, tree };
+        if (previous?.tree === tree) return { commit: previous.commit, tree };
         const commit = git(r.top, [...IDENTITY, 'commit-tree', tree, ...parent ? ['-p', parent] : [], '-m', label]).trim();
         return { commit, tree };
       } catch (error) {
@@ -309,8 +309,8 @@ export default function activate(api: ModAPI) {
     const state = load();
     const thread = here().thread ?? 'session';
     const pending = state.pending[thread];
-    if (pending && Date.now() - pending.at < STALE_MS) return finish(null, 'interrupted');
     if (!pending) return;
+    if (Date.now() - pending.at < STALE_MS) return finish(null, 'interrupted');
     delete state.pending[thread];
     save(state);
   };

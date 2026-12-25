@@ -17,7 +17,7 @@ export default function activate(api: ModAPI) {
   });
   api.on('workspace_pre_rename', event => {
     const configured = api.settings.companions;
-    const companions = Array.isArray(configured) && configured.every(value => typeof value === 'string') ? configured as string[] : [];
+    const companions = Array.isArray(configured) && configured.every(value => typeof value === 'string') ? configured : [];
     const paths = [...new Set([event.old, event.new, ...companions])];
     const read = api.host.tryCall('workspace.read', { paths });
     if (!read.ok) return { status: 'fallback', reason: read.error };
@@ -29,7 +29,7 @@ export default function activate(api: ModAPI) {
     if (!before || !after) return { status: 'fallback', reason: 'rename_name_missing' };
     for (const path of companions) {
       const file = read.value.files[path];
-      if (!file || !file.text.includes(before)) return { status: 'fallback', reason: 'companion_stale' };
+      if (!file?.text.includes(before)) return { status: 'fallback', reason: 'companion_stale' };
       expected[path] = file.sha256;
       writes[path] = file.text.replaceAll(before, after);
     }

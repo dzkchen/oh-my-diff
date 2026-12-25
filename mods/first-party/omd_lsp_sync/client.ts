@@ -71,7 +71,7 @@ export function createClient(api: ModAPI) {
   const save = (s: State) => {
     const prior = object(object(api.state.get())?.servers ?? null) ?? {};
     const stored = { ...s, diagnostics: { ...s.diagnostics } };
-    const body = { servers: { ...prior, [s.adapter]: stored } } as unknown as Json;
+    const body = { servers: { ...prior, [s.adapter]: stored } };
     if (Object.keys(stored.diagnostics).length && serializedBytes(body) > 60_000) {
       const entries = Object.entries(stored.diagnostics);
       stored.diagnostics = {};

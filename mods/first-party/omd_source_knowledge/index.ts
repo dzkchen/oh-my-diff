@@ -5,7 +5,8 @@ type Version = { file_sha256: string; excerpt_sha256: string; excerpt: string };
 type Fact = { id: string; task_id: string; label: string; source: Anchor; created_revision: number; refreshed_revision: number; status: 'fresh' | 'invalidated'; version: Version | null; reason: string | null };
 type Evidence = { id: string; task_id: string; summary: string; kind: string; workspace_sha256: string; source: ResourceRef; retained_payload: Json; payload_sha256: string; retained_revision: number };
 type Action = { actor: string; reason: string };
-type Lesson = { id: string; task_id: string; text: string; evidence_ids: string[]; proposed_revision: number; state: 'candidate' | 'approved'; action: Action | null; approved_revision: number | null };
+type Lesson = { id: string; task_id: string; text: string; evidence_ids: string[]; proposed_revision: number }
+  & ({ state: 'candidate'; action: null; approved_revision: null } | { state: 'approved'; action: Action; approved_revision: number });
 type Body = { schema: 2; repository_identity: string; generation: number; revision: number; facts: Fact[]; evidence: Evidence[]; lessons: Lesson[] };
 type State = Body & { integrity_sha256: string };
 
@@ -21,6 +22,7 @@ const MAX_FILE_BYTES = 48 * 1024;
 const MAX_EXCERPT_BYTES = 32768;
 const MAX_CONTEXT_BYTES = 131072;
 const MAX_STORE_BYTES = 32 * 1024;
+const FIELDS = new Map<string, 'facts' | 'evidence' | 'lessons'>([['fact', 'facts'], ['evidence', 'evidence'], ['lesson', 'lessons']]);
 
 function object(input: Json): Record<string, Json> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('knowledge_input_invalid');
@@ -110,14 +112,13 @@ const utf8 = new TextEncoder();
 const bytes = (value: string) => utf8.encode(value);
 
 async function digest(value: string): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', bytes(value) as BufferSource);
+  const hash = await crypto.subtle.digest('SHA-256', bytes(value));
   return Array.from(new Uint8Array(hash), item => item.toString(16).padStart(2, '0')).join('');
 }
 
 function canonical(input: Json): Json {
   if (Array.isArray(input)) return input.map(canonical);
-  if (input && typeof input === 'object') return Object.fromEntries(Object.entries(input).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-    .map(([key, value]) => [key, canonical(value)]));
+  if (input && typeof input === 'object') return Object.fromEntries(Object.keys(input).sort().map(key => [key, canonical(input[key])]));
   return input;
 }
 
@@ -129,16 +130,29 @@ function body(state: State): Body {
 }
 
 async function seal(body: Body): Promise<State> {
-  const result = { ...body, integrity_sha256: await hashJson(body as unknown as Json) };
+  const result = { ...body, integrity_sha256: await hashJson(body) };
   if (bytes(JSON.stringify(result)).length > MAX_STORE_BYTES) throw new Error('knowledge_state_limit');
   return result;
 }
 
-async function stored(api: ModAPI, repository_identity: string): Promise<{ state: State; store_revision: number | null }> {
+function sorted<T extends { id: string }>(items: T[]): T[] {
+  return items.sort((a, b) => a.id < b.id ? -1 : 1);
+}
+
+async function stored(api: ModAPI, repository_identity: string) {
   const entry = api.host.call('store.get', { key: KEY, scope: 'repository' });
-  if (!entry) return { state: await seal({ schema: 2, repository_identity, generation: 0, revision: 0, facts: [], evidence: [], lessons: [] }), store_revision: null };
-  const value = entry.value as unknown as State;
-  if (!value || value.schema !== 2 || value.repository_identity !== repository_identity || !Number.isSafeInteger(value.revision) || value.revision < 0
+  const value = entry ? entry.value as unknown as State
+    : await seal({ schema: 2, repository_identity, generation: 0, revision: 0, facts: [], evidence: [], lessons: [] });
+  if (entry) await verify(value, repository_identity);
+  const next = value.revision + 1;
+  const save = async (changes: Partial<Body>) => {
+    api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: entry?.revision ?? null, value: await seal({ ...body(value), revision: next, ...changes }) });
+  };
+  return { state: value, next, save };
+}
+
+async function verify(value: State, repository_identity: string): Promise<void> {
+  if (value?.schema !== 2 || value.repository_identity !== repository_identity || !Number.isSafeInteger(value.revision) || value.revision < 0
     || !Number.isSafeInteger(value.generation) || value.generation < 0
     || !Array.isArray(value.facts) || value.facts.length > MAX_FACTS
     || value.facts.some(fact => !fact || !TOKEN.test(fact.id) || !TOKEN.test(fact.task_id) || typeof fact.label !== 'string' || fact.label.length > 1024
@@ -163,11 +177,10 @@ async function stored(api: ModAPI, repository_identity: string): Promise<{ state
       || item.proposed_revision < 1 || item.proposed_revision > value.revision || !['candidate', 'approved'].includes(item.state)
       || (item.state === 'candidate' && (item.action !== null || item.approved_revision !== null))
       || (item.state === 'approved' && (!item.action || typeof item.action.actor !== 'string' || typeof item.action.reason !== 'string'
-        || !Number.isSafeInteger(item.approved_revision) || item.approved_revision! <= item.proposed_revision || item.approved_revision! > value.revision)))
+        || !Number.isSafeInteger(item.approved_revision) || item.approved_revision <= item.proposed_revision || item.approved_revision > value.revision)))
     || new Set([...value.facts, ...value.evidence, ...value.lessons].map(item => item.id)).size !== value.facts.length + value.evidence.length + value.lessons.length
-    || value.integrity_sha256 !== await hashJson(body(value) as unknown as Json)) throw new Error('knowledge_state_invalid');
+    || value.integrity_sha256 !== await hashJson(body(value))) throw new Error('knowledge_state_invalid');
   for (const item of value.evidence) if (item.payload_sha256 !== await hashJson(item.retained_payload)) throw new Error('knowledge_state_invalid');
-  return { state: value, store_revision: entry.revision };
 }
 
 async function sourceVersion(source_anchor: Anchor, stat: { kind: 'file' | 'dir' | 'symlink'; size: number } | null,
@@ -197,6 +210,12 @@ async function source(api: ModAPI, source_anchor: Anchor): Promise<{ version: Ve
   return result;
 }
 
+function fingerprint(api: ModAPI): string {
+  const { candidate_sha256 } = api.host.call('workspace.fingerprint', {});
+  if (!SHA.test(candidate_sha256)) throw new Error('knowledge_candidate_invalid');
+  return candidate_sha256;
+}
+
 async function retain(api: ModAPI, input: Json): Promise<Json> {
   const value = object(input);
   const repository_identity = identity(input);
@@ -204,20 +223,17 @@ async function retain(api: ModAPI, input: Json): Promise<Json> {
   const task_id = token(value.task_id, 'knowledge_task');
   const label = text(value.label, 1024, 'knowledge_label');
   const source_anchor = anchor(value.source);
-  const { state, store_revision } = await stored(api, repository_identity);
+  const { state, next, save } = await stored(api, repository_identity);
   revision(value.expected_revision, state.revision);
   if (state.facts.length >= MAX_FACTS || used(state, id)) throw new Error('knowledge_fact_unavailable');
-  const before = api.host.call('workspace.fingerprint', {});
-  if (!SHA.test(before.candidate_sha256)) throw new Error('knowledge_candidate_invalid');
+  const candidate_sha256 = fingerprint(api);
   const current = await source(api, source_anchor);
   if (!current.version) throw new Error(`knowledge_${current.reason}`);
-  api.host.call('workspace.fingerprint', { expected: before.candidate_sha256 });
-  const next = state.revision + 1;
+  api.host.call('workspace.fingerprint', { expected: candidate_sha256 });
   const fact: Fact = { id, task_id, label, source: source_anchor, created_revision: next, refreshed_revision: next,
     status: 'fresh', version: current.version, reason: null };
-  const saved = await seal({ ...body(state), revision: next, facts: [...state.facts, fact].sort((a, b) => a.id < b.id ? -1 : 1) });
-  api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
-  return { fact, revision: next, candidate_sha256: before.candidate_sha256 } as Json;
+  await save({ facts: sorted([...state.facts, fact]) });
+  return { fact, revision: next, candidate_sha256 };
 }
 
 async function retainEvidence(api: ModAPI, input: Json): Promise<Json> {
@@ -228,11 +244,10 @@ async function retainEvidence(api: ModAPI, input: Json): Promise<Json> {
   const summary = text(value.summary, 1024, 'knowledge_summary');
   const kind = token(value.kind, 'knowledge_kind');
   const source = reference(value.reference);
-  const { state, store_revision } = await stored(api, repository_identity);
+  const { state, next, save } = await stored(api, repository_identity);
   revision(value.expected_revision, state.revision);
   if (state.evidence.length >= MAX_EVIDENCE || used(state, id)) throw new Error('knowledge_evidence_unavailable');
-  const before = api.host.call('workspace.fingerprint', {});
-  if (!SHA.test(before.candidate_sha256)) throw new Error('knowledge_candidate_invalid');
+  const candidate_sha256 = fingerprint(api);
   const page = api.host.call('evidence.read', { reference: source, max_bytes: MAX_EVIDENCE_BYTES });
   if (page.reference.reference !== source.reference || page.reference.sha256 !== source.sha256 || page.cursor !== null
     || typeof page.text !== 'string' || !Number.isSafeInteger(page.bytes) || page.bytes < 1 || page.bytes > MAX_EVIDENCE_BYTES
@@ -240,13 +255,11 @@ async function retainEvidence(api: ModAPI, input: Json): Promise<Json> {
   let retained_payload: Json;
   try { retained_payload = JSON.parse(page.text) as Json; } catch { throw new Error('knowledge_evidence_invalid'); }
   if (retained_payload === null || typeof retained_payload !== 'object') throw new Error('knowledge_evidence_invalid');
-  api.host.call('workspace.fingerprint', { expected: before.candidate_sha256 });
-  const next = state.revision + 1;
-  const item: Evidence = { id, task_id, summary, kind, workspace_sha256: before.candidate_sha256, source,
+  api.host.call('workspace.fingerprint', { expected: candidate_sha256 });
+  const item: Evidence = { id, task_id, summary, kind, workspace_sha256: candidate_sha256, source,
     retained_payload, payload_sha256: await hashJson(retained_payload), retained_revision: next };
-  const saved = await seal({ ...body(state), revision: next, evidence: [...state.evidence, item].sort((a, b) => a.id < b.id ? -1 : 1) });
-  api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
-  return { evidence: item, revision: next, candidate_sha256: before.candidate_sha256 } as Json;
+  await save({ evidence: sorted([...state.evidence, item]) });
+  return { evidence: item, revision: next, candidate_sha256 };
 }
 
 async function proposeLesson(api: ModAPI, input: Json): Promise<Json> {
@@ -258,62 +271,53 @@ async function proposeLesson(api: ModAPI, input: Json): Promise<Json> {
   if (!Array.isArray(value.evidence_ids) || value.evidence_ids.length < 1 || value.evidence_ids.length > MAX_EVIDENCE) throw new Error('knowledge_evidence_ids_invalid');
   const evidence_ids = value.evidence_ids.map(id => token(id, 'knowledge_evidence_id'));
   if (new Set(evidence_ids).size !== evidence_ids.length) throw new Error('knowledge_evidence_ids_invalid');
-  const { state, store_revision } = await stored(api, repository_identity);
+  const { state, next, save } = await stored(api, repository_identity);
   revision(value.expected_revision, state.revision);
   if (state.lessons.length >= MAX_LESSONS || used(state, id)
     || evidence_ids.some(id => !state.evidence.some(item => item.id === id))) throw new Error('knowledge_lesson_unavailable');
-  const next = state.revision + 1;
   const lesson: Lesson = { id, task_id, text: lesson_text, evidence_ids, proposed_revision: next, state: 'candidate', action: null, approved_revision: null };
-  const saved = await seal({ ...body(state), revision: next, lessons: [...state.lessons, lesson].sort((a, b) => a.id < b.id ? -1 : 1) });
-  api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
-  return { lesson, revision: next } as Json;
+  await save({ lessons: sorted([...state.lessons, lesson]) });
+  return { lesson, revision: next };
 }
 
 async function approveLesson(api: ModAPI, input: Json): Promise<Json> {
   const value = command(input, 'action,expected_revision,lesson_id,repository_identity');
-  const repository_identity = identity(value as Json);
+  const repository_identity = identity(value);
   const lesson_id = token(value.lesson_id, 'knowledge_lesson_id');
   const approved = action(value.action);
-  const { state, store_revision } = await stored(api, repository_identity);
+  const { state, next, save } = await stored(api, repository_identity);
   revision(value.expected_revision, state.revision);
   const target = state.lessons.find(item => item.id === lesson_id);
-  if (!target || target.state !== 'candidate' || target.evidence_ids.some(id => !state.evidence.some(item => item.id === id))) throw new Error('knowledge_approval_unavailable');
-  const next = state.revision + 1;
-  const lessons = state.lessons.map(item => item.id === lesson_id ? { ...item, state: 'approved' as const, action: approved, approved_revision: next } : item);
-  const saved = await seal({ ...body(state), revision: next, lessons });
-  api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
+  if (target?.state !== 'candidate' || target.evidence_ids.some(id => !state.evidence.some(item => item.id === id))) throw new Error('knowledge_approval_unavailable');
+  await save({ lessons: state.lessons.map(item => item.id === lesson_id ? { ...item, state: 'approved' as const, action: approved, approved_revision: next } : item) });
   return { display: `Knowledge lesson ${lesson_id} approved at revision ${next}` };
 }
 
 async function remove(api: ModAPI, input: Json): Promise<Json> {
   const value = command(input, 'action,expected_revision,id,kind,repository_identity');
-  const repository_identity = identity(value as Json);
+  const repository_identity = identity(value);
   const id = token(value.id, 'knowledge_id');
   action(value.action);
-  if (value.kind !== 'fact' && value.kind !== 'evidence' && value.kind !== 'lesson') throw new Error('knowledge_kind_invalid');
-  const { state, store_revision } = await stored(api, repository_identity);
+  const field = typeof value.kind === 'string' ? FIELDS.get(value.kind) : undefined;
+  if (!field) throw new Error('knowledge_kind_invalid');
+  const { state, next, save } = await stored(api, repository_identity);
   revision(value.expected_revision, state.revision);
-  const field = value.kind === 'fact' ? state.facts : value.kind === 'evidence' ? state.evidence : state.lessons;
-  if (!field.some(item => item.id === id)) throw new Error('knowledge_record_missing');
-  const next = state.revision + 1;
-  const lessons = value.kind === 'evidence' ? state.lessons.map(item => item.evidence_ids.includes(id)
+  const records: { id: string }[] = state[field];
+  if (!records.some(item => item.id === id)) throw new Error('knowledge_record_missing');
+  const lessons = field === 'evidence' ? state.lessons.map(item => item.evidence_ids.includes(id)
     ? { ...item, state: 'candidate' as const, action: null, approved_revision: null } : item) : state.lessons;
-  const saved = await seal({ ...body(state), revision: next, lessons, [value.kind === 'fact' ? 'facts' : value.kind === 'evidence' ? 'evidence' : 'lessons']:
-    field.filter(item => item.id !== id) });
-  api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
+  await save({ lessons, [field]: records.filter(item => item.id !== id) });
   return { display: `Knowledge ${value.kind} ${id} removed at revision ${next}` };
 }
 
 async function reset(api: ModAPI, input: Json): Promise<Json> {
   const value = command(input, 'action,expected_revision,repository_identity');
-  const repository_identity = identity(value as Json);
+  const repository_identity = identity(value);
   action(value.action);
-  const { state, store_revision } = await stored(api, repository_identity);
+  const { state, next, save } = await stored(api, repository_identity);
   revision(value.expected_revision, state.revision);
-  const next = state.revision + 1;
   const generation = state.generation + 1;
-  const saved = await seal({ schema: 2, repository_identity, generation, revision: next, facts: [], evidence: [], lessons: [] });
-  api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
+  await save({ generation, facts: [], evidence: [], lessons: [] });
   return { display: `Knowledge reset to generation ${generation} at revision ${next}` };
 }
 
@@ -324,17 +328,16 @@ async function session(api: ModAPI, input: Json, inspect: boolean): Promise<Json
   if (mode !== 'cold' && mode !== 'reuse') throw new Error('knowledge_mode_invalid');
   const max_context_bytes = value.max_context_bytes === undefined ? MAX_CONTEXT_BYTES : value.max_context_bytes;
   if (typeof max_context_bytes !== 'number' || !Number.isSafeInteger(max_context_bytes) || max_context_bytes < 1 || max_context_bytes > MAX_CONTEXT_BYTES) throw new Error('knowledge_context_limit_invalid');
-  const { state, store_revision } = await stored(api, repository_identity);
+  const { state, save } = await stored(api, repository_identity);
   if (mode === 'cold') return { schema: 2, mode, repository_identity, generation: state.generation, revision: state.revision,
-    refreshed_fact_ids: [], invalidated_ids: [], facts: [], approved_lessons: [] } as Json;
-  const before = api.host.call('workspace.fingerprint', {});
-  if (!SHA.test(before.candidate_sha256)) throw new Error('knowledge_candidate_invalid');
+    refreshed_fact_ids: [], invalidated_ids: [], facts: [], approved_lessons: [] };
+  const candidate_sha256 = fingerprint(api);
   const facts: Fact[] = [];
   const refreshed: string[] = [];
   const invalidated: string[] = [];
   const paths = [...new Set(state.facts.map(fact => fact.source.path))];
   const stats = paths.length ? api.host.call('workspace.stat', { paths }).files : {};
-  const small = paths.filter(path => stats[path]?.kind === 'file' && stats[path]!.size <= MAX_FILE_BYTES);
+  const small = paths.filter(path => stats[path]?.kind === 'file' && stats[path].size <= MAX_FILE_BYTES);
   const hashed = small.length ? api.host.call('workspace.stat', { paths: small, hash: true }).files : {};
   const unchanged = (fact: Fact) => fact.version !== null && hashed[fact.source.path]?.kind === 'file'
     && hashed[fact.source.path]!.sha256 === fact.version.file_sha256;
@@ -371,20 +374,17 @@ async function session(api: ModAPI, input: Json, inspect: boolean): Promise<Json
   }
   const access = [...new Set(facts.filter(fact => fact.version).map(fact => fact.source.path))];
   if (access.length) api.host.call('workspace.check_access', { paths: access });
-  api.host.call('workspace.fingerprint', { expected: before.candidate_sha256 });
+  api.host.call('workspace.fingerprint', { expected: candidate_sha256 });
   const revision = state.revision + (refreshed.length ? 1 : 0);
   const visible = facts.filter(fact => inspect || (fact.status === 'fresh' && !unknown.has(fact.id)));
-  const approved_lessons = state.lessons.filter(lesson => (inspect || lesson.state === 'approved')
+  const approved_lessons = state.lessons.filter(lesson => lesson.state === 'approved'
     && (inspect || lesson.evidence_ids.every(id => state.evidence.some(item => item.id === id))));
   const result = { schema: 2, mode, repository_identity, generation: state.generation, revision, refreshed_fact_ids: refreshed, invalidated_ids: invalidated,
-    facts: visible, approved_lessons: inspect ? state.lessons.filter(lesson => lesson.state === 'approved') : approved_lessons,
-    ...(inspect ? { evidence: state.evidence, lessons: state.lessons } : {}), candidate_sha256: before.candidate_sha256 };
+    facts: visible, approved_lessons,
+    ...(inspect ? { evidence: state.evidence, lessons: state.lessons } : {}), candidate_sha256 };
   if (bytes(JSON.stringify(result)).length > max_context_bytes) throw new Error('knowledge_context_limit');
-  if (refreshed.length) {
-    const saved = await seal({ ...body(state), revision, facts });
-    api.host.call('store.put', { key: KEY, scope: 'repository', expected_revision: store_revision, value: saved as unknown as Exclude<Json, null> });
-  }
-  return result as Json;
+  if (refreshed.length) await save({ facts });
+  return result;
 }
 
 export default function activate(api: ModAPI) {
@@ -403,27 +403,19 @@ export default function activate(api: ModAPI) {
   };
   const tool: ModAPI['tool'] = (spec, handler) => api.tool(spec, input => refuse(() => handler(input), reason => ({ status: 'refused', reason })));
   const command: ModAPI['command'] = (name, handler, options) => api.command(name, input => refuse(() => handler(input), reason => ({ display: `Refused: ${reason}` })), options);
-  const common = { repository_identity: { type: 'string' } };
+  const params = (properties: Record<string, Json>, required = Object.keys(properties)) => ({ type: 'object' as const,
+    properties: { repository_identity: { type: 'string' }, ...properties }, required: ['repository_identity', ...required], additionalProperties: false });
+  const record = (properties: Record<string, Json>) => params({ expected_revision: { type: 'integer' }, id: { type: 'string' }, task_id: { type: 'string' }, ...properties });
   tool({ name: 'retain_source', description: 'Retain a bounded source-backed fact with an exact file and line range.',
-    parameters: { type: 'object', properties: { ...common, expected_revision: { type: 'integer' }, id: { type: 'string' }, task_id: { type: 'string' },
-      label: { type: 'string' }, source: { type: 'object' } }, required: ['repository_identity', 'expected_revision', 'id', 'task_id', 'label', 'source'], additionalProperties: false } },
-  input => retain(api, input));
+    parameters: record({ label: { type: 'string' }, source: { type: 'object' } }) }, input => retain(api, input));
   tool({ name: 'retain_evidence', description: 'Retain a bounded copy of current-thread evidence for repository reuse.',
-    parameters: { type: 'object', properties: { ...common, expected_revision: { type: 'integer' }, id: { type: 'string' }, task_id: { type: 'string' },
-      summary: { type: 'string' }, kind: { type: 'string' }, reference: { type: 'object' } },
-      required: ['repository_identity', 'expected_revision', 'id', 'task_id', 'summary', 'kind', 'reference'], additionalProperties: false } },
-  input => retainEvidence(api, input));
+    parameters: record({ summary: { type: 'string' }, kind: { type: 'string' }, reference: { type: 'object' } }) }, input => retainEvidence(api, input));
   tool({ name: 'propose_lesson', description: 'Propose an inert lesson backed by retained evidence.',
-    parameters: { type: 'object', properties: { ...common, expected_revision: { type: 'integer' }, id: { type: 'string' }, task_id: { type: 'string' },
-      text: { type: 'string' }, evidence_ids: { type: 'array', items: { type: 'string' } } },
-      required: ['repository_identity', 'expected_revision', 'id', 'task_id', 'text', 'evidence_ids'], additionalProperties: false } },
-  input => proposeLesson(api, input));
+    parameters: record({ text: { type: 'string' }, evidence_ids: { type: 'array', items: { type: 'string' } } }) }, input => proposeLesson(api, input));
   tool({ name: 'session', description: 'Return cold or refreshed reusable source facts; invalidated facts never enter reuse context.',
-    parameters: { type: 'object', properties: { ...common, mode: { type: 'string', enum: ['cold', 'reuse'] }, max_context_bytes: { type: 'integer' } },
-      required: ['repository_identity', 'mode'], additionalProperties: false } }, input => session(api, input, false));
+    parameters: params({ mode: { type: 'string', enum: ['cold', 'reuse'] }, max_context_bytes: { type: 'integer' } }, ['mode']) }, input => session(api, input, false));
   tool({ name: 'inspect', description: 'Inspect current source facts, including invalidation status and provenance.',
-    parameters: { type: 'object', properties: { ...common, max_context_bytes: { type: 'integer' } }, required: ['repository_identity'], additionalProperties: false } },
-  input => session(api, input, true));
+    parameters: params({ max_context_bytes: { type: 'integer' } }, []) }, input => session(api, input, true));
   command('approve_lesson', input => approveLesson(api, input), { description: 'Approve an exact retained lesson with an explicit action and revision' });
   command('forget', input => remove(api, input), { description: 'Remove an exact retained record with an explicit action and revision' });
   command('discard', input => reset(api, input), { description: 'Reset retained knowledge with an explicit action and revision' });

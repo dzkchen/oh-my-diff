@@ -1,4 +1,5 @@
 mod crypto;
+mod wipe;
 
 use serde_json::Map;
 use serde_json::Value;
@@ -21,8 +22,17 @@ use std::time::Instant;
     target_env = "musl",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
+use tikv_jemallocator::Jemalloc as Heap;
+
+#[cfg(not(all(
+    target_os = "linux",
+    target_env = "musl",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+use std::alloc::System as Heap;
+
 #[global_allocator]
-static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static ALLOCATOR: wipe::Wiping<Heap> = wipe::Wiping(Heap);
 
 const BOOTSTRAP: &str = include_str!("bootstrap.js");
 const DISPATCH: &str = include_str!("dispatch.js");
@@ -1049,6 +1059,7 @@ fn run(
         .as_array()
         .is_some_and(|names| names.iter().any(|name| name == "crypto"))
     {
+        wipe::enable();
         let bridge = crypto::bridge(scope);
         set(scope, global, "__crypto", bridge.into());
     }
