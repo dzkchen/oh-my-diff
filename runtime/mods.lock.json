@@ -182,10 +182,10 @@
         "index.ts": "82b027f7b119a7e428e4085c6fa6d44d63cee2a6ea2edc6a1753e5f0816e0f86",
         "mod.json": "2b1c9e5e198ce83db219c07e0021eb55fd8441ae56da19e1b2c8bfde5f38edd3",
         "setup.mjs": "1f909438b56141377b175e6d8bd5a75621d7b3e9b5e3642e24efaacbb6ca2310",
-        "transport.mjs": "62d2c850260c698a995e76b2c956950449410ea66b9d8a9f111cf80f2fc0f666"
+        "transport.mjs": "9d56587fb24f02b6b06811adf7074a9150a81de569ae79ec1f8f6a9921d06c92"
       },
       "id": "omd_cursor",
-      "package_sha256": "6eed5be29ef262754f844723f89b30176bcdc82f5b1bc79b8d21c5f11567dc93",
+      "package_sha256": "865cd5c51adbc1f8c7008d4f075c21dc819f60c71e2463ac2b6a5b6e46d102b5",
       "source": "mods/first-party/omd_cursor",
       "version": "1.0.1"
     },
