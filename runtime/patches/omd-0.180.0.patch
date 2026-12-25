@@ -42951,7 +42951,7 @@ index 8ce18094e2fcab0d86b90b3485de0fcd816b4d01..27f60b6c4ad26bb9cb5ca0d4581b52a2
  uuid = { workspace = true }
  wiremock = { workspace = true }
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242bd69f2ae 100644
+index 3264dcf217a26edea15bf998aac3d1a685a5234e..e03cbc011fc8d1c9db306238f09a2f1347b94439 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
 @@ -253,6 +253,10 @@ mod link_hover;
@@ -43089,7 +43089,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
              tui.clipboard.advance(tui.frame_requester());
          }
          Ok(AppRunControl::Continue)
-@@ -1768,6 +1810,92 @@ impl App {
+@@ -1768,6 +1810,102 @@ impl App {
          protocol
      }
 
@@ -43105,6 +43105,13 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +            &self.app_event_tx,
 +            self.current_displayed_thread_id()
 +                .map(|thread| thread.to_string()),
++        );
++        let thread_changed = crate::mod_surface::set_session_threads(
++            self.current_displayed_thread_id()
++                .into_iter()
++                .chain(self.root_thread_id())
++                .map(|thread| thread.to_string())
++                .collect(),
 +        );
 +        self.chat_widget.run_held_mod_commands();
 +        let (depth, view_id) = self.chat_widget.mod_view_state();
@@ -43128,7 +43135,10 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
 +        }
 +        if crate::omd::disabled_surfaces_changed() {
 +            self.chat_widget.refresh_status_surfaces();
-+        } else if crate::mod_ui::notices_changed() || crate::mod_ui::status_segments_stale() {
++        } else if crate::mod_ui::notices_changed()
++            || crate::mod_ui::status_segments_stale()
++            || thread_changed
++        {
 +            self.chat_widget.refresh_status_line();
 +        }
 +    }
@@ -43182,7 +43192,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
      fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, screen_size: Size) -> Result<Rect> {
          self.render_chat_frame(tui, screen_size, /*preserve_pet*/ false)
      }
-@@ -1779,6 +1907,23 @@ impl App {
+@@ -1779,6 +1917,23 @@ impl App {
          preserve_pet: bool,
      ) -> Result<Rect> {
          self.chat_widget.begin_prompt_draw();
@@ -43206,7 +43216,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.bidi_layout = tui.terminal.bidi_layout;
          self.chat_widget
              .set_sparkle_terminal_focus(tui.is_terminal_focused());
-@@ -1802,12 +1947,21 @@ impl App {
+@@ -1802,12 +1957,21 @@ impl App {
              &mut self.agents_overview.rendered_full_screen,
              dashboard_visible,
          );
@@ -43230,7 +43240,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  < screen_size.height;
          if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
              self.schedule_immediate_resize_reflow(tui);
-@@ -1817,21 +1971,21 @@ impl App {
+@@ -1817,21 +1981,21 @@ impl App {
          self.chat_widget.begin_steer_hint_draw();
          let mut rendered_area = Rect::default();
          let mut welcome = None;
@@ -43260,7 +43270,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
                  if let Some((offer, gap)) = hint {
                      let mut row = gap.area.get();
                      row.width = row.width.min(self.chat_widget.history_wrap_width(width));
-@@ -1840,16 +1994,28 @@ impl App {
+@@ -1840,16 +2004,28 @@ impl App {
                  if let Some(previews) = &self.chat_widget.composer_images {
                      frame.image_placements = previews.placements.take();
                  }
@@ -43292,7 +43302,7 @@ index 3264dcf217a26edea15bf998aac3d1a685a5234e..530f3bfac016547ea10a7c84c5b3b242
          self.chat_widget.finish_steer_hint_draw();
          Ok(rendered_area)
      }
-@@ -1872,6 +2038,7 @@ impl App {
+@@ -1872,6 +2048,7 @@ impl App {
              Option<(model_welcome::Offer, &crate::bottom_pane::ComposerGap)>,
          ) -> T,
      ) -> T {
@@ -146240,10 +146250,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401fd7530746
+index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706ffe221d03
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7544 @@
+@@ -0,0 +1,7545 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -152563,6 +152573,7 @@ index 0000000000000000000000000000000000000000..7bcb1cc1bc32a3b196da934a222f401f
 +                let message = error.to_string();
 +                if ![
 +                    "state_conflict",
++                    "store_busy",
 +                    "state_thread_unavailable",
 +                    "state_checkout_unavailable",
 +                    "callback_cancelled",
@@ -159674,10 +159685,10 @@ index 0000000000000000000000000000000000000000..e25e0ed2ff1e1bb787435731d9ca471e
 +}
 diff --git a/codex-rs/omd/src/mods/package_manager.rs b/codex-rs/omd/src/mods/package_manager.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d32cca6fd
+index 0000000000000000000000000000000000000000..48cf2cb1dfef5aada9596a5de6bc64958c6de6c3
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/package_manager.rs
-@@ -0,0 +1,2599 @@
+@@ -0,0 +1,2699 @@
 +use super::*;
 +use serde_json::Map;
 +use std::io::Read;
@@ -160061,6 +160072,8 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    package: ModPackage,
 +}
 +
++type ResolvedRequest = (String, BTreeMap<String, ResolvedPackage>);
++
 +impl ModStore {
 +    pub fn package_lock(&self) -> Result<ModPackageLock> {
 +        let _guard = self.transaction()?;
@@ -160068,7 +160081,10 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    }
 +
 +    pub(super) fn read_package_lock(&self) -> Result<ModPackageLock> {
-+        match store::read(&self.root.join("packages.lock.json"), 524_288) {
++        match store::read(
++            &self.root.join("packages.lock.json"),
++            store::PACKAGE_LOCK_LIMIT as u64,
++        ) {
 +            Ok(bytes) => {
 +                let lock: ModPackageLock = serde_json::from_slice(&bytes).map_err(|error| {
 +                    failure(format!(
@@ -160150,31 +160166,33 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +                "package_plan_action_invalid: use install or update; remove, rollback, enable and disable have their own commands",
 +            ));
 +        }
++        let resolved = self.resolve_packages(&request, false)?;
 +        let _guard = self.transaction()?;
-+        self.package_plan_locked(request, false)
++        self.package_plan_locked(&request, resolved)
 +    }
 +
 +    pub fn package_requirements(&self, request: ModInstallRequest) -> Result<ModPackagePlan> {
++        let resolved = self.resolve_packages(&request, true)?;
 +        let _guard = self.transaction()?;
-+        self.package_plan_locked(request, true)
++        self.package_plan_locked(&request, resolved)
 +    }
 +
-+    fn package_plan_locked(
++    /// Downloads and caches without the store lock, so a slow source never blocks other sessions.
++    fn resolve_packages(
 +        &self,
-+        request: ModInstallRequest,
++        request: &ModInstallRequest,
 +        inspect: bool,
-+    ) -> Result<ModPackagePlan> {
++    ) -> Result<ResolvedRequest> {
 +        if !MOD_SCOPES.contains(&request.scope.as_str()) {
 +            return Err(failure("unsupported_scope: user or project"));
 +        }
-+        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
++        let existing = self.package_lock()?;
 +        let mut resolved = BTreeMap::new();
 +        let mut visiting = Vec::new();
-+        let mut handlers = BTreeSet::new();
 +        let root = self.resolve_requested(
 +            &request.source,
 +            None,
-+            &request,
++            request,
 +            &existing,
 +            &mut resolved,
 +            &mut visiting,
@@ -160182,6 +160200,16 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        )?;
 +        let root_id = root.package.id.clone();
 +        resolved.insert(root_id.clone(), root);
++        Ok((root_id, resolved))
++    }
++
++    fn package_plan_locked(
++        &self,
++        request: &ModInstallRequest,
++        (root_id, resolved): ResolvedRequest,
++    ) -> Result<ModPackagePlan> {
++        let (existing, config) = (self.read_package_lock()?, self.configuration()?);
++        let mut handlers = BTreeSet::new();
 +        let mut packages = resolved
 +            .into_values()
 +            .map(|mut resolved| {
@@ -160271,9 +160299,11 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        request: ModInstallRequest,
 +        confirmation: &str,
 +    ) -> Result<ModPackageLock> {
++        let resolved = self.resolve_packages(&request, false);
 +        let _guard = self.transaction()?;
 +        let source = redacted_source(&request.source);
-+        let result = self.package_apply_locked(request, confirmation);
++        let result = resolved
++            .and_then(|resolved| self.package_apply_locked(&request, resolved, confirmation));
 +        if let Err(error) = &result {
 +            let _ = self.record_security_event(
 +                "package_refused",
@@ -160285,17 +160315,23 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +
 +    fn package_apply_locked(
 +        &self,
-+        request: ModInstallRequest,
++        request: &ModInstallRequest,
++        resolved: ResolvedRequest,
 +        confirmation: &str,
 +    ) -> Result<ModPackageLock> {
-+        let scope = request.scope.clone();
-+        let plan = self.package_plan_locked(request, false)?;
-+        if plan.confirmation != confirmation {
++        let plan = self.package_plan_locked(request, resolved)?;
++        // Another session may have pruned the cached copy before this one took the lock.
++        if plan.confirmation != confirmation
++            || plan.packages.iter().any(|package| {
++                !store::package(&package.cache_path)
++                    .is_ok_and(|(_, _, integrity)| integrity == package.integrity)
++            })
++        {
 +            return Err(failure("package_plan_changed: preview again"));
 +        }
 +        let mut lock = self.read_package_lock()?;
 +        let mut config = self.configuration()?;
-+        require_migration_handlers(&plan, &scope)?;
++        require_migration_handlers(&plan, &request.scope)?;
 +        let mut selection_ids = config
 +            .mods
 +            .iter()
@@ -160769,6 +160805,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +        detail: Value,
 +        settings: Option<(&str, &[u8])>,
 +    ) -> Result<ModPackageLock> {
++        let (lock, evicted) = fit_package_lock(lock)?;
 +        let old_lock = serde_json::to_value(self.read_package_lock()?)?;
 +        let mut old_config = serde_json::to_value(self.configuration()?)?;
 +        let old_epochs: Vec<Value> = old_config["mods"]
@@ -160807,6 +160844,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            self.recover_package_transaction()?;
 +        }
 +        let lock = result?;
++        self.prune_evicted_local_snapshots(&lock, &evicted);
 +        let _ = self.record_security_event(event, detail);
 +        Ok(lock)
 +    }
@@ -161345,11 +161383,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            if npm_integrity(&archive) != expected {
 +                return Err(failure("npm_tarball_integrity_failure"));
 +            }
-+            let archive_path = self.root.join(format!(
-+                ".npm-{}.{}.tgz",
-+                &crate::sha256_hex(expected.as_bytes())[..12],
-+                std::process::id()
-+            ));
++            let archive_path = staging.join(".archive.tgz");
 +            std::fs::write(&archive_path, &archive)?;
 +            let files = npm_archive_files(&archive_path);
 +            let _ = std::fs::remove_file(&archive_path);
@@ -161448,7 +161482,13 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            if store::package(&staging.canonicalize()?)?.2 != integrity {
 +                return Err(failure("package_integrity_changed_during_copy"));
 +            }
-+            std::fs::rename(&staging, &destination)?;
++            if let Err(error) = std::fs::rename(&staging, &destination) {
++                // Another session may have cached the same package first.
++                if !store::package(&destination).is_ok_and(|(_, _, cached)| cached == integrity) {
++                    return Err(error);
++                }
++                std::fs::remove_dir_all(&staging)?;
++            }
 +            std::fs::File::open(&base)?.sync_all()?;
 +            destination.canonicalize()
 +        })();
@@ -161558,9 +161598,13 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    revision: &str,
 +    offline: bool,
 +) -> Result<tempfile::TempDir> {
++    sweep_staging(repositories);
 +    std::fs::create_dir_all(cached.join("objects"))?;
 +    let fresh = || -> Result<tempfile::TempDir> {
-+        let view = tempfile::tempdir_in(repositories)?;
++        let view = tempfile::Builder::new()
++            .prefix(".view.")
++            .suffix(".tmp")
++            .tempdir_in(repositories)?;
 +        git(
 +            repositories,
 +            &[
@@ -161577,7 +161621,7 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    std::os::unix::fs::symlink(cached.join("objects"), view.path().join("objects"))?;
 +    if !offline {
 +        let fetched = fresh()?;
-+        // A stalled transfer under the store lock gives up after 30 s below 1 byte/s.
++        // A stalled transfer gives up after 30 s below 1 byte/s.
 +        git(
 +            fetched.path(),
 +            &[
@@ -162027,6 +162071,23 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    (history.len() > PACKAGE_HISTORY_LIMIT).then(|| history.remove(0))
 +}
 +
++/// Drops the oldest entries of the longest histories until the lock fits, keeping one per package for rollback.
++fn fit_package_lock(mut lock: ModPackageLock) -> Result<(ModPackageLock, Vec<ModLockedPackage>)> {
++    let mut evicted = Vec::new();
++    while serde_json::to_vec_pretty(&lock)?.len() > store::PACKAGE_LOCK_LIMIT {
++        let history = lock
++            .history
++            .values_mut()
++            .filter(|history| history.len() > 1)
++            .max_by_key(|history| history.len())
++            .ok_or_else(|| {
++                failure("package_lock_limit: packages.lock.json is full; remove mods you don't use with omd mods remove ID")
++            })?;
++        evicted.push(history.remove(0));
++    }
++    Ok((lock, evicted))
++}
++
 +pub(super) fn validate_locked_graph(packages: &BTreeMap<String, ModLockedPackage>) -> Result<()> {
 +    for package in packages.values() {
 +        for dependency in &package.dependencies {
@@ -162189,6 +162250,38 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +    }
 +
 +    #[test]
++    fn a_paused_download_leaves_the_store_writable() {
++        let temp = tempfile::tempdir().unwrap();
++        let root = temp.path().canonicalize().unwrap().join("store");
++        let store = ModStore::create(root.clone()).unwrap();
++        let registry = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let request: ModInstallRequest = serde_json::from_value(json!({
++            "source": {"kind": "npm", "package": "fixture", "version": "", "integrity": "",
++                "registry": format!("http://{}", registry.local_addr().unwrap())},
++            "scope": "user",
++        }))
++        .unwrap();
++        for (id, apply) in [("planning", false), ("applying", true)] {
++            let (root, request) = (root.clone(), request.clone());
++            let install = std::thread::spawn(move || {
++                let store = ModStore::open(root).unwrap();
++                if apply {
++                    store.package_apply(request, "").map(|_| ())
++                } else {
++                    store.package_plan(request).map(|_| ())
++                }
++            });
++            let paused = registry.accept().unwrap();
++            store
++                .write_state(id, "user", 1, &Value::Null, &json!(1))
++                .unwrap();
++            drop(paused);
++            let error = install.join().unwrap().unwrap_err().to_string();
++            assert!(error.starts_with("npm_fetch_failed"), "{error}");
++        }
++    }
++
++    #[test]
 +    fn online_repository_content_does_not_trust_cached_objects_or_origins() {
 +        let temp = tempfile::tempdir().unwrap();
 +        let root = temp.path().canonicalize().unwrap();
@@ -162269,8 +162362,26 @@ index 0000000000000000000000000000000000000000..8faedc1f32bbab983a00ad96e99d5f1d
 +            )
 +            .is_err()
 +        );
++        let leftover = |name: &str, age: u64| {
++            let path = root.join(name);
++            std::fs::create_dir(&path).unwrap();
++            std::fs::File::open(&path)
++                .unwrap()
++                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
++                .unwrap();
++            path
++        };
++        let old = leftover(".view.old.tmp", 7200);
++        let running = leftover(".view.running.tmp", 0);
 +        let online =
 +            repository_view(&root, &cached, origin.to_str().unwrap(), &revision, false).unwrap();
++        assert!(!old.exists());
++        assert!(running.exists());
++        let name = online.path().file_name().unwrap().to_str().unwrap();
++        assert!(
++            name.starts_with(".view.") && name.ends_with(".tmp"),
++            "{name}"
++        );
 +        assert_eq!(
 +            git_bytes(online.path(), &["show", &format!("{revision}:value")]).unwrap(),
 +            b"good"
@@ -166165,10 +166276,10 @@ index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189
 +}
 diff --git a/codex-rs/omd/src/mods/store.rs b/codex-rs/omd/src/mods/store.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb227382bb45
+index 0000000000000000000000000000000000000000..c595892a3d4234c0cf8b2a648347ad18f7c63383
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/store.rs
-@@ -0,0 +1,1243 @@
+@@ -0,0 +1,1250 @@
 +use super::FileStamp;
 +use super::ModConfiguration;
 +use super::ModPackage;
@@ -166442,6 +166553,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +}
 +
 +pub(super) const STATE_LIMIT: usize = 524_288;
++pub(super) const PACKAGE_LOCK_LIMIT: usize = 524_288;
 +pub(super) const PACKAGE_FILE_LIMIT: u64 = 524_288;
 +const SECURITY_EVENTS: &str = "security-events.jsonl";
 +/// Kept out of `mods.json` so the previous release, which rejects unknown fields, still reads the store after a rollback.
@@ -166469,6 +166581,12 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +            Ok(()) => return Ok(file),
 +            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
 +                std::thread::sleep(std::time::Duration::from_millis(20));
++            }
++            Err(rustix::io::Errno::WOULDBLOCK) => {
++                return Err(std::io::Error::new(
++                    std::io::ErrorKind::WouldBlock,
++                    "store_busy: another session is writing this data; try again",
++                ));
 +            }
 +            Err(error) => return Err(error.into()),
 +        }
@@ -166688,7 +166806,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +    ) -> Result<()> {
 +        let state = name.starts_with("state-");
 +        let limit = match name {
-+            "packages.lock.json" => 524_288,
++            "packages.lock.json" => PACKAGE_LOCK_LIMIT,
 +            "package-transaction.json" => 1_048_576,
 +            _ if state => STATE_LIMIT,
 +            _ => 65_536,
@@ -167207,7 +167325,7 @@ index 0000000000000000000000000000000000000000..0a09ce1bb5695b4c5b2cc7e8a56eeb22
 +    }
 +
 +    pub fn require(&self, path: &Path) -> Result<()> {
-+        let _lock = self.lock()?;
++        let _lock = self.transaction()?;
 +        let mut config = self.configuration()?;
 +        let selection = config
 +            .mods
@@ -183377,10 +183495,10 @@ index 0000000000000000000000000000000000000000..ea89ea423aab8fa06aa8f71fb56c4606
 +}
 diff --git a/codex-rs/omd/tests/mods.rs b/codex-rs/omd/tests/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab08f5c2923
+index 0000000000000000000000000000000000000000..d892b2b81f3f9cbfa915545e69004b67521a5b14
 --- /dev/null
 +++ b/codex-rs/omd/tests/mods.rs
-@@ -0,0 +1,8067 @@
+@@ -0,0 +1,8099 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::MOD_API_VERSION;
@@ -188043,6 +188161,38 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 +
 +#[test]
++fn a_busy_store_is_not_a_fault() {
++    let (temp, store, _) = fixture(
++        "export default api => api.command('write', value => { api.state.set(value); return value; })",
++        &["commands", "store"],
++    );
++    let mut runtime = host(&temp);
++    let lock = std::fs::File::open(store.root().join("store.lock")).unwrap();
++    lock.lock().unwrap();
++    let mut write = || {
++        let generation = runtime.generation();
++        let result = runtime.invoke(
++            "fixture",
++            generation,
++            "command",
++            "write",
++            json!(1),
++            ModInvokeOptions::default(),
++        );
++        (
++            result,
++            runtime.status()["mods"][0]["telemetry"]["faults"].clone(),
++        )
++    };
++    let (result, faults) = write();
++    let error = result.unwrap_err().to_string();
++    assert!(error.starts_with("store_busy"), "{error}");
++    assert_eq!(faults, 0);
++    drop(lock);
++    write().0.unwrap();
++}
++
++#[test]
 +fn rethrowing_a_rejected_next_is_not_a_fault() {
 +    let (_temp, runtime) = interceptors(&[
 +        (
@@ -191450,10 +191600,10 @@ index 0000000000000000000000000000000000000000..b6080541b3139f6ba9a5faefcd191ab0
 +}
 diff --git a/codex-rs/omd/tests/packages.rs b/codex-rs/omd/tests/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a28e477062
+index 0000000000000000000000000000000000000000..8ae1b6e83505d694501c1a91b74a13ca24fccd3e
 --- /dev/null
 +++ b/codex-rs/omd/tests/packages.rs
-@@ -0,0 +1,2017 @@
+@@ -0,0 +1,2087 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +const CURRENT_API: &str = codex_omd::MOD_API_VERSION;
@@ -192358,6 +192508,76 @@ index 0000000000000000000000000000000000000000..8c2a5999c88671cb7272ccea20e4c1a2
 +        );
 +    }
 +    assert!(!store_path.join("package-transaction.json").exists());
++}
++
++#[test]
++fn requiring_a_mod_recovers_an_interrupted_transaction_first() {
++    let temp = TempDir::new().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
++    let store = store(&temp);
++    let lock = install(&store, request(&package, &[]));
++    let journal = store.root().join("package-transaction.json");
++    std::fs::write(
++        &journal,
++        serde_json::to_vec(&json!({"old_lock":lock,"old_config":store.configuration().unwrap()}))
++            .unwrap(),
++    )
++    .unwrap();
++    store.require(&package).unwrap();
++    assert!(!journal.exists());
++    store.reload().unwrap();
++    assert!(store.configuration().unwrap().mods[0].required);
++}
++
++#[test]
++fn a_full_package_lock_drops_old_history_but_keeps_rollback() {
++    for (depth, fits) in [(8, true), (1, false)] {
++        let temp = TempDir::new().unwrap();
++        let root = temp.path().canonicalize().unwrap();
++        let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
++        let store = store(&temp);
++        let mut lock = install(&store, request(&package, &[]));
++        let original = lock.packages["fixture"].clone();
++        let mut fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
++            for index in 0..30 {
++                let mut other = original.clone();
++                other.id = format!("other_{index}");
++                other.license = "x".repeat(padding);
++                lock.history
++                    .insert(other.id.clone(), vec![other.clone(); depth]);
++                lock.packages.insert(other.id.clone(), other);
++            }
++            serde_json::to_vec_pretty(lock).unwrap().len()
++        };
++        let empty = fill(&mut lock, 0);
++        let size = fill(&mut lock, (524_288 - empty) / (30 * (depth + 1)));
++        assert!((523_000..=524_288).contains(&size), "{size}");
++        std::fs::write(
++            store.root().join("packages.lock.json"),
++            serde_json::to_vec_pretty(&lock).unwrap(),
++        )
++        .unwrap();
++
++        edit_manifest(&package, |manifest| manifest["version"] = json!("1.1.0"));
++        let update = request(&package, &[]);
++        let plan = store.package_plan(update.clone()).unwrap();
++        let result = store.package_apply(update, &plan.confirmation);
++        if !fits {
++            let error = result.unwrap_err().to_string();
++            assert!(error.starts_with("package_lock_limit"), "{error}");
++            assert_eq!(store.package_lock().unwrap(), lock);
++            continue;
++        }
++        let updated = result.unwrap();
++        assert_eq!(updated.packages.len(), 31);
++        assert!(updated.history.values().all(|history| !history.is_empty()));
++        let plan = store.package_rollback_plan("fixture").unwrap();
++        let restored = store
++            .package_rollback("fixture", &plan.confirmation)
++            .unwrap();
++        assert_eq!(restored.packages["fixture"].version, "1.0.0");
++    }
 +}
 +
 +fn git(repository: &Path, arguments: &[&str]) {
@@ -220535,10 +220755,10 @@ index 0000000000000000000000000000000000000000..ababc0480591654597e614cc70859a6e
 +}
 diff --git a/codex-rs/tui/src/mod_surface.rs b/codex-rs/tui/src/mod_surface.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec91167c36e595
+index 0000000000000000000000000000000000000000..eae725b4b1eff0303461aef1d4bddd063e177975
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_surface.rs
-@@ -0,0 +1,1282 @@
+@@ -0,0 +1,1308 @@
 +use crate::app_event::AppEvent;
 +use crate::app_event_sender::AppEventSender;
 +use crate::omd::LockExt;
@@ -220619,6 +220839,7 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +    registration: Option<Registration>,
 +    saved_state: Option<Registration>,
 +    thread: Option<String>,
++    session_threads: Vec<String>,
 +    checked: Option<Instant>,
 +    subscribers: Vec<(String, Vec<String>)>,
 +    events: BTreeSet<String>,
@@ -220664,13 +220885,25 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +}
 +
 +#[cfg(test)]
-+pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
-+    struct Restore(Option<State>);
-+    impl Drop for Restore {
-+        fn drop(&mut self) {
-+            *STATE.locked() = self.0.take();
-+        }
++struct Restore(Option<State>);
++
++#[cfg(test)]
++impl Drop for Restore {
++    fn drop(&mut self) {
++        *STATE.locked() = self.0.take();
 +    }
++}
++
++#[cfg(test)]
++pub(crate) fn test_threads(thread: &str, root: &str) -> impl Drop {
++    Restore(STATE.locked().replace(State {
++        session_threads: vec![thread.to_owned(), root.to_owned()],
++        ..Default::default()
++    }))
++}
++
++#[cfg(test)]
++pub(crate) fn test_completion_registrations(id: &str, trigger: &str) -> impl Drop {
 +    Restore(STATE.locked().replace(State {
 +        checked: Some(Instant::now()),
 +        completers: [id.to_owned()].into(),
@@ -220716,6 +220949,19 @@ index 0000000000000000000000000000000000000000..1b9698bbf41ea06fc2eacbe93fec9116
 +            json!({"phase": "opened", "view": "thread", "view_id": thread}),
 +        );
 +    }
++}
++
++/// Sets the displayed thread and then the root whose session its sub-agents share; returns whether they changed.
++pub(crate) fn set_session_threads(threads: Vec<String>) -> bool {
++    with(|state| {
++        let changed = state.session_threads != threads;
++        state.session_threads = threads;
++        changed
++    })
++}
++
++pub(crate) fn session_threads() -> Vec<String> {
++    with(|state| state.session_threads.clone())
 +}
 +
 +pub(crate) fn current_thread() -> Option<String> {
@@ -232941,10 +233187,10 @@ index 0000000000000000000000000000000000000000..32cc507259823594a76703cb33669b8e
 +}
 diff --git a/codex-rs/tui/src/omd.rs b/codex-rs/tui/src/omd.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c34907203f9f658
+index 0000000000000000000000000000000000000000..caeea7fa9dc43c5237da3fda0afd845f356f709c
 --- /dev/null
 +++ b/codex-rs/tui/src/omd.rs
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1033 @@
 +use codex_omd::FileStamp;
 +
 +#[cfg(not(test))]
@@ -233489,15 +233735,16 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +    Cow::Owned(rendered)
 +}
 +
-+/// The newest session directory, rescanned only when `sessions/` gains or loses an entry.
-+fn latest_session(root: &Path) -> Option<PathBuf> {
-+    type Cached = (PathBuf, FileStamp, Option<PathBuf>);
++/// The newest session directory of the first thread that has one, rescanned only when `sessions/` gains or loses an entry.
++fn latest_session(root: &Path, threads: &[String]) -> Option<PathBuf> {
++    type Cached = (PathBuf, Vec<String>, FileStamp, Option<PathBuf>);
 +    static CACHE: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
 +    let sessions = root.join("sessions");
 +    let stamp = file_stamp(&sessions)?;
 +    let mut cache = CACHE.locked();
-+    if let Some((cached_root, cached, latest)) = cache.as_ref()
++    if let Some((cached_root, cached_threads, cached, latest)) = cache.as_ref()
 +        && *cached_root == sessions
++        && cached_threads == threads
 +        && *cached == stamp
 +    {
 +        return latest.clone();
@@ -233506,10 +233753,19 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        .ok()?
 +        .filter_map(Result::ok)
 +        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-+        .max_by_key(|(modified, _)| *modified)
++        .filter_map(|entry| {
++            let name = entry.file_name();
++            let name = name.to_str()?;
++            let rank = threads.iter().position(|thread| {
++                name.strip_prefix(thread.as_str())
++                    .is_some_and(|rest| rest.starts_with('-'))
++            })?;
++            let modified = entry.metadata().ok()?.modified().ok()?;
++            Some(((std::cmp::Reverse(rank), modified), entry.path()))
++        })
++        .max_by_key(|(order, _)| *order)
 +        .map(|(_, path)| path);
-+    *cache = Some((sessions, stamp, latest.clone()));
++    *cache = Some((sessions, threads.to_vec(), stamp, latest.clone()));
 +    latest
 +}
 +
@@ -233559,7 +233815,8 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +        None
 +    } else {
 +        let paths = mod_paths().ok_or_else(|| "Oh My Diff mod host is not active".to_string())?;
-+        latest_session(&paths.store).and_then(|session| contract_label(&session))
++        latest_session(&paths.store, &crate::mod_surface::session_threads())
++            .and_then(|session| contract_label(&session))
 +    };
 +    Ok(Snapshot {
 +        active_mods,
@@ -233694,7 +233951,7 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +            serde_json::json!({"mods":[{"id":"fixture"}],"rejected":[]}).to_string(),
 +        )
 +        .unwrap();
-+        let session = store.join("sessions").join("thread-1");
++        let session = store.join("sessions").join("thread-1-1-a");
 +        std::fs::create_dir_all(&session).unwrap();
 +        std::fs::write(
 +            session.join("contract.json"),
@@ -233911,28 +234168,49 @@ index 0000000000000000000000000000000000000000..e3aa63b54603afd596c5c4b48c349072
 +
 +    #[test]
 +    #[serial]
-+    fn status_contract_follows_rewrites_and_new_sessions() {
++    fn status_contract_follows_the_displayed_threads_newest_session() {
 +        let root = TempDir::new().unwrap();
 +        let store = store_fixture(&root);
 +        let _omd = omd_environment(&store);
++        let _thread = crate::mod_surface::test_threads("thread-1", "thread-1");
 +        let contract = |status: &str| {
 +            compact_status()
 +                .unwrap()
 +                .ends_with(&format!(" · contract {status}"))
 +        };
++        let session = |name: &str, status: &str| {
++            let directory = store.join("sessions").join(name);
++            std::fs::create_dir_all(&directory).unwrap();
++            std::fs::write(
++                directory.join("contract.json"),
++                serde_json::json!({"status": status}).to_string(),
++            )
++            .unwrap();
++        };
 +        assert!(contract("reviewed@1 (separately_reviewed)"));
 +        std::fs::write(
-+            store.join("sessions/thread-1/contract.json"),
++            store.join("sessions/thread-1-1-a/contract.json"),
 +            serde_json::json!({"status":"active","active":{"id":"reviewed","version":12,
 +                "assurance":"separately_reviewed"}})
 +            .to_string(),
 +        )
 +        .unwrap();
 +        assert!(contract("reviewed@12 (separately_reviewed)"));
-+        let newer = store.join("sessions").join("thread-2");
-+        std::fs::create_dir_all(&newer).unwrap();
-+        std::fs::write(newer.join("contract.json"), br#"{"status":"pending"}"#).unwrap();
++        session("thread-2-2-b", "other");
++        session("thread-10-2-c", "other");
++        assert!(contract("reviewed@12 (separately_reviewed)"));
++        session("thread-1-3-d", "pending");
 +        assert!(contract("pending"));
++        {
++            let _child = crate::mod_surface::test_threads("child", "thread-1");
++            assert!(contract("pending"));
++        }
++        {
++            let _other = crate::mod_surface::test_threads("thread-2", "thread-1");
++            assert!(contract("other"));
++        }
++        let _unknown = crate::mod_surface::test_threads("thread-3", "thread-3");
++        assert!(!compact_status().unwrap().contains("contract"));
 +    }
 +
 +    #[test]

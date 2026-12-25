@@ -301,7 +301,10 @@ export default function activate(api: ModAPI) {
       update(data => { data.limits = []; data.credits = null; data.spend = null; });
       return workspace();
     }
-    if (method === 'account/rateLimits/updated') return update(data => limits(data, update_));
+    if (method === 'account/rateLimits/updated') {
+      if ((object(update_.rateLimits).limitId ?? 'codex') === 'codex') update(data => limits(data, update_));
+      return;
+    }
     const thread = thread_id ?? update_.threadId ?? null;
     const current = saved().thread;
     if (current !== null && thread !== null && thread !== current) return;
