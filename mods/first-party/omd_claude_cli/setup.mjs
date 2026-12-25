@@ -217,7 +217,7 @@ async function setup(name, action, login) {
       }
       const account = { name, billing: action, config_dir: config };
       claude = await findCli();
-      const status = checkCli(claude, action, home, username, account);
+      const status = await checkCli(claude, action, home, username, account);
       const models = (await discover(claude, account)).map(model => name === 'default' ? model
         : { ...model, slug: `${model.slug}.${name}`, name: `${model.name} · ${name}`.slice(0, 64) });
       const fallback = models.find(model => model.family === 'opus' && !model.cli.endsWith('[1m]')) ?? models[0];

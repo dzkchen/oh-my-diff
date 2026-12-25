@@ -7,7 +7,7 @@ type Entry = {
   thread: string; turn: string; outcome: string; at: number; before: string; after: string; count: number; paths: string[];
   undone: { at: number; before: string; after: string } | null; undoing?: string;
 };
-type Pending = { turn: string; before: string; at: number };
+type Pending = { turn: string; before: string; tree?: string; at: number };
 type State = { entries: Entry[]; pending: Record<string, Pending>; error: string | null; tidied?: boolean };
 type GitOptions = { env?: Record<string, string>; stdin?: string; timeout?: number };
 type Outcome = { done: string; current: Snap; after: Snap } | { refused: string };
@@ -110,7 +110,7 @@ export default function activate(api: ModAPI) {
     const run = api.host.tryCall('exec.run', { program: 'git', argv: ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], cwd: r.top, sandbox: 'none', timeout_ms: GIT_MS });
     return run.ok && run.value.exit_code === 0 ? run.value.stdout.trim() : '';
   };
-  const snapshot = (r: Repo, label: string): Snap => {
+  const snapshot = (r: Repo, label: string, previous?: { commit: string; tree?: string }): Snap => {
     const parent = head(r);
     // Git can't delete files, so concurrent snapshots take the first of a few reusable index files that isn't locked.
     for (let slot = 0; ; slot += 1) {
@@ -119,6 +119,7 @@ export default function activate(api: ModAPI) {
         if (parent && git(r.top, ['write-tree'], { env }).trim() === EMPTY_TREE) git(r.top, ['read-tree', parent], { env });
         git(r.top, ['add', '--all'], { env, timeout: ADD_MS });
         const tree = git(r.top, ['write-tree'], { env }).trim();
+        if (previous?.tree === tree) return { commit: previous.commit, tree };
         const commit = git(r.top, [...IDENTITY, 'commit-tree', tree, ...parent ? ['-p', parent] : [], '-m', label]).trim();
         return { commit, tree };
       } catch (error) {
@@ -266,7 +267,8 @@ export default function activate(api: ModAPI) {
     let r: Repo | null = null;
     try {
       r = repo();
-      state.pending[thread] = { turn: turn_id, before: snapshot(r, `omd checkpoint: before turn ${turn_id}`).commit, at: Date.now() };
+      const before = snapshot(r, `omd checkpoint: before turn ${turn_id}`);
+      state.pending[thread] = { turn: turn_id, before: before.commit, tree: before.tree, at: Date.now() };
       state.error = null;
       if (!state.tidied) state.tidied = tidy(r);
     } catch (error) {
@@ -286,8 +288,8 @@ export default function activate(api: ModAPI) {
     try {
       r = repo();
       if (pending && (turn === null || pending.turn === turn)) {
-        const after = snapshot(r, `omd checkpoint: after turn ${pending.turn}`);
-        const moved = changes(r, pending.before, after.commit);
+        const after = snapshot(r, `omd checkpoint: after turn ${pending.turn}`, { commit: pending.before, tree: pending.tree });
+        const moved = after.commit === pending.before ? [] : changes(r, pending.before, after.commit);
         if (moved.length) {
           state.entries = [...state.entries, {
             thread, turn: pending.turn, outcome, at: pending.at, before: pending.before, after: after.commit,

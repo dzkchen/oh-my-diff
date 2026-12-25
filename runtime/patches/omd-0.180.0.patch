@@ -91653,10 +91653,10 @@ index 0000000000000000000000000000000000000000..6b0a5752af6c305a0d217e207e121538
 +}
 diff --git a/codex-rs/ext/omd/src/mods.rs b/codex-rs/ext/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c4d2fe676
+index 0000000000000000000000000000000000000000..8462b50f61bd05b207372d1a256ba70e9e1f1d61
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods.rs
-@@ -0,0 +1,3119 @@
+@@ -0,0 +1,3115 @@
 +pub(crate) mod access;
 +mod agents;
 +mod autonomy;
@@ -91841,7 +91841,7 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +    registration: Mutex<Option<clients::Registration>>,
 +    core: Arc<Core>,
 +    initialized_threads: Mutex<std::collections::BTreeSet<String>>,
-+    workspace_before: Mutex<BTreeMap<String, Result<codex_omd::WorkspaceIndex, String>>>,
++    workspace_before: Mutex<BTreeMap<String, codex_omd::SharedIndex>>,
 +    worktrees: Mutex<BTreeMap<std::path::PathBuf, Arc<Host>>>,
 +    pending: Mutex<BTreeMap<String, PendingTool>>,
 +    answered: Mutex<BTreeMap<String, String>>,
@@ -94301,8 +94301,7 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +            })
 +            .await
 +            .ok()
-+            .flatten()
-+            .map(|snapshot| snapshot.map_err(|error| error.to_string()));
++            .flatten();
 +            let Some(snapshot) = snapshot else {
 +                return;
 +            };
@@ -94399,8 +94398,8 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +            let thread = lead.thread.to_string();
 +            let intercepting = tokio::task::spawn_blocking(move || {
 +                let _thread = codex_omd::StateThread::enter(Some(thread));
-+                let mut runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
-+                let _ = runtime.event("tool_call", observed, ModInvokeOptions::default());
++                codex_omd::observe_shared(&runtime, "tool_call", &observed);
++                let runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
 +                Ok::<_, String>((
 +                    runtime.intercepts(surface),
 +                    runtime.intercepts_with(surface, "code_mode_values_v1"),
@@ -94710,13 +94709,10 @@ index 0000000000000000000000000000000000000000..413099c07b95d301dd0465d45c0c0e6c
 +            if let Some(before) = before {
 +                let repository = lead.host.repository.clone();
 +                let changes = tokio::task::spawn_blocking(move || {
-+                    let after = codex_omd::WorkspaceIndex::capture(
-+                        &repository,
-+                        codex_omd::INDEX_FILES,
-+                        codex_omd::INDEX_BYTES,
-+                    )
-+                    .map_err(|error| error.to_string());
-+                    before.and_then(|before| after.map(|after| before.changed(&after)))
++                    before.and_then(|before| {
++                        codex_omd::WorkspaceIndex::shared(&repository)
++                            .map(|after| before.changed(&after))
++                    })
 +                })
 +                .await
 +                .unwrap_or_else(|error| Err(error.to_string()));
@@ -111687,12 +111683,11 @@ index 0000000000000000000000000000000000000000..239078ea83e251af2d117258f6f1073d
 +}
 diff --git a/codex-rs/ext/omd/src/mods/inventory.rs b/codex-rs/ext/omd/src/mods/inventory.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..042055df1dcd9ff44bd30b02b1206cb6c046a4a8
+index 0000000000000000000000000000000000000000..28ca9c19f4ee5a83a807c6afb05c28d32cccb51d
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/inventory.rs
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,401 @@
 +use super::*;
-+use codex_omd::ModInvokeOptions;
 +use codex_omd::peers::now_ms;
 +use std::collections::BTreeSet;
 +
@@ -112079,9 +112074,7 @@ index 0000000000000000000000000000000000000000..042055df1dcd9ff44bd30b02b1206cb6
 +        std::thread::spawn(move || {
 +            for (runtime, thread, payload) in receiver {
 +                let _thread = codex_omd::StateThread::enter(thread);
-+                if let Ok(mut runtime) = runtime.lock() {
-+                    let _ = runtime.event("agent", payload, ModInvokeOptions::default());
-+                }
++                codex_omd::observe_shared(&runtime, "agent", &payload);
 +            }
 +        });
 +        sender
@@ -112603,13 +112596,12 @@ index 0000000000000000000000000000000000000000..406b4be22a1018fc953af5e980734001
 +}
 diff --git a/codex-rs/ext/omd/src/mods/operations.rs b/codex-rs/ext/omd/src/mods/operations.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2444a32bad81fcefc05f07597a657cea54143141
+index 0000000000000000000000000000000000000000..833071e4bd123b98fe42d31b723ccc56a6df7a5f
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/operations.rs
-@@ -0,0 +1,935 @@
+@@ -0,0 +1,932 @@
 +use super::*;
 +use crate::workspace_operations::WorkspaceAuthority;
-+use codex_omd::ModInvokeOptions;
 +use codex_omd::data_store::Origin;
 +
 +pub(super) fn data_hosts(
@@ -112756,9 +112748,7 @@ index 0000000000000000000000000000000000000000..2444a32bad81fcefc05f07597a657cea
 +    let thread = lead.thread.to_string();
 +    tokio::task::spawn_blocking(move || {
 +        let _thread = codex_omd::StateThread::enter(Some(thread));
-+        if let Ok(mut runtime) = runtime.lock() {
-+            let _ = runtime.event("contract", payload, ModInvokeOptions::default());
-+        }
++        codex_omd::observe_shared(&runtime, "contract", &payload);
 +    });
 +}
 +
@@ -122806,10 +122796,10 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..43270ff6be8e1bf29c7d63ecd42b907b16464a77
+index 0000000000000000000000000000000000000000..4d4459f035c34a9fe733ee5ae5c6f6b31da669b5
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1281 @@
+@@ -0,0 +1,1304 @@
 +mod crypto;
 +mod wipe;
 +
@@ -122934,7 +122924,30 @@ index 0000000000000000000000000000000000000000..43270ff6be8e1bf29c7d63ecd42b907b
 +        eprintln!("Error: invalid_runner_frame");
 +        std::process::exit(1);
 +    }
-+    frame
++    well_formed(frame)
++}
++
++/// `JSON.stringify` escapes only a string's unpaired surrogates, which the host's parser refuses; each becomes U+FFFD.
++fn well_formed(frame: String) -> String {
++    if !frame.contains("\\ud") {
++        return frame;
++    }
++    let mut bytes = frame.into_bytes();
++    let mut at = 0;
++    while at < bytes.len() {
++        if bytes[at] != b'\\' {
++            at += 1;
++            continue;
++        }
++        if matches!(
++            bytes.get(at + 1..at + 6),
++            Some([b'u', b'd', b'8'..=b'9' | b'a'..=b'f', _, _])
++        ) {
++            bytes[at + 2..at + 6].copy_from_slice(b"fffd");
++        }
++        at += 2;
++    }
++    String::from_utf8(bytes).unwrap_or_default()
 +}
 +
 +struct Watchdog {
@@ -144285,7 +144298,7 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e75407f49656
+index 0000000000000000000000000000000000000000..a21daff892379dc7cf3588c56448a3a2c9e772ad
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
 @@ -0,0 +1,279 @@
@@ -144401,8 +144414,7 @@ index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e754
 +pub use owner::PolicyOwner;
 +pub use workspace::File;
 +pub use workspace::Fingerprint;
-+pub use workspace::INDEX_BYTES;
-+pub use workspace::INDEX_FILES;
++pub use workspace::SharedIndex;
 +pub use workspace::Snapshot;
 +pub use workspace::WorkspaceChange;
 +pub use workspace::WorkspaceIndex;
@@ -144539,6 +144551,7 @@ index 0000000000000000000000000000000000000000..cb1458b6926774978eb594025783e754
 +pub use mods::mod_counts;
 +pub use mods::mod_key_name;
 +pub use mods::mod_ui_allowlist;
++pub use mods::observe_shared;
 +pub use mods::owned_command;
 +pub use mods::persist_texts;
 +pub use mods::read_only_call;
@@ -146250,10 +146263,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706ffe221d03
+index 0000000000000000000000000000000000000000..f9f6d8553da2816124d1cd09ebac83e590ac1749
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7545 @@
+@@ -0,0 +1,7584 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -149681,6 +149694,20 @@ index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706f
 +mod reload_tests;
 +
 +impl Loaded {
++    fn session_activated(&self) -> bool {
++        self.package
++            .compatibility
++            .required_features
++            .iter()
++            .any(|feature| feature == "session_activation_v1")
++    }
++
++    fn observes_in_order(&self) -> bool {
++        self.session_activated()
++            || !self.package.requires.is_empty()
++            || !self.package.services.imports.is_empty()
++    }
++
 +    fn inspected(&self) -> Self {
 +        Self {
 +            state: self.state.clone(),
@@ -150162,6 +150189,7 @@ index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706f
 +/// `time.sleep` waits outside the runtime lock and wakes early when the callback is cancelled.
 +fn sleep(
 +    access: &mut Access<'_>,
++    event: &str,
 +    arguments: &Value,
 +    virtual_time_ms: Option<u64>,
 +    active: &dyn Fn() -> bool,
@@ -150175,9 +150203,9 @@ index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706f
 +    if virtual_time_ms.is_some() {
 +        return Ok(json!({"slept_ms": ms, "cancelled": false}));
 +    }
-+    if matches!(access, Access::Held(_)) {
++    if matches!(access, Access::Held(_)) || matches!(event, "tool_call" | "agent" | "contract") {
 +        return Err(failure(
-+            "time_sleep_unavailable: this callback holds the mod runtime",
++            "time_sleep_unavailable: other work waits for this callback",
 +        ));
 +    }
 +    let started = Instant::now();
@@ -150307,7 +150335,7 @@ index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706f
 +                            "time_sleep_unavailable: {surface} runs on the request path"
 +                        )));
 +                    }
-+                    return sleep(&mut *access, &call.arguments, invocation.virtual_time_ms, active);
++                    return sleep(&mut *access, event, &call.arguments, invocation.virtual_time_ms, active);
 +                }
 +                if matches!(event, "terminal" | "component") {
 +                    return host(id, call);
@@ -150527,6 +150555,36 @@ index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706f
 +        payload,
 +        options,
 +    )
++}
++
++/// Runs observers without host access side by side, holding the runtime lock only to start and finish each one.
++pub fn observe_shared(runtime: &Mutex<ModHost>, event: &str, payload: &Value) {
++    let Ok(mut host) = runtime.lock() else {
++        return;
++    };
++    let ids = host.event_ids(event);
++    if ids.iter().any(|id| host.loaded[id].observes_in_order()) {
++        let _ = host.event(event, payload.clone(), ModInvokeOptions::default());
++        return;
++    }
++    let generation = host.generation;
++    drop(host);
++    let thread = bound_thread();
++    concurrently(ids, &|| true, |id, active| {
++        let _thread = StateThread::enter(thread.clone());
++        let _ = invoke_shared(
++            runtime,
++            &id,
++            generation,
++            event,
++            "",
++            payload.clone(),
++            ModInvokeOptions {
++                active,
++                ..ModInvokeOptions::default()
++            },
++        );
++    });
 +}
 +
 +pub fn event_shared(
@@ -150880,13 +150938,7 @@ index 0000000000000000000000000000000000000000..99c4f6ba301d0779ed2fb01326cc706f
 +        let Some(loaded) = self.loaded.get(id) else {
 +            return Ok(None);
 +        };
-+        if !loaded
-+            .package
-+            .compatibility
-+            .required_features
-+            .iter()
-+            .any(|feature| feature == "session_activation_v1")
-+        {
++        if !loaded.session_activated() {
 +            return Ok(None);
 +        }
 +        let Some(thread) = thread else {
@@ -177660,10 +177712,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573e4cd5f3b
+index 0000000000000000000000000000000000000000..6a63dfbaa476be2c79aeca4ae1628161e6987fff
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1787 @@
+@@ -0,0 +1,1880 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -178111,6 +178163,41 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +    }
 +}
 +
++type Walked = (
++    Result<ignore::DirEntry, ignore::Error>,
++    Option<io::Result<fs::Metadata>>,
++);
++
++fn indexed_name<'a>(repository: &Path, path: &'a Path) -> Option<&'a str> {
++    let name = path.strip_prefix(repository).ok()?.to_str()?;
++    (!name.contains('\\')).then_some(name)
++}
++
++fn walk(repository: &Path, builder: &mut ignore::WalkBuilder, max_files: usize) -> Vec<Walked> {
++    let (sender, receiver) = std::sync::mpsc::channel();
++    let files = std::sync::atomic::AtomicUsize::new(0);
++    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
++    builder.threads(threads).build_parallel().run(|| {
++        let sender = sender.clone();
++        let files = &files;
++        Box::new(move |entry| {
++            let metadata = entry
++                .as_ref()
++                .ok()
++                .map(|entry| fs::symlink_metadata(entry.path()));
++            let file = matches!((&entry, &metadata), (Ok(entry), Some(Ok(metadata)))
++                if metadata.is_file() && indexed_name(repository, entry.path()).is_some());
++            let _ = sender.send((entry, metadata));
++            if file && files.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= max_files {
++                return ignore::WalkState::Quit;
++            }
++            ignore::WalkState::Continue
++        })
++    });
++    drop(sender);
++    receiver.into_iter().collect()
++}
++
 +fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
 +    match error {
 +        ignore::Error::WithPath { path, .. } => Some(path),
@@ -178120,6 +178207,33 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +}
 +
 +impl WorkspaceIndex {
++    /// Callers waiting on one repository share a capture, but only one that started after they asked.
++    pub fn shared(repository: &Path) -> SharedIndex {
++        let asked = std::time::Instant::now();
++        let slot = CAPTURES
++            .lock()
++            .map_err(|_| "workspace_capture_poisoned")?
++            .entry(repository.to_path_buf())
++            .or_default()
++            .clone();
++        let mut latest = slot
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let (started, index) = match latest.take() {
++            Some((started, index)) if started > asked => (started, index),
++            _ => (
++                std::time::Instant::now(),
++                Self::capture(repository, INDEX_FILES, INDEX_BYTES)
++                    .map(std::sync::Arc::new)
++                    .map_err(|error| error.to_string()),
++            ),
++        };
++        if std::sync::Arc::strong_count(&slot) > 2 {
++            *latest = Some((started, index.clone()));
++        }
++        index
++    }
++
 +    pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
 +        if !repository.is_absolute() || repository.canonicalize()? != repository {
 +            return Err(invalid("repository must be canonical"));
@@ -178134,7 +178248,8 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +            .map_or(0, |now| now.as_secs() as i64 - 2);
 +        let mut found = Vec::new();
 +        let mut bytes = 0_usize;
-+        let walker = ignore::WalkBuilder::new(repository)
++        let mut builder = ignore::WalkBuilder::new(repository);
++        builder
 +            .hidden(false)
 +            .git_global(false)
 +            .require_git(false)
@@ -178143,8 +178258,7 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +                entry.depth() == 0
 +                    || !entry.file_name().eq_ignore_ascii_case(".git")
 +                        && entry.file_name() != ".omd"
-+            })
-+            .build();
++            });
 +        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
 +        let mut unreadable = BTreeSet::new();
 +        let mut denied = |path: &Path, error: &io::Error| {
@@ -178158,7 +178272,7 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +            }
 +            skipped
 +        };
-+        for entry in walker {
++        for (entry, metadata) in walk(repository, &mut builder, max_files) {
 +            let entry = match entry {
 +                Ok(entry) => entry,
 +                Err(error) if error.io_error().is_some_and(gone) => continue,
@@ -178172,16 +178286,14 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +                Err(error) => return Err(io::Error::other(error)),
 +            };
 +            let path = entry.path();
-+            let metadata = match fs::symlink_metadata(path) {
-+                Ok(metadata) => metadata,
-+                Err(error) if gone(&error) || denied(path, &error) => continue,
-+                Err(error) => return Err(error),
++            let metadata = match metadata {
++                Some(Ok(metadata)) => metadata,
++                Some(Err(error)) if gone(&error) || denied(path, &error) => continue,
++                Some(Err(error)) => return Err(error),
++                None => continue,
 +            };
 +            if metadata.is_file() {
-+                let name = path
-+                    .strip_prefix(repository)
-+                    .map_err(|_| invalid("workspace path escaped repository"))?;
-+                let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
++                let Some(name) = indexed_name(repository, path) else {
 +                    continue;
 +                };
 +                bytes = bytes.saturating_add(metadata.len() as usize);
@@ -178260,6 +178372,10 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +/// Content hashes keyed by size, ctime and inode, so unchanged files are not reread.
 +static HASHES: std::sync::Mutex<BTreeMap<PathBuf, std::sync::Arc<Stamped>>> =
 +    std::sync::Mutex::new(BTreeMap::new());
++pub type SharedIndex = Result<std::sync::Arc<WorkspaceIndex>, String>;
++type Capture = std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, SharedIndex)>>>;
++static CAPTURES: std::sync::Mutex<BTreeMap<PathBuf, Capture>> =
++    std::sync::Mutex::new(BTreeMap::new());
 +static RECORDED: std::sync::Mutex<BTreeMap<PathBuf, Vec<RecordedChange>>> =
 +    std::sync::Mutex::new(BTreeMap::new());
 +
@@ -178307,25 +178423,17 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +    path.starts_with(launch) && git_work_tree(launch).is_some()
 +}
 +
-+pub fn change_baseline(repository: &Path) -> Option<io::Result<WorkspaceIndex>> {
++pub fn change_baseline(repository: &Path) -> Option<SharedIndex> {
 +    (OBSERVED
 +        .lock()
 +        .is_ok_and(|repositories| repositories.contains(repository))
 +        && workspace_scoped(repository))
-+    .then(|| WorkspaceIndex::capture(repository, INDEX_FILES, INDEX_BYTES))
++    .then(|| WorkspaceIndex::shared(repository))
 +}
 +
-+pub fn record_workspace_change(
-+    repository: &Path,
-+    source: &'static str,
-+    before: io::Result<WorkspaceIndex>,
-+) {
++pub fn record_workspace_change(repository: &Path, source: &'static str, before: SharedIndex) {
 +    let changes = before
-+        .and_then(|before| {
-+            WorkspaceIndex::capture(repository, INDEX_FILES, INDEX_BYTES)
-+                .map(|after| before.changed(&after))
-+        })
-+        .map_err(|error| error.to_string());
++        .and_then(|before| WorkspaceIndex::shared(repository).map(|after| before.changed(&after)));
 +    if changes.as_ref().is_ok_and(Vec::is_empty) {
 +        return;
 +    }
@@ -179032,6 +179140,42 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +    }
 +
 +    #[test]
++    fn waiting_callers_share_one_capture_and_a_later_caller_gets_a_new_one() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path().canonicalize().unwrap();
++        fs::write(root.join("a.txt"), "one\n").unwrap();
++        let slot = CAPTURES
++            .lock()
++            .unwrap()
++            .entry(root.clone())
++            .or_default()
++            .clone();
++        let running = slot.lock().unwrap();
++        let waiting: Vec<_> = (0..3)
++            .map(|_| {
++                let root = root.clone();
++                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
++            })
++            .collect();
++        while std::sync::Arc::strong_count(&slot) < 5 {
++            std::thread::yield_now();
++        }
++        drop(running);
++        let shared: Vec<_> = waiting
++            .into_iter()
++            .map(|caller| caller.join().unwrap())
++            .collect();
++        assert!(
++            shared
++                .iter()
++                .all(|index| std::sync::Arc::ptr_eq(index, &shared[0]))
++        );
++        fs::write(root.join("b.txt"), "two\n").unwrap();
++        let later = WorkspaceIndex::shared(&root).unwrap();
++        assert_eq!(shared[0].changed(&later).len(), 1);
++    }
++
++    #[test]
 +    fn workspace_index_rehashes_same_size_edits() {
 +        let directory = tempfile::tempdir().unwrap();
 +        let root = directory.path().canonicalize().unwrap();
@@ -179113,6 +179257,7 @@ index 0000000000000000000000000000000000000000..dcc04e140f9ecaa4f3b602689e202573
 +        .unwrap();
 +        let index = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
 +        assert_eq!(index.files.keys().collect::<Vec<_>>(), ["sub/a.txt"]);
++        assert!(WorkspaceIndex::capture(&root, 0, 1024).is_err());
 +    }
 +
 +    #[test]
@@ -183495,10 +183640,10 @@ index 0000000000000000000000000000000000000000..ea89ea423aab8fa06aa8f71fb56c4606
 +}
 diff --git a/codex-rs/omd/tests/mods.rs b/codex-rs/omd/tests/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d892b2b81f3f9cbfa915545e69004b67521a5b14
+index 0000000000000000000000000000000000000000..581326f285bdb2fd66d042ccdc2db28e9e274e55
 --- /dev/null
 +++ b/codex-rs/omd/tests/mods.rs
-@@ -0,0 +1,8099 @@
+@@ -0,0 +1,8167 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::MOD_API_VERSION;
@@ -187574,6 +187719,74 @@ index 0000000000000000000000000000000000000000..d892b2b81f3f9cbfa915545e69004b67
 +        "{:?}",
 +        result.trace
 +    );
++}
++
++#[test]
++fn unrelated_tool_call_observers_overlap_and_dependent_ones_keep_their_order() {
++    let source = "export default api => { api.on('tool_call', () => { \
++        const nap = api.host.tryCall('time.sleep', {ms: 1}); \
++        api.state.set({at: Date.now(), nap: nap.error}); \
++        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); }); \
++        api.command('seen', () => api.state.get()); }";
++    let capabilities = ["middleware", "events", "commands", "store"];
++    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
++    for requires in [&[][..], &["fixture"]] {
++        let (temp, store, _) = fixture(source, &capabilities);
++        let root = temp.path().canonicalize().unwrap();
++        let other = packaged(&root, "other", "other", source, &capabilities, requires);
++        trust(&store, &other, &capabilities);
++        let runtime = std::sync::Mutex::new(host(&temp));
++        let payload = json!({"call_id":"c","agent_id":null,"tool":"shell","arguments":{}});
++        codex_omd::observe_shared(&runtime, "tool_call", &payload);
++        let mut runtime = runtime.into_inner().unwrap();
++        let generation = runtime.generation();
++        let started = ["fixture", "other"].map(|id| {
++            let seen = runtime
++                .invoke(
++                    id,
++                    generation,
++                    "command",
++                    "seen",
++                    Value::Null,
++                    ModInvokeOptions::default(),
++                )
++                .unwrap();
++            assert!(
++                seen["nap"]
++                    .as_str()
++                    .is_some_and(|error| error.contains("time_sleep_unavailable")),
++                "{seen}"
++            );
++            seen["at"].as_i64().unwrap()
++        });
++        let overlapped = started[1] - started[0] < 600;
++        assert_eq!(
++            overlapped,
++            requires.is_empty() && cores > 1,
++            "{requires:?} {started:?}"
++        );
++    }
++}
++
++#[test]
++fn a_reply_cut_inside_an_emoji_reaches_the_host_with_a_replacement_character() {
++    let (temp, _, _) = fixture(
++        "export default api => api.command('cut', () => ({display: 'a' + '😀'.slice(0, 1) + '\\\\ud83d 😀'}));",
++        &["commands"],
++    );
++    let mut runtime = host(&temp);
++    let generation = runtime.generation();
++    let reply = runtime
++        .invoke(
++            "fixture",
++            generation,
++            "command",
++            "cut",
++            Value::Null,
++            ModInvokeOptions::default(),
++        )
++        .unwrap();
++    assert_eq!(reply["display"], "a\u{fffd}\\ud83d 😀");
 +}
 +
 +#[test]

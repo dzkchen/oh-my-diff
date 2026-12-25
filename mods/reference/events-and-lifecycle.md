@@ -290,7 +290,7 @@ Where `time.sleep` is unavailable:
 
 | Callbacks | Result |
 | --- | --- |
-| Callbacks that run with the runtime lock, except in offline test steps | `time_sleep_unavailable` |
+| `tool_call`, `agent` and `contract` observers and callbacks that run with the runtime lock, except in offline test steps | `time_sleep_unavailable` |
 | Render, `terminal`, `command_list`, `config_list`, `tool_specs`, `agent_offers`, `admission`, `composer_edit`, `composer_key`, `component_change` and `history_persist` callbacks, which run without host operations | `host_operation_unavailable` |
 | `model_request`, `model_send` and `response_stream` interceptors, which run on the request path | `time_sleep_unavailable` |
 

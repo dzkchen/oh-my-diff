@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callback } from '../../../tests/mod_runner.mjs';
+import { visible } from './segments.ts';
 
 const dir = new URL('./', import.meta.url);
 const read = name => readFileSync(new URL(name, dir), 'utf8');
@@ -159,6 +160,7 @@ test('a panel action after the UI state was cleared edits the saved settings and
   assert.deepEqual([edited.ui.draft.layout, edited.ui.draft.glyphs], ['model git', 'ascii']);
   const panel = edited.calls.findLast(item => item.operation === 'terminal.panel').arguments;
   assert.equal(panel.items.find(item => item.id === 'thresholds').value.length, 2000);
+  assert.equal(visible('ab😀c', 3), 'ab😀');
 });
 
 test('/statusline github says when the layout or setting keeps pull request and CI hidden', () => {
