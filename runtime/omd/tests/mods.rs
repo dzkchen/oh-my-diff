@@ -4661,6 +4661,38 @@ fn required_interceptors_and_request_policies_make_a_mod_protective() {
 }
 
 #[test]
+fn a_busy_store_is_not_a_fault() {
+    let (temp, store, _) = fixture(
+        "export default api => api.command('write', value => { api.state.set(value); return value; })",
+        &["commands", "store"],
+    );
+    let mut runtime = host(&temp);
+    let lock = std::fs::File::open(store.root().join("store.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut write = || {
+        let generation = runtime.generation();
+        let result = runtime.invoke(
+            "fixture",
+            generation,
+            "command",
+            "write",
+            json!(1),
+            ModInvokeOptions::default(),
+        );
+        (
+            result,
+            runtime.status()["mods"][0]["telemetry"]["faults"].clone(),
+        )
+    };
+    let (result, faults) = write();
+    let error = result.unwrap_err().to_string();
+    assert!(error.starts_with("store_busy"), "{error}");
+    assert_eq!(faults, 0);
+    drop(lock);
+    write().0.unwrap();
+}
+
+#[test]
 fn rethrowing_a_rejected_next_is_not_a_fault() {
     let (_temp, runtime) = interceptors(&[
         (

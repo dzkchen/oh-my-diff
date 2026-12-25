@@ -909,6 +909,76 @@ fn stale_plans_and_interrupted_transactions_preserve_the_previous_lock() {
     assert!(!store_path.join("package-transaction.json").exists());
 }
 
+#[test]
+fn requiring_a_mod_recovers_an_interrupted_transaction_first() {
+    let temp = TempDir::new().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
+    let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
+    let store = store(&temp);
+    let lock = install(&store, request(&package, &[]));
+    let journal = store.root().join("package-transaction.json");
+    std::fs::write(
+        &journal,
+        serde_json::to_vec(&json!({"old_lock":lock,"old_config":store.configuration().unwrap()}))
+            .unwrap(),
+    )
+    .unwrap();
+    store.require(&package).unwrap();
+    assert!(!journal.exists());
+    store.reload().unwrap();
+    assert!(store.configuration().unwrap().mods[0].required);
+}
+
+#[test]
+fn a_full_package_lock_drops_old_history_but_keeps_rollback() {
+    for (depth, fits) in [(8, true), (1, false)] {
+        let temp = TempDir::new().unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
+        let package = mod_package(&root, "fixture", "1.0.0", &[], json!([]));
+        let store = store(&temp);
+        let mut lock = install(&store, request(&package, &[]));
+        let original = lock.packages["fixture"].clone();
+        let fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
+            for index in 0..30 {
+                let mut other = original.clone();
+                other.id = format!("other_{index}");
+                other.license = "x".repeat(padding);
+                lock.history
+                    .insert(other.id.clone(), vec![other.clone(); depth]);
+                lock.packages.insert(other.id.clone(), other);
+            }
+            serde_json::to_vec_pretty(lock).unwrap().len()
+        };
+        let empty = fill(&mut lock, 0);
+        let size = fill(&mut lock, (524_288 - empty) / (30 * (depth + 1)));
+        assert!((523_000..=524_288).contains(&size), "{size}");
+        std::fs::write(
+            store.root().join("packages.lock.json"),
+            serde_json::to_vec_pretty(&lock).unwrap(),
+        )
+        .unwrap();
+
+        edit_manifest(&package, |manifest| manifest["version"] = json!("1.1.0"));
+        let update = request(&package, &[]);
+        let plan = store.package_plan(update.clone()).unwrap();
+        let result = store.package_apply(update, &plan.confirmation);
+        if !fits {
+            let error = result.unwrap_err().to_string();
+            assert!(error.starts_with("package_lock_limit"), "{error}");
+            assert_eq!(store.package_lock().unwrap(), lock);
+            continue;
+        }
+        let updated = result.unwrap();
+        assert_eq!(updated.packages.len(), 31);
+        assert!(updated.history.values().all(|history| !history.is_empty()));
+        let plan = store.package_rollback_plan("fixture").unwrap();
+        let restored = store
+            .package_rollback("fixture", &plan.confirmation)
+            .unwrap();
+        assert_eq!(restored.packages["fixture"].version, "1.0.0");
+    }
+}
+
 fn git(repository: &Path, arguments: &[&str]) {
     let status = Command::new("git")
         .arg("-C")

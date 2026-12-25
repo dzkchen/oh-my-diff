@@ -489,6 +489,7 @@ pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> 
             Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
+            Err(rustix::io::Errno::WOULDBLOCK) => return Err(super::store_busy()),
             Err(error) => return Err(error.into()),
         }
     }

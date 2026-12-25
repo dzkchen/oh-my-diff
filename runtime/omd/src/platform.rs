@@ -16,6 +16,13 @@ pub use unix::*;
 #[cfg(windows)]
 pub use windows::*;
 
+fn store_busy() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::WouldBlock,
+        "store_busy: another session is writing this data; try again",
+    )
+}
+
 /// Device, file id, length, then modification and change time as seconds and nanoseconds.
 pub type FileStamp = (u64, u128, u64, i64, i64, i64, i64);
 

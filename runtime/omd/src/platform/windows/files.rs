@@ -409,17 +409,17 @@ pub(super) fn joined(folder: &[u16], name: &[u16]) -> Vec<u16> {
 pub(crate) fn lock_within(path: &Path, limit: Duration) -> io::Result<fs::File> {
     let deadline = std::time::Instant::now() + limit;
     loop {
-        let busy = match open_lock(path) {
+        match open_lock(path) {
             Ok(file) => match file.try_lock() {
                 Ok(()) => return Ok(file),
-                Err(fs::TryLockError::WouldBlock) => fs::TryLockError::WouldBlock.into(),
+                Err(fs::TryLockError::WouldBlock) => {}
                 Err(fs::TryLockError::Error(error)) => return Err(error),
             },
-            Err(error) if is_code(&error, &[ERROR_SHARING_VIOLATION]) => error,
+            Err(error) if is_code(&error, &[ERROR_SHARING_VIOLATION]) => {}
             Err(error) => return Err(error),
-        };
+        }
         if std::time::Instant::now() >= deadline {
-            return Err(busy);
+            return Err(crate::platform::store_busy());
         }
         std::thread::sleep(Duration::from_millis(20));
     }

@@ -265,6 +265,7 @@ pub struct ModStore {
 }
 
 pub(super) const STATE_LIMIT: usize = 524_288;
+pub(super) const PACKAGE_LOCK_LIMIT: usize = 524_288;
 pub(super) const PACKAGE_FILE_LIMIT: u64 = 524_288;
 const SECURITY_EVENTS: &str = "security-events.jsonl";
 /// Kept out of `mods.json` so the previous release, which rejects unknown fields, still reads the store after a rollback.
@@ -492,7 +493,7 @@ impl ModStore {
     ) -> Result<()> {
         let state = name.starts_with("state-");
         let limit = match name {
-            "packages.lock.json" => 524_288,
+            "packages.lock.json" => PACKAGE_LOCK_LIMIT,
             "package-transaction.json" => 1_048_576,
             _ if state => STATE_LIMIT,
             _ => 65_536,
@@ -1011,7 +1012,7 @@ impl ModStore {
     }
 
     pub fn require(&self, path: &Path) -> Result<()> {
-        let _lock = self.lock()?;
+        let _lock = self.transaction()?;
         let mut config = self.configuration()?;
         let selection = config
             .mods

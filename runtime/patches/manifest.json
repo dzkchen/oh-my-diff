@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "530333adb11d398b969148cb9b616d36422794a5143a115c3bb93911410eefcb"
+    "sha256": "c9eaa2777b8745c7e220037ddafe6489307a588c8185fec5c05805772213d997"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -755,7 +755,7 @@
     },
     "codex-rs/core/src/session/rollout_reconstruction.rs": {
       "before": "daf5c506807e50c3f92fb843a3debd8afcef537e0eff2d244e90cc3474538b7d",
-      "after": "982e89f92bfa4c3595d1df9f131c8045180d6e51a167564700623ddac1fe3ffe"
+      "after": "b77573ea6ad23ebf2c33e4d7ec028e3a3c83f05f0776a7a6b7e64073a7365eae"
     },
     "codex-rs/core/src/session/rollout_reconstruction_tests.rs": {
       "before": "95b16cb53a7cd2779d18d4ac6a64a7f96a4bb1e44bab5e888fbf792a569e2c2d",
@@ -799,7 +799,7 @@
     },
     "codex-rs/core/src/session/turn.rs": {
       "before": "a9e38316acef4cc72f221bf1068795dc01e7291404058526571c53e1294bab54",
-      "after": "c8b11ac0785a930480eb2172a46f854c9e99cdd2ecc280b488c691d1c1e70c5d"
+      "after": "864f8b806747621c017b3f055703fe94fd6d3d2183f435a06275ee7ace844e99"
     },
     "codex-rs/core/src/session/turn_context.rs": {
       "before": "d97171ea5b4214b3e0928f70f5cb30d7e2f6e0ad61d509142afe05500bc5a8d6",
@@ -1147,7 +1147,7 @@
     },
     "codex-rs/core/tests/suite/provider_switch.rs": {
       "before": null,
-      "after": "a417096fae64183bcaec6476cc85e854c8d8c2fa390c307e32bbd7a4e2c66f71"
+      "after": "52940a253eb09a28bf42f43cd34c87285c4cb9e0d8949b5adf4094bc10b6cce2"
     },
     "codex-rs/core/tests/suite/realtime_conversation.rs": {
       "before": "3524909eea47e28185101ee7b64dfa0855d2e937357a83b9b1ed85fe507aa78e",
@@ -1651,7 +1651,7 @@
     },
     "codex-rs/omd/runner/src/crypto.rs": {
       "before": null,
-      "after": "625203b0cae3db50a805860159d07f9b54982ff98627c5d327b30e3336235692"
+      "after": "a0ebe3968be928855c4b22775705cd99b9b727b94c2f530fe6b405a7d93abad4"
     },
     "codex-rs/omd/runner/src/dispatch.js": {
       "before": null,
@@ -1659,7 +1659,7 @@
     },
     "codex-rs/omd/runner/src/main.rs": {
       "before": null,
-      "after": "6e4d6f6706f5ceeb857d8737fc51a72667ff9b8c6c9f0f07a2159906e45778aa"
+      "after": "42916b979fb403dde5452d3a775be52e778fe3e4b6c123ef34e1c6ed156bb29b"
     },
     "codex-rs/omd/runner/src/probe.rs": {
       "before": null,
@@ -1668,6 +1668,10 @@
     "codex-rs/omd/runner/src/step.js": {
       "before": null,
       "after": "9c021867fcfc269b666d4f02a65f274f568662ad53034c9b7e0b522f33cedd16"
+    },
+    "codex-rs/omd/runner/src/wipe.rs": {
+      "before": null,
+      "after": "516646e15a6955f4605cd737f845c1be461be98c27dc47946062808bbad0e655"
     },
     "codex-rs/omd/sandbox/Cargo.toml": {
       "before": null,
@@ -1839,7 +1843,7 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "6b86dda1f1668879c563768d323ce904f61ceb676cac942bc1edc2530435c1da"
+      "after": "747932f47a29a03c597e528313d4e1c289c05cecc52d05f7e1068474e647f514"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
@@ -1847,7 +1851,7 @@
     },
     "codex-rs/omd/src/mods/bridge.rs": {
       "before": null,
-      "after": "2d065cc02d0b0b4965cf996b9e1fc4abfdd380a26820d92509ff256c85e352e2"
+      "after": "d812d8f8b34569320321ee7a1ad89b72489e0d9a260f4bd52c60dd722fbe0686"
     },
     "codex-rs/omd/src/mods/chain.rs": {
       "before": null,
@@ -1875,7 +1879,7 @@
     },
     "codex-rs/omd/src/mods/package_manager.rs": {
       "before": null,
-      "after": "2b5aa7c8da1b5aca01fc18f06d6d928db278a8e7ee90269166c100e248ef29c0"
+      "after": "73a0ee0d5f351c1bb1f232ab5b07978931cfaf12d61aa7073c7040edd81f69a2"
     },
     "codex-rs/omd/src/mods/packages.rs": {
       "before": null,
@@ -1891,7 +1895,7 @@
     },
     "codex-rs/omd/src/mods/process_tests.rs": {
       "before": null,
-      "after": "d3b5cfc8ef4a3cbfb6bf4c11ef1cb91cd64c902b8edeea57a5f958c57bc6b333"
+      "after": "32d5d3ebe5d7e547fb6cb9d716bebbab297342262f2523c795aa66c5776e05f3"
     },
     "codex-rs/omd/src/mods/reload_tests.rs": {
       "before": null,
@@ -1907,7 +1911,7 @@
     },
     "codex-rs/omd/src/mods/store.rs": {
       "before": null,
-      "after": "6e58fb34151ce79daa8afcb406fc4762662b32eee55e20815eeb1f6c03c78834"
+      "after": "a0ec152d265c4cf1a4b17a40f4414a55001712ec59e556f52214a26feb17241f"
     },
     "codex-rs/omd/src/mods/view.rs": {
       "before": null,
@@ -1947,11 +1951,11 @@
     },
     "codex-rs/omd/src/platform.rs": {
       "before": null,
-      "after": "ce26653efdb29523014fea543fc6c2e99282b297364ccd784837ca3fc4718e1a"
+      "after": "0bde5bc1ac4a61f123bbcaa93b98b9fb4d42f8ecf30b538046907f3f73189f14"
     },
     "codex-rs/omd/src/platform/unix.rs": {
       "before": null,
-      "after": "a1f7646dc1046fff6ef07cdeecc2c252d3bdf3dbc733c3a62267cfdd02647d5b"
+      "after": "7533377edd73078b146eaed0a90a7e45cdbed2aeb1f9b4d27f47b017fe4ecd05"
     },
     "codex-rs/omd/src/platform/unix/process.rs": {
       "before": null,
@@ -1971,7 +1975,7 @@
     },
     "codex-rs/omd/src/platform/windows/files.rs": {
       "before": null,
-      "after": "8a8ff3464c8e8f87fdef81a7623828ee9e57e0826fde40ad5ae22c8982c95a96"
+      "after": "387e693fd052a729c5bf2bf46318b61f44dbd99e1f4b198a7d4a5949ca499c6d"
     },
     "codex-rs/omd/src/platform/windows/folders.rs": {
       "before": null,
@@ -2103,11 +2107,11 @@
     },
     "codex-rs/omd/tests/mods.rs": {
       "before": null,
-      "after": "6b4427994b121455062479284d214818e1af1d2aad32ae61a9e98632bd986a9a"
+      "after": "b4c41ae9e04121199b58e3f260119a292c1b11fe38ee0858c839a16be4059a2e"
     },
     "codex-rs/omd/tests/packages.rs": {
       "before": null,
-      "after": "e06221002e4605f0f7f5cedc422f446b567a7544bbd598203670bd0249bd98cd"
+      "after": "903255229adef4765dcc96c2dadfc1430491fdf230957734cbce15977ca86c8c"
     },
     "codex-rs/omd/tests/review_bridge.rs": {
       "before": null,
@@ -2247,7 +2251,7 @@
     },
     "codex-rs/tui/src/app.rs": {
       "before": "a27552776bed9ce172df44ceda471f78237ab548718974b0bcdcb3308f542dc2",
-      "after": "6faea1a3e547c8d305e12b85b13e179a16f21b665c1af95057f429abdaf1c3c0"
+      "after": "6984ce8e452ebe775b1096a04a3547716c13cd1f83ea1f12e00b2d71c82c6fa8"
     },
     "codex-rs/tui/src/app/agent_center_tests.rs": {
       "before": "f27eedb56ff1e9b106df436bf4a9194f249c74986f3250c1b389d167d2454f95",
@@ -3291,7 +3295,7 @@
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,
-      "after": "1e5c19fc4cfe8da3277d07e294db6a7c5103cfb166b563fb17ddb6a61bae7cf2"
+      "after": "4ba9096eec6f11613e94ed62703743a38e87910349e1e127479f233809ffb2e6"
     },
     "codex-rs/tui/src/mod_surface_tests.rs": {
       "before": null,
@@ -3331,7 +3335,7 @@
     },
     "codex-rs/tui/src/omd.rs": {
       "before": null,
-      "after": "bbcd0d165d28f78790dfd5ae69ff93ec016f1ab8488e2ae69109a7929e8fec36"
+      "after": "ae6e094843268f7648e6a475bd639b29a0bf1498bb7b155646d704a444c257df"
     },
     "codex-rs/tui/src/pager_overlay/transcript.rs": {
       "before": "59ddb8a306ce0001be2e9a4dca6521394d88a58c784afb9334c1881c6ae65ffc",
