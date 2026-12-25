@@ -120605,10 +120605,11 @@ index 0000000000000000000000000000000000000000..cc3fc4ce146003349ea5227a4a9d5264
 +  }, serve, base, component: step };
 diff --git a/codex-rs/omd/runner/src/crypto.rs b/codex-rs/omd/runner/src/crypto.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2fe754e7e8
+index 0000000000000000000000000000000000000000..7bfa20a44a05cd217c081f670ecfa1d2c48fbb5b
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/crypto.rs
-@@ -0,0 +1,2093 @@
+@@ -0,0 +1,2164 @@
++use crate::wipe;
 +use aws_lc_rs::aead;
 +use aws_lc_rs::agreement;
 +use aws_lc_rs::cipher;
@@ -120806,6 +120807,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    let outcome = serde_json::from_str::<Vec<Value>>(&payload)
 +        .or_else(|error| fail("TypeError", error.to_string()))
 +        .and_then(|arguments| call(&name, &arguments));
++    wipe::clear_stack();
 +    let reply = match outcome {
 +        Ok(value) => json!({ "value": value }),
 +        Err((name, message)) => json!({ "error": [name, message] }),
@@ -120821,6 +120823,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    arguments.get(index).unwrap_or(&Value::Null)
 +}
 +
++#[inline(never)]
 +fn call(name: &str, arguments: &[Value]) -> Outcome<Value> {
 +    let at = |index| argument(arguments, index);
 +    match name {
@@ -121052,6 +121055,14 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        }
 +    }
 +
++    fn jwk_alg(self) -> &'static str {
++        match self {
++            Curve::P256 => "ES256",
++            Curve::P384 => "ES384",
++            Curve::P521 => "ES512",
++        }
++    }
++
 +    fn oid(self) -> &'static [u8] {
 +        match self {
 +            Curve::P256 => &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07],
@@ -121115,9 +121126,22 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    json!({ "name": "HMAC", "hash": { "name": hash }, "length": length })
 +}
 +
++fn modulus_bits(n: &[u8]) -> usize {
++    n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize)
++}
++
++fn supported_rsa(n: &[u8], e: &[u8]) -> Outcome<()> {
++    if !(2048..=8192).contains(&modulus_bits(n)) || e != [1, 0, 1] {
++        return fail(
++            "NotSupportedError",
++            "RSA keys must be 2048 to 8192 bits with exponent 65537",
++        );
++    }
++    Ok(())
++}
++
 +fn rsa_algorithm(name: &str, n: &[u8], e: &[u8], hash: &str) -> Value {
-+    let bits = n.len() * 8 - n.first().map_or(0, |byte| byte.leading_zeros() as usize);
-+    json!({ "name": name, "modulusLength": bits, "publicExponent": { "$bytes": latin1(e), "view": true },
++    json!({ "name": name, "modulusLength": modulus_bits(n), "publicExponent": { "$bytes": latin1(e), "view": true },
 +        "hash": { "name": hash } })
 +}
 +
@@ -121399,12 +121423,16 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    encoded
 +}
 +
-+fn integer(value: &[u8]) -> Vec<u8> {
-+    let trimmed: Vec<u8> = value
++fn trimmed(value: &[u8]) -> Vec<u8> {
++    value
 +        .iter()
 +        .copied()
 +        .skip_while(|byte| *byte == 0)
-+        .collect();
++        .collect()
++}
++
++fn integer(value: &[u8]) -> Vec<u8> {
++    let trimmed = trimmed(value);
 +    let mut contents = if trimmed.first().is_some_and(|byte| byte & 0x80 != 0) {
 +        vec![0]
 +    } else {
@@ -121506,13 +121534,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        let (0x02, value, rest) = element(fields)? else {
 +            return fail("DataError", "Invalid keyData");
 +        };
-+        parts.push(
-+            value
-+                .iter()
-+                .copied()
-+                .skip_while(|byte| *byte == 0)
-+                .collect(),
-+        );
++        parts.push(trimmed(value));
 +        fields = rest;
 +    }
 +    if parts.len() < 9 {
@@ -121561,10 +121583,39 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +        if !input.is_object() {
 +            return fail("DataError", "Invalid keyData");
 +        }
++        let kind = if input["d"].is_null() {
++            "public"
++        } else {
++            "private"
++        };
++        checked(name, kind, usages)?;
 +        if input["ext"] == false && extractable {
 +            return fail(
 +                "DataError",
 +                "JWK \"ext\" member was false and extractable is true",
++            );
++        }
++        let intended = match name {
++            "HMAC" | "ECDSA" | "Ed25519" | "RSASSA-PKCS1-v1_5" | "RSA-PSS" => "sig",
++            _ => "enc",
++        };
++        if !usages.is_empty() && !input["use"].is_null() && input["use"] != intended {
++            return fail("DataError", "JWK \"use\" does not match the algorithm");
++        }
++        let operations = &input["key_ops"];
++        let permitted = operations.as_array().is_some_and(|listed| {
++            listed
++                .iter()
++                .enumerate()
++                .all(|(index, known)| known.is_string() && !listed[..index].contains(known))
++                && usages
++                    .iter()
++                    .all(|usage| listed.iter().any(|known| known == usage))
++        });
++        if !operations.is_null() && !permitted {
++            return fail(
++                "DataError",
++                "JWK \"key_ops\" is invalid or does not allow the requested usages",
 +            );
 +        }
 +        Ok(input)
@@ -121742,6 +121793,9 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +            if jwk["kty"] != "EC" || jwk["crv"] != curve.name() {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if name == "ECDSA" && !jwk["alg"].is_null() && jwk["alg"] != curve.jwk_alg() {
++                return fail("DataError", "JWK alg does not match the curve");
++            }
 +            let mut public = vec![4];
 +            public.extend(padded(&from_base64url(&jwk["x"])?, curve.scalar()));
 +            public.extend(padded(&from_base64url(&jwk["y"])?, curve.scalar()));
@@ -121835,6 +121889,13 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +            if jwk["kty"] != "OKP" || jwk["crv"] != name {
 +                return fail("DataError", "Invalid JWK kty or crv");
 +            }
++            if curve == Okp::Ed25519
++                && !jwk["alg"].is_null()
++                && jwk["alg"] != "Ed25519"
++                && jwk["alg"] != "EdDSA"
++            {
++                return fail("DataError", "JWK alg does not match the algorithm");
++            }
 +            let public = from_base64url(&jwk["x"])?;
 +            if jwk["d"].is_null() {
 +                return public_key(public);
@@ -121875,6 +121936,7 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +    usages: &[String],
 +) -> Outcome<Key> {
 +    let public_key = |n: Vec<u8>, e: Vec<u8>| -> Outcome<Key> {
++        supported_rsa(&n, &e)?;
 +        Ok(Key {
 +            kind: "public",
 +            algorithm: rsa_algorithm(name, &n, &e, hash),
@@ -121920,7 +121982,12 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +                parsed.exponent().big_endian_without_leading_zero().to_vec(),
 +            )
 +        }
-+        "pkcs8" => private_key(&bytes(input)?),
++        "pkcs8" => {
++            let pkcs8 = bytes(input)?;
++            let parts = rsa_private_parts(&pkcs8)?;
++            supported_rsa(&parts[1], &parts[2])?;
++            private_key(&pkcs8)
++        }
 +        "jwk" => {
 +            let jwk = jwk()?;
 +            if jwk["kty"] != "RSA" {
@@ -121930,10 +121997,14 @@ index 0000000000000000000000000000000000000000..291dbb327b79590c6bcbb76b2e5f1a2f
 +                return fail("DataError", "JWK alg does not match the algorithm");
 +            }
 +            let field = |name: &str| from_base64url(&jwk[name]);
-+            let (n, e) = (field("n")?, field("e")?);
++            let (n, e) = (trimmed(&field("n")?), trimmed(&field("e")?));
++            if n.is_empty() || e.is_empty() {
++                return fail("DataError", "Invalid keyData");
++            }
 +            if jwk["d"].is_null() {
 +                return public_key(n, e);
 +            }
++            supported_rsa(&n, &e)?;
 +            let parts = ["d", "p", "q", "dp", "dq", "qi"].map(field);
 +            let [d, p, q, dp, dq, qi] = parts;
 +            let components = rsa::KeyPairComponents {
@@ -122735,11 +122806,12 @@ index 0000000000000000000000000000000000000000..7fb4d1ea9e9c9c8d5dd3bd8d8581e557
 +globalThis.__result = await globalThis.__dispatch();
 diff --git a/codex-rs/omd/runner/src/main.rs b/codex-rs/omd/runner/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb3b610af1
+index 0000000000000000000000000000000000000000..43270ff6be8e1bf29c7d63ecd42b907b16464a77
 --- /dev/null
 +++ b/codex-rs/omd/runner/src/main.rs
-@@ -0,0 +1,1270 @@
+@@ -0,0 +1,1281 @@
 +mod crypto;
++mod wipe;
 +
 +use serde_json::Map;
 +use serde_json::Value;
@@ -122762,8 +122834,17 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +    target_env = "musl",
 +    any(target_arch = "x86_64", target_arch = "aarch64")
 +))]
++use tikv_jemallocator::Jemalloc as Heap;
++
++#[cfg(not(all(
++    target_os = "linux",
++    target_env = "musl",
++    any(target_arch = "x86_64", target_arch = "aarch64")
++)))]
++use std::alloc::System as Heap;
++
 +#[global_allocator]
-+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++static ALLOCATOR: wipe::Wiping<Heap> = wipe::Wiping(Heap);
 +
 +const BOOTSTRAP: &str = include_str!("bootstrap.js");
 +const DISPATCH: &str = include_str!("dispatch.js");
@@ -123767,6 +123848,7 @@ index 0000000000000000000000000000000000000000..677a034a3788ffb1f9021b50d06441eb
 +        .as_array()
 +        .is_some_and(|names| names.iter().any(|name| name == "crypto"))
 +    {
++        wipe::enable();
 +        let bridge = crypto::bridge(scope);
 +        set(scope, global, "__crypto", bridge.into());
 +    }
@@ -124023,6 +124105,115 @@ index 0000000000000000000000000000000000000000..07d0b885e614844925ff3cf47da03d76
 +  if (omd.calls.length < omd.request.receipts.length) throw new Error('host_call_replay_diverged');
 +  return JSON.stringify({ registrations: omd.echo(), state: omd.state(), ...omd.ui(), value, calls: omd.calls, updates: omd.updates });
 +};
+diff --git a/codex-rs/omd/runner/src/wipe.rs b/codex-rs/omd/runner/src/wipe.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f8e1b8e8c864f425f50c55d109f5330decbaab6
+--- /dev/null
++++ b/codex-rs/omd/runner/src/wipe.rs
+@@ -0,0 +1,103 @@
++use std::alloc::GlobalAlloc;
++use std::alloc::Layout;
++use std::sync::atomic::AtomicBool;
++use std::sync::atomic::Ordering::Relaxed;
++
++static ENABLED: AtomicBool = AtomicBool::new(false);
++
++pub fn enable() {
++    ENABLED.store(true, Relaxed);
++}
++
++/// Zeroes `size` bytes in a way the compiler can't drop, even when nothing reads them again.
++unsafe fn clear(memory: *mut u8, size: usize) {
++    unsafe {
++        memory.write_bytes(0, size);
++        std::arch::asm!("/* {0} */", in(reg) memory, options(nostack, preserves_flags));
++    }
++}
++
++/// Clears the stack below the caller, where returned crypto calls leave copies of key schedules.
++#[inline(never)]
++pub fn clear_stack() {
++    let mut below = std::mem::MaybeUninit::<[u8; 65_536]>::uninit();
++    // SAFETY: the buffer is this frame's own memory.
++    unsafe { clear(below.as_mut_ptr().cast(), 65_536) };
++}
++
++/// Clears heap memory as it is freed once enabled, so a reused runner keeps no native copy of an earlier callback's keys.
++pub struct Wiping<A>(pub A);
++
++// SAFETY: every method forwards to the inner allocator with the caller's own guarantees.
++unsafe impl<A: GlobalAlloc> GlobalAlloc for Wiping<A> {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        unsafe { self.0.alloc(layout) }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        unsafe { self.0.alloc_zeroed(layout) }
++    }
++
++    unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
++        if ENABLED.load(Relaxed) {
++            unsafe { clear(memory, layout.size()) };
++        }
++        unsafe { self.0.dealloc(memory, layout) }
++    }
++
++    unsafe fn realloc(&self, memory: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        if !ENABLED.load(Relaxed) {
++            return unsafe { self.0.realloc(memory, layout, size) };
++        }
++        unsafe {
++            let moved = self.alloc(Layout::from_size_align_unchecked(size, layout.align()));
++            if !moved.is_null() {
++                moved.copy_from_nonoverlapping(memory, layout.size().min(size));
++                self.dealloc(memory, layout);
++            }
++            moved
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::alloc::System;
++    use std::sync::atomic::AtomicUsize;
++
++    static CLEARED: AtomicUsize = AtomicUsize::new(0);
++
++    struct Checked;
++
++    unsafe impl GlobalAlloc for Checked {
++        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++            unsafe { System.alloc(layout) }
++        }
++
++        unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
++            let freed = unsafe { std::slice::from_raw_parts(memory, layout.size()) };
++            if freed.iter().all(|byte| *byte == 0) {
++                CLEARED.fetch_add(1, Relaxed);
++            }
++            unsafe { System.dealloc(memory, layout) }
++        }
++    }
++
++    #[test]
++    fn freed_and_moved_memory_is_cleared() {
++        enable();
++        let heap = Wiping(Checked);
++        let layout = Layout::array::<u8>(32).unwrap();
++        unsafe {
++            let first = heap.alloc(layout);
++            first.write_bytes(7, 32);
++            let moved = heap.realloc(first, layout, 64);
++            assert_eq!(CLEARED.load(Relaxed), 1);
++            assert_eq!(std::slice::from_raw_parts(moved, 32), [7; 32]);
++            moved.write_bytes(7, 64);
++            heap.dealloc(moved, Layout::array::<u8>(64).unwrap());
++        }
++        assert_eq!(CLEARED.load(Relaxed), 2);
++    }
++}
 diff --git a/codex-rs/omd/sandbox/Cargo.toml b/codex-rs/omd/sandbox/Cargo.toml
 new file mode 100644
 index 0000000000000000000000000000000000000000..6e28e7accb9887578dd211c1d9d05bdb8ad87ee7
@@ -154880,10 +155071,10 @@ index 0000000000000000000000000000000000000000..82d718637578ef6b3e3ce11bc5a48ff9
 +}
 diff --git a/codex-rs/omd/src/mods/bridge.rs b/codex-rs/omd/src/mods/bridge.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470e9cdeff6
+index 0000000000000000000000000000000000000000..d42483d085f63091bd998c5824a3a548b4af3239
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/bridge.rs
-@@ -0,0 +1,612 @@
+@@ -0,0 +1,593 @@
 +use super::*;
 +use std::time::Duration;
 +use std::time::Instant;
@@ -155234,34 +155425,30 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +    });
 +    request.invocation["activation_id"] = json!(loaded.session_key);
 +    request.invocation["session_activation"] = json!(session.is_some());
-+    let warm = (session.is_some() || render || component || loaded.package.environment.is_empty())
-+        .then(|| {
-+            request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
-+            request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
-+            if let Some(key) = session {
-+                return key.clone();
++    request.invocation["serve"] = Value::Bool(session.is_some() || render || component);
++    request.invocation["reuse"] = Value::Bool(session.is_none() && !render && !component);
++    let warm = if let Some(key) = session {
++        key.clone()
++    } else if component {
++        let instance = request["payload"]["instance"].as_str().unwrap_or(name);
++        component_key(&loaded.package.id, instance, identity)
++    } else if render {
++        let mut key = Sha256::new();
++        key.update(identity);
++        key.update("state");
++        key.update(request.state.to_string());
++        key.update("ui_state");
++        key.update(request.ui_state.to_string());
++        for (field, value) in request.invocation.as_object().into_iter().flatten() {
++            if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
++                key.update(field);
++                key.update(value.to_string());
 +            }
-+            if component {
-+                let instance = request["payload"]["instance"].as_str().unwrap_or(name);
-+                return component_key(&loaded.package.id, instance, identity);
-+            }
-+            if !render {
-+                return format!("runner:{identity}");
-+            }
-+            let mut key = Sha256::new();
-+            key.update(identity);
-+            key.update("state");
-+            key.update(request.state.to_string());
-+            key.update("ui_state");
-+            key.update(request.ui_state.to_string());
-+            for (field, value) in request.invocation.as_object().into_iter().flatten() {
-+                if !["name", "payload", "receipts", "virtual_time_ms"].contains(&field.as_str()) {
-+                    key.update(field);
-+                    key.update(value.to_string());
-+                }
-+            }
-+            format!("runner:{:x}", key.finalize())
-+        });
++        }
++        format!("runner:{:x}", key.finalize())
++    } else {
++        format!("runner:{identity}")
++    };
 +    let started = Instant::now();
 +    let budget = Duration::from_millis(loaded.package.hook_budget_ms);
 +    if event == "history" {
@@ -155337,32 +155524,21 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +                .is_ok_and(|registrations| registrations == *loaded.registrations)
 +    };
 +    let mut inspected = None;
-+    let evaluated = match &warm {
-+        Some(key) => process::evaluate_warm(
-+            key,
-+            &request,
-+            loaded.code_cache.as_deref(),
-+            budget,
-+            active,
-+            if event == "inspect" {
-+                process::Retention::Inspection(&mut inspected)
-+            } else {
-+                process::Retention::Callback(&registered)
-+            },
-+            &mut answer,
-+        ),
-+        None => process::evaluate(
-+            &request,
-+            loaded.code_cache.as_deref(),
-+            budget,
-+            active,
-+            &mut answer,
-+        ),
-+    }?;
++    let evaluated = process::evaluate_warm(
++        &warm,
++        &request,
++        loaded.code_cache.as_deref(),
++        budget,
++        active,
++        if event == "inspect" {
++            process::Retention::Inspection(&mut inspected)
++        } else {
++            process::Retention::Callback(&registered)
++        },
++        &mut answer,
++    )?;
 +    let mut reply: Reply = serde_json::from_value(evaluated).inspect_err(|_| {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +    })?;
 +    let execution = started.elapsed().saturating_sub(waited);
 +    scope.charge_execution(execution)?;
@@ -155372,15 +155548,11 @@ index 0000000000000000000000000000000000000000..46950661c3d45da8414430c8dbf07470
 +            .as_ref()
 +            .is_some_and(|registrations| registrations != &*loaded.registrations)
 +    {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +        return Err(failure("registration_changed_during_callback"));
 +    }
 +    if reply.calls != expected {
-+        if let Some(key) = &warm {
-+            process::invalidate_warm(key);
-+        }
++        process::invalidate_warm(&warm);
 +        return Err(failure("invalid_host_call_receipts"));
 +    }
 +    forward(event, &reply.updates, &mut forwarded, progress)?;
@@ -164422,10 +164594,10 @@ index 0000000000000000000000000000000000000000..36e358b0d9f94619ac0d636d1410b556
 +mod tests;
 diff --git a/codex-rs/omd/src/mods/process_tests.rs b/codex-rs/omd/src/mods/process_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0fa7d0aa42
+index 0000000000000000000000000000000000000000..605db112304571614181169e09d471240126999e
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/process_tests.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,716 @@
 +use super::WARM;
 +use super::evaluate_warm;
 +use super::sandboxed;
@@ -164634,6 +164806,75 @@ index 0000000000000000000000000000000000000000..8e1d4239b0c5228080faa2ee942b5d0f
 +    let once = super::evaluate(&request, None, BUDGET, &|| true, &mut |_| unreachable!()).unwrap();
 +    assert_eq!(reply, once);
 +    super::invalidate_warm("fresh-context");
++}
++
++#[test]
++fn crypto_package_reuses_its_runner_and_forgets_keys_between_callbacks() {
++    let _pools = exclusive_pools();
++    use crate::ModHost;
++    use crate::ModInvokeOptions;
++    use crate::ModOpenOptions;
++    use crate::ModStore;
++
++    let temp = tempfile::tempdir().unwrap();
++    let root = temp.path().canonicalize().unwrap();
++    let path = root.join("keys");
++    std::fs::create_dir(&path).unwrap();
++    std::fs::write(
++        path.join("mod.json"),
++        json!({"schema":1,"id":"keys","version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":["commands"],"environment":["crypto"]}).to_string(),
++    )
++    .unwrap();
++    std::fs::write(
++        path.join("index.ts"),
++        "const sign = key => crypto.subtle.sign('HMAC', key, new Uint8Array(1)).then(() => 'signed', error => error.message);
++        export default api => {
++          api.command('make', async () => {
++            globalThis.key = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
++            return [await sign(globalThis.key), await sign({ $key: 0 })];
++          });
++          api.command('take', async () => [typeof globalThis.key, await sign({ $key: 0 })]);
++        };",
++    )
++    .unwrap();
++    let store = ModStore::create(root.join("store")).unwrap();
++    let inspected = ModStore::inspect_package(&path).unwrap();
++    store
++        .trust(
++            path.clone(),
++            inspected["sha256"].as_str().unwrap(),
++            vec!["commands".into()],
++            "user",
++        )
++        .unwrap();
++    store.enable(&path, true).unwrap();
++    let mut host = ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap();
++    let key = format!(
++        "runner:{}",
++        host.loaded["keys"].request_metadata.get().unwrap().1
++    );
++    let generation = host.generation();
++    let mut run = |name: &str| {
++        let value = host
++            .invoke(
++                "keys",
++                generation,
++                "command",
++                name,
++                json!(null),
++                ModInvokeOptions::default(),
++            )
++            .unwrap();
++        let runners = WARM.lock().unwrap();
++        let runner = runners.iter().find(|runner| runner.key == key);
++        (value, runner.expect("the runner stays pooled").child.id())
++    };
++    let (made, first) = run("make");
++    let (taken, second) = run("take");
++    assert_eq!(made, json!(["signed", "signed"]));
++    assert_eq!(taken, json!(["undefined", "unknown CryptoKey"]));
++    assert_eq!(first, second);
++    super::invalidate_warm(&key);
 +}
 +
 +#[test]
