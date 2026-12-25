@@ -20,3 +20,27 @@ test('retained plans stay inside the host state limit by serialized UTF-8 bytes'
   }
   assert.ok(!state.plans['thread-0'] && Object.keys(state.plans).length > 1);
 });
+
+test('a full panel evicts finished plans before active ones, and /todos clear drops only this thread', () => {
+  let state = null;
+  const send = (event, payload, name) => {
+    const reply = callback({ ...request, state, event, name, payload }, call => {
+      assert.equal(call.operation, 'session.info');
+      return { thread_id: 'lead' };
+    });
+    assert.equal(reply.error, undefined);
+    state = reply.state ?? state;
+    return reply.value;
+  };
+  const update = (thread_id, status) => send('app_notification', { method: 'turn/plan/updated', thread_id, params: { plan: [{ step: 'work', status }] } });
+  update('lead', 'inProgress');
+  for (let index = 0; index < 16; index++) update(`done-${index}`, 'completed');
+  assert.equal(Object.keys(state.plans).length, 16);
+  assert.ok(state.plans.lead, 'the oldest plan is still active');
+  assert.ok(!state.plans['done-0'] && state.plans['done-1']);
+
+  assert.deepEqual(send('command', 'clear', 'todos'), { display: 'Plan cleared.' });
+  assert.ok(!state.plans.lead);
+  assert.equal(Object.keys(state.plans).length, 15);
+  assert.deepEqual(send('command', 'clear', 'todos'), { display: 'No plan to clear for this thread.' });
+});

@@ -83,7 +83,7 @@ const segments = (cmd: string) => cmd.split(/&&|\|\||;|\n/).map(part => part.tri
 export default function activate(api: ModAPI) {
   const cap = Math.min(Math.max(Math.round(Number(api.settings.max_continuations ?? 2)) || 0, 0), 2);
   const load = (): State => ({ ...fresh(), ...(api.state.get() as Partial<State> | null) });
-  const save = (state: State) => api.state.set(state as unknown as Json);
+  const save = (state: State) => api.state.set(state);
 
   const forget = (state: State, path: string) => {
     state.added = state.added.filter(entry => entry !== path);
@@ -153,12 +153,8 @@ export default function activate(api: ModAPI) {
   const runners = (files: string[]) => {
     const stat = api.host.tryCall('workspace.stat', { paths: [...new Set(RUNNERS.map(([, marker]) => marker))] });
     if (!stat.ok) return [];
-    const seen = new Set<string>();
-    return RUNNERS.filter(([lang, marker]) => {
-      if (!stat.value.files[marker] || !files.some(file => lang.test(file)) || seen.has(lang.source)) return false;
-      seen.add(lang.source);
-      return true;
-    }).map(([, , runner]) => runner);
+    const found = RUNNERS.filter(([lang, marker]) => stat.value.files[marker] && files.some(file => lang.test(file)));
+    return found.filter(([lang], index) => found.findIndex(([other]) => other.source === lang.source) === index).map(([, , runner]) => runner);
   };
 
   const checklist = (state: State) => {

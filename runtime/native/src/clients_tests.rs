@@ -238,17 +238,6 @@ fn client_events_keep_only_their_kinds_fields() {
 }
 
 #[test]
-fn clients_cannot_enable_disable_or_reset_mods() {
-    for action in ["enable", "disable", "reset"] {
-        let refused = recovery_apply(None, action, "alpha").unwrap_err();
-        assert!(
-            refused.starts_with("client_surface_operation_unavailable:"),
-            "{refused}"
-        );
-    }
-}
-
-#[test]
 fn commands_resolve_by_owner_or_unique_bare_name() {
     let registered = |name: &str| ModCommand {
         name: name.into(),

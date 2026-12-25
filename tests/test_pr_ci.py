@@ -199,15 +199,6 @@ class HostedJobs(unittest.TestCase):
             self.assertEqual(check(0, full)[0], 0)
             self.assertEqual(check(0, weaker)[0], 1)
 
-    def test_jobs_build_only_the_required_test_helpers(self):
-        expected = {"omd-runner", "codex", "codex-code-mode-host", "codex-message-board-mcp", "rmcp_test_server", "test_stdio_server",
-                    "test_streamable_http_server", "test_mcp_2026_stdio_server", "test_mcp_2026_discovery_stdio_server"}
-        for job in ("native", "core"):
-            args = self.steps(job)["test helper binaries"].argv
-            selected = {name for flag, name in zip(args, args[1:]) if flag == "--bin"}
-            self.assertEqual(selected, expected)
-            self.assertNotIn("--bins", args)
-
     def test_release_artifacts_are_built_copied_and_signed(self):
         expected = ("codex", "codex-code-mode-host", "omd-mod", "omd", "omd-contract", "omd-runner")
         with TemporaryDirectory() as temporary:

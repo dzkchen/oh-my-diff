@@ -50,7 +50,7 @@ after later turns, as long as the files it touches haven't changed since.
 
 ## What it records
 
-- At the start and end of each turn it stores the work tree as a Git commit, using its own index file in `.git`
+- At the start of each turn, and at the end of one that changed files, it stores the work tree as a Git commit, using its own index file in `.git`
   (`omd-checkpoint-0.index` to `-3.index`, at most four per checkout, used in turn so concurrent sessions don't
   collide), so your staged changes are untouched. The first turn in a checkout removes
   `omd-checkpoint-*.index` files left by earlier versions.

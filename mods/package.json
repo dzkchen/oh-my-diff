@@ -72,11 +72,14 @@
   ],
   "scripts": {
     "test": "node ../scripts/mod_test_suite.mjs",
-    "check": "node node_modules/typescript7/bin/tsc -p tsconfig.json && node node_modules/typescript7/bin/tsc -p tsconfig.author.json && node node_modules/typescript7/bin/tsc -p tsconfig.globals.json && node ../scripts/mod_typecheck_inventory.mjs && node ../scripts/mod_operation_schema.mjs --check && node ../scripts/mod_api_experimental.mjs --check",
+    "lint": "oxlint --type-aware first-party ports examples",
+    "check": "pnpm lint && node node_modules/typescript7/bin/tsc -p tsconfig.json && node node_modules/typescript7/bin/tsc -p tsconfig.author.json && node node_modules/typescript7/bin/tsc -p tsconfig.globals.json && node ../scripts/mod_typecheck_inventory.mjs && node ../scripts/mod_operation_schema.mjs --check && node ../scripts/mod_api_experimental.mjs --check",
     "package": "pnpm pack --pack-destination dist"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "typescript": "5.9.3",
     "typescript7": "npm:typescript@7.0.2"
   }

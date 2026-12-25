@@ -1,4 +1,4 @@
-import type { Json, TerminalSpan, TerminalTone } from '../../api.d.ts';
+import type { TerminalSpan, TerminalTone } from '../../api.d.ts';
 
 export const SEGMENTS = ['model', 'effort', 'tier', 'profile', 'provider', 'workspace', 'context', 'tokens', 'cache', 'cost', 'limits', 'git', 'changes', 'pr', 'ci', 'session', 'tools', 'agents', 'plan', 'cwd', 'omd'] as const;
 export const LABELS: Record<typeof SEGMENTS[number], string> = {
@@ -56,7 +56,7 @@ export const EMPTY: Data = {
   git: null, github: { key: null, status: 'idle', at: null, next: 0, failures: 0, pr: null, ci: null, detail: null }, scripts: {}, tick: 0, beat: null, armed: null, due: {}, timer: null, seed: null, viewport: null, mods: null, pending: null,
 };
 
-export const visible = (value: string, limit = 160) => value.replace(/[\u0000-\u001f\u007f-\u009f\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').slice(0, limit);
+export const visible = (value: string, limit = 160) => [...value.replace(/[\u0000-\u001f\u007f-\u009f\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '')].slice(0, limit).join('');
 const ASCII = /^[\x20-\x7e]*$/;
 const WIDE = /[ᄀ-ᅟ\u17A4⺀-꓏ꥠ-꥿가-퟿豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3ffff}]|\p{Extended_Pictographic}|\p{Emoji_Presentation}/u;
 const ZERO = /[\u1160-\u11ff\uD7B0-\uD7FF\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]/u;
@@ -85,9 +85,9 @@ export const span = (ms: number) => {
 };
 const windowName = (minutes: number | null) => minutes === null ? 'limit' : minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 
-export function settings(raw: Readonly<Record<string, Json>>, fallback: Settings = DEFAULTS): Settings {
-  const pick = <K extends keyof Settings>(key: K, valid: (value: Json) => boolean) => (valid(raw[key]) ? raw[key] : fallback[key]) as Settings[K];
-  const text = (value: Json) => typeof value === 'string' && value.length <= 2048;
+export function settings(raw: Readonly<Record<string, unknown>>, fallback: Settings = DEFAULTS): Settings {
+  const pick = <K extends keyof Settings>(key: K, valid: (value: unknown) => boolean) => (valid(raw[key]) ? raw[key] : fallback[key]) as Settings[K];
+  const text = (value: unknown) => typeof value === 'string' && value.length <= 2048;
   return {
     placement: pick('placement', value => value === 'below' || value === 'above'),
     preset: pick('preset', value => value === 'auto' || value === 'compact' || value === 'detailed' || value === 'custom'),

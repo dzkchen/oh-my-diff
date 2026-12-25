@@ -1,13 +1,14 @@
 import type { Json, ModAPI, TerminalComponent, TerminalPanel, TerminalPanelItem, TerminalPatch, TerminalRenderSite } from '../../api.d.ts';
 import { DEFAULTS, EMPTY, LABELS, SEGMENTS, charge, fromCodex, githubKey, layout, preview, render, scripts, settings, visible } from './segments.ts';
-import type { Charge, Data, Settings } from './segments.ts';
-import { GITHUB_ORIGIN, GITHUB_QUERY, GIT_SEGMENTS, ansi, gitScript, parseGit, parseGithub, payload } from './sources.ts';
+import type { Data, Settings } from './segments.ts';
+import { GITHUB_ORIGIN, GITHUB_QUERY, GIT_SEGMENTS, ansi, gitScript, parseGit, parseGithub, payload, record } from './sources.ts';
 
 type Editor = { draft: Settings; base: string; notice: string | null };
 type Seen = Data['seen'][string];
 
 const BEAT_MS = 150_000;
 const PREVIEW_COLUMNS = 64;
+const TOKENS = ['input', 'output', 'reasoning', 'cached', 'write'] as const;
 
 export default function activate(api: ModAPI) {
   const config = settings(api.settings);
@@ -15,13 +16,11 @@ export default function activate(api: ModAPI) {
   const indicator = layout(config, configured.scripts.map(script => script.id)).some(line => line.includes('context'));
   api.builtins({ surfaces: { disable: ['status_line', ...indicator ? ['context_indicator' as const] : []] }, commands: { replace: { statusline: 'statusline' } } });
 
-  const object = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
   const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
   const saved = (): Data => {
-    const stored = object(api.state.get());
-    const data = { ...EMPTY, ...stored } as Record<string, any>;
-    for (const [key, fallback] of Object.entries(EMPTY)) if (fallback && typeof fallback === 'object' && !Array.isArray(fallback)) data[key] = { ...fallback, ...object(stored[key]) };
-    return data as Data;
+    const stored = record(api.state.get());
+    const nested = Object.entries(EMPTY).flatMap(([key, fallback]) => fallback && typeof fallback === 'object' && !Array.isArray(fallback) ? [[key, { ...fallback, ...record(stored[key]) }]] : []);
+    return { ...EMPTY, ...stored, ...Object.fromEntries(nested) } as Data;
   };
   const effective = (data: Data): Settings => data.pending?.from.includes(JSON.stringify(config)) ? data.pending.to : config;
   const shown = (data: Data) => layout(effective(data), configured.scripts.map(script => script.id), data.seed).flat();
@@ -31,7 +30,7 @@ export default function activate(api: ModAPI) {
     const data = saved();
     const before = JSON.stringify(data);
     change(data);
-    if (JSON.stringify(data) !== before) api.state.set(data as unknown as Json);
+    if (JSON.stringify(data) !== before) api.state.set(data);
   };
 
   const refreshGit = () => {
@@ -162,20 +161,20 @@ export default function activate(api: ModAPI) {
   });
 
   const limits = (data: Data, value: unknown) => {
-    const snapshot = object(object(value).rateLimits);
+    const snapshot = record(record(value).rateLimits);
     const windows: Data['limits'] = [];
     for (const name of ['primary', 'secondary']) {
-      const slot = object(snapshot[name]);
+      const slot = record(snapshot[name]);
       const used = number(slot.usedPercent);
       if (used === null) continue;
       const at = number(slot.resetsAt);
       windows.push({ minutes: number(slot.windowDurationMins), used, resets: at === null ? null : at < 1e12 ? at * 1000 : at });
     }
-    if ('rateLimits' in object(value)) data.limits = windows;
-    const credits = object(snapshot.credits);
+    if ('rateLimits' in record(value)) data.limits = windows;
+    const credits = record(snapshot.credits);
     if (Object.keys(credits).length) data.credits = credits.unlimited ? 'unlimited' : credits.hasCredits ? 'credits' : 'none';
     if ('individualLimit' in snapshot) {
-      const cap = object(snapshot.individualLimit);
+      const cap = record(snapshot.individualLimit);
       data.spend = typeof cap.used === 'string' && typeof cap.limit === 'string'
         ? { used: visible(cap.used, 16), limit: visible(cap.limit, 16), usd: cap.unit === 'usd', left: number(cap.remainingPercent) ?? 100 } : null;
     }
@@ -183,9 +182,10 @@ export default function activate(api: ModAPI) {
   const tierFor = (configured: unknown, model: string | null, provider: string | null, fallback = false): Data['model']['tier'] => {
     if ((typeof configured !== 'string' || !configured) && !fallback) return null;
     const listed = api.host.tryCall('app.request', { method: 'model/list', params: { includeHidden: true, limit: 200 } });
-    const catalog = listed.ok ? object(listed.value).data : null;
-    const preset = Array.isArray(catalog) ? catalog.map(object).find(item => item.model === model) : undefined;
-    const tiers: Record<string, any>[] = Array.isArray(preset?.serviceTiers) ? preset.serviceTiers.map(object) : [];
+    const catalog = listed.ok ? record(listed.value).data : null;
+    const preset = Array.isArray(catalog) ? catalog.map(record).find(item => item.model === model) : undefined;
+    const listedTiers = preset?.serviceTiers;
+    const tiers = Array.isArray(listedTiers) ? listedTiers.map(record) : [];
     const id = typeof configured === 'string' && configured ? configured : preset?.defaultServiceTier;
     if (typeof id !== 'string' || !id) return null;
     if (id === 'flex') return { id, name: provider && !provider.startsWith('amazon-bedrock') ? 'Flex' : null };
@@ -195,17 +195,18 @@ export default function activate(api: ModAPI) {
   const workspace = () => {
     const read = api.host.tryCall('app.request', { method: 'account/read', params: {} });
     if (!read.ok) return;
-    const account = object(object(read.value).account);
+    const account = record(record(read.value).account);
     update(data => { data.workspace = account.type === 'chatgpt' && typeof account.workspaceName === 'string' && account.workspaceName ? visible(account.workspaceName, 60) : null; });
   };
 
   const readConfig = () => {
     const read = api.host.tryCall('app.request', { method: 'config/read', params: { includeLayers: true } });
     if (!read.ok) return false;
-    const values = object(object(read.value).config);
-    const layers: unknown[] = Array.isArray(object(read.value).layers) ? object(read.value).layers : [];
-    const user = layers.map(layer => object(object(layer).name)).find(name => name.type === 'user');
-    const codex = object(values.tui).status_line;
+    const root = record(read.value);
+    const values = record(root.config);
+    const layers = Array.isArray(root.layers) ? root.layers : [];
+    const user = layers.map(layer => record(record(layer).name)).find(name => name.type === 'user');
+    const codex = record(values.tui).status_line;
     update(data => {
       data.profile = typeof user?.profile === 'string' && user.profile ? visible(user.profile, 60) : null;
       data.model.tier = tierFor(values.service_tier, data.model.requested, data.model.provider, true);
@@ -235,21 +236,22 @@ export default function activate(api: ModAPI) {
 
   const apply = (data: Data, entry: Seen, sign: number) => {
     const [input, output, reasoning, cached, write, kind, amount] = entry;
-    Object.assign(data.tokens, { input: data.tokens.input + sign * input, output: data.tokens.output + sign * output, reasoning: data.tokens.reasoning + sign * reasoning,
-      cached: data.tokens.cached + sign * cached, write: data.tokens.write + sign * write, requests: data.tokens.requests + sign });
+    [input, output, reasoning, cached, write].forEach((value, index) => { data.tokens[TOKENS[index]] += sign * value; });
+    data.tokens.requests += sign;
     if (kind !== 'none') data.cost[kind] += sign * (kind === 'billed' || kind === 'estimate' ? amount : 1);
   };
   api.on('model_response', response => {
     const summary = api.usage.summarize(response);
-    const usage = object(response.usage);
-    const reported = object(usage.omd_reported_cost);
+    const usage = record(response.usage);
+    const reported = record(usage.omd_reported_cost);
     const tokens = summary.measured ? summary.tokens : null;
+    const reportedUsd = number(reported.usd);
     const now = Date.now();
     update(data => {
       const [kind, amount] = charge(response.cost.basis, response.cost.microusd,
-        number(reported.usd) !== null && typeof reported.basis === 'string' ? { usd: reported.usd, basis: reported.basis } : null);
+        reportedUsd !== null && typeof reported.basis === 'string' ? { usd: reportedUsd, basis: reported.basis } : null);
       const key = `${response.request_id}#${response.attempt}`;
-      const entry: Seen = [tokens?.input ?? 0, tokens?.output ?? 0, tokens?.reasoning ?? 0, tokens?.cached ?? 0, tokens?.cache_write ?? 0, kind as Charge, amount];
+      const entry: Seen = [tokens?.input ?? 0, tokens?.output ?? 0, tokens?.reasoning ?? 0, tokens?.cached ?? 0, tokens?.cache_write ?? 0, kind, amount];
       if (data.seen[key]) apply(data, data.seen[key], -1);
       apply(data, entry, 1);
       delete data.seen[key];
@@ -296,17 +298,20 @@ export default function activate(api: ModAPI) {
     if (/patch|edit|write|exec|shell/.test(tool) && gitNeeds(data).length) soon(job => job === 'git', 2000);
   });
   api.on('app_notification', ({ method, params, thread_id }) => {
-    const update_ = object(params);
+    const update_ = record(params);
     if (method === 'account/updated') {
       update(data => { data.limits = []; data.credits = null; data.spend = null; });
       return workspace();
     }
-    if (method === 'account/rateLimits/updated') return update(data => limits(data, update_));
+    if (method === 'account/rateLimits/updated') {
+      if ((record(update_.rateLimits).limitId ?? 'codex') === 'codex') update(data => limits(data, update_));
+      return;
+    }
     const thread = thread_id ?? update_.threadId ?? null;
     const current = saved().thread;
     if (current !== null && thread !== null && thread !== current) return;
     if (method === 'thread/settings/updated') {
-      const next = object(update_.threadSettings);
+      const next = record(update_.threadSettings);
       update(data => {
         const model = typeof next.model === 'string' ? next.model : data.model.requested;
         const provider = typeof next.modelProvider === 'string' ? next.modelProvider : data.model.provider;
@@ -316,13 +321,13 @@ export default function activate(api: ModAPI) {
         data.model = { ...data.model, requested: model, provider, served: model !== data.model.requested ? null : data.model.served, effort: typeof next.effort === 'string' ? next.effort : data.model.effort };
       });
     } else if (method === 'thread/tokenUsage/updated') {
-      const size = number(object(update_.tokenUsage).modelContextWindow);
+      const size = number(record(update_.tokenUsage).modelContextWindow);
       if (size !== null) update(data => { data.context.window = size; });
     } else if (method === 'thread/reverted') update(data => { data.context.reverted = Date.now(); });
     else if (method === 'turn/plan/updated' && Array.isArray(update_.plan)) {
-      const steps = update_.plan.map(object);
+      const steps = update_.plan.map(record);
       const active = steps.find(step => step.status === 'inProgress' && typeof step.step === 'string');
-      update(data => { data.plan = steps.length ? { done: steps.filter(step => step.status === 'completed').length, total: steps.length, step: active ? visible(active.step, 60) : null } : null; });
+      update(data => { data.plan = steps.length ? { done: steps.filter(step => step.status === 'completed').length, total: steps.length, step: typeof active?.step === 'string' ? visible(active.step, 60) : null } : null; });
     }
   });
   api.on('thread_settings', ({ cwd }) => {
@@ -332,10 +337,10 @@ export default function activate(api: ModAPI) {
   });
   api.on('channel', ({ channel, data, publisher }) => {
     if (channel !== 'omd_statusline/refresh') return;
-    const sent = object(data);
+    const sent = record(data);
     if (publisher === 'omd_statusline' && 'pending' in sent) {
-      const pending = object(sent.pending);
-      update(next => { next.pending = Array.isArray(pending.from) ? { from: pending.from.filter((item: unknown) => typeof item === 'string').slice(-8), to: settings(object(pending.to)), turns: 0 } : null; });
+      const pending = record(sent.pending);
+      update(next => { next.pending = Array.isArray(pending.from) ? { from: pending.from.filter((item: unknown) => typeof item === 'string').slice(-8), to: settings(record(pending.to)), turns: 0 } : null; });
       refreshGit();
       pollGithub(true);
       return wake();
@@ -344,53 +349,51 @@ export default function activate(api: ModAPI) {
     wake();
   });
 
-  const editor = (): Editor => {
-    const stored = object(api.uiState.get());
-    const current = effective(saved());
-    return 'draft' in stored ? { draft: settings(object(stored.draft)), base: typeof stored.base === 'string' ? stored.base : JSON.stringify(current), notice: typeof stored.notice === 'string' ? stored.notice : null }
-      : { draft: current, base: JSON.stringify(current), notice: null };
-  };
   const fresh = (notice: string | null = null): Editor => {
     const current = effective(saved());
     return { draft: current, base: JSON.stringify(current), notice };
+  };
+  const editor = (): Editor => {
+    const stored = record(api.uiState.get());
+    return 'draft' in stored ? { draft: settings(record(stored.draft)), base: typeof stored.base === 'string' ? stored.base : fresh().base, notice: typeof stored.notice === 'string' ? stored.notice : null } : fresh();
   };
   const ids = () => [...SEGMENTS, ...configured.scripts.map(script => `script:${script.id}`)];
   const flatten = (draft: Settings) => layout(draft, configured.scripts.map(script => script.id), saved().seed);
   const custom = (draft: Settings): [Settings, string[][]] => [{ ...draft, preset: 'custom', hidden: '' }, flatten(draft)];
   const joined = (lines: string[][]) => lines.filter(line => line.length).map(line => line.join(' ')).join('; ');
-  const edit = (state: Editor, verb: string, rest: string[]): Editor => {
-    const [first = '', ...others] = rest;
-    const value = others.join(' ');
-    if (verb === 'set') {
-      const raw: Record<string, Json> = { ...state.draft, [first]: typeof state.draft[first as keyof Settings] === 'boolean' && (value === 'true' || value === 'false') ? value === 'true' : first === 'refresh_s' ? Number(value) : value };
-      return { ...state, draft: settings(raw, state.draft), notice: null };
-    }
-    if (verb === 'order') return { ...state, draft: settings({ ...custom(state.draft)[0], layout: rest.join(' ') }, state.draft), notice: null };
-    if (verb === 'reset') {
+  const edit = (state: Editor, item: string, words: string[]): Editor => {
+    const [kind, id = ''] = item.split(/:(.*)/);
+    const value = words.join(' ');
+    if (item === 'reset') {
       const { tones, github, refresh_s, scripts } = state.draft;
       return { ...state, draft: { ...DEFAULTS, tones, github, refresh_s, scripts }, notice: 'Defaults restored in the preview; Save keeps them' };
     }
-    if (verb === 'move') {
+    if (item === 'order') return { ...state, draft: settings({ ...custom(state.draft)[0], layout: value }, state.draft), notice: null };
+    if (kind === 'up' || kind === 'down') {
       const [draft, lines] = custom(state.draft);
-      const row = lines.findIndex(line => line.includes(first));
+      const row = lines.findIndex(line => line.includes(id));
       if (row < 0) return state;
       const line = lines[row];
-      const at = line.indexOf(first);
-      const step = Number(value);
+      const at = line.indexOf(id);
+      const step = kind === 'up' ? -1 : 1;
       if (line[at + step] !== undefined) [line[at], line[at + step]] = [line[at + step], line[at]];
       else if (lines[row + step]) {
         line.splice(at, 1);
-        if (step < 0) lines[row + step].push(first);
-        else lines[row + step].unshift(first);
+        if (step < 0) lines[row + step].push(id);
+        else lines[row + step].unshift(id);
       }
       return { ...state, draft: { ...draft, layout: joined(lines) }, notice: null };
     }
-    if (verb !== 'put' || !ids().includes(first)) return state;
-    const [draft, lines] = custom(state.draft);
-    const kept = lines.map(line => line.filter(id => id !== first));
-    const target = Number(value);
-    if (target >= 1 && target <= Math.min(4, kept.filter(line => line.length).length + 1)) (kept[target - 1] ??= []).push(first);
-    return { ...state, draft: { ...draft, layout: joined(kept) }, notice: null };
+    if (kind === 'segment') {
+      if (!ids().includes(id)) return state;
+      const [draft, lines] = custom(state.draft);
+      const kept = lines.map(line => line.filter(other => other !== id));
+      const target = Number(value);
+      if (target >= 1 && target <= Math.min(4, kept.filter(line => line.length).length + 1)) (kept[target - 1] ??= []).push(id);
+      return { ...state, draft: { ...draft, layout: joined(kept) }, notice: null };
+    }
+    const raw: Record<string, Json> = { ...state.draft, [item]: typeof state.draft[item as keyof Settings] === 'boolean' && (value === 'true' || value === 'false') ? value === 'true' : item === 'refresh_s' ? Number(value) : value };
+    return { ...state, draft: settings(raw, state.draft), notice: null };
   };
   const encoder = new TextEncoder();
   const field = (value: string) => value.slice(0, encoder.encodeInto(value, new Uint8Array(2000)).read);
@@ -438,7 +441,6 @@ export default function activate(api: ModAPI) {
     };
   };
 
-  const HELP = 'usage: /statusline [github|refresh]';
   api.command('statusline', input => {
     const [verb = '', ...rest] = String(input ?? '').trim().split(/\s+/).filter(Boolean);
     if (verb === 'github') {
@@ -457,25 +459,17 @@ export default function activate(api: ModAPI) {
       return { display: asked.ok ? 'Status line refreshing' : `Status line refresh unavailable: ${asked.error}` };
     }
     const show = (next: Editor) => {
-      api.uiState.set(next as unknown as Json);
+      api.uiState.set(next);
       const shown = api.host.tryCall('terminal.panel', panel(next));
       return shown.ok ? null : { display: `The status line editor is unavailable: ${shown.error}` };
     };
-    if (verb && verb !== 'panel') return { display: HELP };
+    if (verb && verb !== 'panel') return { display: 'usage: /statusline [github|refresh]' };
     const state = editor();
     if (!verb) return show(JSON.stringify(state.draft) === state.base ? fresh() : { ...state, notice: null });
     const [item = '', ...value] = rest;
     if (!item) return show(state);
     if (item === 'discard') return show(fresh('Changes discarded'));
-    if (item !== 'apply' && item !== 'save') {
-      const [kind, id = ''] = item.split(/:(.*)/);
-      const next = item === 'reset' ? edit(state, 'reset', [])
-        : item === 'order' ? edit(state, 'order', value)
-          : kind === 'segment' ? edit(state, 'put', [id, ...value])
-            : kind === 'up' || kind === 'down' ? edit(state, 'move', [id, kind === 'up' ? '-1' : '1'])
-              : edit(state, 'set', [item, ...value]);
-      return show(next);
-    }
+    if (item !== 'apply' && item !== 'save') return show(edit(state, item, value));
     const data = saved();
     const current = effective(data);
     const values = Object.fromEntries(Object.entries(state.draft).filter(([key, entry]) => current[key as keyof Settings] !== entry));
@@ -484,25 +478,14 @@ export default function activate(api: ModAPI) {
     api.host.tryCall('events.publish', { channel: 'refresh', data: { pending: { from: [...superseded, JSON.stringify(config)].slice(-8), to: state.draft } } });
     const written = api.host.tryCall('settings.write', { values });
     if (written.ok) {
-      api.uiState.set({ draft: state.draft, base: JSON.stringify(state.draft), notice: 'Status line saved' } as unknown as Json);
+      api.uiState.set({ draft: state.draft, base: JSON.stringify(state.draft), notice: 'Status line saved' });
       return null;
     }
-    api.host.tryCall('events.publish', { channel: 'refresh', data: { pending: data.pending } as unknown as Json });
+    api.host.tryCall('events.publish', { channel: 'refresh', data: { pending: data.pending } });
     return show({ ...state, notice: `Not saved: ${written.error}` });
   },{ description: 'Edit the status line: placement, preset, segments and order with a live preview', args_hint: '[github|refresh]' });
 
-  function contribution(data: Data, columns: number, cwd: string | null, settled: number | null): TerminalPatch {
-    const now = Date.now();
-    const current = effective(data);
-    const lines = render(data, current, { now, columns: columns - 4, cwd, settled }).map((spans, index): TerminalComponent =>
-      ({ type: 'line', id: `omd_statusline_line_${index}`, label: 'Status line', spans }));
-    const below = current.placement === 'below';
-    const box: TerminalComponent[] = lines.length ? [{ type: 'box', id: 'omd_statusline', label: 'Status line', style: { border: 'none', padding: [0, 2] }, children: lines }] : [];
-    const site: TerminalRenderSite = { mode: 'wrap', components: below ? [...box, { type: 'slot' }] : [{ type: 'slot' }, ...box] };
-    const patch: TerminalPatch = { sites: below ? { below_composer: site } : { above_composer: site } };
-    return patch;
-  }
-  api.on('terminal', input => {
+  api.on('terminal', (input): TerminalPatch => {
     const data = saved();
     const columns = number(input.client?.columns) ?? 120;
     const rows = number(input.client?.rows);
@@ -510,8 +493,14 @@ export default function activate(api: ModAPI) {
     const mods = input.identity?.mods ?? data.mods;
     const changed = JSON.stringify([viewport, mods]) !== JSON.stringify([data.viewport, data.mods]);
     Object.assign(data, { viewport, mods });
-    if (changed && input.ledger?.thread_id) api.state.set(data as unknown as Json);
-    const settled = number(object(input.ledger?.cost).settled_task_charge_microusd);
-    return contribution(data, number(input.client?.chat?.columns) ?? columns, input.ledger?.cwd ?? data.cwd, settled === null ? null : settled / 1e6);
+    if (changed && input.ledger?.thread_id) api.state.set(data);
+    const settled = number(record(input.ledger?.cost).settled_task_charge_microusd);
+    const current = effective(data);
+    const lines = render(data, current, { now: Date.now(), columns: (number(input.client?.chat?.columns) ?? columns) - 4, cwd: input.ledger?.cwd ?? data.cwd, settled: settled === null ? null : settled / 1e6 }).map((spans, index): TerminalComponent =>
+      ({ type: 'line', id: `omd_statusline_line_${index}`, label: 'Status line', spans }));
+    const below = current.placement === 'below';
+    const box: TerminalComponent[] = lines.length ? [{ type: 'box', id: 'omd_statusline', label: 'Status line', style: { border: 'none', padding: [0, 2] }, children: lines }] : [];
+    const site: TerminalRenderSite = { mode: 'wrap', components: below ? [...box, { type: 'slot' }] : [{ type: 'slot' }, ...box] };
+    return { sites: below ? { below_composer: site } : { above_composer: site } };
   });
 }
