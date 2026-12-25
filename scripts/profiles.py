@@ -571,21 +571,24 @@ def omd_help(record, tool):
     oh_my_diff = [("omd doctor [--json]", "Check this install and codex doctor; each problem names its fix"),
                   ("omd uninstall [--purge]", "Remove OMD; --purge removes its mod data and sign-ins too; Codex data stays"),
                   ("omd help --all", "Every command and flag")]
-    row = lambda name, text: f"  {name:<26} ${{d}}{text}${{r}}"
     mods_json = shlex.quote(str(Path(record["store"]) / "mods.json"))
 
     def body(updates):
+        sections = [("Mods", mods), ("Oh My Diff", [*(updates if record.get("update") else []), *oh_my_diff])]
+        sessions = [("omd mini", "Start Codex in the minimal scrollback interface (omd_mini mod)")]
+        width = max(len(name) for _, commands in (*sections, ("Sessions", sessions)) for name, _ in commands) + 2
+        row = lambda name, text: f"  {name:<{width}}${{d}}{text}${{r}}"
         lines = ["", "${b}Oh My Diff${r}  Codex CLI, extended with mods", "",
                  "Run ${b}codex${r} as usual, and type ${b}/mods${r} inside it to turn mods on or off."]
-        for title, commands in (("Mods", mods), ("Oh My Diff", [*(updates if record.get("update") else []), *oh_my_diff])):
+        for title, commands in sections:
             lines += ["", f"${{b}}{title}${{r}}", *(row(name, text) for name, text in commands)]
-        mini = ["", "${b}Sessions${r}", row("omd mini", "Start Codex in the minimal scrollback interface (omd_mini mod)")]
-        return ("  cat <<EOF\n" + "\n".join(lines) + "\nEOF\n"
+        mini = ["", "${b}Sessions${r}", *(row(name, text) for name, text in sessions)]
+        return ("  b= d= r=; if [ -t 1 ]; then b=$(printf '\\033[1m') d=$(printf '\\033[2m') r=$(printf '\\033[0m'); fi\n"
+                "  cat <<EOF\n" + "\n".join(lines) + "\nEOF\n"
                 f"  if grep -q '/omd_mini\"' {mods_json} 2>/dev/null; then cat <<EOF\n"
                 + "\n".join(mini) + "\nEOF\n  fi\n")
 
-    return ("b= d= r=; if [ -t 1 ]; then b=$(printf '\\033[1m') d=$(printf '\\033[2m') r=$(printf '\\033[0m'); fi\n"
-            f"if [ \"$1\" = help ] && [ \"$2\" = --all ]; then\n{body(update_all)}  exec {shlex.quote(tool)} --help\nfi\n"
+    return (f"if [ \"$1\" = help ] && [ \"$2\" = --all ]; then\n{body(update_all)}  exec {shlex.quote(tool)} --help\nfi\n"
             "case \"$1\" in ''|help|-h|--help)\n"
             f"{body(update)}"
             "  printf '\\n%sDocs: https://github.com/dzkchen/oh-my-diff%s\\n\\n' \"$d\" \"$r\"\n  exit 0;;\nesac\n")
