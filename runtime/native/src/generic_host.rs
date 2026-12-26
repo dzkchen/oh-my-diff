@@ -100,24 +100,28 @@ pub fn sandboxed_command(
             repository,
         )
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(windows)]
+    if !access.unix_sockets.is_empty() {
+        return Err("exec_socket_unavailable".to_owned());
+    }
+    #[cfg(any(target_os = "linux", windows))]
     {
         let policy = codex_omd_sandbox::Policy {
             loopback: access.loopback,
             unix_sockets: access.unix_sockets.to_vec(),
-            ..crate::sandbox::linux_policy(
+            ..crate::sandbox::helper_policy(
                 &scope(policy, access)?,
                 repository,
                 protected,
                 codex_omd_sandbox::Network::None,
             )?
         };
-        let argv = crate::sandbox::linux_argv(&policy, argv)?;
+        let argv = crate::sandbox::helper_argv(&policy, argv)?;
         let mut command = Command::new(&argv[0]);
         command.args(&argv[1..]).current_dir(repository);
         Ok(command)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (policy, repository, protected, argv, access);
         Err("exec_sandbox_unavailable".to_owned())

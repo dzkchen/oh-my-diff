@@ -4,8 +4,8 @@ use super::ModPackage;
 use super::ModSelection;
 use super::Result;
 use super::failure;
-use super::file_stamp;
 use super::identifier;
+use crate::platform;
 use serde_json::Value;
 use serde_json::json;
 use sha2::Digest;
@@ -14,10 +14,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::fs::File;
-use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -66,21 +63,18 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
 fn read_identified(path: &Path, limit: u64) -> Result<(Vec<u8>, FileStamp)> {
     #[cfg(test)]
     READS.set(READS.get() + 1);
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
+    let file = platform::open_no_follow(path)?;
+    let status = platform::FileStatus::of(&file)?;
+    if !status.is_file() {
         return Err(failure("regular_file_required"));
     }
-    let mut bytes = Vec::with_capacity(metadata.len().saturating_add(1).min(limit + 1) as usize);
+    let mut bytes = Vec::with_capacity(status.size().saturating_add(1).min(limit + 1) as usize);
     file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         return Err(failure(format!("file_limit: {name} exceeds {limit} bytes")));
     }
-    Ok((bytes, file_stamp(&metadata)))
+    Ok((bytes, status.stamp))
 }
 
 pub(super) fn package_read(root: &Path, relative: &str, limit: u64) -> Result<Vec<u8>> {
@@ -93,11 +87,11 @@ fn package_read_identified(
     limit: u64,
 ) -> Result<(Vec<u8>, FileStamp)> {
     let path = root.join(relative);
-    if !path
-        .parent()
-        .ok_or_else(|| failure("package_path_escape"))?
-        .canonicalize()?
-        .starts_with(root)
+    if !crate::canonical(
+        path.parent()
+            .ok_or_else(|| failure("package_path_escape"))?,
+    )?
+    .starts_with(root)
     {
         return Err(failure(format!("package_path_escape: {relative}")));
     }
@@ -190,7 +184,7 @@ fn inspect_verified(path: &Path) -> Result<Arc<VerifiedPackage>> {
 }
 
 fn reused_package(path: &Path) -> Option<Arc<VerifiedPackage>> {
-    if !path.is_absolute() || path.canonicalize().ok()? != path {
+    if !path.is_absolute() || crate::canonical(path).ok()? != path {
         return None;
     }
     let verified = VERIFIED_PACKAGES.lock().ok()?.get(path).cloned()?;
@@ -211,7 +205,7 @@ fn inspect_package(
     collect_assets: bool,
     lifecycle: Option<&str>,
 ) -> Result<InspectedPackage> {
-    if !path.is_absolute() || path.canonicalize()? != path {
+    if !path.is_absolute() || crate::canonical(path)? != path {
         return Err(failure("canonical_package_path_required"));
     }
     let manifest_path = path.join("mod.json");
@@ -286,29 +280,7 @@ pub(super) enum StateLocation {
 }
 
 pub(crate) fn lock(path: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Ok(file),
-            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(rustix::io::Errno::WOULDBLOCK) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "store_busy: another session is writing this data; try again",
-                ));
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
+    platform::lock_within(path, std::time::Duration::from_secs(2))
 }
 
 fn state_value(bytes: &[u8], version: u32) -> Result<Value> {
@@ -336,11 +308,8 @@ fn write_directory_state(
     previous: &Value,
     value: &Value,
 ) -> Result<()> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(directory)?;
-    if directory.canonicalize()? != directory {
+    platform::private_dir(directory, true)?;
+    if crate::canonical(directory)? != directory {
         return Err(failure("state_directory_invalid"));
     }
     let _lock = lock(&directory.join(".lock"))?;
@@ -385,7 +354,7 @@ pub(super) fn migrate_directory_state(
     };
     let value = migrate(from, previous["value"].clone())?;
     let migrated = stored_state(version, &value)?;
-    if directory.canonicalize()? != directory {
+    if crate::canonical(directory)? != directory {
         return Err(failure("state_directory_invalid"));
     }
     let _lock = lock(&directory.join(".lock"))?;
@@ -415,8 +384,8 @@ thread_local! {
 
 impl ModStore {
     pub fn create(root: PathBuf) -> Result<Self> {
-        std::fs::DirBuilder::new().mode(0o700).create(&root)?;
-        let store = Self::open(root.canonicalize()?)?;
+        platform::private_dir(&root, false)?;
+        let store = Self::open(crate::canonical(&root)?)?;
         let config = ModConfiguration {
             schema: 1,
             revision: 0,
@@ -455,18 +424,18 @@ impl ModStore {
             })?),
             _ => None,
         };
-        std::fs::rename(&path, &aside)?;
+        platform::rename(&path, &aside)?;
         if let Some(config) = empty
             && let Err(error) = self.write(name, &config)
         {
-            let _ = std::fs::rename(&aside, &path);
+            let _ = platform::rename(&aside, &path);
             return Err(error);
         }
         Ok(aside)
     }
 
     pub fn open(root: PathBuf) -> Result<Self> {
-        if !root.is_absolute() || root.canonicalize()? != root || !root.is_dir() {
+        if !root.is_absolute() || crate::canonical(&root)? != root || !root.is_dir() {
             return Err(failure("canonical_store_path_required"));
         }
         Ok(Self { root })
@@ -1205,7 +1174,7 @@ mod reset_tests {
     #[test]
     fn reset_reports_a_missing_file_and_keeps_earlier_copies() {
         let temp = tempfile::tempdir().unwrap();
-        let store = ModStore::open(temp.path().canonicalize().unwrap()).unwrap();
+        let store = ModStore::open(crate::canonical(temp.path()).unwrap()).unwrap();
         let lock = store.root().join("packages.lock.json");
         let error = store.reset("packages.lock.json").unwrap_err().to_string();
         assert!(error.starts_with("store_file_absent: "), "{error}");
@@ -1237,7 +1206,7 @@ mod digest_framing_tests {
     #[test]
     fn binary_asset_boundaries_have_distinct_digests() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().canonicalize().unwrap();
+        let path = crate::canonical(temp.path()).unwrap();
         std::fs::write(path.join("mod.json"), serde_json::to_vec(&json!({"schema":1,"id":"framing","version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":[],"assets":["a.json","b.json"]})).unwrap()).unwrap();
         std::fs::write(path.join("index.ts"), "export default () => {}").unwrap();
         std::fs::write(path.join("a.json"), b"x\0b.json\0y").unwrap();

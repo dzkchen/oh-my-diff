@@ -8,7 +8,15 @@ mod ledger;
 mod managed_process;
 mod model_windows;
 mod mods;
+mod owned_process;
 mod sandbox;
+#[cfg(all(test, windows))]
+mod sandbox_windows_tests;
+#[cfg(test)]
+#[path = "../../../omd/tests/support/files.rs"]
+mod test_files;
+#[cfg(test)]
+mod test_programs;
 mod workspace_operations;
 mod workspace_watch;
 
@@ -148,8 +156,8 @@ pub fn install(
         && let Some(root) = std::env::var_os(codex_omd::MOD_STORE_ENV)
         && let root = PathBuf::from(root)
         && root.is_absolute()
-        && let Ok(root) = root.canonicalize()
-        && let Ok(repository) = std::env::current_dir().and_then(|path| path.canonicalize())
+        && let Ok(root) = codex_omd::canonical(&root)
+        && let Ok(repository) = std::env::current_dir().and_then(|path| codex_omd::canonical(&path))
         && !codex_omd::inside_repository(&root, &repository)
     {
         let _ = inactive(&root, error.clone());
@@ -169,7 +177,7 @@ fn install_active(
         std::env::var_os(codex_omd::MOD_STORE_ENV).ok_or("OMD_MODE=omd requires OMD_MOD_STORE")?,
     );
     let repository = std::env::current_dir()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| codex_omd::canonical(&path))
         .map_err(|error| error.to_string())?;
     let root = canonical_store_root(&root)?;
     if codex_omd::inside_repository(&root, &repository) {
@@ -212,7 +220,7 @@ fn canonical_store_root(root: &std::path::Path) -> Result<PathBuf, String> {
     if !root.is_absolute() {
         return Err("the mod store must be absolute and outside the repository".into());
     }
-    root.canonicalize().map_err(|error| error.to_string())
+    codex_omd::canonical(root).map_err(|error| error.to_string())
 }
 
 fn inactive(root: &std::path::Path, error: String) -> Result<(), String> {
@@ -476,19 +484,15 @@ impl Host {
 
     fn open_session(&self, thread: ThreadId, resumed: bool) -> Result<Arc<Session>, String> {
         let sessions = self.root.join("sessions");
-        match std::fs::create_dir(&sessions) {
-            Ok(()) => {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700))
-                    .map_err(|error| error.to_string())?;
-            }
+        match codex_omd::private_dir(&sessions, false) {
+            Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.to_string()),
         }
         if std::fs::symlink_metadata(&sessions)
             .map_err(|e| e.to_string())?
             .is_symlink()
-            || sessions.canonicalize().map_err(|e| e.to_string())? != sessions
+            || codex_omd::canonical(&sessions).map_err(|e| e.to_string())? != sessions
         {
             return Err("session_store_not_canonical".into());
         }
@@ -519,7 +523,7 @@ impl Host {
         }
         let evidence = sessions.join(format!("{thread}-{}-{}", self.epoch, ThreadId::new()));
         std::fs::create_dir(&evidence).map_err(|e| e.to_string())?;
-        let evidence = evidence.canonicalize().map_err(|error| error.to_string())?;
+        let evidence = codex_omd::canonical(&evidence).map_err(|error| error.to_string())?;
         Ok(Arc::new(Session {
             task,
             repository_identity: self.repository_identity.clone(),
@@ -657,7 +661,7 @@ impl Session {
             }
             result => result.map_err(|e| e.to_string())?,
         }
-        Ok(json!({"path": path, "sha256": codex_omd::sha256_hex(&bytes)}))
+        Ok(json!({"path": codex_omd::slashed(&path), "sha256": codex_omd::sha256_hex(&bytes)}))
     }
 
     /// Holds the contract lock so concurrent writers store states in the same order.
@@ -706,7 +710,7 @@ impl Lead {
     /// Every callback receives this, so it carries the totals, the newest attempts and only a count of observed requests.
     fn ledger(&self) -> Value {
         let cost = self.session.task.cost_summary(LEDGER_ATTEMPTS).ok();
-        json!({"thread_id": self.thread.to_string(), "cwd": self.host.repository, "cost": cost})
+        json!({"thread_id": self.thread.to_string(), "cwd": codex_omd::slashed(&self.host.repository), "cost": cost})
     }
 
     fn restricted(&self, operation: &str, arguments: &Value) -> Result<(), String> {
@@ -757,7 +761,7 @@ mod tests {
     #[test]
     fn canonical_store_root_normalizes_aliases_and_refuses_relative_paths() {
         let store = tempfile::tempdir().unwrap();
-        let canonical = store.path().canonicalize().unwrap();
+        let canonical = codex_omd::canonical(store.path()).unwrap();
         assert_eq!(
             canonical_store_root(&canonical.join(".")).unwrap(),
             canonical
@@ -862,7 +866,7 @@ mod tests {
         assert_eq!(config.limits.exposure_microusd, 0);
         assert_eq!(config.worker_limits.exposure_microusd, 0);
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         assert!(
             HostConfig::load(&root, &root.join("repo"))
                 .unwrap()

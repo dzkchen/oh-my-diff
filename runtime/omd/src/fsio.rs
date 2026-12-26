@@ -1,6 +1,7 @@
 //! The host's one file writer: every write stages a 0600 temporary beside the target and renames it over, so a crash
 //! leaves the old or the new file, never a torn one.
 
+use crate::platform;
 use std::fs;
 use std::io;
 use std::io::Write;
@@ -37,9 +38,9 @@ pub fn write_bytes_before(
 ) -> io::Result<()> {
     let (parent, file) = staged(path, bytes, durability)?;
     before_replace()?;
-    file.persist(path).map_err(|error| error.error)?;
+    platform::replace(file, path)?;
     if durability == Durability::Durable {
-        fs::File::open(parent)?.sync_all()?;
+        platform::sync_directory(parent)?;
     }
     Ok(())
 }
@@ -52,15 +53,13 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Creates `path`, failing if it exists; a `Durable` file is removed again if its directory can't be synced.
 pub fn create_new_with(path: &Path, bytes: &[u8], durability: Durability) -> io::Result<()> {
     let (parent, file) = staged(path, bytes, durability)?;
-    file.persist_noclobber(path).map_err(|error| error.error)?;
+    platform::persist_new(file, path)?;
     if durability != Durability::Durable {
         return Ok(());
     }
-    fs::File::open(parent)
-        .and_then(|parent| parent.sync_all())
-        .inspect_err(|_| {
-            let _ = fs::remove_file(path);
-        })
+    platform::sync_directory(parent).inspect_err(|_| {
+        let _ = fs::remove_file(path);
+    })
 }
 
 fn staged<'a>(
@@ -71,30 +70,14 @@ fn staged<'a>(
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("write_parent_missing"))?;
-    let mut file = tempfile::Builder::new()
-        .prefix(STAGING_PREFIX)
-        .tempfile_in(parent)?;
+    let mut file = platform::private_tempfile(STAGING_PREFIX, parent)?;
     file.write_all(bytes)?;
     match durability {
         Durability::Durable => file.as_file().sync_all()?,
-        Durability::Ordered => barrier(file.as_file())?,
+        Durability::Ordered => platform::barrier(file.as_file())?,
         Durability::Volatile => {}
     }
     Ok((parent, file))
-}
-
-fn barrier(file: &fs::File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    #[cfg(target_os = "macos")]
-    // SAFETY: `file` owns an open descriptor for the duration of the call.
-    let status = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) };
-    #[cfg(not(target_os = "macos"))]
-    // SAFETY: `file` owns an open descriptor for the duration of the call.
-    let status = unsafe { libc::fsync(file.as_raw_fd()) };
-    match status {
-        -1 => Err(io::Error::last_os_error()),
-        _ => Ok(()),
-    }
 }
 
 /// Durably replaces `path` unless it already holds exactly `bytes`.

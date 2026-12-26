@@ -40,6 +40,7 @@ fn sessions_exchange_messages_and_receipts_through_private_mailboxes() {
         .unwrap();
     assert_eq!(sent["status"], "queued");
     let inbox = store.path().join("peers/inbox/beta");
+    #[cfg(unix)]
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&inbox).unwrap().permissions())
             & 0o077,
@@ -179,7 +180,7 @@ fn peer_process() {
 #[test]
 fn two_processes_exchange_messages() {
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = crate::canonical(temp.path()).unwrap();
     let spawn = |role: &str| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "peers::tests::peer_process", "--nocapture"])

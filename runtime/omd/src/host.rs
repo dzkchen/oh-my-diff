@@ -1,6 +1,9 @@
 use crate::data_store::DataStore;
 use crate::data_store::Origin;
 use crate::data_store::StoreProvenance;
+use crate::platform;
+use crate::platform::FileStatus;
+use crate::platform::spawn_child;
 use crate::workspace::Fingerprint;
 use crate::workspace::WorkspaceTransaction;
 use serde::Deserialize;
@@ -15,9 +18,6 @@ use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 use std::io::Write;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -58,33 +58,18 @@ const RESERVED_EXEC_PREFIXES: &[&str] = &[
     "GPG_",
     "GIT_CONFIG",
 ];
-#[cfg(target_os = "linux")]
-const LINUX_RESERVED_EXEC_ENVIRONMENT: &[&str] = &[
-    "GLIBC_TUNABLES",
-    "LOCPATH",
-    "NLSPATH",
-    "GCONV_PATH",
-    "HOSTALIASES",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "WAYLAND_DISPLAY",
-    "DISPLAY",
-];
-#[cfg(not(target_os = "linux"))]
-const LINUX_RESERVED_EXEC_ENVIRONMENT: &[&str] = &[];
-#[cfg(target_os = "linux")]
-const LINUX_RESERVED_EXEC_PREFIXES: &[&str] = &["MALLOC_"];
-#[cfg(not(target_os = "linux"))]
-const LINUX_RESERVED_EXEC_PREFIXES: &[&str] = &[];
-
 pub fn reserved_exec_name(name: &str) -> bool {
     RESERVED_EXEC_ENVIRONMENT
         .iter()
-        .chain(LINUX_RESERVED_EXEC_ENVIRONMENT)
-        .any(|reserved| *reserved == name)
+        .chain(platform::RESERVED_ENVIRONMENT)
+        .any(|reserved| platform::same_name(reserved, name))
         || RESERVED_EXEC_PREFIXES
             .iter()
-            .chain(LINUX_RESERVED_EXEC_PREFIXES)
-            .any(|prefix| name.starts_with(prefix))
+            .chain(platform::RESERVED_PREFIXES)
+            .any(|prefix| {
+                name.get(..prefix.len())
+                    .is_some_and(|start| platform::same_name(prefix, start))
+            })
 }
 pub const EXEC_DEFAULT_TIMEOUT_MS: u64 = 10_000;
 pub const EXEC_MAX_TIMEOUT_MS: u64 = 120_000;
@@ -182,16 +167,15 @@ pub fn secret_like(name: &str) -> bool {
 pub fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+        .or_else(|| platform::home().map(|home| home.join(".codex")))
 }
 
-pub fn protected_paths(extra: &[PathBuf]) -> Vec<PathBuf> {
-    extra
-        .iter()
-        .cloned()
-        .chain(credential_directories())
-        .chain(credential_paths(CREDENTIAL_FILES))
-        .collect()
+/// Fails when the user's home can't be resolved, because its credentials would then go unprotected.
+pub fn protected_paths(extra: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut paths = extra.to_vec();
+    paths.extend(credential_directories()?);
+    paths.extend(credential_paths(CREDENTIAL_FILES)?);
+    Ok(paths)
 }
 
 fn runtime_dir() -> Option<PathBuf> {
@@ -200,12 +184,13 @@ fn runtime_dir() -> Option<PathBuf> {
         .filter(|path| cfg!(target_os = "linux") && path.is_absolute())
 }
 
-pub fn credential_directories() -> Vec<PathBuf> {
-    codex_home()
+pub fn credential_directories() -> Result<Vec<PathBuf>, String> {
+    Ok(codex_home()
         .into_iter()
         .chain(runtime_dir())
-        .chain(credential_paths(CREDENTIAL_DIRECTORIES))
-        .collect()
+        .chain(credential_paths(CREDENTIAL_DIRECTORIES)?)
+        .chain(platform::credential_stores()?)
+        .collect())
 }
 
 pub fn sandbox_locks() -> Option<PathBuf> {
@@ -214,8 +199,8 @@ pub fn sandbox_locks() -> Option<PathBuf> {
         .or_else(|| codex_home().map(|home| home.join("omd-sandbox-locks")))
 }
 
-fn credential_paths(names: &'static [&'static str]) -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+fn credential_paths(names: &'static [&'static str]) -> Result<Vec<PathBuf>, String> {
+    let homes = platform::homes()?;
     let xdg = |name: &str, folder: &str| {
         std::env::var_os(name)
             .map(PathBuf::from)
@@ -237,10 +222,11 @@ fn credential_paths(names: &'static [&'static str]) -> Vec<PathBuf> {
             })
             .collect::<Vec<_>>()
     });
-    home.iter()
+    Ok(homes
+        .iter()
         .flat_map(|home| names.iter().map(|path| home.join(path)))
         .chain(relocated)
-        .collect()
+        .collect())
 }
 
 pub type SessionDispatcher = Arc<
@@ -389,20 +375,20 @@ pub fn session_call(
 fn canonical_root(root: &Path) -> Option<PathBuf> {
     static CANONICAL: LazyLock<Mutex<BTreeMap<PathBuf, (crate::FileStamp, PathBuf)>>> =
         LazyLock::new(Default::default);
-    let stamp = crate::file_stamp(&fs::symlink_metadata(root).ok()?);
+    let stamp = crate::file_stamp(root).ok()?;
     let mut known = CANONICAL.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((known_stamp, canonical)) = known.get(root)
         && *known_stamp == stamp
     {
         return Some(canonical.clone());
     }
-    let canonical = root.canonicalize().ok()?;
+    let canonical = crate::canonical(root).ok()?;
     known.insert(root.to_path_buf(), (stamp, canonical.clone()));
     Some(canonical)
 }
 
 pub fn deny_protected(profile: &mut String, protected: &[PathBuf]) -> Result<(), String> {
-    for root in protected_paths(protected) {
+    for root in protected_paths(protected)? {
         for path in std::iter::once(root.clone()).chain(canonical_root(&root)) {
             let literal = serde_json::to_string(&path.to_string_lossy())
                 .map_err(|error| error.to_string())?;
@@ -592,7 +578,11 @@ fn relative(name: &str) -> bool {
         && !name.contains('\\')
         && !name.contains('\0')
         && name.split('/').all(|part| {
-            !part.is_empty() && part != "." && part != ".." && !part.eq_ignore_ascii_case(".git")
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && !part.eq_ignore_ascii_case(".git")
+                && platform::component_ok(part)
         })
 }
 
@@ -608,267 +598,19 @@ impl Drop for Running {
     }
 }
 
-pub(crate) struct Child {
-    pid: libc::pid_t,
-    session: bool,
-    status: Option<std::process::ExitStatus>,
-    pub(crate) stdin: Option<fs::File>,
-    pub(crate) stdout: Option<fs::File>,
-    pub(crate) stderr: Option<fs::File>,
-}
+struct Placeholder(PathBuf);
 
-impl Child {
-    pub(crate) fn id(&self) -> u32 {
-        self.pid as u32
-    }
-
-    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        use std::os::unix::process::ExitStatusExt;
-        if self.status.is_none() {
-            let mut status = 0;
-            match unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) } {
-                0 => {}
-                -1 => {
-                    let error = std::io::Error::last_os_error();
-                    if error.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(error);
-                    }
-                }
-                _ => self.status = Some(std::process::ExitStatus::from_raw(status)),
-            }
-        }
-        Ok(self.status)
-    }
-
-    pub(crate) fn kill(&mut self) {
-        if let Some(pid) = rustix::process::Pid::from_raw(self.pid) {
-            if self.session {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            }
-            if self.status.is_none() {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-            }
-        }
-        while matches!(self.try_wait(), Ok(None)) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    pub(crate) fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        use std::os::unix::process::ExitStatusExt;
-        while self.status.is_none() {
-            let mut status = 0;
-            if unsafe { libc::waitpid(self.pid, &mut status, 0) } == -1 {
-                let error = std::io::Error::last_os_error();
-                if error.kind() != std::io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            } else {
-                self.status = Some(std::process::ExitStatus::from_raw(status));
-            }
-        }
-        Ok(self.status.unwrap_or_default())
-    }
-}
-
-impl Drop for Child {
+impl Drop for Placeholder {
     fn drop(&mut self) {
-        self.kill();
+        platform::remove_placeholder(&self.0);
     }
-}
-
-/// Starts `command` with only its standard streams, as the leader of a new session without a controlling terminal when `session`; its environment must already be cleared and set in full.
-/// On macOS `POSIX_SPAWN_SETSID` does this without forking the multithreaded host, which a `pre_exec` hook would make std do, and `POSIX_SPAWN_CLOEXEC_DEFAULT` keeps the host's other descriptors, whose close-on-exec flag is set only after they open, out of the child.
-#[cfg(target_os = "macos")]
-pub(crate) fn spawn_child(command: &Command, stdin: bool, session: bool) -> std::io::Result<Child> {
-    use std::ffi::CString;
-    use std::os::fd::AsRawFd;
-    use std::os::fd::FromRawFd;
-    use std::os::fd::OwnedFd;
-    use std::os::unix::ffi::OsStrExt;
-    const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
-    unsafe extern "C" {
-        fn posix_spawn_file_actions_addchdir_np(
-            actions: *mut libc::posix_spawn_file_actions_t,
-            path: *const libc::c_char,
-        ) -> libc::c_int;
-    }
-    let text = |bytes: &[u8]| {
-        CString::new(bytes).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
-    };
-    let check = |code: libc::c_int| match code {
-        0 => Ok(()),
-        code => Err(std::io::Error::from_raw_os_error(code)),
-    };
-    let pipe = || -> std::io::Result<(OwnedFd, OwnedFd)> {
-        let mut fds = [0; 2];
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let ends = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-        for end in [&ends.0, &ends.1] {
-            if unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        Ok(ends)
-    };
-    let program = text(command.get_program().as_bytes())?;
-    let argv = std::iter::once(command.get_program())
-        .chain(command.get_args())
-        .map(|argument| text(argument.as_bytes()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let envp = command
-        .get_envs()
-        .filter_map(|(name, value)| {
-            value.map(|value| text(&[name.as_bytes(), b"=", value.as_bytes()].concat()))
-        })
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let cwd = command
-        .get_current_dir()
-        .map(|cwd| text(cwd.as_os_str().as_bytes()))
-        .transpose()?;
-    let null = text(b"/dev/null")?;
-    let input = stdin.then(pipe).transpose()?;
-    let (stdout, stderr) = (pipe()?, pipe()?);
-    let pointers = |values: &[CString]| {
-        values
-            .iter()
-            .map(|value| value.as_ptr().cast_mut())
-            .chain(std::iter::once(std::ptr::null_mut()))
-            .collect::<Vec<_>>()
-    };
-    let (argv_pointers, envp_pointers) = (pointers(&argv), pointers(&envp));
-    let mut pid = 0;
-    unsafe {
-        let mut attributes: libc::posix_spawnattr_t = std::ptr::null_mut();
-        let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
-        check(libc::posix_spawnattr_init(&mut attributes))?;
-        check(libc::posix_spawn_file_actions_init(&mut actions))?;
-        let spawned = (|| {
-            let mut empty: libc::sigset_t = std::mem::zeroed();
-            let mut pipe_signal: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut empty);
-            libc::sigemptyset(&mut pipe_signal);
-            libc::sigaddset(&mut pipe_signal, libc::SIGPIPE);
-            check(libc::posix_spawnattr_setsigmask(&mut attributes, &empty))?;
-            check(libc::posix_spawnattr_setsigdefault(
-                &mut attributes,
-                &pipe_signal,
-            ))?;
-            check(libc::posix_spawnattr_setflags(
-                &mut attributes,
-                (if session { POSIX_SPAWN_SETSID } else { 0 }
-                    | libc::POSIX_SPAWN_SETSIGMASK
-                    | libc::POSIX_SPAWN_SETSIGDEF
-                    | libc::POSIX_SPAWN_CLOEXEC_DEFAULT) as libc::c_short,
-            ))?;
-            match &input {
-                Some((read, _)) => check(libc::posix_spawn_file_actions_adddup2(
-                    &mut actions,
-                    read.as_raw_fd(),
-                    0,
-                ))?,
-                None => check(libc::posix_spawn_file_actions_addopen(
-                    &mut actions,
-                    0,
-                    null.as_ptr(),
-                    libc::O_RDONLY,
-                    0,
-                ))?,
-            }
-            check(libc::posix_spawn_file_actions_adddup2(
-                &mut actions,
-                stdout.1.as_raw_fd(),
-                1,
-            ))?;
-            check(libc::posix_spawn_file_actions_adddup2(
-                &mut actions,
-                stderr.1.as_raw_fd(),
-                2,
-            ))?;
-            if let Some(cwd) = &cwd {
-                check(posix_spawn_file_actions_addchdir_np(
-                    &mut actions,
-                    cwd.as_ptr(),
-                ))?;
-            }
-            check(libc::posix_spawnp(
-                &mut pid,
-                program.as_ptr(),
-                &actions,
-                &attributes,
-                argv_pointers.as_ptr(),
-                envp_pointers.as_ptr(),
-            ))
-        })();
-        libc::posix_spawn_file_actions_destroy(&mut actions);
-        libc::posix_spawnattr_destroy(&mut attributes);
-        spawned?;
-    }
-    Ok(Child {
-        pid,
-        session,
-        status: None,
-        stdin: input.map(|(_, write)| fs::File::from(write)),
-        stdout: Some(fs::File::from(stdout.0)),
-        stderr: Some(fs::File::from(stderr.0)),
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn spawn_child(command: &Command, stdin: bool, session: bool) -> std::io::Result<Child> {
-    use std::os::fd::OwnedFd;
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-    let mut child_command = Command::new(command.get_program());
-    child_command.args(command.get_args()).env_clear();
-    for (name, value) in command.get_envs() {
-        if let Some(value) = value {
-            child_command.env(name, value);
-        }
-    }
-    if let Some(cwd) = command.get_current_dir() {
-        child_command.current_dir(cwd);
-    }
-    if session {
-        unsafe {
-            child_command.pre_exec(|| {
-                rustix::process::setsid()
-                    .map(drop)
-                    .map_err(std::io::Error::from)
-            });
-        }
-    }
-    let mut child = child_command
-        .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    Ok(Child {
-        pid: child.id() as libc::pid_t,
-        session,
-        status: None,
-        stdin: child
-            .stdin
-            .take()
-            .map(|pipe| fs::File::from(OwnedFd::from(pipe))),
-        stdout: child
-            .stdout
-            .take()
-            .map(|pipe| fs::File::from(OwnedFd::from(pipe))),
-        stderr: child
-            .stderr
-            .take()
-            .map(|pipe| fs::File::from(OwnedFd::from(pipe))),
-    })
 }
 
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        platform::remove_scratch(&self.0);
     }
 }
 
@@ -876,14 +618,15 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     let fixed = |path: &Path| {
         path.ancestors()
             .all(|ancestor| match (ancestor.parent(), ancestor.file_name()) {
-                (Some(parent), Some(name)) => parent
-                    .canonicalize()
+                (Some(parent), Some(name)) => crate::canonical(parent)
                     .is_ok_and(|parent| !crate::agent_writable(&parent.join(name), repository)),
                 _ => true,
             })
     };
     let launchable = |path: &Path| {
-        let launch = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+        let launch = crate::canonical(path.parent()?)
+            .ok()?
+            .join(path.file_name()?);
         let mut hop = launch.clone();
         for _ in 0..32 {
             if !fixed(&hop) {
@@ -894,7 +637,7 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
             };
             hop = hop.parent()?.join(target);
         }
-        let canonical = launch.canonicalize().ok()?;
+        let canonical = crate::canonical(&launch).ok()?;
         (canonical.is_file() && !crate::agent_writable(&canonical, repository)).then_some(launch)
     };
     let path = Path::new(name);
@@ -909,9 +652,17 @@ pub fn resolve_program(name: &str, repository: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|directory| directory.is_absolute())
-        .find_map(|directory| launchable(&directory.join(name)))
+    let folders = std::env::var_os("PATH")?;
+    platform::program_names(name).iter().find_map(|name| {
+        std::env::split_paths(&folders)
+            .filter(|directory| directory.is_absolute())
+            .filter(|directory| {
+                !cfg!(windows)
+                    || crate::canonical(directory)
+                        .is_ok_and(|directory| directory.join(name).symlink_metadata().is_ok())
+            })
+            .find_map(|directory| launchable(&directory.join(name)))
+    })
 }
 
 /// The agent can write the repository, so programs there need an `os_access` path; outside links run as the link so multicall shims dispatch.
@@ -922,20 +673,20 @@ pub fn unrestricted_program(
 ) -> Result<PathBuf, String> {
     let path = Path::new(name);
     let link = |found: &Path| {
-        let launch = found
-            .parent()?
-            .canonicalize()
+        let launch = crate::canonical(found.parent()?)
             .ok()?
             .join(found.file_name()?);
-        Some((launch, found.canonicalize().ok()?))
+        Some((launch, crate::canonical(found).ok()?))
     };
     let (launch, resolved) = if path.is_absolute() {
         link(path)
-    } else if !name.is_empty() && !name.contains('/') && !name.contains('\0') {
+    } else if platform::bare_name(name) {
         std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths).find_map(|directory| {
-                link(&directory.join(name))
-                    .filter(|(_, target)| !crate::agent_writable(target, repository))
+            platform::program_names(name).iter().find_map(|name| {
+                std::env::split_paths(&paths).find_map(|directory| {
+                    link(&directory.join(name))
+                        .filter(|(_, target)| !crate::agent_writable(target, repository))
+                })
             })
         })
     } else {
@@ -943,15 +694,17 @@ pub fn unrestricted_program(
     }
     .filter(|(_, target)| target.is_file())
     .ok_or("exec_program_unavailable")?;
-    let listed = access
-        .programs
-        .iter()
-        .any(|allowed| Path::new(allowed) == resolved || Path::new(allowed) == path);
+    let listed = access.programs.iter().any(|allowed| {
+        let allowed = Path::new(allowed);
+        platform::same_path(allowed, &resolved) || platform::same_path(allowed, path)
+    });
     if crate::agent_writable(&resolved, repository) && !listed
         || !access.allows(name, &resolved) && !access.allows(name, path)
     {
         return Err(format!("os_access_denied: {name}"));
     }
+    platform::startable(&launch)?;
+    platform::startable(&resolved)?;
     Ok(if crate::agent_writable(&launch, repository) {
         resolved
     } else {
@@ -978,7 +731,9 @@ fn unrestricted_command_from(
 ) -> Result<Command, String> {
     let mut command = if access.network {
         Command::new(program)
-    } else if cfg!(target_os = "linux") {
+    } else if cfg!(any(target_os = "linux", windows)) {
+        #[cfg(windows)]
+        codex_omd_sandbox::probe()?;
         let argv = codex_omd_sandbox::Policy {
             network: codex_omd_sandbox::Network::Unix,
             container_boundary: codex_omd_sandbox::container_boundary(),
@@ -1006,18 +761,10 @@ fn unrestricted_command_from(
     command
         .env_clear()
         .env("PATH", environment("PATH").unwrap_or_default());
-    for name in [
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "SHELL",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "SSH_AUTH_SOCK",
-    ]
-    .into_iter()
-    .chain(exec_environment.iter().map(String::as_str))
+    for name in platform::PROGRAM_ENVIRONMENT
+        .iter()
+        .copied()
+        .chain(exec_environment.iter().map(String::as_str))
     {
         if let Some(value) = environment(name) {
             command.env(name, value);
@@ -1027,16 +774,7 @@ fn unrestricted_command_from(
 }
 
 fn inherited_socket(name: &str, repository: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::FileTypeExt;
-    use std::os::unix::fs::MetadataExt;
-    let path = PathBuf::from(std::env::var_os(name)?);
-    let metadata = fs::symlink_metadata(&path).ok()?;
-    (path.is_absolute()
-        && path.canonicalize().ok()? == path
-        && !crate::agent_writable(&path, repository)
-        && metadata.file_type().is_socket()
-        && metadata.uid() == rustix::process::geteuid().as_raw())
-    .then_some(path)
+    platform::inherited_socket(name).filter(|path| !crate::agent_writable(path, repository))
 }
 
 const EXEC_ARTIFACT_BLOCK_BYTES: usize = 64 * 1024;
@@ -1075,8 +813,9 @@ fn verified_output(
     file: &mut fs::File,
     digest: &str,
 ) -> Result<Arc<VerifiedOutput>, String> {
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    let stamp = crate::file_stamp(&metadata);
+    let stamp = FileStatus::of(file)
+        .map_err(|error| error.to_string())?
+        .stamp;
     if let Some(verified) = VERIFIED_OUTPUTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1135,11 +874,11 @@ pub fn program_hash(path: &Path) -> Result<String, String> {
     static HASHES: LazyLock<Mutex<BTreeMap<PathBuf, (crate::FileStamp, String)>>> =
         LazyLock::new(Default::default);
     let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if metadata.len() > 128 * 1024 * 1024 {
+    let status = FileStatus::of(&file).map_err(|error| error.to_string())?;
+    if status.size() > 128 * 1024 * 1024 {
         return Err("exec_program_too_large".into());
     }
-    let stamp = crate::file_stamp(&metadata);
+    let stamp = status.stamp;
     if let Some((known, digest)) = HASHES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1203,10 +942,7 @@ impl Host<'_> {
         if !crate::resource_data::token(caller.id)
             || !crate::resource_data::token(thread)
             || !crate::is_sha256_hex(caller.source_sha256)
-            || self
-                .data_root
-                .canonicalize()
-                .map_err(|error| error.to_string())?
+            || crate::canonical(self.data_root).map_err(|error| error.to_string())?
                 != self.data_root
             || crate::inside_repository(self.data_root, self.repository())
         {
@@ -1224,7 +960,7 @@ impl Host<'_> {
             "exec_output_directory_invalid",
         )
         .map_err(|error| error.to_string())?;
-        if path.canonicalize().map_err(|error| error.to_string())? != path {
+        if crate::canonical(&path).map_err(|error| error.to_string())? != path {
             return Err("exec_output_directory_invalid".into());
         }
         Ok(path)
@@ -1239,15 +975,8 @@ impl Host<'_> {
             .ok_or("exec_output_directory_invalid")?;
         let digest = crate::sha256_hex(bytes);
         let path = directory.join(format!("{digest}.txt"));
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(owner.join(".outputs.lock"))
-            .map_err(|error| error.to_string())?;
+        let lock =
+            platform::open_lock(&owner.join(".outputs.lock")).map_err(|error| error.to_string())?;
         lock.try_lock().map_err(|_| "exec_output_store_busy")?;
         if path.exists() {
             if fs::symlink_metadata(&path)
@@ -1281,8 +1010,8 @@ impl Host<'_> {
             crate::fsio::write_bytes(&path, bytes, crate::fsio::Durability::Ordered)
                 .map_err(|error| error.to_string())?;
         }
-        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-        remember_output(&path, crate::file_stamp(&metadata), bytes);
+        let stamp = crate::file_stamp(&path).map_err(|error| error.to_string())?;
+        remember_output(&path, stamp, bytes);
         Ok(json!({"reference": digest, "sha256": digest}))
     }
 
@@ -1303,11 +1032,7 @@ impl Host<'_> {
         }
         let directory = self.output_directory(caller)?;
         let path = directory.join(format!("{digest}.txt"));
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(&path)
-            .map_err(|_| "exec_output_unavailable")?;
+        let mut file = platform::open_no_follow(&path).map_err(|_| "exec_output_unavailable")?;
         let verified = verified_output(&path, &mut file, digest)?;
         if !(self.active)() {
             return Err("host_operation_cancelled".into());
@@ -1359,11 +1084,11 @@ impl Host<'_> {
             .and_then(|access| access.roots.iter().find(|granted| granted.path == root))
             .ok_or_else(|| format!("fs_root_not_granted: {root}"))?;
         let path = PathBuf::from(&root);
-        if fs::canonicalize(&path).ok().as_deref() != Some(path.as_path()) || !path.is_dir() {
+        if crate::canonical(&path).ok().as_deref() != Some(path.as_path()) || !path.is_dir() {
             return Err(format!("fs_root_not_canonical: {root}"));
         }
         let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(&path);
-        if protected_paths(&[])
+        if protected_paths(&[])?
             .into_iter()
             .chain(self.authority.protected().iter().cloned())
             .chain([
@@ -1665,6 +1390,7 @@ impl Host<'_> {
                 resolve_program(&input.program, &repository).ok_or("exec_program_unavailable")?
             }
         };
+        platform::startable(&program)?;
         let digest = program_hash(&program)?;
         if input
             .sha256
@@ -1688,10 +1414,9 @@ impl Host<'_> {
         }
         let cwd = match (input.cwd.as_deref(), unrestricted) {
             (None | Some("") | Some("."), _) => repository,
-            (Some(name), Some(_)) if Path::new(name).is_absolute() || relative(name) => repository
-                .join(name)
-                .canonicalize()
-                .map_err(|_| "exec_cwd_unavailable")?,
+            (Some(name), Some(_)) if Path::new(name).is_absolute() || relative(name) => {
+                crate::canonical(&repository.join(name)).map_err(|_| "exec_cwd_unavailable")?
+            }
             (Some(name), None) if relative(name) => {
                 self.checked_paths(&[name.to_owned()], false)?.remove(0)
             }
@@ -1705,8 +1430,7 @@ impl Host<'_> {
         }
         let guarded_started = Instant::now();
         let _workspace_lease = if let Some(path) = input.exclusive_workspace {
-            let path = Path::new(&path)
-                .canonicalize()
+            let path = crate::canonical(Path::new(&path))
                 .map_err(|_| "workspace_ownership_unavailable")?;
             if !input.write || unrestricted.is_some() || !self.authority.writable(&path) {
                 return Err("workspace_exclusive_access_denied".into());
@@ -1777,11 +1501,10 @@ impl Host<'_> {
                 .map_err(|error| error.to_string())?
                 .as_nanos()
         ));
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&scratch)
-            .map_err(|error| error.to_string())?;
-        let scratch = Scratch(scratch.canonicalize().map_err(|error| error.to_string())?);
+        platform::private_dir(&scratch, false).map_err(|error| error.to_string())?;
+        let scratch = Scratch(crate::canonical(&scratch).map_err(|error| error.to_string())?);
+        let _placeholder = (input.write && unrestricted.is_none())
+            .then(|| Placeholder(self.repository().join(".git")));
         let mut command = match unrestricted {
             Some(access) => {
                 let mut command = unrestricted_command(access, &program, caller.exec_environment)?;
@@ -1803,9 +1526,10 @@ impl Host<'_> {
                 command
                     .env_clear()
                     .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                    .env("HOME", &scratch.0);
+                    .envs(platform::HOME_NAMES.iter().map(|name| (name, &scratch.0)));
                 for name in ["LANG", "LC_ALL", "LC_CTYPE"]
                     .into_iter()
+                    .chain(platform::SANDBOX_ENVIRONMENT.iter().copied())
                     .chain(caller.exec_environment.iter().map(String::as_str))
                 {
                     if let Some(value) = std::env::var_os(name) {
@@ -1817,12 +1541,17 @@ impl Host<'_> {
         };
         command
             .current_dir(&cwd)
-            .env("TMPDIR", &scratch.0)
+            .envs(
+                platform::TEMPORARY_NAMES
+                    .iter()
+                    .map(|name| (name, &scratch.0)),
+            )
             .env("TERM", "dumb");
         command.envs(&input.env);
         let started = Instant::now();
-        let mut child = spawn_child(&command, input.stdin.is_some(), true)
-            .map_err(|error| format!("exec_spawn_failed: {error}"))?;
+        let mut child = spawn_child(&command, input.stdin.is_some(), true).map_err(|error| {
+            platform::spawn_refused(&error).unwrap_or_else(|| format!("exec_spawn_failed: {error}"))
+        })?;
         if let (Some(bytes), Some(mut pipe)) = (input.stdin, child.stdin.take()) {
             let bytes = bytes.into_bytes();
             std::thread::spawn(move || {
@@ -1878,9 +1607,7 @@ impl Host<'_> {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        if let Some(pid) = rustix::process::Pid::from_raw(child.pid) {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
+        child.kill_tree();
         while !(stdout.0.is_finished() && stderr.0.is_finished()) {
             if !(self.active)() {
                 return Err("exec_cancelled".into());
@@ -1897,8 +1624,27 @@ impl Host<'_> {
                 .map(|output| output.clone())
                 .map_err(|_| "exec_output_failed")
         };
-        let (stdout, stdout_truncated) = drained(&stdout.1)?;
+        let (stdout, mut stdout_truncated) = drained(&stdout.1)?;
         let (stderr, stderr_truncated) = drained(&stderr.1)?;
+        let (stdout_sha256, stdout_bytes) = (crate::sha256_hex(&stdout), stdout.len());
+        let (mut stdout, stderr) = (
+            platform::printed(stdout, stdout_truncated),
+            platform::printed(stderr, stderr_truncated),
+        );
+        if stdout.len() > limit {
+            let end = (0..=limit)
+                .rev()
+                .find(|end| stdout[*end] & 0xc0 != 0x80)
+                .unwrap_or(0);
+            stdout.truncate(end);
+            stdout_truncated = true;
+        }
+        if let Some(error) = platform::launch_refused(
+            status.and_then(|status| status.code()),
+            &String::from_utf8_lossy(&stderr),
+        ) {
+            return Err(error);
+        }
         if input.output_artifact && stdout_truncated {
             return Err("exec_output_artifact_limit".into());
         }
@@ -1913,16 +1659,15 @@ impl Host<'_> {
             EXEC_INLINE_STDOUT_BYTES
         })];
         let visible_stderr = &stderr[..stderr.len().min(EXEC_INLINE_STDERR_BYTES)];
-        let signal = status.and_then(|status| {
-            use std::os::unix::process::ExitStatusExt;
-            status.signal().map(|signal| signal.to_string())
-        });
+        let signal = status
+            .and_then(platform::exit_signal)
+            .map(|signal| signal.to_string());
         Ok(json!({
             "exit_code": status.and_then(|status| status.code()),
             "signal": signal,
             "stdout": String::from_utf8_lossy(visible_stdout),
-            "stdout_sha256": crate::sha256_hex(&stdout),
-            "stdout_bytes": stdout.len(),
+            "stdout_sha256": stdout_sha256,
+            "stdout_bytes": stdout_bytes,
             "output_artifact": output_artifact,
             "stderr": String::from_utf8_lossy(visible_stderr),
             "stdout_truncated": stdout_truncated,
@@ -1931,7 +1676,7 @@ impl Host<'_> {
             "stderr_preview_truncated": stderr.len() > visible_stderr.len(),
             "timed_out": timed_out,
             "duration_ms": started.elapsed().as_millis() as u64,
-            "program": {"path": program, "sha256": digest},
+            "program": {"path": crate::slashed(&program), "sha256": digest},
             "guards_verified": guard_count,
         }))
     }
@@ -2102,7 +1847,7 @@ impl Host<'_> {
             let Some(name) = path
                 .strip_prefix(&repository)
                 .ok()
-                .and_then(Path::to_str)
+                .and_then(platform::portable)
                 .filter(|name| relative(name))
             else {
                 continue;
@@ -2127,7 +1872,7 @@ impl Host<'_> {
 
     fn backup_directory(&self, caller: &Caller<'_>) -> Result<PathBuf, String> {
         if !crate::resource_data::token(caller.id)
-            || self.data_root.canonicalize().ok().as_deref() != Some(self.data_root)
+            || crate::canonical(self.data_root).ok().as_deref() != Some(self.data_root)
         {
             return Err("backup_root_invalid".into());
         }
@@ -2180,7 +1925,7 @@ impl Host<'_> {
         let path = directory.join(format!("{digest}.json"));
         crate::fsio::write_if_changed(&path, &bytes)?;
         // An identical backup is left as it was, so keep that one private too.
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        platform::make_private(&path)?;
         Ok(json!({"reference": digest, "sha256": digest}))
     }
 
@@ -2304,30 +2049,37 @@ mod installation_tests {
     #[test]
     fn resolve_program_refuses_programs_the_agent_can_write() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         if crate::git_work_tree(&root).is_some() {
             return;
         }
         let launch = root.join("launch");
         fs::create_dir(&launch).unwrap();
-        let [outside, planted] = [root.join("tool"), launch.join("tool")];
+        let name = format!("tool{}", std::env::consts::EXE_SUFFIX);
+        let [outside, planted] = [root.join(&name), launch.join(&name)];
         for program in [&outside, &planted] {
             fs::write(program, "").unwrap();
         }
         let resolve = |program: &Path| resolve_program(program.to_str().unwrap(), &launch);
         assert_eq!(resolve(&planted), None);
         assert_eq!(resolve(&outside), Some(outside.clone()));
-        let [link, planted_link, into_launch] =
-            [root.join("link"), launch.join("link"), root.join("into")];
-        std::os::unix::fs::symlink(&outside, &link).unwrap();
-        std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
-        std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
-        assert_eq!(resolve(&link), Some(link.clone()));
-        assert_eq!(resolve(&planted_link), None);
-        assert_eq!(resolve(&into_launch), None);
-        let through_launch = root.join("through");
-        std::os::unix::fs::symlink(&planted_link, &through_launch).unwrap();
-        assert_eq!(resolve(&through_launch), None);
+        let folder = root.join("folder");
+        crate::test_files::link_folder(&launch, &folder);
+        assert_eq!(resolve(&folder.join(&name)), None);
+        #[cfg(unix)]
+        {
+            let [link, planted_link, into_launch] =
+                [root.join("link"), launch.join("link"), root.join("into")];
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            std::os::unix::fs::symlink(&outside, &planted_link).unwrap();
+            std::os::unix::fs::symlink(&planted, &into_launch).unwrap();
+            assert_eq!(resolve(&link), Some(link.clone()));
+            assert_eq!(resolve(&planted_link), None);
+            assert_eq!(resolve(&into_launch), None);
+            let through_launch = root.join("through");
+            std::os::unix::fs::symlink(&planted_link, &through_launch).unwrap();
+            assert_eq!(resolve(&through_launch), None);
+        }
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(resolve(&outside), None);
     }
@@ -2436,11 +2188,14 @@ mod exec_policy_tests {
 
     #[test]
     fn credential_directories_leave_out_credential_files() {
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        let Some(home) = platform::homes()
+            .ok()
+            .and_then(|homes| homes.first().cloned())
+        else {
             return;
         };
-        let directories = credential_directories();
-        let protected = protected_paths(&[]);
+        let directories = credential_directories().unwrap();
+        let protected = protected_paths(&[]).unwrap();
         assert!(directories.contains(&home.join(".ssh")));
         assert!(!directories.contains(&home.join(".npmrc")));
         assert!(protected.contains(&home.join(".npmrc")));
@@ -2448,6 +2203,67 @@ mod exec_policy_tests {
             protected.contains(&home.join("Library/Keychains")),
             !cfg!(target_os = "linux")
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn windows_refuses_exclusive_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
+        let store = root.join("store");
+        fs::create_dir_all(root.join("project")).unwrap();
+        fs::create_dir(&store).unwrap();
+        struct Open(PathBuf);
+        impl Authority for Open {
+            fn repository(&self) -> &Path {
+                &self.0
+            }
+            fn readable(&self, _path: &Path) -> bool {
+                true
+            }
+            fn writable(&self, _path: &Path) -> bool {
+                true
+            }
+            fn command(
+                &self,
+                _argv: Vec<String>,
+                _access: &ExecAccess<'_>,
+            ) -> Result<Command, String> {
+                panic!("the command must not start")
+            }
+            fn protected(&self) -> &[PathBuf] {
+                &[]
+            }
+        }
+        let authority = Open(root.join("project"));
+        let host = Host {
+            authority: &authority,
+            data_root: &store,
+            environment: None,
+            active: &|| true,
+            record_changes: false,
+        };
+        let refused = host.call(
+            &Caller {
+                id: "fixture",
+                source_sha256: &"a".repeat(64),
+                capabilities: &["exec".to_owned(), "fs.read".to_owned(), "fs.write".to_owned()],
+                exec_environment: &[],
+                os_access: None,
+                fs_access: None,
+                origin: Origin::Tool,
+                thread: None,
+            },
+            "exec.run",
+            json!({"program": "cmd", "argv": ["/c", "exit"], "write": true, "exclusive_workspace": authority.0}),
+        );
+        assert_eq!(refused.unwrap_err(), "workspace_ownership_unavailable");
     }
 }
 

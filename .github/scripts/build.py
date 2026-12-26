@@ -29,12 +29,15 @@ V8 = Path(os.environ.get("OMD_V8_DIR", TMP / "omd-cache/v8"))
 CHECK = ["check", "--locked", "-p", "codex-cli", "-p", "codex-exec", "-p", "codex-omd", "-p", "codex-omd-runner",
          "-p", "codex-omd-extension", "-p", "codex-tui", "-p", "codex-core", "-p", "codex-core-plugins", "-p", "codex-git-utils",
          "--tests"]
+SANDBOX = ["-p", "codex-omd-sandbox", "--bin", "omd-sandbox"] if sys.platform == "win32" else []
 DEV_BUILD = ["build", "--locked", "--timings", "-p", "codex-cli", "--bin", "codex", "-p", "codex-omd-runner", "--bin", "omd-runner",
-             "-p", "codex-code-mode-host", "--bin", "codex-code-mode-host", "-p", "codex-omd-extension", "--bin", "omd-mod"]
+             "-p", "codex-code-mode-host", "--bin", "codex-code-mode-host", "-p", "codex-omd-extension", "--bin", "omd-mod", *SANDBOX]
 SUMMARY = re.compile(r"^test result|^\s+(Summary \[|Finished |Timing report|(?:FAIL|TIMEOUT) \[)|^error|FAILED|panicked|^warning: unused")
 MIRRORS = (("codex-rs/omd", "runtime/omd"), ("codex-rs/ext/omd", "runtime/native"))
 ZIG = "0.14.0"
 GENERATORS = ("plugin_lock", "mods_lock")
+EXE = ".exe" if sys.platform == "win32" else ""
+EXACT_FILES = {"core.autocrlf": "false", "core.longpaths": "true"} if sys.platform == "win32" else {}
 
 
 def pin():
@@ -82,7 +85,9 @@ def scratch_repo():
         git(SCRATCH, "config", "core.ignorecase", "true")
         git(SCRATCH, "config", "core.precomposeunicode", "true")
     if not (SCRATCH / ".git/HEAD").exists():
-        (SCRATCH / ".git/HEAD").write_text(lock["commit"] + "\n")
+        (SCRATCH / ".git/HEAD").write_text(lock["commit"] + "\n", newline="\n")
+    for name, value in EXACT_FILES.items():
+        git(SCRATCH, "config", name, value)
     if not git(SCRATCH, "tag", "-l", lock["tag"]).strip():
         depth = ["--depth", "1"] if rebuild_config or (SCRATCH / ".git/shallow").exists() else []
         git(SCRATCH, "fetch", "--quiet", *depth, "origin", "tag", lock["tag"])
@@ -92,6 +97,19 @@ def scratch_repo():
 def prepare(tree, commit):
     git(tree, "checkout", "--quiet", "--detach", commit)
     run(sys.executable, ROOT / "scripts/normalize_upstream_lock.py", tree)
+
+
+def link_directory(link, target):
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
+
+
+def v8_archive(target):
+    prefix, suffix = ("", "lib") if target.endswith("-windows-msvc") else ("lib", "a")
+    return f"{prefix}rusty_v8_ptrcomp_sandbox_release_{target}.{suffix}.gz"
 
 
 def setup(args):
@@ -110,7 +128,7 @@ def setup(args):
         print(run(sys.executable, ROOT / "scripts/apply_runtime_patch.py", tree).decode().strip())
         record_patch(work)
     if not (tree / "mods").exists():
-        (tree / "mods").symlink_to(ROOT / "mods")
+        link_directory(tree / "mods", ROOT / "mods")
     print(tree)
 
 
@@ -128,6 +146,9 @@ def cargo_env(work, cargo_args=()):
         "CARGO_PROFILE_RELEASE_DEBUG": os.environ.get("CARGO_PROFILE_RELEASE_DEBUG", "0"),
         "RUST_MIN_STACK": "16777216",
     })
+    if sys.platform == "win32":
+        # Set but empty, this builds the sandbox library without Microsoft's telemetry.
+        env["MXC_TELEMETRY_COMPONENT_PATH"] = ""
     if env.get("OMD_LOW_RESOURCE") == "1":
         env.setdefault("CARGO_BUILD_JOBS", "3")
     nextest = bool(cargo_args) and cargo_args[0] == "nextest"
@@ -155,7 +176,7 @@ def cargo_env(work, cargo_args=()):
     target = cargo_target(cargo_args) or host_target(work)
     if target in release_artifacts.LINUX:
         env.update(musl_environment(work, target))
-    env.setdefault("RUSTY_V8_ARCHIVE", str(V8 / f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz"))
+    env.setdefault("RUSTY_V8_ARCHIVE", str(V8 / v8_archive(target)))
     env.setdefault("RUSTY_V8_SRC_BINDING_PATH", str(V8 / f"src_binding_ptrcomp_sandbox_release_{target}.rs"))
     return env
 
@@ -221,13 +242,16 @@ def test_runner(work, cargo_args, env, output):
     if "codex-omd-runner" not in scope:
         scope += ["-p", "codex-omd-runner"]
     bins = ["--bin", "omd-runner"]
-    if sys.platform == "linux" and (work / "codex/codex-rs/omd/sandbox").is_dir():
+    if sys.platform in ("linux", "win32") and (work / "codex/codex-rs/omd/sandbox").is_dir():
         scope += ["-p", "codex-omd-sandbox"] * ("codex-omd-sandbox" not in scope)
         bins += ["--bin", "omd-sandbox"]
     status = subprocess.run(["cargo", "build", *flags, *scope, *bins], cwd=work / "codex/codex-rs", env=env,
                             stdout=output, stderr=subprocess.STDOUT).returncode
-    link = work / "target" / profile / "deps/omd-runner"
-    if status == 0 and not link.exists():
+    link = work / "target" / profile / f"deps/omd-runner{EXE}"
+    if status == 0 and sys.platform == "win32":
+        link.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work / "target" / profile / link.name, link)
+    elif status == 0 and not link.exists():
         link.parent.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to("../omd-runner")
@@ -262,7 +286,7 @@ def v8(args):
     target = getattr(args, "target", None) or host_target(work_dir(args.name))
     url = f"https://github.com/openai/codex/releases/download/rusty-v8-v{version}"
     manifest = f"rusty_v8_ptrcomp_sandbox_release_{target}.sha256"
-    names = (f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz", f"src_binding_ptrcomp_sandbox_release_{target}.rs")
+    names = (v8_archive(target), f"src_binding_ptrcomp_sandbox_release_{target}.rs")
     V8.mkdir(parents=True, exist_ok=True)
 
     def checksums(path):
@@ -310,7 +334,7 @@ def dev_build(args):
     work = work_dir(args.name)
     status = cargo_run(work, work / "logs/dev-build.log", DEV_BUILD)
     if status == 0:
-        print(work / "target/debug/codex")
+        print(work / f"target/debug/codex{EXE}")
     raise SystemExit(status)
 
 
@@ -331,7 +355,12 @@ def manifest_files(document):
 
 def committed_patch(current):
     commits = run("git", "log", "--format=%H", "-n", "300", "--", "runtime/patches/manifest.json", cwd=ROOT, allowed=(0, 128)).decode().split()
-    return any(manifest_files(run("git", "show", f"{commit}:runtime/patches/manifest.json", cwd=ROOT)) == current for commit in commits)
+    for commit in commits:
+        # Commit 7133b228 has conflict markers in its manifest.
+        with contextlib.suppress(json.JSONDecodeError):
+            if manifest_files(run("git", "show", f"{commit}:runtime/patches/manifest.json", cwd=ROOT)) == current:
+                return True
+    return False
 
 
 @contextlib.contextmanager
@@ -339,6 +368,8 @@ def replayed(work, tree, scripts=("normalize_upstream_lock.py", "apply_runtime_p
     with tempfile.TemporaryDirectory(dir=work, prefix="replay-") as temporary:
         replay = Path(temporary) / "codex"
         run("git", "clone", "--quiet", "--shared", "--no-checkout", tree, replay)
+        for name, value in EXACT_FILES.items():
+            git(replay, "config", name, value)
         git(replay, "checkout", "--quiet", "--detach", pin()["commit"])
         outputs = [run(sys.executable, ROOT / "scripts" / script, replay, cwd=ROOT).decode().strip() for script in scripts]
         yield replay, outputs
@@ -397,10 +428,16 @@ def dev_mods(args):
     work = work_dir(args.name)
     status = cargo_run(work, work / "logs/dev-mods.log", [
         "build", "--locked", "--timings", "-p", "codex-omd-extension", "--bin", "omd-mod",
-        "-p", "codex-omd-runner", "--bin", "omd-runner"])
+        "-p", "codex-omd-runner", "--bin", "omd-runner", *SANDBOX])
     if status == 0:
-        print(work / "target/debug/omd-mod")
+        print(work / f"target/debug/omd-mod{EXE}")
     raise SystemExit(status)
+
+
+def disk_usage(path):
+    if sys.platform == "win32":
+        return sum(file.stat().st_size for file in path.rglob("*") if file.is_file()) / 1024
+    return int(run("du", "-sk", path).split()[0])
 
 
 def storage(args):
@@ -409,14 +446,14 @@ def storage(args):
         if not (work / "codex").is_dir():
             continue
         target = work / "target"
-        size = int(run("du", "-sk", target).split()[0]) / 1024 if target.exists() else 0
+        size = disk_usage(target) / 1024 if target.exists() else 0
         print(f"{size:.1f}\t{work.name.removeprefix('omd-b')}\t{target}")
 
 
 def clean(args):
     targets = [work_dir(name) / "target" for name in args.names]
     for target in targets:
-        if target.parent.is_symlink() or target.is_symlink():
+        if any(path.is_symlink() or path.is_junction() for path in (target.parent, target)):
             raise SystemExit(f"refusing to clean a symlink: {target}")
     for target in targets:
         if target.exists():
@@ -454,7 +491,7 @@ def sync(args):
     manifest["files"] = {name: {"before": before[name], "after": after} for name, after in changed.items()}
     (ROOT / manifest["patch"]["path"]).write_bytes(patch)
     manifest["patch"]["sha256"] = sha(patch)
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", newline="\n")
     mirrors = 0
     for src, dst in MIRRORS:
         names = git(source, "ls-files", "--cached", "--others", "--exclude-standard", "--", src).decode().splitlines()

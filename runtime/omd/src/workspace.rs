@@ -1,25 +1,21 @@
-use rustix::fs::AtFlags;
-use rustix::fs::Mode;
-use rustix::fs::OFlags;
-use rustix::fs::RenameFlags;
-use rustix::fs::mkdirat;
-use rustix::fs::open;
-use rustix::fs::openat;
-use rustix::fs::renameat_with;
-use rustix::fs::unlinkat;
+use crate::platform::Access;
+use crate::platform::Directory;
+use crate::platform::FileStatus;
+use crate::platform::component_ok;
+use crate::platform::portable;
+use crate::platform::private_dir;
+use crate::platform::spelled;
 use serde::Deserialize;
 use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::io::Write;
 use std::io::{self};
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
@@ -80,7 +76,7 @@ pub type BackupSink<'a> =
 
 fn fingerprint_matches(
     expected: Option<&Fingerprint>,
-    entry: &Option<(Vec<u8>, fs::Permissions)>,
+    entry: &Option<(Vec<u8>, Access)>,
     metadata: Option<(u64, u64)>,
 ) -> bool {
     match (expected, entry) {
@@ -137,14 +133,15 @@ fn too_large() -> io::Error {
     io::Error::new(io::ErrorKind::FileTooLarge, "snapshot size limit")
 }
 
-fn identity(metadata: &fs::Metadata) -> Vec<u8> {
-    let stamp = (
-        metadata.len(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-        metadata.ino(),
-    );
-    format!("identity:{stamp:?}").into_bytes()
+type Changed = (u64, i64, i64, u128);
+
+fn changed(status: &FileStatus) -> Changed {
+    let (_, id, size, _, _, seconds, nanoseconds) = status.stamp;
+    (size, seconds, nanoseconds, id)
+}
+
+fn identity(status: &FileStatus) -> Vec<u8> {
+    format!("identity:{:?}", changed(status)).into_bytes()
 }
 
 fn raced(message: String) -> io::Error {
@@ -155,19 +152,19 @@ fn read_version(
     root: &Path,
     name: &str,
     max_bytes: usize,
-) -> io::Result<Option<(Vec<u8>, fs::Permissions)>> {
+) -> io::Result<Option<(Vec<u8>, Access)>> {
     safe_path(root, name)?;
-    let directory = open_directory(root)?;
-    match open_source(&directory, name) {
+    let directory = Directory::open(root)?;
+    match directory.read(name) {
         Ok(mut input) => {
-            let metadata = input.metadata()?;
-            if !metadata.is_file() {
+            let status = FileStatus::of(&input)?;
+            if !status.is_file() {
                 return Err(invalid("workspace path is not a regular file"));
             }
-            if metadata.nlink() != 1 {
+            if status.links != 1 {
                 return Err(hardlink(name));
             }
-            if metadata.len() > max_bytes as u64 {
+            if status.size() > max_bytes as u64 {
                 return Err(invalid("workspace file exceeds limit"));
             }
             let mut bytes = Vec::new();
@@ -175,28 +172,22 @@ fn read_version(
             if bytes.len() > max_bytes {
                 return Err(invalid("workspace file exceeds limit"));
             }
-            let after = input.metadata()?;
-            if !same_file(&metadata, &after)? {
+            if FileStatus::of(&input)? != status {
                 return Err(invalid(format!(
                     "workspace file changed during read: {name}"
                 )));
             }
-            Ok(Some((bytes, metadata.permissions())))
+            Ok(Some((bytes, Access::of(&input)?)))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
 
-fn write_version(
-    root: &Path,
-    name: &str,
-    bytes: &[u8],
-    permissions: &fs::Permissions,
-) -> io::Result<()> {
+fn write_version(root: &Path, name: &str, bytes: &[u8], access: &Access) -> io::Result<()> {
     safe_path(root, name)?;
-    let (parent, target) = open_parent(root, name)?;
-    let temporary = format!(
+    let (parent, target) = Directory::open(root)?.parent(name)?;
+    let temporary = OsString::from(format!(
         ".{}.omd-transaction-{}-{}",
         target.to_string_lossy(),
         std::process::id(),
@@ -204,22 +195,16 @@ fn write_version(
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_nanos(),
-    );
-    let mut output = fs::File::from(openat(
-        &parent,
-        temporary.as_str(),
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )?);
+    ));
+    let mut output = parent.create(&temporary)?;
     let result = (|| {
         output.write_all(bytes)?;
-        output.set_permissions(permissions.clone())?;
+        access.apply(&output)?;
         output.sync_all()?;
-        rustix::fs::renameat(&parent, temporary.as_str(), &parent, &target)?;
-        Ok(())
+        parent.replace(&output, &temporary, &target)
     })();
     if result.is_err() {
-        let _ = unlinkat(&parent, temporary.as_str(), AtFlags::empty());
+        let _ = parent.remove(&temporary);
     }
     result
 }
@@ -239,7 +224,7 @@ impl WorkspaceTransaction {
         active: impl Fn() -> bool,
         backup: Option<&BackupSink<'_>>,
     ) -> io::Result<WorkspaceTransactionResult> {
-        if !repository.is_absolute() || repository.canonicalize()? != repository {
+        if !repository.is_absolute() || crate::canonical(repository)? != repository {
             return Err(invalid("repository must be canonical"));
         }
         if self.backup && backup.is_none() {
@@ -361,11 +346,10 @@ impl WorkspaceTransaction {
                 {
                     return Err(invalid("workspace changed before write"));
                 }
-                let permissions = current
-                    .as_ref()
-                    .map(|(_, permissions)| permissions.clone())
-                    .unwrap_or_else(|| fs::Permissions::from_mode(0o644));
-                write_version(repository, name, bytes, &permissions)?;
+                let access = current
+                    .map(|(_, access)| access)
+                    .unwrap_or_else(|| Access::new_file(false));
+                write_version(repository, name, bytes, &access)?;
                 applied.insert(*name, Some(crate::sha256_hex(bytes)));
             }
             for name in &deletes {
@@ -375,8 +359,8 @@ impl WorkspaceTransaction {
                 if current_hash(name)? != before_hash(name) {
                     return Err(invalid("workspace changed before delete"));
                 }
-                let (parent, target) = open_parent(repository, name)?;
-                unlinkat(&parent, &target, AtFlags::empty())?;
+                let (parent, target) = Directory::open(repository)?.parent(name)?;
+                parent.remove(&target)?;
                 applied.insert(*name, None);
             }
             for rename in &self.renames {
@@ -385,8 +369,9 @@ impl WorkspaceTransaction {
                 }
                 safe_path(repository, &rename.old)?;
                 safe_path(repository, &rename.new)?;
-                let (old_parent, old_name) = open_parent(repository, &rename.old)?;
-                let (new_parent, new_name) = open_parent(repository, &rename.new)?;
+                let directory = Directory::open(repository)?;
+                let (old_parent, old_name) = directory.parent(&rename.old)?;
+                let (new_parent, new_name) = directory.parent(&rename.new)?;
                 let expected_old = applied
                     .get(rename.old.as_str())
                     .cloned()
@@ -399,7 +384,7 @@ impl WorkspaceTransaction {
                 {
                     return Err(invalid("workspace changed before rename"));
                 }
-                rename_exclusive(&old_parent, &old_name, &new_parent, &new_name)?;
+                old_parent.rename_new(&old_name, &new_parent, &new_name)?;
                 applied.insert(rename.old.as_str(), None);
                 applied.insert(rename.new.as_str(), expected_old);
             }
@@ -420,13 +405,13 @@ impl WorkspaceTransaction {
                 match &before[name] {
                     None => {
                         safe_path(repository, name)?;
-                        let (parent, target) = open_parent(repository, name)?;
+                        let (parent, target) = Directory::open(repository)?.parent(name)?;
                         if read_version(repository, name, 4 * 1024 * 1024)?.is_some() {
-                            unlinkat(&parent, &target, AtFlags::empty())?;
+                            parent.remove(&target)?;
                         }
                     }
-                    Some((bytes, permissions)) => {
-                        write_version(repository, name, bytes, permissions)?;
+                    Some((bytes, access)) => {
+                        write_version(repository, name, bytes, access)?;
                     }
                 }
             }
@@ -447,12 +432,11 @@ impl WorkspaceTransaction {
 
 type Walked = (
     Result<ignore::DirEntry, ignore::Error>,
-    Option<io::Result<fs::Metadata>>,
+    Option<io::Result<FileStatus>>,
 );
 
-fn indexed_name<'a>(repository: &Path, path: &'a Path) -> Option<&'a str> {
-    let name = path.strip_prefix(repository).ok()?.to_str()?;
-    (!name.contains('\\')).then_some(name)
+fn indexed_name(repository: &Path, path: &Path) -> Option<String> {
+    portable(path.strip_prefix(repository).ok()?).filter(|name| !name.contains('\\'))
 }
 
 fn walk(repository: &Path, builder: &mut ignore::WalkBuilder, max_files: usize) -> Vec<Walked> {
@@ -463,13 +447,13 @@ fn walk(repository: &Path, builder: &mut ignore::WalkBuilder, max_files: usize) 
         let sender = sender.clone();
         let files = &files;
         Box::new(move |entry| {
-            let metadata = entry
+            let status = entry
                 .as_ref()
                 .ok()
-                .map(|entry| fs::symlink_metadata(entry.path()));
-            let file = matches!((&entry, &metadata), (Ok(entry), Some(Ok(metadata)))
-                if metadata.is_file() && indexed_name(repository, entry.path()).is_some());
-            let _ = sender.send((entry, metadata));
+                .map(|entry| FileStatus::at(entry.path()));
+            let file = matches!((&entry, &status), (Ok(entry), Some(Ok(status)))
+                if status.is_file() && indexed_name(repository, entry.path()).is_some());
+            let _ = sender.send((entry, status));
             if file && files.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= max_files {
                 return ignore::WalkState::Quit;
             }
@@ -517,7 +501,7 @@ impl WorkspaceIndex {
     }
 
     pub fn capture(repository: &Path, max_files: usize, max_bytes: usize) -> io::Result<Self> {
-        if !repository.is_absolute() || repository.canonicalize()? != repository {
+        if !repository.is_absolute() || crate::canonical(repository)? != repository {
             return Err(invalid("repository must be canonical"));
         }
         let cached = HASHES
@@ -550,11 +534,11 @@ impl WorkspaceIndex {
                 .filter(|name| !name.as_os_str().is_empty());
             let skipped = error.kind() == io::ErrorKind::PermissionDenied && inside.is_some();
             if skipped {
-                unreadable.extend(inside.and_then(Path::to_str).map(str::to_owned));
+                unreadable.extend(inside.and_then(portable));
             }
             skipped
         };
-        for (entry, metadata) in walk(repository, &mut builder, max_files) {
+        for (entry, status) in walk(repository, &mut builder, max_files) {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) if error.io_error().is_some_and(gone) => continue,
@@ -568,40 +552,35 @@ impl WorkspaceIndex {
                 Err(error) => return Err(io::Error::other(error)),
             };
             let path = entry.path();
-            let metadata = match metadata {
-                Some(Ok(metadata)) => metadata,
+            let status = match status {
+                Some(Ok(status)) => status,
                 Some(Err(error)) if gone(&error) || denied(path, &error) => continue,
                 Some(Err(error)) => return Err(error),
                 None => continue,
             };
-            if metadata.is_file() {
+            if status.is_file() {
                 let Some(name) = indexed_name(repository, path) else {
                     continue;
                 };
-                bytes = bytes.saturating_add(metadata.len() as usize);
+                bytes = bytes.saturating_add(status.size() as usize);
                 if found.len() >= max_files || bytes > max_bytes {
                     return Err(invalid("workspace index exceeds bounds"));
                 }
-                found.push((name.to_owned(), metadata));
+                found.push((name, status));
             }
         }
         let mut stamped = BTreeMap::new();
         let mut files = BTreeMap::new();
-        for (name, metadata) in found {
-            let stamp = (
-                metadata.len(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-                metadata.ino(),
-            );
+        for (name, status) in found {
+            let stamp = changed(&status);
             let hash = match cached.get(&name) {
                 Some((seen, hash)) if *seen == stamp => hash.clone(),
                 // A hardlink may share an inode with a file outside the repository, so only its identity is observed.
-                _ if metadata.nlink() != 1 => crate::sha256_hex(identity(&metadata)),
+                _ if status.links != 1 => crate::sha256_hex(identity(&status)),
                 _ => match read_version(repository, &name, max_bytes) {
                     Ok(Some((content, _))) => crate::sha256_hex(&content),
                     Ok(None) => continue,
-                    Err(_) => crate::sha256_hex(identity(&metadata)),
+                    Err(_) => crate::sha256_hex(identity(&status)),
                 },
             };
             if stamp.1 < settled {
@@ -650,7 +629,7 @@ pub struct RecordedChange {
 }
 
 static OBSERVED: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
-type Stamped = BTreeMap<String, ((u64, i64, i64, u64), String)>;
+type Stamped = BTreeMap<String, (Changed, String)>;
 /// Content hashes keyed by size, ctime and inode, so unchanged files are not reread.
 static HASHES: std::sync::Mutex<BTreeMap<PathBuf, std::sync::Arc<Stamped>>> =
     std::sync::Mutex::new(BTreeMap::new());
@@ -682,7 +661,7 @@ pub fn agent_writable(path: &Path, launch: &Path) -> bool {
 }
 
 pub fn workspace_scoped(launch: &Path) -> bool {
-    let home = std::env::var_os("HOME").and_then(|home| Path::new(&home).canonicalize().ok());
+    let home = crate::home().and_then(|home| crate::canonical(&home).ok());
     scoped_under(launch, home.as_deref())
 }
 
@@ -753,7 +732,9 @@ fn checked_path(root: &Path, name: &str, link: bool) -> io::Result<PathBuf> {
             .components()
             .any(|part| !matches!(part, Component::Normal(value) if !value.to_string_lossy().eq_ignore_ascii_case(".git")))
         || path.to_string_lossy() != name
-        || name.split('/').any(|part| part.is_empty() || part == ".")
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || !component_ok(part))
     {
         return Err(invalid("unsafe snapshot path"));
     }
@@ -772,7 +753,7 @@ fn checked_path(root: &Path, name: &str, link: bool) -> io::Result<PathBuf> {
             Err(error) => return Err(error),
         }
     }
-    Ok(resolved)
+    spelled(resolved)
 }
 
 pub fn workspace_path(root: &Path, name: &str) -> io::Result<PathBuf> {
@@ -791,7 +772,7 @@ pub(crate) fn private_path(
     let mut path = root.to_path_buf();
     for component in components {
         path.push(component);
-        match fs::DirBuilder::new().mode(0o700).create(&path) {
+        match private_dir(&path, false) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error),
@@ -805,83 +786,7 @@ pub(crate) fn private_path(
 }
 
 pub(crate) fn open_contained(root: &Path, name: &str) -> io::Result<fs::File> {
-    open_source(&open_directory(&root.canonicalize()?)?, name)
-}
-
-fn open_directory(path: &Path) -> io::Result<fs::File> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut directory = fs::File::from(open("/", flags, Mode::empty())?);
-    for component in path.components() {
-        if let Component::Normal(name) = component {
-            directory = fs::File::from(openat(&directory, name, flags, Mode::empty())?);
-        }
-    }
-    Ok(directory)
-}
-
-/// Renames onto an absent target; where the filesystem has no exclusive rename, the caller's absence check stands in.
-pub(crate) fn rename_exclusive<D: std::os::fd::AsFd + Copy, P: rustix::path::Arg + Copy>(
-    old_dir: D,
-    old: P,
-    new_dir: D,
-    new: P,
-) -> io::Result<()> {
-    match renameat_with(old_dir, old, new_dir, new, RenameFlags::NOREPLACE) {
-        Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOTSUP | rustix::io::Errno::NOSYS) => {
-            Ok(rustix::fs::renameat(old_dir, old, new_dir, new)?)
-        }
-        result => Ok(result?),
-    }
-}
-
-fn open_parent(root: &Path, name: &str) -> io::Result<(fs::File, std::ffi::OsString)> {
-    let mut directory = open_directory(root)?;
-    let mut parts = Path::new(name).components().peekable();
-    while let Some(Component::Normal(part)) = parts.next() {
-        if parts.peek().is_none() {
-            return Ok((directory, part.to_os_string()));
-        }
-        directory = fs::File::from(openat(
-            &directory,
-            part,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?);
-    }
-    Err(invalid("workspace parent missing"))
-}
-
-fn open_source(root: &fs::File, name: &str) -> io::Result<fs::File> {
-    let mut directory = root.try_clone()?;
-    let mut parts = Path::new(name).components().peekable();
-    while let Some(Component::Normal(name)) = parts.next() {
-        let flags = OFlags::RDONLY
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC
-            | if parts.peek().is_some() {
-                OFlags::DIRECTORY
-            } else {
-                OFlags::NONBLOCK
-            };
-        directory = fs::File::from(openat(&directory, name, flags, Mode::empty())?);
-    }
-    Ok(directory)
-}
-
-fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> io::Result<bool> {
-    Ok(before.is_file() && same_entry(before, after)?)
-}
-
-fn same_entry(before: &fs::Metadata, after: &fs::Metadata) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    Ok(before.file_type() == after.file_type()
-        && before.dev() == after.dev()
-        && before.ino() == after.ino()
-        && before.len() == after.len()
-        && before.modified()? == after.modified()?
-        && before.ctime() == after.ctime()
-        && before.ctime_nsec() == after.ctime_nsec()
-        && before.mode() == after.mode())
+    Directory::open(&crate::canonical(root)?)?.read(name)
 }
 
 const EXECUTABLE: u8 = 1;
@@ -922,45 +827,44 @@ fn visit(
     visit: Visit,
     mut read: impl FnMut(&str, &mut dyn Read, u8) -> io::Result<usize>,
 ) -> io::Result<()> {
-    let root = root.canonicalize()?;
-    let directory = open_directory(&root)?;
+    let root = crate::canonical(root)?;
+    let directory = Directory::open(&root)?;
     let mut observed = BTreeMap::new();
     let mut remaining = max_bytes;
     for name in paths {
         let path = checked_path(&root, name, visit != Visit::Contents)?;
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
+        let status = match FileStatus::at(&path) {
+            Ok(status) => status,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 observed.insert(name.clone(), None);
                 continue;
             }
             Err(error) => return Err(error),
         };
-        let changed = || raced(format!("source changed during snapshot: {name}"));
-        let count = if metadata.file_type().is_symlink() {
+        let raced = || raced(format!("source changed during snapshot: {name}"));
+        let count = if status.is_symlink() {
             if visit == Visit::Contents {
                 return Err(invalid("snapshot symlink rejected"));
             }
-            let (parent, leaf) = open_parent(&root, name)?;
-            let link = rustix::fs::readlinkat(&parent, leaf.as_os_str(), Vec::new())?;
-            let count = read(name, &mut link.as_bytes(), SYMLINK)?;
-            if !same_entry(&metadata, &fs::symlink_metadata(&path)?)? {
-                return Err(changed());
+            let (parent, leaf) = directory.parent(name)?;
+            let count = read(name, &mut parent.read_link(&leaf)?.as_slice(), SYMLINK)?;
+            if FileStatus::at(&path)? != status {
+                return Err(raced());
             }
             count
-        } else if metadata.is_file() {
-            let mut input = open_source(&directory, name)?;
-            if !same_file(&metadata, &input.metadata()?)? {
-                return Err(changed());
+        } else if status.is_file() {
+            let mut input = directory.read(name)?;
+            if FileStatus::of(&input)? != status {
+                return Err(raced());
             }
-            let hardlinked = metadata.nlink() != 1;
+            let hardlinked = status.links != 1;
             let identify = visit == Visit::Digest;
             if hardlinked && !identify {
                 return Err(hardlink(name));
             }
-            let kind = u8::from(metadata.permissions().mode() & 0o111 != 0) * EXECUTABLE;
-            let count = if hardlinked || (identify && metadata.len() > remaining as u64) {
-                read(name, &mut identity(&metadata).as_slice(), kind)?;
+            let kind = u8::from(status.executable()) * EXECUTABLE;
+            let count = if hardlinked || (identify && status.size() > remaining as u64) {
+                read(name, &mut identity(&status).as_slice(), kind)?;
                 0
             } else {
                 read(
@@ -969,14 +873,12 @@ fn visit(
                     kind,
                 )?
             };
-            if !same_file(&metadata, &input.metadata()?)?
-                || !same_file(&metadata, &fs::symlink_metadata(&path)?)?
-            {
-                return Err(changed());
+            if FileStatus::of(&input)? != status || FileStatus::at(&path)? != status {
+                return Err(raced());
             }
             count
         } else {
-            observed.insert(name.clone(), Some(metadata));
+            observed.insert(name.clone(), Some(status));
             continue;
         };
         let cost = count
@@ -987,12 +889,12 @@ fn visit(
             None if visit == Visit::Digest => 0,
             None => return Err(too_large()),
         };
-        observed.insert(name.clone(), Some(metadata));
+        observed.insert(name.clone(), Some(status));
     }
     for (name, before) in observed {
-        match (before, fs::symlink_metadata(root.join(&name))) {
+        match (before, FileStatus::at(&root.join(&name))) {
             (None, Err(error)) if error.kind() == io::ErrorKind::NotFound => (),
-            (Some(before), Ok(current)) if same_entry(&before, &current)? => (),
+            (Some(before), Ok(current)) if before == current => (),
             _ => return Err(raced("source tree changed during snapshot".into())),
         }
     }
@@ -1092,66 +994,35 @@ impl Snapshot {
                 return Err(invalid("snapshot file/directory collision"));
             }
         }
-        let parent = root
-            .parent()
-            .ok_or_else(|| invalid("missing snapshot parent"))?
-            .canonicalize()?;
-        let parent = open_directory(&parent)?;
+        let parent = crate::canonical(
+            root.parent()
+                .ok_or_else(|| invalid("missing snapshot parent"))?,
+        )?;
         let name = root
             .file_name()
             .ok_or_else(|| invalid("missing snapshot directory"))?;
-        mkdirat(&parent, name, Mode::from_raw_mode(0o700))?;
-        let directory = fs::File::from(openat(
-            &parent,
-            name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?);
+        let directory = Directory::open(&parent)?.create_directory(name)?;
         for (name, file) in &self.files {
-            let mut parent = directory.try_clone()?;
-            let mut parts = Path::new(name).components().peekable();
-            while let Some(Component::Normal(name)) = parts.next() {
-                if parts.peek().is_some() {
-                    match mkdirat(&parent, name, Mode::from_raw_mode(0o700)) {
-                        Ok(()) | Err(rustix::io::Errno::EXIST) => (),
-                        Err(error) => return Err(error.into()),
+            let (parents, leaf) = name.rsplit_once('/').unwrap_or(("", name));
+            let mut nested = None;
+            for part in parents.split('/').filter(|part| !part.is_empty()) {
+                let parent = nested.as_ref().unwrap_or(&directory);
+                nested = Some(match parent.create_directory(part.as_ref()) {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        parent.child(part.as_ref())?
                     }
-                    parent = fs::File::from(openat(
-                        &parent,
-                        name,
-                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                        Mode::empty(),
-                    )?);
-                } else if file.symlink {
-                    use std::os::unix::ffi::OsStrExt;
-                    rustix::fs::symlinkat(std::ffi::OsStr::from_bytes(&file.bytes), &parent, name)?;
-                } else {
-                    parent = fs::File::from(openat(
-                        &parent,
-                        name,
-                        OFlags::WRONLY
-                            | OFlags::CREATE
-                            | OFlags::EXCL
-                            | OFlags::NOFOLLOW
-                            | OFlags::CLOEXEC,
-                        Mode::from_raw_mode(0o600),
-                    )?);
-                }
+                    created => created?,
+                });
             }
+            let parent = nested.as_ref().unwrap_or(&directory);
             if file.symlink {
+                parent.symlink(&file.bytes, leaf.as_ref())?;
                 continue;
             }
-            let mut output = parent;
+            let mut output = parent.create(leaf.as_ref())?;
             output.write_all(&file.bytes)?;
             output.sync_all()?;
-            {
-                use std::os::unix::fs::PermissionsExt;
-                output.set_permissions(fs::Permissions::from_mode(if file.executable {
-                    0o755
-                } else {
-                    0o644
-                }))?;
-            }
+            Access::new_file(file.executable).apply(&output)?;
         }
         if Self::capture_tree(root, &self.files.keys().cloned().collect(), max_bytes)? != *self {
             return Err(invalid(
@@ -1212,7 +1083,7 @@ fn tracked_entries(
     root: &Path,
     approved_untracked: &BTreeSet<String>,
 ) -> io::Result<(BTreeSet<String>, BTreeMap<String, String>)> {
-    let output = git(root)
+    let output = git(root)?
         .args(["ls-files", "--cached", "--stage", "-z"])
         .output()?;
     if !output.status.success() {
@@ -1300,11 +1171,9 @@ fn tracked<T>(
     }
 }
 
-fn git(root: &Path) -> Command {
-    let mut command = Command::new("git");
+fn git(root: &Path) -> io::Result<Command> {
+    let mut command = crate::platform::system_command("git")?;
     command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args([
@@ -1314,10 +1183,11 @@ fn git(root: &Path) -> Command {
             "core.fsmonitor=false",
             "-c",
             "commit.gpgsign=false",
-            "-C",
         ])
+        .args(crate::platform::GIT_OPTIONS)
+        .arg("-C")
         .arg(root);
-    command
+    Ok(command)
 }
 
 pub fn create_worktree(
@@ -1326,7 +1196,7 @@ pub fn create_worktree(
     max_bytes: usize,
 ) -> io::Result<PathBuf> {
     fs::create_dir(directory)?;
-    let directory = directory.canonicalize()?;
+    let directory = crate::canonical(directory)?;
     let depot = directory.join("depot");
     snapshot.write_new(&depot, max_bytes)?;
     let worker = directory.join("worker");
@@ -1355,7 +1225,7 @@ pub fn create_worktree(
             "HEAD",
         ],
     ] {
-        let output = git(&depot).args(arguments).output()?;
+        let output = git(&depot)?.args(arguments).output()?;
         if !output.status.success() {
             return Err(invalid(
                 "isolated worktree preparation failed; retained depot for diagnosis",
@@ -1379,11 +1249,12 @@ pub fn cleanup_owned_directory(parent: &Path, directory: &Path) -> io::Result<()
     if !directory.exists() {
         return Ok(());
     }
-    let parent = parent.canonicalize()?;
-    let directory_parent = directory
-        .parent()
-        .ok_or_else(|| invalid("owned directory parent missing"))?
-        .canonicalize()?;
+    let parent = crate::canonical(parent)?;
+    let directory_parent = crate::canonical(
+        directory
+            .parent()
+            .ok_or_else(|| invalid("owned directory parent missing"))?,
+    )?;
     if directory_parent != parent
         || directory.file_name().is_none()
         || fs::symlink_metadata(directory)?.file_type().is_symlink()
@@ -1396,12 +1267,13 @@ pub fn cleanup_owned_directory(parent: &Path, directory: &Path) -> io::Result<()
 #[cfg(test)]
 mod transaction_tests {
     use super::*;
+    use crate::test_files::set_readable;
     use std::cell::Cell;
 
     #[test]
     fn workspaces_outside_git_are_scoped_unless_they_hold_home() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         assert!(!scoped_under(Path::new("/"), None));
         assert!(!scoped_under(&root, Some(&root)));
         assert!(!scoped_under(&root, Some(&root.join("me"))));
@@ -1413,7 +1285,7 @@ mod transaction_tests {
     #[test]
     fn waiting_callers_share_one_capture_and_a_later_caller_gets_a_new_one() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("a.txt"), "one\n").unwrap();
         let slot = CAPTURES
             .lock()
@@ -1422,12 +1294,13 @@ mod transaction_tests {
             .or_default()
             .clone();
         let running = slot.lock().unwrap();
-        let waiting: Vec<_> = (0..3)
-            .map(|_| {
-                let root = root.clone();
-                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
-            })
-            .collect();
+        let mut waiting = Vec::new();
+        for _ in 0..3 {
+            let root = root.clone();
+            waiting.push(std::thread::spawn(move || {
+                WorkspaceIndex::shared(&root).unwrap()
+            }));
+        }
         while std::sync::Arc::strong_count(&slot) < 5 {
             std::thread::yield_now();
         }
@@ -1449,7 +1322,7 @@ mod transaction_tests {
     #[test]
     fn workspace_index_rehashes_same_size_edits() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("a.txt"), "one\n").unwrap();
         let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
         fs::write(root.join("a.txt"), "two\n").unwrap();
@@ -1461,15 +1334,19 @@ mod transaction_tests {
     #[test]
     fn streamed_digest_matches_the_captured_snapshot_and_its_limit() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("a.txt"), "one\n").unwrap();
         fs::write(root.join("b.sh"), "two\n").unwrap();
-        fs::set_permissions(root.join("b.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        crate::test_files::set_mode(&root.join("b.sh"), 0o755);
         let paths = BTreeSet::from(["a.txt".into(), "b.sh".into(), "gone".into()]);
         let digest = Snapshot::digest(&root, &paths, 64).unwrap();
         assert_eq!(digest, Snapshot::capture(&root, &paths, 64).unwrap().hash());
-        fs::set_permissions(root.join("b.sh"), fs::Permissions::from_mode(0o644)).unwrap();
-        assert_ne!(Snapshot::digest(&root, &paths, 64).unwrap(), digest);
+        #[cfg(unix)]
+        {
+            crate::test_files::set_mode(&root.join("b.sh"), 0o644);
+            assert_ne!(Snapshot::digest(&root, &paths, 64).unwrap(), digest);
+        }
         assert_ne!(
             Snapshot::digest(&root, &paths, 1).unwrap(),
             Snapshot::digest(&root, &paths, 64).unwrap()
@@ -1479,7 +1356,7 @@ mod transaction_tests {
     #[test]
     fn workspace_index_follows_the_repository_ignore_rules() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         let names = [
             "build/x.rs",
             ".cache/note.md",
@@ -1508,18 +1385,13 @@ mod transaction_tests {
     #[test]
     fn workspace_index_skips_git_files_and_names_it_cannot_address() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::create_dir(root.join("sub")).unwrap();
-        for name in [
-            ".git",
-            "sub/.git",
-            "sub/.GIT",
-            "sub/.omd",
-            "sub/a\\b.txt",
-            "sub/a.txt",
-        ] {
+        for name in [".git", "sub/.git", "sub/.GIT", "sub/.omd", "sub/a.txt"] {
             fs::write(root.join(name), "gitdir: elsewhere\n").unwrap();
         }
+        #[cfg(unix)]
+        fs::write(root.join("sub/a\\b.txt"), "one\n").unwrap();
         #[cfg(target_os = "linux")]
         fs::write(
             root.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff.txt")),
@@ -1534,22 +1406,20 @@ mod transaction_tests {
     #[test]
     fn workspace_index_skips_unreadable_directories_without_reporting_deletions() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         for name in ["listed", "locked"] {
             fs::create_dir(root.join(name)).unwrap();
             fs::write(root.join(name).join("a.txt"), "one\n").unwrap();
         }
         fs::write(root.join("b.txt"), "one\n").unwrap();
-        let mode = |name: &str, mode| {
-            fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap()
-        };
         let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
         fs::write(root.join("b.txt"), "two\n").unwrap();
-        mode("listed", 0o400);
-        mode("locked", 0);
+        #[cfg(unix)]
+        crate::test_files::set_mode(&root.join("listed"), 0o400);
+        set_readable(&root.join("locked"), false);
         let after = WorkspaceIndex::capture(&root, 16, 1024);
-        mode("listed", 0o700);
-        mode("locked", 0o700);
+        set_readable(&root.join("listed"), true);
+        set_readable(&root.join("locked"), true);
         let after = after.unwrap();
         for changes in [before.changed(&after), after.changed(&before)] {
             let paths: Vec<_> = changes.into_iter().map(|change| change.path).collect();
@@ -1560,10 +1430,10 @@ mod transaction_tests {
     #[test]
     fn workspace_index_tracks_an_unreadable_file_by_identity() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         let path = root.join("locked.txt");
         fs::write(&path, "one\n").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).unwrap();
+        set_readable(&path, false);
         let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
         fs::write(&path, "longer\n").unwrap();
         let after = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
@@ -1573,7 +1443,7 @@ mod transaction_tests {
     #[test]
     fn hardlinked_files_are_tracked_by_identity_and_never_read() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("a.txt"), "one\n").unwrap();
         fs::hard_link(root.join("a.txt"), root.join("b.txt")).unwrap();
         let before = WorkspaceIndex::capture(&root, 16, 1024).unwrap();
@@ -1612,11 +1482,24 @@ mod transaction_tests {
     #[test]
     fn tracked_trees_keep_symlinks_and_submodules_and_digest_past_the_budget() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
-        let run = |args: &[&str]| assert!(git(&root).args(args).output().unwrap().status.success());
+        let root = crate::canonical(directory.path()).unwrap();
+        let run = |args: &[&str]| {
+            assert!(
+                git(&root)
+                    .unwrap()
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
         run(&["init", "-q"]);
         fs::write(root.join("AGENTS.md"), "rules\n").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+        #[cfg(windows)]
+        fs::write(root.join("CLAUDE.md"), "AGENTS.md").unwrap();
         fs::write(root.join("large"), vec![b'x'; 256]).unwrap();
         run(&["add", "."]);
         let submodule = |commit: &str| {
@@ -1634,12 +1517,14 @@ mod transaction_tests {
             snapshot.files.keys().collect::<Vec<_>>(),
             ["AGENTS.md", "CLAUDE.md", "large"]
         );
-        assert!(snapshot.files["CLAUDE.md"].symlink);
+        assert_eq!(snapshot.files["CLAUDE.md"].symlink, cfg!(unix));
         assert_eq!(snapshot.files["CLAUDE.md"].bytes, b"AGENTS.md");
         let link = BTreeSet::from(["CLAUDE.md".into()]);
-        assert!(Snapshot::capture(&root, &link, 1024).is_err());
+        assert_eq!(Snapshot::capture(&root, &link, 1024).is_err(), cfg!(unix));
         let output = tempfile::tempdir().unwrap();
         let worker = create_worktree(&snapshot, &output.path().join("agent"), 1024).unwrap();
+        assert_eq!(fs::read(worker.join("AGENTS.md")).unwrap(), b"rules\n");
+        #[cfg(unix)]
         assert_eq!(
             fs::read_link(worker.join("CLAUDE.md")).unwrap(),
             Path::new("AGENTS.md")
@@ -1661,7 +1546,7 @@ mod transaction_tests {
     #[test]
     fn transaction_renames_and_updates_exact_scope() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("old.ts"), "export const value = 1;\n").unwrap();
         fs::write(root.join("barrel.ts"), "export * from './old';\n").unwrap();
         let transaction = WorkspaceTransaction {
@@ -1707,7 +1592,7 @@ mod transaction_tests {
     #[test]
     fn transaction_rejects_stale_versions_without_writing() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("file.py"), "changed\n").unwrap();
         let transaction = WorkspaceTransaction {
             expected: BTreeMap::from([(
@@ -1734,7 +1619,7 @@ mod transaction_tests {
     #[test]
     fn transaction_rolls_back_after_cancellation() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("a.py"), "a\n").unwrap();
         fs::write(root.join("b.py"), "b\n").unwrap();
         let transaction = WorkspaceTransaction {
@@ -1773,9 +1658,9 @@ mod transaction_tests {
     #[test]
     fn transaction_rejects_symlinks_and_git_metadata() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("outside"), "safe").unwrap();
-        std::os::unix::fs::symlink(root.join("outside"), root.join("link")).unwrap();
+        crate::test_files::link_folder(&root.join("outside"), &root.join("link"));
         for name in ["link", ".git/config"] {
             let transaction = WorkspaceTransaction {
                 expected: BTreeMap::from([(name.into(), None)]),
@@ -1791,7 +1676,7 @@ mod transaction_tests {
     #[test]
     fn transaction_mixes_text_and_binary_writes_with_delete_and_backup() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
         fs::write(root.join("keep.txt"), "keep\n").unwrap();
         fs::write(root.join("drop.txt"), "drop\n").unwrap();
         let (size, mtime_ms) = stat_fingerprint(&root, "drop.txt").unwrap().unwrap();
@@ -1865,5 +1750,61 @@ mod transaction_tests {
         };
         assert!(missing_sink.apply(&root, || true).is_err());
         assert!(root.join("keep.txt").exists());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// `where` fails when it can't find its arguments, so a hook that is a copy of it fails the command that ran it.
+    #[test]
+    fn windows_host_git_ignores_planted_hooks() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = crate::canonical(directory.path()).unwrap();
+        let run =
+            |command: &mut Command| command.stdin(std::process::Stdio::null()).output().unwrap();
+        for arguments in [
+            vec!["init", "--quiet", "--initial-branch=main"],
+            vec![
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@localhost",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        ] {
+            let output = run(git(&root).unwrap().args(arguments));
+            assert!(output.status.success(), "{output:?}");
+        }
+        let hook =
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+        let nul = PathBuf::from(format!(r"\\?\{}\NUL", root.display()));
+        for folder in [root.join(".git/hooks"), nul, root.join("dev/null")] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::copy(&hook, folder.join("post-checkout.exe")).unwrap();
+        }
+        let switch = |setting: Option<&str>| {
+            let mut command = git(&root).unwrap();
+            if let Some(setting) = setting {
+                command.args(["-c", setting]);
+            }
+            run(command.args(["checkout", "--quiet", "--detach"]))
+                .status
+                .success()
+        };
+        assert!(
+            !switch(Some("core.hooksPath=.git/hooks")),
+            "the planted hook never runs"
+        );
+        assert!(
+            !switch(Some("core.hooksPath=NUL")),
+            "the hook in the folder named NUL never runs"
+        );
+        assert!(switch(None), "a planted hook ran");
     }
 }

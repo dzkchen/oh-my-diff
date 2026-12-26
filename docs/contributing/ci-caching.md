@@ -21,6 +21,9 @@ a fresh run. Existing green runs from before this mechanism do not have markers 
 `macos-15` runner and workflow configuration are part of the key; hosted runner image updates are not pinned.
 This reuse does not qualify release artifacts or replace nightly tests.
 
+The Windows job has the same kind of marker under its own `windows-success` key, so a pass on one system never stands
+in for the other.
+
 ## Download caches
 
 PR, main-branch, nightly and release jobs share Cargo download and V8 cache keys.
@@ -32,6 +35,8 @@ PR, main-branch, nightly and release jobs share Cargo download and V8 cache keys
   verifies cached files against the pinned checksum before reuse.
 - Only nightly and release jobs save these download caches; PR and main-branch checks restore them.
 - PR and main-branch jobs never save the mise cache (`cache_save: false`).
+- No nightly job runs on Windows yet, so the Windows job keeps its own `windows-cargo` and `windows-sccache` keys. It
+  saves the downloads only on `main`.
 
 ## Compile cache
 

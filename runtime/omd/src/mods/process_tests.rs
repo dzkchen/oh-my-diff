@@ -1,20 +1,24 @@
 use super::WARM;
 use super::evaluate_warm;
-use super::sandboxed;
 use serde_json::json;
 #[cfg(target_os = "macos")]
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Stdio;
 use std::time::Duration;
 
 const BUDGET: Duration = Duration::from_secs(2);
 use super::exclusive_pools;
 
+#[cfg(unix)]
+fn file(pipe: std::io::PipeReader) -> std::fs::File {
+    std::os::fd::OwnedFd::from(pipe).into()
+}
+
+#[cfg(unix)]
 #[test]
 fn teardown_joins_both_readers_with_writers_still_open() {
     use std::io::Write;
-    use std::os::fd::OwnedFd;
-    use std::os::unix::net::UnixStream;
     use std::sync::mpsc;
 
     for (completed, hold_stdout, hold_stderr) in [
@@ -24,14 +28,9 @@ fn teardown_joins_both_readers_with_writers_still_open() {
     ] {
         let (stdout, mut stdout_writer) = std::io::pipe().unwrap();
         let (stderr, mut stderr_writer) = std::io::pipe().unwrap();
-        let (wake, shutdown) = UnixStream::pair().unwrap();
-        let duplicate_shutdown = shutdown.try_clone().unwrap();
-        let output = super::RunnerOutput::new(
-            OwnedFd::from(stdout).into(),
-            OwnedFd::from(stderr).into(),
-            wake,
-            shutdown,
-        );
+        let interrupt = super::Interrupt::new().unwrap();
+        let duplicate_shutdown = interrupt.shutdown.try_clone().unwrap();
+        let output = super::RunnerOutput::new(file(stdout), file(stderr), interrupt);
         if completed {
             stdout_writer.write_all(b"result\n").unwrap();
             assert_eq!(output.lines.recv_timeout(BUDGET).unwrap(), b"result\n");
@@ -59,7 +58,7 @@ fn concurrent_inspections_keep_admitted_runners_for_the_first_callback() {
     use crate::ModStore;
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let ids = ["first", "second", "third", "fourth", "rejected"];
     for id in ids {
@@ -217,7 +216,7 @@ fn crypto_package_reuses_its_runner_and_forgets_keys_between_callbacks() {
     use crate::ModStore;
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let path = root.join("keys");
     std::fs::create_dir(&path).unwrap();
     std::fs::write(
@@ -324,8 +323,7 @@ fn watchdog_kill(key: &str) {
         .child
         .id();
     let mut tracked = super::TRACKED.lock().unwrap();
-    // SAFETY: the pooled runner is an unreaped child of this process.
-    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    super::terminate(pid);
     tracked.get_mut(&pid).unwrap().0 = true;
     drop(tracked);
     std::thread::sleep(Duration::from_millis(100));
@@ -503,6 +501,44 @@ fn a_host_call_batch_is_one_exchange_answered_in_order() {
     assert_eq!(reply["calls"].as_array().map(Vec::len), Some(3));
 }
 
+#[cfg(windows)]
+#[test]
+fn runner_over_memory_limit_reports_out_of_memory() {
+    let _pools = exclusive_pools();
+    for fill in [
+        "for (let i = 0; i < 700; i++) kept.push(new Uint8Array(1 << 20).fill(1));",
+        "for (let i = 0; i < 2048; i++) { try { kept.push(new Uint8Array(1 << 20).fill(1)); } catch {} }",
+        "for (;;) kept.push({ index: kept.length, text: String(kept.length) });",
+    ] {
+        let request = json!({"source":format!("export default api => api.command('fill', () => {{ const kept = []; {fill} return kept.length; }});"),
+            "filename":"/fixture/memory/index.ts", "api":crate::MOD_API_VERSION, "capabilities":["commands"],
+            "surface":{"events":{},"replacements":[],"middleware":[],"state":"store","contracts":"contracts"},
+            "state":null,"settings":{},"event":"command","name":"fill","reuse":false,"hook_budget_ms":10_000,"payload":null});
+        let error = super::evaluate(
+            &request,
+            None,
+            Duration::from_secs(10),
+            &|| true,
+            &mut |_| unreachable!(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("mod_out_of_memory:"), "{fill}: {error}");
+        let error = evaluate_warm(
+            fill,
+            &request,
+            None,
+            Duration::from_secs(10),
+            &|| true,
+            super::Retention::Callback(&|_| true),
+            &mut |_| unreachable!(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("mod_out_of_memory:"), "{fill}: {error}");
+    }
+}
+
 #[test]
 fn array_buffers_past_the_memory_limit_kill_the_runner_with_a_memory_failure() {
     let _pools = exclusive_pools();
@@ -637,7 +673,7 @@ fn os_sandbox_denies_host_files_network_and_children() {
         .arg("30")
         .spawn()
         .unwrap();
-    let mut command = sandboxed(&super::runner_path().unwrap()).unwrap();
+    let mut command = crate::platform::confined(&super::runner_path().unwrap()).unwrap();
     let output = command
         .env(
             "OMD_RUNNER_PROBE",
@@ -695,7 +731,7 @@ fn os_sandbox_denies_host_files_network_and_children() {
             .unwrap();
         String::from_utf8_lossy(&result.stdout).into_owned()
     };
-    let output = probe(sandboxed(Path::new("/bin/bash")).unwrap());
+    let output = probe(crate::platform::confined(Path::new("/bin/bash")).unwrap());
     let denied = format!("{}: Operation not permitted", secret.display());
     assert!(output.starts_with("started\n"), "{output}");
     assert_eq!(output.matches(&denied).count(), 2, "{output}");
@@ -713,4 +749,38 @@ fn os_sandbox_denies_host_files_network_and_children() {
         probe(std::process::Command::new("/bin/bash")),
         "started\nread=allowed\nwrite=allowed\nnetwork=allowed\nchild=allowed\n"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn an_idle_runner_over_the_limit_is_stopped() {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .env_clear()
+        .env("SystemRoot", std::env::var("SystemRoot").unwrap())
+        .env("OMD_TEST_GROW", "1")
+        .args(["--exact", "--nocapture", "mods::process::tests::grow_role"]);
+    let mut child = crate::platform::spawn_child(&command, true, false).unwrap();
+    super::track(&child);
+    drop(super::InFlight::enter());
+    std::thread::sleep(Duration::from_millis(200));
+    drop(child.stdin.take());
+    let started = std::time::Instant::now();
+    while !super::exited(&mut child) {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(super::untrack(child.id()));
+}
+
+/// Runs only as the child process of the test above.
+#[cfg(windows)]
+#[test]
+fn grow_role() {
+    if std::env::var_os("OMD_TEST_GROW").is_some() {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        let grown = vec![1_u8; 600 << 20];
+        std::thread::sleep(Duration::from_secs(20));
+        drop(grown);
+    }
 }

@@ -27,7 +27,11 @@ fn local_context(
     let mut context = FileSystemSandboxContext::from_permission_profile(profile, cwd);
     context.user_home_dir = PathUri::from_host_native_path("~").ok();
     context.temporary_directories = Some(
-        match std::env::var_os("TMPDIR").filter(|path| !path.is_empty()) {
+        match codex_omd::TEMPORARY_NAMES
+            .iter()
+            .filter_map(std::env::var_os)
+            .find(|path| !path.is_empty())
+        {
             Some(path) => vec![PathUri::from(
                 AbsolutePathBuf::from_absolute_path(PathBuf::from(path))
                     .map_err(|e| e.to_string())?,
@@ -163,13 +167,13 @@ impl WorkspaceAuthority {
         let Some(name) = path
             .strip_prefix(&self.repository)
             .ok()
-            .and_then(std::path::Path::to_str)
+            .and_then(codex_omd::portable)
         else {
             return false;
         };
         if !name.is_empty() {
             return self
-                .paths(&[name.to_owned()], write, codex_omd::workspace_path)
+                .paths(&[name], write, codex_omd::workspace_path)
                 .is_ok();
         }
         let Ok(absolute) = AbsolutePathBuf::from_absolute_path_checked(&self.repository) else {
@@ -598,7 +602,7 @@ mod tests {
     fn local_snapshot_authority_keeps_temporary_metadata_and_read_denials() {
         use codex_protocol::permissions::FileSystemSpecialPath;
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let absolute = AbsolutePathBuf::from_absolute_path_checked(&root).unwrap();
         let cwd = PathUri::from_abs_path(&absolute);
         let policy = FileSystemSandboxPolicy::restricted(vec![
@@ -662,7 +666,7 @@ mod tests {
     #[test]
     fn workspace_read_and_transaction_obey_effective_permissions() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         std::fs::write(root.join("a.py"), "old\n").unwrap();
         let read_only = authority(root.clone(), FileSystemAccessMode::Read);
         let read = read_only
@@ -689,7 +693,7 @@ mod tests {
     #[test]
     fn workspace_paths_reject_escape_and_metadata() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         let authority = authority(root, FileSystemAccessMode::Write);
         for path in ["../outside", ".git/config"] {
             assert!(
@@ -703,7 +707,7 @@ mod tests {
     #[test]
     fn write_observation_hides_denied_paths() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         let root_uri =
             PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path_checked(&root).unwrap());
         let secret_uri = PathUri::from_abs_path(
@@ -745,7 +749,7 @@ mod tests {
     #[test]
     fn pre_rename_process_calls_obey_the_normal_dispatch_gates() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         std::fs::write(root.join("a.py"), "x\n").unwrap();
         let authority = authority(root, FileSystemAccessMode::Write);
         let processes = crate::managed_process::ManagedProcesses::default();
@@ -783,11 +787,21 @@ mod tests {
             "exec_environment_undeclared"
         );
         assert_eq!(
-            call("process.which", json!({"names":["sh"]}), true).unwrap_err(),
+            call(
+                "process.which",
+                json!({"names":[crate::test_programs::PROGRAM]}),
+                true
+            )
+            .unwrap_err(),
             "contract_restricted"
         );
         assert!(
-            call("process.which", json!({"names":["sh"]}), false).unwrap()["found"][0]["path"]
+            call(
+                "process.which",
+                json!({"names":[crate::test_programs::PROGRAM]}),
+                false
+            )
+            .unwrap()["found"][0]["path"]
                 .is_string()
         );
         assert_eq!(
@@ -807,7 +821,7 @@ mod tests {
     #[test]
     fn pre_rename_plan_applies_companion_write_and_move() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         std::fs::write(root.join("old.ts"), "export const value = 1;\n").unwrap();
         std::fs::write(root.join("index.ts"), "export * from './old';\n").unwrap();
         let authority = authority(root.clone(), FileSystemAccessMode::Write);
@@ -843,9 +857,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, expect(clippy::redundant_clone))]
     fn workspace_identity_is_absent_only_without_permissions() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         assert!(
             std::process::Command::new("git")
                 .args(["init", "--quiet"])
@@ -855,12 +870,14 @@ mod tests {
                 .success()
         );
         std::fs::write(root.join("a.py"), "source\n").unwrap();
+        #[cfg_attr(windows, expect(unused_mut))]
         let mut approved = BTreeSet::from(["a.py".to_owned()]);
         let readable = authority(root.clone(), FileSystemAccessMode::Read);
         let full = readable.identity(&approved, 1024).unwrap();
         assert!(full.is_some());
         let past_limit = readable.identity(&approved, 4).unwrap();
         assert!(past_limit.is_some() && past_limit != full);
+        #[cfg(unix)]
         let chmod = |mode| {
             std::fs::set_permissions(
                 root.join("a.py"),
@@ -868,15 +885,19 @@ mod tests {
             )
             .unwrap()
         };
+        #[cfg(unix)]
         chmod(0o000);
         assert_eq!(
             authority(root.clone(), FileSystemAccessMode::Deny).identity(&approved, 1024),
             Ok(None)
         );
-        chmod(0o644);
-        std::os::unix::fs::symlink("a.py", root.join("link")).unwrap();
-        approved.insert("link".to_owned());
-        let linked = readable.identity(&approved, 1024).unwrap();
-        assert!(linked.is_some() && linked != full);
+        #[cfg(unix)]
+        {
+            chmod(0o644);
+            std::os::unix::fs::symlink("a.py", root.join("link")).unwrap();
+            approved.insert("link".to_owned());
+            let linked = readable.identity(&approved, 1024).unwrap();
+            assert!(linked.is_some() && linked != full);
+        }
     }
 }

@@ -42,7 +42,7 @@ def related_tests(root, path):
         used = re.compile(rf"^\s*(?:import|from) .*\b{path.stem}\b|{re.escape(path.name)}\b", re.M)
     if used:
         related.update(test for test in (root / "tests").iterdir()
-                       if (test.name.endswith(NODE_TESTS) or test.match("test_*.py")) and used.search(test.read_text()))
+                       if (test.name.endswith(NODE_TESTS) or test.match("test_*.py")) and used.search(test.read_text(encoding="utf-8")))
     return {test.relative_to(root).as_posix() for test in related}
 
 
@@ -62,7 +62,8 @@ def checks(root, ancestor, paths):
             [sys.executable, "-m", "scripts.mods_lock"],
             [sys.executable, "-m", "scripts.plugin_lock"],
         ]
-    optional = json.loads((root / "tests/suites.json").read_text())["optional"]
+    suites = json.loads((root / "tests/suites.json").read_text())
+    optional = suites["optional"] | (suites.get("windows", {}) if sys.platform == "win32" else {})
     candidates = sorted({*paths, *(test for path in paths for test in related_tests(root, path))})
     python_tests = [path[:-3].replace("/", ".") for path in candidates
                     if path.startswith("tests/test_") and path.endswith(".py")

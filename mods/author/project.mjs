@@ -13,6 +13,12 @@ export function fail(message) {
   throw new Error(message);
 }
 
+/** What starts pnpm: on Windows it is a script, which only `cmd` can run. Neither is looked for in the project. */
+export function pnpm(args, env = process.env) {
+  if (process.platform !== 'win32') return ['pnpm', args, env];
+  return [process.env.ComSpec ?? 'C:/Windows/System32/cmd.exe', ['/d', '/c', 'pnpm', ...args], { ...env, NoDefaultCurrentDirectoryInExePath: '1' }];
+}
+
 export function command(program, args, options = {}) {
   const result = spawnSync(program, args, { cwd: options.cwd, env: options.env, encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit' });
   if (result.error && 'code' in result.error && result.error.code === 'ENOENT') fail(`${program} was not found on PATH; ${program === engine ? 'reinstall Oh My Diff or set OMD_MOD_BIN to the omd-mod binary' : 'install it first'}`);
@@ -81,12 +87,16 @@ export function checkProject(directory) {
   const sources = jsxSources(directory);
   checkSyntax(directory, sources);
   const inspected = engineJson(['inspect', directory]);
+  const tsc = config => {
+    const [program, args, env] = pnpm(['exec', 'tsc', '-p', config]);
+    command(program, args, { cwd: directory, env });
+  };
   if (!existsSync(join(directory, 'node_modules/.bin/tsc'))) {
     process.stderr.write('Syntax checked; add TypeScript for type checking: pnpm add -D typescript@5.9.3\n');
     return inspected;
   }
   if (!sources.length) {
-    command('pnpm', ['exec', 'tsc', '-p', 'tsconfig.json'], { cwd: directory });
+    tsc('tsconfig.json');
     return inspected;
   }
   const ts = typescript(directory);
@@ -96,7 +106,7 @@ export function checkProject(directory) {
   const jsxConfig = join(directory, `tsconfig.omd-jsx-${process.pid}-${Date.now().toString(36)}.json`);
   writeFileSync(jsxConfig, JSON.stringify({ extends: './tsconfig.json', include: ['.omd/*.d.ts'], files }), { flag: 'wx' });
   try {
-    command('pnpm', ['exec', 'tsc', '-p', basename(jsxConfig)], { cwd: directory });
+    tsc(basename(jsxConfig));
   } finally {
     rmSync(jsxConfig, { force: true });
   }

@@ -212,10 +212,7 @@ impl Mods {
         let this = selected.unwrap_or(self);
         let mut denied = Vec::new();
         for path in this.host.protected_paths() {
-            if path
-                .canonicalize()
-                .map_err(|_| "protected_path_unavailable")?
-                != path
+            if codex_omd::canonical(&path).map_err(|_| "protected_path_unavailable")? != path
                 || codex_omd::inside_repository(&path, &this.host.repository)
             {
                 return Err("protected_mod_path_must_be_canonical_and_external".into());
@@ -361,7 +358,7 @@ impl Mods {
         if cwd == self.host.repository {
             return Some(self.host.clone());
         }
-        let cwd = cwd.canonicalize().ok()?;
+        let cwd = codex_omd::canonical(cwd).ok()?;
         let mut worktrees = self.worktrees.lock().ok()?;
         if let Some(host) = worktrees.get(&cwd) {
             return Some(host.clone());
@@ -996,7 +993,7 @@ impl Core {
             }
             self.event(
                 "workspace_change",
-                json!({"repository":lead.host.repository,"source":source,"call_id":call_id,
+                json!({"repository":codex_omd::slashed(&lead.host.repository),"source":source,"call_id":call_id,
                     "changes":changes,"status":status,"reason":reason}),
                 (lead.owner == "lead").then_some(lead),
             )
@@ -1469,9 +1466,9 @@ fn settings_view(config: &Config) -> Value {
     let roots = config
         .workspace_roots
         .iter()
-        .map(|root| root.display().to_string())
+        .map(|root| codex_omd::slashed(root.as_path()).display().to_string())
         .collect::<std::collections::BTreeSet<_>>();
-    json!({"cwd": config.cwd.display().to_string(), "roots": roots, "model": config.model,
+    json!({"cwd": codex_omd::slashed(config.cwd.as_path()).display().to_string(), "roots": roots, "model": config.model,
         "effort": config.model_reasoning_effort, "provider": config.model_provider_id})
 }
 

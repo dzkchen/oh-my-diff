@@ -123,6 +123,9 @@ class PullRequestChecks(unittest.TestCase):
                 return output.read_text()
 
             initial = fingerprint()
+            keys = dict(line.split("=", 1) for line in initial.splitlines())
+            self.assertEqual(set(keys), {"key", "windows-key"})
+            self.assertNotEqual(keys["key"], keys["windows-key"])
             for name in ("README.md", "mods/first-party/example/index.ts", "tests/test_example.py",
                          "runtime/mods.lock.json", "runtime/plugins.lock.json", "runtime/release.lock.json"):
                 path = root / name
@@ -403,7 +406,7 @@ class DeveloperBuilds(unittest.TestCase):
             for name in ("../outside", "a/b", ".", ""):
                 with self.subTest(name=name), self.assertRaises(SystemExit):
                     build.clean(argparse.Namespace(names=[name]))
-            (build.work_dir("first") / "target").symlink_to(build.work_dir("second") / "target")
+            build.link_directory(build.work_dir("first") / "target", build.work_dir("second") / "target")
             with self.assertRaises(SystemExit):
                 build.clean(argparse.Namespace(names=["second", "first"]))
             self.assertTrue((build.work_dir("second") / "target/keep").is_file())

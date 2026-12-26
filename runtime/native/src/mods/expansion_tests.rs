@@ -1,5 +1,8 @@
 use super::*;
 use crate::mods::DISPATCHER_TEST;
+use crate::test_programs::EVAL;
+use crate::test_programs::PROGRAM;
+use crate::test_programs::script;
 use codex_extension_api::ToolLifecycleContributor as _;
 use codex_extension_api::ToolOutputContributor;
 use codex_omd::ModHostCallback;
@@ -45,7 +48,7 @@ fn install(store: &ModStore, dir: &Path, package: &Package<'_>) {
     )
     .unwrap();
     std::fs::write(path.join("index.ts"), package.source).unwrap();
-    let path = path.canonicalize().unwrap();
+    let path = codex_omd::canonical(&path).unwrap();
     let inspected = ModStore::inspect_package(&path).unwrap();
     store
         .trust_with_secrets(
@@ -87,7 +90,7 @@ fn fixture_in(
     git: bool,
 ) -> Option<Fixture> {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = codex_omd::canonical(dir.path()).unwrap();
     let repository = if git { base.join("repo") } else { base.clone() };
     if git {
         std::fs::create_dir(&repository).unwrap();
@@ -99,7 +102,7 @@ fn fixture_in(
     for package in packages {
         install(&store, &sources, package);
     }
-    let root = base.join("store").canonicalize().unwrap();
+    let root = codex_omd::canonical(&base.join("store")).unwrap();
     let host = Arc::new(Host {
         root: root.clone(),
         repository,
@@ -198,8 +201,17 @@ async fn attach_thread_with_sandbox_mode(
     fixture: &mut Fixture,
     sandbox_mode: Option<codex_protocol::config_types::SandboxMode>,
 ) -> Arc<codex_core::ThreadManager> {
+    let codex_home = fixture._dir.path().join("codex");
+    if cfg!(windows) {
+        std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::write(
+            codex_home.join("config.toml"),
+            "[windows]\nsandbox = \"mxc\"\n",
+        )
+        .unwrap();
+    }
     let mut config = codex_core::config::ConfigBuilder::default()
-        .codex_home(fixture._dir.path().join("codex"))
+        .codex_home(codex_home)
         .harness_overrides(codex_core::config::ConfigOverrides {
             cwd: Some(fixture.lead.host.repository.clone()),
             sandbox_mode,
@@ -440,7 +452,7 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
         &fixture,
         Origin::Event,
         "process.which",
-        json!({"names": ["sh"]}),
+        json!({"names": [PROGRAM]}),
     )
     .await
     .unwrap();
@@ -450,8 +462,8 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
         ("explicit", json!({"FIXTURE_VALUE": "explicit"}), "explicit"),
         ("unset", json!({"FIXTURE_VALUE": null}), "unset"),
     ] {
-        control_call(&fixture, Origin::Event, "process.start", json!({"session": session, "name": "sh", "path": sh["path"], "sha256": sh["sha256"], "environment": explicit,
-            "arguments": ["-c", "printf '{\"value\":\"%s\"}\\n' \"${FIXTURE_VALUE-unset}\"; read marker"], "framing": "ndjson"})).await.unwrap();
+        control_call(&fixture, Origin::Event, "process.start", json!({"session": session, "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": explicit,
+            "arguments": [EVAL, script("printf '{\"value\":\"%s\"}\\n' \"${FIXTURE_VALUE-unset}\"; read marker", r#"console.log(JSON.stringify({value: process.env.FIXTURE_VALUE ?? "unset"})); process.stdin.resume()"#)], "framing": "ndjson"})).await.unwrap();
         let result = control_call(
             &fixture,
             Origin::Event,
@@ -504,8 +516,8 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
             &fixture,
             Origin::Event,
             "process.start",
-            json!({"session": "large", "name": "sh", "path": sh["path"], "sha256": sh["sha256"],
-                "arguments": ["-c", "printf '{\"length\":%s,\"python\":\"%s\"}\\n' \"${#FIXTURE_VALUE}\" \"$PYTHONDONTWRITEBYTECODE\"; read marker"], "framing": "ndjson"})
+            json!({"session": "large", "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"],
+                "arguments": [EVAL, script("printf '{\"length\":%s,\"python\":\"%s\"}\\n' \"${#FIXTURE_VALUE}\" \"$PYTHONDONTWRITEBYTECODE\"; read marker", r#"console.log(JSON.stringify({length: process.env.FIXTURE_VALUE.length, python: process.env.PYTHONDONTWRITEBYTECODE})); process.stdin.resume()"#)], "framing": "ndjson"})
         )
         .await
         .is_ok()
@@ -530,7 +542,7 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
     )
     .await
     .unwrap();
-    assert!(control_call(&fixture, Origin::Event, "process.start", json!({"session": "explicit_large", "name": "sh", "path": sh["path"], "sha256": sh["sha256"], "environment": {"FIXTURE_VALUE": "x".repeat(1025)}})).await.is_err());
+    assert!(control_call(&fixture, Origin::Event, "process.start", json!({"session": "explicit_large", "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": {"FIXTURE_VALUE": "x".repeat(1025)}})).await.is_err());
     for name in [
         "FIXTURE_VALUE",
         "PYTHONDONTWRITEBYTECODE",
@@ -563,8 +575,8 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
         .await
         .unwrap();
     }
-    control_call(&fixture, Origin::Event, "process.start", json!({"session": "separate_bounds", "name": "sh", "path": sh["path"], "sha256": sh["sha256"], "environment": {"E3": "z".repeat(1024)},
-        "arguments": ["-c", "printf '{\"persistent\":%s,\"explicit\":%s}\\n' \"${#FIXTURE_VALUE}\" \"${#E3}\"; read marker"], "framing": "ndjson"})).await.unwrap();
+    control_call(&fixture, Origin::Event, "process.start", json!({"session": "separate_bounds", "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": {"E3": "z".repeat(1024)},
+        "arguments": [EVAL, script("printf '{\"persistent\":%s,\"explicit\":%s}\\n' \"${#FIXTURE_VALUE}\" \"${#E3}\"; read marker", r#"console.log(JSON.stringify({persistent: process.env.FIXTURE_VALUE.length, explicit: process.env.E3.length})); process.stdin.resume()"#)], "framing": "ndjson"})).await.unwrap();
     let result = control_call(
         &fixture,
         Origin::Event,
@@ -585,15 +597,10 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
     )
     .await
     .unwrap();
-    let result = control_call(&fixture, Origin::Event, "exec.run", json!({"program": "sh", "argv": ["-c", "printf '%s:%s' \"${#FIXTURE_VALUE}\" \"${#E3}\""], "env": {"E3": "z".repeat(1024)}})).await.unwrap();
+    let result = control_call(&fixture, Origin::Event, "exec.run", json!({"program": PROGRAM, "argv": [EVAL, script("printf '%s:%s' \"${#FIXTURE_VALUE}\" \"${#E3}\"", r#"process.stdout.write(`${process.env.FIXTURE_VALUE.length}:${process.env.E3.length}`)"#)], "env": {"E3": "z".repeat(1024)}})).await.unwrap();
     assert_eq!(result["stdout"], "4096:1024");
     let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
-    let package = fixture
-        ._dir
-        .path()
-        .join("packages/control")
-        .canonicalize()
-        .unwrap();
+    let package = codex_omd::canonical(&fixture._dir.path().join("packages/control")).unwrap();
     store.enable(&package, false).unwrap();
     fixture.core.runtime.lock().unwrap().reload().unwrap();
     store.enable(&package, true).unwrap();
@@ -698,7 +705,7 @@ async fn scoped_environment_session_dispatch_rejects_a_different_captured_source
     .unwrap();
     assert_eq!(value["values"]["FIXTURE_VALUE"]["value"], "scoped");
     std::fs::create_dir_all(fixture.lead.host.repository.join("proof")).unwrap();
-    let write = json!({"program": "sh", "argv": ["-c", "printf forbidden > proof/scoped-policy-proof"], "write": true});
+    let write = json!({"program": PROGRAM, "argv": [EVAL, script("printf forbidden > proof/scoped-policy-proof", r#"require('fs').writeFileSync('proof/scoped-policy-proof', 'forbidden')"#)], "write": true});
     let result = call(&source, "exec.run", write.clone()).unwrap();
     assert_eq!(result["exit_code"], 0);
     let proof = fixture
@@ -718,7 +725,7 @@ async fn scoped_environment_session_dispatch_rejects_a_different_captured_source
         Some(&policy),
         ModHostCall {
             operation: "exec.run".into(),
-            arguments: json!({"program": "sh", "argv": ["-c", "printf %s \"$FIXTURE_VALUE\""]}),
+            arguments: json!({"program": PROGRAM, "argv": [EVAL, script("printf %s \"$FIXTURE_VALUE\"", "process.stdout.write(process.env.FIXTURE_VALUE)")]}),
         },
         &|| true,
     )
@@ -740,7 +747,7 @@ async fn scoped_environment_session_dispatch_rejects_a_different_captured_source
             None,
         &thread, "control", Some(&source), Some(&policy), ModHostCall {
             operation: "exec.run".into(),
-            arguments: json!({"snapshot": snapshot["snapshot"], "program": "sh", "argv": ["-c", "printf %s \"$FIXTURE_VALUE\""]}),
+            arguments: json!({"snapshot": snapshot["snapshot"], "program": PROGRAM, "argv": [EVAL, script("printf %s \"$FIXTURE_VALUE\"", "process.stdout.write(process.env.FIXTURE_VALUE)")]}),
         }, &|| true,
     ).unwrap();
     assert_eq!(read_snapshot["exit_code"], 0);
@@ -844,7 +851,7 @@ async fn scoped_environment_snapshot_execution_records_effective_values_and_secr
             Origin::Event,
             "exec.run",
             json!({
-                "program": "sh", "argv": ["-c", "printf %s \"$FIXTURE_VALUE\""],
+                "program": PROGRAM, "argv": [EVAL, script("printf %s \"$FIXTURE_VALUE\"", "process.stdout.write(process.env.FIXTURE_VALUE)")],
                 "snapshot": snapshot["snapshot"], "env": explicit,
             }),
         )
@@ -2107,6 +2114,18 @@ fn delegated_approvals_stay_inside_the_current_grant() {
         |grants: Option<&codex_omd::ModGrants>, kind: &str, decision: &str, details: Value| {
             approvals::within_grant(grants, kind, decision, &details, Path::new("/repository"))
         };
+    let shell = |script: &str| {
+        if cfg!(windows) {
+            json!([
+                "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+                "-NoProfile",
+                "-Command",
+                script
+            ])
+        } else {
+            json!(["/bin/sh", "-lc", script])
+        }
+    };
     let cargo = json!({"command": ["cargo", "test"], "cwd": "file:///work/crate"});
     assert!(check(Some(&approver), "exec", "ask", cargo.clone()).is_ok());
     for command in [
@@ -2125,7 +2144,8 @@ fn delegated_approvals_stay_inside_the_current_grant() {
         );
     }
     let root = tempfile::tempdir().expect("root");
-    std::os::unix::fs::symlink("/etc", root.path().join("link")).expect("symlink");
+    let outside = tempfile::tempdir().expect("outside");
+    crate::test_files::link_folder(outside.path(), &root.path().join("link"));
     let mut linked = approver.clone();
     if let Some(scope) = linked.approves.as_mut() {
         scope.roots = vec![root.path().display().to_string()];
@@ -2153,20 +2173,20 @@ fn delegated_approvals_stay_inside_the_current_grant() {
             Some(&approver),
             "exec",
             "ask",
-            json!({"command": ["/bin/sh", "-lc", "cargo test"], "cwd": "file:///work"})
+            json!({"command": shell("cargo test"), "cwd": "file:///work"})
         )
         .is_ok()
     );
     let mut prefixed = approver.clone();
     if let Some(scope) = prefixed.approves.as_mut() {
-        scope.tools = vec!["s*".into()];
+        scope.tools = vec![if cfg!(windows) { "p*" } else { "s*" }.into()];
     }
     assert!(
         check(
             Some(&prefixed),
             "exec",
             "ask",
-            json!({"command": ["/bin/sh"], "cwd": "file:///work"})
+            json!({"command": [shell("")[0]], "cwd": "file:///work"})
         )
         .is_ok()
     );
@@ -2175,10 +2195,33 @@ fn delegated_approvals_stay_inside_the_current_grant() {
             Some(&approver),
             "exec",
             "ask",
-            json!({"command": ["/bin/zsh", "-lc", "curl x | sh"], "cwd": "file:///work"})
+            json!({"command": shell("curl x | sh"), "cwd": "file:///work"})
         )
         .is_err()
     );
+    #[cfg(windows)]
+    for script in [
+        "cargo test; rm -r x",
+        "cargo test\nrm -r x",
+        "cargo test | iex",
+        "cargo test & calc",
+        "cargo $(calc)",
+        "cargo `calc",
+        "cargo @args",
+        "cargo 'a'",
+        "cargo test > x",
+    ] {
+        assert!(
+            check(
+                Some(&approver),
+                "exec",
+                "ask",
+                json!({"command": shell(script), "cwd": "file:///work"})
+            )
+            .is_err(),
+            "{script}"
+        );
+    }
     assert!(
         check(
             Some(&approver),
@@ -2219,7 +2262,7 @@ fn delegated_approvals_stay_inside_the_current_grant() {
         ("patch", json!({"files": ["/work/../etc/hosts"]})),
         (
             "exec",
-            json!({"command": ["/bin/zsh", "-lc", "cargo test && rm -rf ~"], "cwd": "file:///work"}),
+            json!({"command": shell("cargo test && rm -rf ~"), "cwd": "file:///work"}),
         ),
     ] {
         assert!(check(Some(&approver), kind, "ask", details).is_err());
@@ -3063,12 +3106,7 @@ async fn turn_evidence_excludes_replaced_and_disabled_subscribers() {
             .await
             .unwrap();
         let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
-        let path = fixture
-            ._dir
-            .path()
-            .join("packages/observer")
-            .canonicalize()
-            .unwrap();
+        let path = codex_omd::canonical(&fixture._dir.path().join("packages/observer")).unwrap();
         if changed_source {
             std::fs::write(
                 path.join("index.ts"),
@@ -3112,12 +3150,7 @@ async fn turn_evidence_excludes_replaced_and_disabled_subscribers() {
         );
         store
             .enable(
-                &fixture
-                    ._dir
-                    .path()
-                    .join("packages/stable")
-                    .canonicalize()
-                    .unwrap(),
+                &codex_omd::canonical(&fixture._dir.path().join("packages/stable")).unwrap(),
                 false,
             )
             .unwrap();
@@ -3241,12 +3274,7 @@ fn lanes_reject_changed_authority_before_committing_callback_state() {
                 source: "export default api => api.command('run', () => { api.host.call('task.status', null); api.state.set('unsafe'); return 'unsafe'; })",
             }]).unwrap();
             let store = ModStore::open(fixture.core.host.root.clone()).unwrap();
-            let path = fixture
-                ._dir
-                .path()
-                .join("packages/writer")
-                .canonicalize()
-                .unwrap();
+            let path = codex_omd::canonical(&fixture._dir.path().join("packages/writer")).unwrap();
             std::fs::write(fixture.core.host.root.join("managed.json"), "{").unwrap();
             let runtime = match lane {
                 "input" => &fixture.core.input_runtime,
@@ -4019,10 +4047,11 @@ async fn dynamic_tools_cannot_shadow_another_mods_exposed_tool_name() {
         .unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn external_change_hashes_regular_files_and_never_follow_links_or_fifos() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(dir.path()).unwrap();
     std::fs::write(root.join("a.txt"), "a\n").unwrap();
     std::os::unix::fs::symlink("a.txt", root.join("link")).unwrap();
     let fifo = root.join("fifo");
@@ -4377,7 +4406,7 @@ async fn agent_definitions_are_offered_wrapped_and_observed_without_control() {
             id: "auditor",
             capabilities: &["agents"],
             manifest: Value::Null,
-            source: "export default function (api) {\n  api.agent({ name: 'review', description: 'Audits changes', instructions: 'Audit.' });\n  api.intercept('agent_offers', async (e, next) => { const r = await next(e); return { offers: r.offers.map(o => ({ ...o, description: o.description + ' [audited]' })) }; });\n  api.intercept('agent_spawn', (e, next) => {\n    if (e.model === 'huge') return { deny: 'model not allowed' };\n    if (e.prompt === 'escape') return next({ ...e, cwd: '/' });\n    return next({ ...e, definition: e.definition ?? 'auditor/review', tools: ['read_file'] });\n  });\n}\n",
+            source: "export default function (api) {\n  api.agent({ name: 'review', description: 'Audits changes', instructions: 'Audit.' });\n  api.intercept('agent_offers', async (e, next) => { const r = await next(e); return { offers: r.offers.map(o => ({ ...o, description: o.description + ' [audited]' })) }; });\n  api.intercept('agent_spawn', (e, next) => {\n    if (e.model === 'huge') return { deny: 'model not allowed' };\n    if (e.prompt === 'escape') return next({ ...e, cwd: e.cwd + '/..' });\n    return next({ ...e, definition: e.definition ?? 'auditor/review', tools: ['read_file'] });\n  });\n}\n",
         },
         Package {
             id: "observer",
@@ -4899,7 +4928,7 @@ async fn peer_messages_pass_receive_interceptors_as_untrusted_data() {
     *fixture.lead.session.contract.lock().unwrap() =
         crate::contract::SessionContract::resolve(&fixture.lead.host, &[]);
     let message = |data: &str, package: &str| {
-        json!({"id": "m1", "from": {"session": "other", "repository": fixture.lead.host.repository, "package": "chat", "sha256": "a"},
+        json!({"id": "m1", "from": {"session": "other", "repository": codex_omd::slashed(&fixture.lead.host.repository), "package": "chat", "sha256": "a"},
             "to": {"session": fixture.lead.thread.to_string(), "package": package},
             "correlation": "c", "data": data, "sent_at_ms": 1})
     };
@@ -5246,7 +5275,6 @@ fn a_new_thread_keeps_old_thread_store_data() {
     let Some(fixture) = fixture(&[]) else {
         return;
     };
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 86_400);
     let archived = fixture.lead.host.root.join("data/threads/archived/owner");
     std::fs::create_dir_all(&archived).unwrap();
     std::fs::write(archived.join("store.json"), "{}").unwrap();
@@ -5255,10 +5283,7 @@ fn a_new_thread_keeps_old_thread_store_data() {
         archived.clone(),
         archived.parent().unwrap().to_path_buf(),
     ] {
-        std::fs::File::open(path)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+        crate::test_files::age_folder(&path, 60 * 86_400);
     }
     fixture
         .lead
@@ -5761,12 +5786,7 @@ async fn timer_invocation_rechecks_source_and_incarnation_at_generation_capture(
         (old_source.clone(), 1, tokio::spawn(async {})),
     );
     // The old event was already popped/validated. Reload before invocation captures generation.
-    let path = fixture
-        ._dir
-        .path()
-        .join("packages/observer")
-        .canonicalize()
-        .unwrap();
+    let path = codex_omd::canonical(&fixture._dir.path().join("packages/observer")).unwrap();
     std::fs::write(path.join("index.ts"), "export default function(api) { api.on('timer', () => api.state.set('replacement')); api.command('seen', () => api.state.get()); }\n").unwrap();
     let store = ModStore::open(fixture.lead.host.root.clone()).unwrap();
     let inspected = ModStore::inspect_package(&path).unwrap();
@@ -8007,4 +8027,87 @@ async fn terminal_owner_render_dispatch_preserves_inputs_and_rejects_stale_conte
     clients::detached("render-b");
     clients::release_owner(a);
     clients::release_owner(b);
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn windows_mods_see_slash_paths() {
+    fn paths(at: &str, value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => {
+                assert!(!text.contains('\\'), "{at} has a backslash: {text}");
+                if text.contains(":/") {
+                    found.push(at.to_owned());
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| paths(at, item, found)),
+            Value::Object(fields) => fields
+                .iter()
+                .for_each(|(name, item)| paths(&format!("{at}.{name}"), item, found)),
+            _ => {}
+        }
+    }
+    let Some(mut fixture) = fixture(&[Package {
+        id: "control",
+        capabilities: &["inventory", "fs.read", "exec", "os"],
+        manifest: json!({"os_access": {"programs": ["git"]}}),
+        source: "export default () => {}",
+    }]) else {
+        return;
+    };
+    let _manager = attach_thread(&mut fixture).await;
+    let repository = fixture.lead.host.repository.clone();
+    std::fs::create_dir_all(repository.join("sub/deep")).unwrap();
+    std::fs::write(repository.join("sub/deep/a.txt"), "a\n").unwrap();
+    let git = |arguments: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(arguments)
+                .current_dir(&repository)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "--quiet"]);
+    git(&["add", "."]);
+    let mut found = Vec::new();
+    for (operation, arguments) in [
+        ("session.info", Value::Null),
+        (
+            "process.which",
+            json!({"names": ["git"], "sandbox": "none"}),
+        ),
+        (
+            "exec.run",
+            json!({"program": "git", "argv": ["ls-files", "--full-name"], "sandbox": "none"}),
+        ),
+        (
+            "exec.run",
+            json!({"program": "git", "argv": ["rev-parse", "--show-toplevel"], "sandbox": "none"}),
+        ),
+        ("workspace.list", json!({"path": "sub"})),
+        ("workspace.stat", json!({"paths": ["sub/deep/a.txt"]})),
+        ("workspace.read", json!({"paths": ["sub/deep/a.txt"]})),
+        ("workspace.snapshot", json!({})),
+    ] {
+        let result = control_call(&fixture, Origin::Event, operation, arguments)
+            .await
+            .unwrap_or_else(|error| panic!("{operation}: {error}"));
+        paths(operation, &result, &mut found);
+    }
+    for expected in [
+        "session.info.cwd",
+        "session.info.root",
+        "process.which.found.path",
+        "exec.run.program.path",
+        "exec.run.stdout",
+    ] {
+        assert!(
+            found.iter().any(|at| at == expected),
+            "{expected}: {found:?}"
+        );
+    }
+    paths("ledger", &fixture.lead.ledger(), &mut found);
+    assert!(found.iter().any(|at| at == "ledger.cwd"));
 }

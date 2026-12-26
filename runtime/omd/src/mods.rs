@@ -80,10 +80,16 @@ mod process;
 pub use bridge::ModHostCall;
 #[cfg(test)]
 pub(crate) use process::exclusive_pools;
+#[cfg(all(test, windows))]
+pub(crate) use process::runner_path;
 mod resources;
 mod store;
 pub use resources::ModVirtualReader;
 
+use crate::platform;
+use crate::platform::FileStamp;
+use crate::platform::FileStatus;
+use crate::platform::file_stamp;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -1202,6 +1208,7 @@ const HOST_CALLERS: [&str; 4] = ["model", "engine", "code_mode", "user"];
 fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 32
+        && platform::component_ok(value)
         && value
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
@@ -1255,6 +1262,7 @@ fn relative_path(value: &str, limit: usize) -> bool {
             !part.is_empty()
                 && part != "."
                 && part != ".."
+                && platform::component_ok(part)
                 && part
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
@@ -1876,8 +1884,8 @@ impl ModOsAccess {
     pub fn allows(&self, program: &str, resolved: &Path) -> bool {
         self.programs.iter().any(|allowed| {
             allowed == "*"
-                || allowed == program && !program.contains('/')
-                || Path::new(allowed) == resolved
+                || allowed == program && platform::bare_name(program)
+                || platform::same_path(Path::new(allowed), resolved)
         })
     }
 }
@@ -2310,21 +2318,14 @@ impl ModPackage {
                     .iter()
                     .all(|value| !value.is_empty() && value.len() <= 256 && valid(value))
         };
-        let absolute = |value: &str| {
-            let path = Path::new(value);
-            path.is_absolute()
-                && path
-                    .components()
-                    .all(|part| !matches!(part, std::path::Component::ParentDir))
-        };
         if declared("os") != self.os_access.is_some()
             || declared("os") && !declared("exec")
             || self.os_access.as_ref().is_some_and(|access| {
                 access.programs.is_empty()
                     || !entries(&access.programs, &|program| {
                         program == "*"
-                            || absolute(program)
-                            || !program.contains('/') && !program.contains('\0')
+                            || platform::listed_absolute(program)
+                            || platform::bare_name(program)
                     })
             })
         {
@@ -2341,7 +2342,9 @@ impl ModPackage {
                         DELEGABLE_APPROVAL_KINDS.contains(&kind)
                     })
                     || !entries(&scope.tools, &|_| true)
-                    || !entries(&scope.roots, &|root| root == "*" || absolute(root))
+                    || !entries(&scope.roots, &|root| {
+                        root == "*" || platform::listed_absolute(root)
+                    })
                     || !entries(&scope.hosts, &|host| !host.contains('/'))
             })
         {
@@ -2371,7 +2374,7 @@ impl ModPackage {
                     || access.roots.len() > 16
                     || access.roots.iter().any(|root| {
                         root.path.len() > 256
-                            || !absolute(&root.path)
+                            || !platform::listed_absolute(&root.path)
                             || root.path == "/"
                             || root.write && !declared("fs.write")
                     })
@@ -3323,26 +3326,11 @@ struct TelemetryLog {
 const MOD_FAULT_LIMIT: u32 = 5;
 const VERDICT_REFRESH: Duration = Duration::from_secs(2);
 
-pub type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
-
-pub fn file_stamp(metadata: &std::fs::Metadata) -> FileStamp {
-    use std::os::unix::fs::MetadataExt;
-    (
-        metadata.dev(),
-        metadata.ino(),
-        metadata.len(),
-        metadata.mtime(),
-        metadata.mtime_nsec(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    )
-}
-
 fn configuration_stamp(path: &Path) -> Option<FileStamp> {
-    std::fs::symlink_metadata(path)
+    FileStatus::at(path)
         .ok()
-        .filter(std::fs::Metadata::is_file)
-        .map(|metadata| file_stamp(&metadata))
+        .filter(FileStatus::is_file)
+        .map(|status| status.stamp)
 }
 
 pub type ConfigurationStamp = (FileStamp, Vec<(std::ffi::OsString, FileStamp)>);
@@ -3358,7 +3346,7 @@ pub fn configuration_stamps(root: &Path) -> Option<ConfigurationStamp> {
                 .and_then(|extension| extension.to_str())
                 .is_some_and(|extension| SETTINGS_FILE_EXTENSIONS.contains(&extension))
         })
-        .filter_map(|entry| Some((entry.file_name(), file_stamp(&entry.metadata().ok()?))))
+        .filter_map(|entry| Some((entry.file_name(), file_stamp(&entry.path()).ok()?)))
         .collect();
     settings.sort();
     Some((configuration_stamp(&root.join("mods.json"))?, settings))
@@ -4576,12 +4564,12 @@ impl ModHost {
     pub fn set_checkout(&mut self, repository: &Path) {
         self.configuration_stamp = None;
         self.callback_verdicts.clear();
-        if self.project.as_deref() != repository.canonicalize().ok().as_deref() {
+        if self.project.as_deref() != crate::canonical(repository).ok().as_deref() {
             for loaded in self.loaded.values_mut() {
                 loaded.clear_ui();
             }
         }
-        self.project = repository.canonicalize().ok();
+        self.project = crate::canonical(repository).ok();
         if let Some(project) = &self.project {
             AGENT_ROOTS
                 .lock()
@@ -4601,7 +4589,7 @@ impl ModHost {
                 } else {
                     return None;
                 };
-                git.canonicalize().ok()
+                crate::canonical(&git).ok()
             })
             .map(|git| git.join("omd").join("state"));
     }
@@ -5278,7 +5266,7 @@ impl ModHost {
                 }
                 let file = |asset: &String| {
                     verified.assets.get(asset).map(|source| {
-                        json!({"source": source, "filename": selection.path.join(asset)})
+                        json!({"source": source, "filename": crate::platform::module_name(&selection.path.join(asset))})
                     })
                 };
                 let entry = file(&module.entry)?;
@@ -7181,7 +7169,7 @@ impl ModHost {
         if !loaded.selection.authority_current() {
             return Err(failure("service_authority_changed"));
         }
-        let root = loaded.selection.path.canonicalize()?;
+        let root = crate::canonical(&loaded.selection.path)?;
         if root != loaded.selection.path {
             return Err(failure("service_source_path_changed"));
         }

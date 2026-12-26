@@ -3782,7 +3782,9 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | `exec_concurrency_limit` | The mod already runs 4 commands |
 | `exec_output_artifact_limit` | Stdout exceeds the capture limit with `output_artifact: true` |
 | `exec_cancelled` | The call was cancelled; the host killed the process group |
-| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)) |
+| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)). Windows: this version has no process containers; install the latest updates ([The sandbox on Windows](#the-sandbox-on-windows)) |
+| `sandbox_memory_low: <reason>` | Windows: memory ran out while the command started. Nothing ran, so the call can be repeated |
+| `exec_program_batch_unsupported: <name>` | Windows: `.cmd` and `.bat` files can't start; name the program they run |
 | `capability_denied: <capability>` | `write`, `network`, `unix_sockets` or `sandbox: "none"` without its capability |
 
 #### `exec.run` example
@@ -3892,6 +3894,45 @@ as `landlock-6 seccomp mounts`.
   signals sent to the helper, and dies with it; background processes it leaves behind end when it exits. Where the
   environment refuses `process_vm_readv` or `pidfd_getfd` (Docker's default seccomp profile, Yama `ptrace_scope` 2
   or 3, or an enclosing sandbox), a command with a socket grant fails with `sandbox_unavailable`.
+
+#### The sandbox on Windows
+
+OMD can't be installed on Windows yet; this describes the sandbox its development builds use. The host runs each
+sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`, as on Linux. `omd-sandbox` starts the program in a
+Windows process container, on a desktop of its own. That needs no administrator and no setup, but Windows 11 24H2 or
+later with current updates. Without it the call fails with `sandbox_unavailable: <reason>`. Ending the command ends
+everything it started.
+
+- Files: the command can read everything except protected and credential paths, and writes only to its write roots and
+  its private `HOME` and temporary folder. The credential paths add Windows' own stores: Credential Manager, DPAPI
+  keys, browser profiles and the folders of common command-line tools. It can't see the screen, the clipboard or other
+  windows, or use Credential Manager, DPAPI or the user's Windows sign-in. It can talk to COM services, but Task
+  Scheduler, WMI, background downloads and opening links refuse it, so it can't start programs outside the sandbox.
+  While it runs, folders above a path it can't write can't be renamed.
+- Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node`,
+  Python and Windows PowerShell work. PowerShell cmdlets that ask WMI, such as `Get-CimInstance`, fail.
+  `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks and shell aliases don't
+  run. Where the repository is read-only, OMD turns hooks, the Git LFS filters and the file system monitor off in the
+  command's Git, so `git status` works in repositories that use Git LFS. It can fail in one that requires another
+  filter, such as git-crypt.
+- Network: without a network grant a program can open sockets and talk to itself, which Python's `asyncio` and local
+  test servers need. It reaches no other program, the local network or the internet, and no other program reaches it.
+  `network: "loopback"` adds the programs on this computer, in both directions, over TCP and UDP.
+- Output: a program that writes an older Windows code page is decoded line by line, so `stdout` and `stderr` are text.
+  `stdout_sha256` and `stdout_bytes` describe the bytes it wrote.
+- Refused: `unix_sockets` (`exec_socket_unavailable`), `exclusive_workspace` and
+  [services](reference/routes.md#service-launch-snapshots) (`service_sandbox_unavailable`).
+
+It's weaker than on macOS and Linux in these ways:
+
+- A command without a network grant can still look up host names, because Windows' own resolver does that for it. A
+  hostile command could send out what it read, piece by piece, as names to look up.
+- A command without a network grant can connect to a server that another command runs with `network: "loopback"`.
+- A command can reach a Unix socket in a folder it can write.
+- A command can read part of the registry: the user environment variables saved with `setx` or in System Properties, a
+  few of the user's Windows settings, the names of other programs' keys, and the settings for all users in
+  `HKLM\SOFTWARE`. Don't keep secrets in user environment variables.
+- A protected file stays readable under another name if a hard link to it already existed.
 
 #### Container boundary mode (Linux)
 
@@ -8428,7 +8469,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
 session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
-([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS. On Windows the shell is
+`cmd`.
 
 `start` accepts:
 

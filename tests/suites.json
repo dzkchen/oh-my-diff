@@ -2,5 +2,15 @@
   "optional": {
     "mods/first-party/omd_claude_cli/claude_cli.live.test.mjs": "Needs a logged-in Claude CLI and a Codex built from the pinned patch: OMD_TEST_CLAUDE=/path/to/claude OMD_TEST_CODEX=/path/to/codex node --test mods/first-party/omd_claude_cli/claude_cli.live.test.mjs",
     "mods/examples/coordination/debug.test.json": "Intentional-failure scenario that `pnpm debug` runs in a copy of the example"
+  },
+  "windows": {
+    "mods/first-party/omd_checkpoint/checkpoint.test.mjs": "Not ported to Windows: its Git filters and hooks need sh, which can't run in the sandbox",
+    "mods/first-party/omd_claude_cli/claude_cli.test.mjs": "Not ported to Windows: services, sidecars and #! scripts are missing there",
+    "mods/first-party/omd_cursor/cursor.test.mjs": "Not ported to Windows: services, sidecars and #! scripts are missing there",
+    "mods/first-party/omd_env_bootstrap/env_bootstrap.test.mjs": "Not ported to Windows: it runs sh",
+    "mods/first-party/omd_monitor/github.test.mjs": "Not ported to Windows: it splits PATH at colons and starts gh without .exe",
+    "mods/first-party/omd_preview/preview.test.mjs": "Not ported to Windows: it takes only / as the separator in paths",
+    "mods/first-party/omd_profiles/profiles.test.mjs": "Not ported to Windows: services are missing there, and the test needs symbolic links",
+    "tests/code_kernel.test.mjs": "Not ported to Windows: the host refuses code-mode kernels there"
   }
 }

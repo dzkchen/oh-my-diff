@@ -19,11 +19,28 @@ serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 swc_common = "=26.0.0"
 swc_ts_fast_strip = "=59.0.1"
 uuid = { workspace = true }
-codex-omd-sandbox = { workspace = true }
 v8 = { workspace = true, features = ["v8_enable_sandbox"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+codex-omd-sandbox = { workspace = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 tikv-jemallocator = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_Registry",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true

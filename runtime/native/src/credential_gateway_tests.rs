@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Read;
 
 fn get(url: &str) -> (u16, String) {
     let response = reqwest::blocking::get(url).unwrap();
@@ -8,7 +9,7 @@ fn get(url: &str) -> (u16, String) {
 #[test]
 fn only_registered_sidecars_reach_approved_profiles_until_revoked() {
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = codex_omd::canonical(temp.path()).unwrap();
     let profiles = CredentialProfiles::open(&store).unwrap();
     let approved = profiles
         .create("up", "provider", Some("up"), Some("https://up.example"))
@@ -39,7 +40,7 @@ fn only_registered_sidecars_reach_approved_profiles_until_revoked() {
 #[test]
 fn a_grant_naming_another_mods_secret_is_refused() {
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = codex_omd::canonical(temp.path()).unwrap();
     let profiles = CredentialProfiles::open(&store).unwrap();
     let secret = profiles
         .create_secret("token", "https://up.example", "owner")
@@ -78,7 +79,7 @@ fn upstream_listener() -> TcpListener {
 
 fn fixture(gateway: &Gateway, listener: &TcpListener) -> (tempfile::TempDir, String, Registration) {
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = codex_omd::canonical(temp.path()).unwrap();
     let profiles = CredentialProfiles::open(&store).unwrap();
     let profile = profiles
         .create(

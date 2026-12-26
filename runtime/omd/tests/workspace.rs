@@ -1,4 +1,5 @@
 use codex_omd::File;
+use codex_omd::ModStore;
 use codex_omd::Snapshot;
 use codex_omd::cleanup_owned_directory;
 use codex_omd::create_worktree;
@@ -85,6 +86,7 @@ fn integration_candidate_preserves_unrelated_edits_and_rejects_conflicts() {
 #[test]
 fn rejects_unsafe_names_size_overflow_and_existing_destinations() {
     let temp = tempfile::tempdir().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     for name in [
         "../outside",
         "/absolute",
@@ -103,18 +105,12 @@ fn rejects_unsafe_names_size_overflow_and_existing_destinations() {
                 symlink: false,
             },
         );
-        assert!(input.write_new(&temp.path().join("invalid"), 4096).is_err());
-        assert!(!temp.path().join("invalid").exists());
+        assert!(input.write_new(&root.join("invalid"), 4096).is_err());
+        assert!(!root.join("invalid").exists());
     }
-    assert!(snapshot().write_new(&temp.path().join("large"), 1).is_err());
-    snapshot()
-        .write_new(&temp.path().join("existing"), 4096)
-        .unwrap();
-    assert!(
-        snapshot()
-            .write_new(&temp.path().join("existing"), 4096)
-            .is_err()
-    );
+    assert!(snapshot().write_new(&root.join("large"), 1).is_err());
+    snapshot().write_new(&root.join("existing"), 4096).unwrap();
+    assert!(snapshot().write_new(&root.join("existing"), 4096).is_err());
 }
 
 #[test]
@@ -200,5 +196,29 @@ fn materialization_does_not_write_or_chmod_a_replacement_symlink_target() {
     assert_eq!(
         fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
         0o600
+    );
+}
+
+#[test]
+fn digests_are_the_same_on_every_system() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
+    let manifest = r#"{"schema":1,"id":"fixture","version":"1.0.0","api":"1.0.0","state_version":1,"capabilities":["commands"],"entrypoint":"src/index.ts","assets":["src/deep/data.json"]}"#;
+    fs::create_dir_all(root.join("src/deep")).unwrap();
+    for (name, text) in [
+        ("mod.json", manifest),
+        ("src/index.ts", "export default () => {}\n"),
+        ("src/deep/data.json", "{}\n"),
+    ] {
+        fs::write(root.join(name), text).unwrap();
+    }
+    assert_eq!(
+        ModStore::inspect_package(&root).unwrap()["sha256"],
+        "801efe4814516524d60672ef8813ff5c17d8101c1ba8f7f53ff7f9ac0a9c34c7"
+    );
+    let names = ["mod.json", "src/deep/data.json", "src/index.ts"].map(str::to_owned);
+    assert_eq!(
+        Snapshot::digest(&root, &names.into(), 4096).unwrap(),
+        "fe17e79019a3da3a9f8359a281712a8e01578f03638af25c3d33e956f9360073"
     );
 }

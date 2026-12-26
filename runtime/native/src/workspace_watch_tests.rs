@@ -7,7 +7,7 @@ fn fixture() -> (tempfile::TempDir, WorkspaceWatches) {
     for sub in ["src", ".git", "store"] {
         std::fs::create_dir_all(dir.path().join(sub)).unwrap();
     }
-    let root = dir.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(dir.path()).unwrap();
     let watches = WorkspaceWatches::new(
         Arc::new(FileWatcher::new().unwrap()),
         root.clone(),
@@ -320,7 +320,7 @@ async fn a_git_watch_needs_a_repository() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worktree_git_watch_reports_its_own_head_and_shared_refs_only() {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = codex_omd::canonical(dir.path()).unwrap();
     let (main, tree) = (base.join("main/.git"), base.join("tree"));
     let own = main.join("worktrees/tree");
     for path in [main.join("refs/heads"), own.clone(), tree.clone()] {
@@ -435,7 +435,7 @@ fn git_events(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_watch_follows_a_relative_gitfile_without_commondir() {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = codex_omd::canonical(dir.path()).unwrap();
     let (modules, sub) = (base.join("super/.git/modules/sub"), base.join("super/sub"));
     for path in [
         modules.join("refs/heads"),
@@ -535,7 +535,7 @@ async fn a_git_watch_follows_a_relative_gitfile_without_commondir() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_watch_resolves_relative_worktree_links_from_the_git_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = codex_omd::canonical(dir.path()).unwrap();
     let (main, tree) = (base.join("main/.git"), base.join("tree"));
     let own = main.join("worktrees/tree");
     for path in [main.join("refs/heads"), own.clone(), tree.clone()] {

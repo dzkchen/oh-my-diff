@@ -582,8 +582,8 @@ test('LSP server requests are answered and rename changes resolve to exact write
   assert.deepEqual(rename.value.writes, { 'user.py': 'from new import value\n' });
 });
 
-const pylsp = spawnSync('sh', ['-c', 'command -v pylsp'], { encoding: 'utf8' }).stdout.trim();
-test('LSP installed Python server synchronizes document open, change and close', { skip: !pylsp }, () => {
+const pylsp = process.platform !== 'win32' && spawnSync('sh', ['-c', 'command -v pylsp'], { encoding: 'utf8' }).stdout.trim();
+test('LSP installed Python server synchronizes document open, change and close', { skip: !pylsp && 'needs pylsp, sh and mkfifo' }, () => {
   const repository = realpathSync(mkdtempSync(join(tmpdir(), 'omd-lsp-repo-')));
   const host = createHost({ repository, files: { 'sample.py': 'value = 1\n' }, binary: { path: pylsp, sha256: digest(readFileSync(pylsp)) }, server: () => spawnServer(pylsp, repository) });
   const methods = () => host.sent.map(message => message.method);

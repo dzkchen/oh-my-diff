@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,10 +16,11 @@ class PtySessionTests(unittest.TestCase):
         environment = acceptance_environment.isolated_environment(
             Path("/fixture"), Path("/fixture/home"), Path("/upstream/bin/codex"), inherited)
         self.assertEqual(environment, {
-            "HOME": "/fixture/home", "PATH": "/upstream/bin:/usr/bin", "KEEP": "yes",
-            "CODEX_HOME": "/fixture/home", "CODEX_SQLITE_HOME": "/fixture/home", "TMPDIR": "/fixture",
-            "XDG_CONFIG_HOME": "/fixture/xdg-config", "XDG_DATA_HOME": "/fixture/xdg-data",
-            "XDG_CACHE_HOME": "/fixture/xdg-cache"})
+            "PATH": f"{Path('/upstream/bin')}{os.pathsep}/usr/bin", "KEEP": "yes",
+            **{name: str(Path(path)) for name, path in {
+                "HOME": "/fixture/home", "CODEX_HOME": "/fixture/home", "CODEX_SQLITE_HOME": "/fixture/home",
+                "TMPDIR": "/fixture", "XDG_CONFIG_HOME": "/fixture/xdg-config", "XDG_DATA_HOME": "/fixture/xdg-data",
+                "XDG_CACHE_HOME": "/fixture/xdg-cache"}.items()}})
         self.assertEqual(inherited["HOME"], "/user")
 
     def test_pty_environment_excludes_inherited_credentials_and_terminal_hosts(self):

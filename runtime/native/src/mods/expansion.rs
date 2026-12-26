@@ -52,7 +52,7 @@ pub(super) fn worktree(state: &State, phase: &str, path: &std::path::Path, owner
     broadcast(
         state,
         "worktree",
-        json!({"phase": phase, "path": path.display().to_string(), "owner": owner}),
+        json!({"phase": phase, "path": codex_omd::slashed(path).display().to_string(), "owner": owner}),
     );
 }
 
@@ -496,7 +496,8 @@ async fn invoke_one_guarded(
                         .ok_or("grant_expired: peers")?;
                     if event == "peer_message"
                         && access.projects != "any"
-                        && payload["from"]["repository"].as_str() != owner.repository.to_str()
+                        && payload["from"]["repository"].as_str()
+                            != codex_omd::slashed(&owner.repository).to_str()
                     {
                         return Err("peer_scope_denied".to_owned());
                     }

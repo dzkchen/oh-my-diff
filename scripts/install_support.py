@@ -178,7 +178,7 @@ def atomic_text(path, text, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w") as handle:
+        with os.fdopen(descriptor, "w", newline="\n") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())

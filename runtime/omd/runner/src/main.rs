@@ -1,4 +1,6 @@
 mod crypto;
+#[cfg(all(windows, debug_assertions))]
+mod probe;
 mod wipe;
 
 use serde_json::Map;
@@ -1172,8 +1174,11 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(1);
     }
-    #[cfg(all(target_os = "linux", debug_assertions))]
+    #[cfg(all(any(target_os = "linux", windows), debug_assertions))]
     if let Some(targets) = std::env::var_os("OMD_RUNNER_PROBE") {
+        #[cfg(windows)]
+        probe::run(&targets.to_string_lossy());
+        #[cfg(target_os = "linux")]
         probe(&targets.to_string_lossy());
     }
     if v8::icu::set_common_data_78(deno_core_icudata::ICU_DATA).is_err() {

@@ -7,7 +7,7 @@ workflow and job. For local test commands, see [tests/README.md](../../tests/REA
 
 | Workflow | Trigger | Does |
 | --- | --- | --- |
-| `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native compilation and one `PR gate` status |
+| `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native compilation, the Windows mod host tests and one `PR gate` status |
 | `validate.yml` | Called by the two below | Tests, lints, builds and packages on `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` |
 | `nightly.yml` | Daily at 07:17 UTC, or **Run workflow** | Validates; on `main` publishes a nightly prerelease |
 | `release.yml` | A `vX.Y.Z` or `vX.Y.Z-rc.N` tag; **Run workflow** is a dry run | Checks versions, validates or reuses a passing dry run for the same commit, then publishes |
@@ -43,6 +43,10 @@ its previous native validation while keeping the up-to-date branch requirement.
 The native job runs on macOS. It replays the patch and fails on drift, runs Rustfmt, and compiles `codex-cli`,
 `codex-exec` and all crates tested by the nightly, including their test targets. Native tests run only in the nightly
 and release workflows, together with full validation.
+
+The Windows job runs on `windows-2025` for the same changes. It compiles `codex-omd`, `codex-omd-runner` and
+`codex-omd-sandbox`, runs their tests, and prints whether that Windows build has the process sandbox (MXC). It isn't
+part of `PR gate`, so a failure there doesn't block a merge.
 
 ## Validation
 

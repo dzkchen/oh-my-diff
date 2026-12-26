@@ -79,6 +79,8 @@ class DeveloperBuildTests(unittest.TestCase):
             workspace = work / "codex/codex-rs"
             workspace.mkdir(parents=True)
             packages = {"codex-omd-extension": "omd-mod", "codex-omd-runner": "omd-runner", "codex-cli": "codex"}
+            if build.SANDBOX:
+                packages["codex-omd-sandbox"] = "omd-sandbox"
             (workspace / "Cargo.toml").write_text('[workspace]\nresolver = "2"\nmembers = ["*"]\n')
             for package, binary in packages.items():
                 directory = workspace / package
@@ -97,7 +99,7 @@ class DeveloperBuildTests(unittest.TestCase):
                     contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as status:
                 build.dev_mods(argparse.Namespace(name="mods"))
             self.assertEqual(status.exception.code, 0)
-            for binary in ("omd-mod", "omd-runner"):
+            for binary in set(packages.values()) - {"codex"}:
                 result = subprocess.run([work / "target/debug" / binary], capture_output=True, text=True, check=True)
                 self.assertEqual(result.stdout.strip(), "ready")
             self.assertFalse((work / "target/debug/codex").exists())

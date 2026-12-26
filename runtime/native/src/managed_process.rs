@@ -1,3 +1,5 @@
+use crate::owned_process::Group;
+use crate::owned_process::OwnedProcess;
 #[cfg(target_os = "macos")]
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
@@ -5,7 +7,6 @@ use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 #[cfg(target_os = "macos")]
 use codex_sandboxing::seatbelt::MACOS_PATH_TO_SEATBELT_EXECUTABLE;
-use codex_utils_pty::process_group::kill_process_group;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -18,14 +19,10 @@ use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Child;
 #[cfg(target_os = "macos")]
 use std::process::Command;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
@@ -139,13 +136,12 @@ fn write_until(
 
 fn input_sink(
     writer: mpsc::SyncSender<WriteRequest>,
-    group: u32,
-    reaped: Arc<Mutex<bool>>,
+    group: Group,
 ) -> codex_omd::process_raster::Sink {
     let pending = Arc::new(Mutex::new(InputQueue::default()));
     let (notify, notified) = mpsc::sync_channel(1);
     let queued = pending.clone();
-    let worker_reaped = reaped.clone();
+    let worker_group = group.clone();
     std::thread::spawn(move || {
         while notified.recv().is_ok() {
             loop {
@@ -165,7 +161,7 @@ fn input_sink(
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .close();
-                    kill_group_if_alive(group, &worker_reaped);
+                    worker_group.kill_if_alive();
                     return;
                 }
             }
@@ -177,7 +173,7 @@ fn input_sink(
             .unwrap_or_else(PoisonError::into_inner)
             .offer(message);
         if !accepted {
-            kill_group_if_alive(group, &reaped);
+            group.kill_if_alive();
             return false;
         }
         !matches!(
@@ -230,7 +226,7 @@ pub(super) struct ProcessOwner<'a> {
 }
 
 struct ManagedProcess {
-    child: Child,
+    process: OwnedProcess,
     unrestricted: bool,
     sender: mpsc::SyncSender<WriteRequest>,
     receiver: mpsc::Receiver<io::Result<Value>>,
@@ -242,27 +238,12 @@ struct ManagedProcess {
     stdin: bool,
     scratch: PathBuf,
     last_used: Instant,
-    /// Set under the lock that reaps the child, so nothing signals a pid the system may have reused.
-    reaped: Arc<Mutex<bool>>,
     _raster: Option<codex_omd::process_raster::Binding>,
 }
 
 impl ManagedProcess {
-    /// Leaves an exited leader unreaped, so its group id stays reserved until Drop kills the group.
     fn exited(&self) -> io::Result<bool> {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        if unsafe {
-            libc::waitid(
-                libc::P_PID,
-                self.child.id(),
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        } != 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(unsafe { info.si_pid() } != 0)
+        self.process.exited()
     }
 
     fn settle(&mut self) -> Result<(bool, Option<Instant>), String> {
@@ -278,41 +259,10 @@ impl ManagedProcess {
     }
 }
 
-/// Blocks until the leader has exited, without reaping it; fails once something else has.
-fn wait_for_exit(pid: u32) -> io::Result<()> {
-    loop {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        if unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0
-        {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-}
-
-fn terminate(child: &mut Child) {
-    let _ = kill_process_group(child.id());
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn kill_group_if_alive(group: u32, reaped: &Mutex<bool>) {
-    let reaped = reaped.lock().unwrap_or_else(PoisonError::into_inner);
-    if !*reaped {
-        let _ = kill_process_group(group);
-    }
-}
-
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
-        let mut reaped = self.reaped.lock().unwrap_or_else(PoisonError::into_inner);
-        terminate(&mut self.child);
-        *reaped = true;
-        drop(reaped);
-        let _ = fs::remove_dir_all(&self.scratch);
+        self.process.end();
+        codex_omd::remove_scratch(&self.scratch);
     }
 }
 
@@ -646,10 +596,13 @@ fn program(name: &str, repository: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).find_map(|directory| {
-        let candidate = directory.join(name).canonicalize().ok()?;
-        (candidate.is_file() && !codex_omd::agent_writable(&candidate, repository))
-            .then_some(candidate)
+    let folders = std::env::var_os("PATH")?;
+    codex_omd::program_names(name).iter().find_map(|name| {
+        std::env::split_paths(&folders).find_map(|directory| {
+            let candidate = codex_omd::canonical(&directory.join(name)).ok()?;
+            (candidate.is_file() && !codex_omd::agent_writable(&candidate, repository))
+                .then_some(candidate)
+        })
     })
 }
 
@@ -723,10 +676,7 @@ impl ManagedProcesses {
         let repository = owner.repository;
         if !active()
             || !repository.is_absolute()
-            || repository
-                .canonicalize()
-                .map_err(|error| error.to_string())?
-                != repository
+            || codex_omd::canonical(repository).map_err(|error| error.to_string())? != repository
         {
             return Err("managed_process_inactive_or_repository_invalid".into());
         }
@@ -878,10 +828,7 @@ impl ManagedProcesses {
                 }
                 None => {
                     program(&input.name, repository).as_ref() != Some(&input.path)
-                        || input
-                            .path
-                            .canonicalize()
-                            .map_err(|error| error.to_string())?
+                        || codex_omd::canonical(&input.path).map_err(|error| error.to_string())?
                             != input.path
                 }
             }
@@ -928,11 +875,12 @@ impl ManagedProcesses {
                 .as_nanos(),
             STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         ));
-        fs::create_dir(&scratch).map_err(|error| error.to_string())?;
-        fs::set_permissions(&scratch, fs::Permissions::from_mode(0o700)).map_err(|error| {
-            let _ = fs::remove_dir(&scratch);
-            error.to_string()
-        })?;
+        codex_omd::private_dir(&scratch, false).map_err(|error| error.to_string())?;
+        let scratch = if cfg!(windows) {
+            codex_omd::canonical(&scratch).map_err(|error| error.to_string())?
+        } else {
+            scratch
+        };
         let launched = (|| {
             let framing = match input.framing.as_deref() {
                 Some("ndjson") => Framing::Ndjson,
@@ -950,29 +898,34 @@ impl ManagedProcesses {
                     command.args(arguments);
                     command
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 None => {
                     let mut command = vec![input.path.to_string_lossy().into_owned()];
                     command.extend(arguments);
                     let policy = codex_omd_sandbox::Policy {
                         loopback: input.network.as_deref() == Some("loopback"),
-                        ..crate::sandbox::linux_policy(
+                        ..crate::sandbox::helper_policy(
                             &crate::sandbox::read_policy(policy, &scratch)?,
                             repository,
                             protected,
                             codex_omd_sandbox::Network::None,
                         )?
                     };
-                    let argv = crate::sandbox::linux_argv(&policy, command)?;
+                    let argv = crate::sandbox::helper_argv(&policy, command)?;
                     let mut command = std::process::Command::new(&argv[0]);
                     command
                         .args(&argv[1..])
                         .env_clear()
                         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                        .env("HOME", &scratch);
+                        .envs(codex_omd::HOME_NAMES.iter().map(|name| (name, &scratch)))
+                        .envs(
+                            codex_omd::SANDBOX_ENVIRONMENT.iter().filter_map(|name| {
+                                std::env::var_os(name).map(|value| (name, value))
+                            }),
+                        );
                     command
                 }
-                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+                #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
                 None => {
                     let _ = (policy, protected);
                     return Err("managed_process_requires_native_sandbox".into());
@@ -1016,7 +969,11 @@ impl ManagedProcesses {
                 }
             };
             command
-                .env("TMPDIR", &scratch)
+                .envs(
+                    codex_omd::TEMPORARY_NAMES
+                        .iter()
+                        .map(|name| (name, &scratch)),
+                )
                 .env("XDG_CACHE_HOME", &scratch)
                 .env("PYTHONDONTWRITEBYTECODE", "1");
             for (name, value) in &input.environment {
@@ -1029,28 +986,13 @@ impl ManagedProcesses {
                     }
                 }
             }
-            let mut child = command
-                .current_dir(repository)
-                .stdin(if input.stdin.is_some() {
-                    Stdio::null()
-                } else {
-                    Stdio::piped()
-                })
-                .stdout(Stdio::piped())
-                .stderr(if framing == Framing::Raw {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
-                .process_group(0)
-                .spawn()
-                .map_err(|error| error.to_string())?;
-            let stderr = child.stderr.take();
-            let stdin = child.stdin.take();
-            let Some(stdout) = child.stdout.take() else {
-                terminate(&mut child);
-                return Err("process_stdio_missing".into());
-            };
+            command.current_dir(repository);
+            let mut process =
+                OwnedProcess::spawn(command, input.stdin.is_none(), framing == Framing::Raw)
+                    .map_err(|error| error.to_string())?;
+            let stderr = process.stderr.take();
+            let stdin = process.stdin.take();
+            let stdout = process.stdout.take().ok_or("process_stdio_missing")?;
             let (writer_sender, writer_receiver) = mpsc::sync_channel::<WriteRequest>(1);
             if let Some(mut stdin) = stdin {
                 std::thread::spawn(move || {
@@ -1069,16 +1011,15 @@ impl ManagedProcesses {
             let (sender, receiver) = mpsc::sync_channel(128);
             let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
-            let group = child.id();
-            let reaped = Arc::new(Mutex::new(false));
+            let group = process.group();
             let frames = raster.as_ref().map(|(key, _, sink)| {
-                let reaped = reaped.clone();
+                let group = group.clone();
                 blit_worker(key.clone(), sink.clone(), alive.clone(), move || {
-                    kill_group_if_alive(group, &reaped)
+                    group.kill_if_alive()
                 })
             });
             let mut binding = raster.as_ref().map(|(key, keys, _)| {
-                let sink = input_sink(writer_sender.clone(), group, reaped.clone());
+                let sink = input_sink(writer_sender.clone(), group.clone());
                 let mut components = vec![(key.clone(), codex_omd::process_raster::Role::Raster)];
                 components.extend(
                     keys.iter()
@@ -1101,10 +1042,7 @@ impl ManagedProcesses {
                                 .then_some(())
                                 .ok_or("process_pixels_init_failed".to_owned())
                         });
-                    if let Err(error) = initialized {
-                        terminate(&mut child);
-                        return Err(error);
-                    }
+                    initialized?;
                 }
                 binding.publish();
             }
@@ -1125,15 +1063,11 @@ impl ManagedProcesses {
             let open = Arc::new(std::sync::atomic::AtomicUsize::new(readers.len()));
             let announced = Arc::new(std::sync::atomic::AtomicBool::new(false));
             if let Some(notifier) = notifier.clone() {
-                let (announced, owner, session, reaped) = (
-                    announced,
-                    owner.clone(),
-                    session.clone(),
-                    Arc::clone(&reaped),
-                );
+                let (announced, owner, session, group) =
+                    (announced, owner.clone(), session.clone(), group.clone());
                 std::thread::spawn(move || {
-                    if wait_for_exit(group).is_ok()
-                        && !*reaped.lock().unwrap_or_else(PoisonError::into_inner)
+                    if group.wait_for_exit().is_ok()
+                        && !group.reaped()
                         && !announced.swap(true, std::sync::atomic::Ordering::AcqRel)
                     {
                         notifier(ProcessNotice {
@@ -1151,7 +1085,7 @@ impl ManagedProcesses {
                 let (sender, frames, alive, open) =
                     (sender.clone(), frames.take(), alive.clone(), open.clone());
                 let (notifier, owner, session) = (notifier.clone(), owner.clone(), session.clone());
-                let reader_reaped = Arc::clone(&reaped);
+                let group = group.clone();
                 let queued = Arc::clone(&queued);
                 std::thread::spawn(move || {
                     loop {
@@ -1166,7 +1100,7 @@ impl ManagedProcesses {
                         if let Err(error) = &result
                             && error.kind() != io::ErrorKind::UnexpectedEof
                         {
-                            kill_group_if_alive(group, &reader_reaped);
+                            group.kill_if_alive();
                         }
                         if terminal && open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) > 1 {
                             break;
@@ -1177,7 +1111,7 @@ impl ManagedProcesses {
                         while queued.load(std::sync::atomic::Ordering::Acquire) != 0
                             && queued.load(std::sync::atomic::Ordering::Acquire) + size
                                 > QUEUED_BYTES
-                            && !*reader_reaped.lock().unwrap_or_else(PoisonError::into_inner)
+                            && !group.reaped()
                         {
                             std::thread::sleep(Duration::from_millis(5));
                         }
@@ -1200,7 +1134,7 @@ impl ManagedProcesses {
                 });
             }
             Ok::<_, String>(ManagedProcess {
-                child,
+                process,
                 unrestricted: unrestricted.is_some(),
                 sender: writer_sender,
                 receiver,
@@ -1210,7 +1144,6 @@ impl ManagedProcesses {
                 stdin: input.stdin.is_none(),
                 scratch: scratch.clone(),
                 last_used: Instant::now(),
-                reaped,
                 _raster: binding.map(|(binding, _)| binding),
             })
         })();
@@ -1227,7 +1160,7 @@ impl ManagedProcesses {
                 Ok(json!({"session":input.session,"running":true}))
             }
             Err(error) => {
-                let _ = fs::remove_dir_all(scratch);
+                codex_omd::remove_scratch(&scratch);
                 Err(error)
             }
         }
@@ -1317,7 +1250,7 @@ impl ManagedProcesses {
                 &active,
             )
         {
-            kill_group_if_alive(process.child.id(), &process.reaped);
+            process.process.group().kill_if_alive();
             self.remove(key, &session);
             return Err(error);
         }
@@ -1419,7 +1352,7 @@ fn which(owner: ProcessOwner, arguments: Value) -> Result<Value, String> {
                 return None;
             }
             let sha256 = codex_omd::host::program_hash(&path).ok()?;
-            Some(json!({"name":name,"path":path,"sha256":sha256}))
+            Some(json!({"name":name,"path":codex_omd::slashed(&path),"sha256":sha256}))
         })
         .collect::<Vec<_>>();
     Ok(json!({"found":found}))
@@ -1439,6 +1372,9 @@ fn unrestricted_access<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_programs::EVAL;
+    use crate::test_programs::PROGRAM;
+    use crate::test_programs::script;
     use std::process::Command;
 
     #[test]
@@ -1481,18 +1417,26 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(1));
     }
 
+    fn owned(script: &str) -> OwnedProcess {
+        let access = codex_omd::ModOsAccess {
+            programs: vec![PROGRAM.into()],
+            network: false,
+        };
+        let program =
+            codex_omd::host::unrestricted_program(&access, PROGRAM, Path::new(".")).unwrap();
+        let mut command = Command::new(program);
+        command
+            .args([EVAL, script])
+            .env_clear()
+            .envs(std::env::vars());
+        OwnedProcess::spawn(command, true, false).unwrap()
+    }
+
     #[test]
     fn raster_input_stalled_writer_exits_and_rejects_later_input() {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "exec sleep 30"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let group = child.id();
-        let reaped = Arc::new(Mutex::new(false));
-        let mut stdin = child.stdin.take().unwrap();
+        let mut process = owned(script("exec sleep 30", "setTimeout(() => {}, 30000)"));
+        let group = process.group();
+        let mut stdin = process.stdin.take().unwrap();
         let (writer, requests) = mpsc::sync_channel::<WriteRequest>(1);
         let worker = std::thread::spawn(move || {
             while let Ok((messages, reply)) = requests.recv() {
@@ -1506,25 +1450,18 @@ mod tests {
                 }
             }
         });
-        let sink = input_sink(writer, group, reaped.clone());
+        let sink = input_sink(writer, group.clone());
         let started = Instant::now();
         assert!(sink(json!({"input": [{"paste": "x".repeat(128 * 1024)}]})));
-        loop {
-            let mut guard = reaped.lock().unwrap();
-            if child.try_wait().unwrap().is_some() {
-                *guard = true;
-                break;
-            }
-            drop(guard);
-            if started.elapsed() > Duration::from_secs(5) {
-                kill_group_if_alive(group, &reaped);
-                let mut guard = reaped.lock().unwrap();
-                child.wait().unwrap();
-                *guard = true;
-                panic!("stalled input did not kill its process");
-            }
+        while !process.exited().unwrap() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "stalled input did not kill its process"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
+        process.end();
+        assert!(group.reaped());
         assert!(!sink(json!({"input": [{"key": "late"}]})));
         drop(sink);
         worker.join().unwrap();
@@ -1546,7 +1483,7 @@ mod tests {
     #[test]
     fn framed_process_is_owned_bounded_and_stopped() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -1562,18 +1499,20 @@ mod tests {
             blit: None,
         };
         let found = processes
-            .call(owner, "process.which", json!({"names":["cat"]}), || true)
+            .call(owner, "process.which", json!({"names":[PROGRAM]}), || true)
             .unwrap();
         let cat = found["found"].as_array().unwrap().first().unwrap();
         let started = processes
             .call(
                 owner,
                 "process.start",
-                json!({"session":"framed","name":"cat","path":cat["path"],"sha256":cat["sha256"]}),
+                json!({"session":"framed","name":PROGRAM,"path":cat["path"],"sha256":cat["sha256"],
+                    "arguments":[EVAL, script("exec cat", "process.stdin.pipe(process.stdout)")]}),
                 || true,
             )
             .unwrap();
         assert_eq!(started["running"], true);
+        #[cfg(unix)]
         let scratch = processes
             .session(&("fixture".into(), "source".into(), "framed".into()))
             .unwrap()
@@ -1581,8 +1520,10 @@ mod tests {
             .unwrap()
             .scratch
             .clone();
+        #[cfg(unix)]
         assert_eq!(
-            fs::metadata(&scratch).unwrap().permissions().mode() & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&scratch).unwrap().permissions())
+                & 0o777,
             0o700
         );
         let answer = processes
@@ -1615,7 +1556,7 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn raw_buffer_sandbox_allows_private_files_but_denies_named_shared_memory() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -1675,6 +1616,17 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         eprintln!("raw sandbox probe: {result}");
     }
 
+    #[cfg(unix)]
+    fn alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks whether the process exists.
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    }
+
+    #[cfg(windows)]
+    fn alive(pid: u32) -> bool {
+        !codex_omd::process_gone(pid)
+    }
+
     struct Fixture {
         _directory: tempfile::TempDir,
         repository: PathBuf,
@@ -1686,7 +1638,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     impl Fixture {
         fn new() -> Self {
             let directory = tempfile::tempdir().unwrap();
-            let repository = directory.path().canonicalize().unwrap();
+            let repository = codex_omd::canonical(directory.path()).unwrap();
             let fixture = Self {
                 _directory: directory,
                 repository,
@@ -1695,7 +1647,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
                 sh: Value::Null,
             };
             let found = fixture
-                .call("process.which", json!({"names":["sh"]}))
+                .call("process.which", json!({"names":[PROGRAM]}))
                 .unwrap();
             Self {
                 sh: found["found"][0].clone(),
@@ -1724,8 +1676,8 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         }
 
         fn start(&self, session: &str, script: &str, extra: Value) -> Result<Value, String> {
-            let mut arguments = json!({"session":session,"name":"sh","path":self.sh["path"],
-                "sha256":self.sh["sha256"],"framing":"raw","arguments":["-c",script]});
+            let mut arguments = json!({"session":session,"name":PROGRAM,"path":self.sh["path"],
+                "sha256":self.sh["sha256"],"framing":"raw","arguments":[EVAL,script]});
             arguments
                 .as_object_mut()
                 .unwrap()
@@ -1750,7 +1702,16 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn a_reload_stops_only_the_sessions_whose_owner_changed() {
         let fixture = Fixture::new();
-        fixture.start("kept", "read line", json!({})).unwrap();
+        fixture
+            .start(
+                "kept",
+                script(
+                    "read line",
+                    r#"process.stdin.once("data", () => process.exit())"#,
+                ),
+                json!({}),
+            )
+            .unwrap();
         let sources = |source: &str| BTreeMap::from([("fixture".to_owned(), source.to_owned())]);
         let authorized = BTreeSet::from(["fixture".to_owned()]);
         fixture
@@ -1766,7 +1727,16 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn liveness_releases_registry_before_waiting_for_process() {
         let fixture = Arc::new(Fixture::new());
-        fixture.start("locked", "read line", json!({})).unwrap();
+        fixture
+            .start(
+                "locked",
+                script(
+                    "read line",
+                    r#"process.stdin.once("data", () => process.exit())"#,
+                ),
+                json!({}),
+            )
+            .unwrap();
         let key = (
             "fixture".to_owned(),
             "source".to_owned(),
@@ -1804,14 +1774,27 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn raw_streams_deliver_both_streams_whole_characters_and_output_after_exit() {
         let fixture = Fixture::new();
-        let script = "printf 'out\\n'; printf 'err\\n' >&2; read line; printf 'got:%s\\n' \"$line\"; printf '\\303'; sleep 0.2; printf '\\251'; sleep 0.2; printf '\\377'";
+        let steps = script(
+            "printf 'out\\n'; printf 'err\\n' >&2; read line; printf 'got:%s\\n' \"$line\"; printf '\\303'; sleep 0.2; printf '\\251'; sleep 0.2; printf '\\377'",
+            r#"const { writeSync } = require("fs");
+            const later = (bytes, wait) => new Promise((done) => setTimeout(() => done(writeSync(1, Buffer.from(bytes))), wait));
+            writeSync(1, "out\n");
+            writeSync(2, "err\n");
+            process.stdin.once("data", async (line) => {
+                writeSync(1, "got:" + line);
+                writeSync(1, Buffer.from([0xc3]));
+                await later([0xa9], 200);
+                await later([0xff], 200);
+                process.exit();
+            });"#,
+        );
         assert_eq!(
             fixture
-                .start("raster", script, json!({"raster":"screen"}))
+                .start("raster", steps, json!({"raster":"screen"}))
                 .unwrap_err(),
             "process_raster_invalid"
         );
-        fixture.start("raw", script, json!({})).unwrap();
+        fixture.start("raw", steps, json!({})).unwrap();
         let (chunks, stopped) = fixture.drain("raw", json!(["hi\n"]));
         assert_eq!(stopped, "process_stopped");
         let text = |stream: &str| {
@@ -1871,7 +1854,11 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         fixture
             .start(
                 "flood",
-                "head -c 200000 /dev/zero | tr '\\0' '\\001'",
+                script(
+                    "head -c 200000 /dev/zero | tr '\\0' '\\001'",
+                    r#"const { writeSync } = require("fs");
+                    for (let left = 200000; left > 0; ) left -= writeSync(1, Buffer.alloc(Math.min(left, 4096), 1));"#,
+                ),
                 json!({}),
             )
             .unwrap();
@@ -1906,7 +1893,14 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     fn an_exited_leader_keeps_queued_output_and_waits_for_its_readers_once() {
         let fixture = Fixture::new();
         fixture
-            .start("linger", "printf 'last\\n'; sleep 600 &", json!({}))
+            .start(
+                "linger",
+                script(
+                    "printf 'last\\n'; sleep 600 &",
+                    r#"require("fs").writeSync(1, "last\n"); require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: ["ignore", 1, 2] }).unref();"#,
+                ),
+                json!({}),
+            )
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while fixture.processes.running("fixture", "linger") != Some(false) {
@@ -1956,7 +1950,10 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             fixture
                 .start(
                     "server",
-                    "exec 1>&- 2>&-; sleep 2",
+                    script(
+                        "exec 1>&- 2>&-; sleep 2",
+                        r#"const { closeSync } = require("fs"); closeSync(1); closeSync(2); setTimeout(() => {}, 2000)"#,
+                    ),
                     json!({"framing":framing,"notify":["exit"]}),
                 )
                 .unwrap();
@@ -1988,7 +1985,14 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
                 }
             }));
         fixture
-            .start("server", "sleep 600 & echo hi", json!({"notify":["exit"]}))
+            .start(
+                "server",
+                script(
+                    "sleep 600 & echo hi",
+                    r#"require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], { stdio: ["ignore", 1, 2] }).unref(); require("fs").writeSync(1, "hi\n")"#,
+                ),
+                json!({"notify":["exit"]}),
+            )
             .unwrap();
         assert_eq!(
             notices.recv_timeout(Duration::from_secs(5)).as_deref(),
@@ -2006,13 +2010,16 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn a_null_stdin_process_reads_end_of_input_and_refuses_sends() {
         let fixture = Fixture::new();
-        let script = "cat; printf done";
+        let steps = script(
+            "cat; printf done",
+            r#"process.stdin.on("data", (data) => process.stdout.write(data)).on("end", () => process.stdout.write("done"))"#,
+        );
         let null = json!({"stdin":"null"});
         assert_eq!(
             fixture
                 .start(
                     "raster",
-                    script,
+                    steps,
                     json!({"stdin":"null","framing":"ndjson","raster":"screen"})
                 )
                 .unwrap_err(),
@@ -2020,11 +2027,11 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         );
         assert_eq!(
             fixture
-                .start("bad", script, json!({"stdin":"pipe"}))
+                .start("bad", steps, json!({"stdin":"pipe"}))
                 .unwrap_err(),
             "process_program_or_arguments_invalid"
         );
-        fixture.start("null", script, null).unwrap();
+        fixture.start("null", steps, null).unwrap();
         assert_eq!(
             fixture
                 .call("process.exchange", json!({"session":"null","send":["x"]}))
@@ -2046,7 +2053,14 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     fn a_child_that_breaks_the_framed_channel_is_stopped() {
         let fixture = Fixture::new();
         fixture
-            .start("plain", "echo plain; sleep 30", json!({"framing":"ndjson"}))
+            .start(
+                "plain",
+                script(
+                    "echo plain; sleep 30",
+                    r#"console.log("plain"); setTimeout(() => {}, 30000)"#,
+                ),
+                json!({"framing":"ndjson"}),
+            )
             .unwrap();
         let deadline = Instant::now() + std::time::Duration::from_secs(5);
         while fixture
@@ -2061,11 +2075,11 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn raster_bound_processes_draw_frames_without_callbacks_and_take_bound_input() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let access = codex_omd::ModOsAccess {
-            programs: vec!["sh".into()],
+            programs: vec![PROGRAM.into()],
             network: false,
         };
         let drawn = Arc::new(Mutex::new(Vec::new()));
@@ -2088,15 +2102,18 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             os_access: Some(&access),
             blit: Some(&sink),
         };
-        let sh = codex_omd::host::unrestricted_program(&access, "sh", &repository).unwrap();
+        let sh = codex_omd::host::unrestricted_program(&access, PROGRAM, &repository).unwrap();
         let sha256 = codex_omd::host::program_hash(&sh).unwrap();
-        let script = r#"printf '{"blit":{"media_type":"image/png","base64":"AA=="}}\n{"note":1}\n'; exec cat"#;
+        let steps = script(
+            r#"printf '{"blit":{"media_type":"image/png","base64":"AA=="}}\n{"note":1}\n'; exec cat"#,
+            r#"console.log('{"blit":{"media_type":"image/png","base64":"AA=="}}\n{"note":1}'); process.stdin.pipe(process.stdout)"#,
+        );
         let start = |owner: ProcessOwner<'_>, session: &str, framing: &str| {
             processes.call(
                 owner,
                 "process.start",
-                json!({"session": session, "name": "sh", "path": sh, "sha256": sha256, "sandbox": "none",
-                    "framing": framing, "raster": "pr-frame", "keys": "pr-keys", "arguments": ["-c", script]}),
+                json!({"session": session, "name": PROGRAM, "path": sh, "sha256": sha256, "sandbox": "none",
+                    "framing": framing, "raster": "pr-frame", "keys": "pr-keys", "arguments": [EVAL, steps]}),
                 || true,
             )
         };
@@ -2164,8 +2181,8 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             processes.call(
                 owner,
                 "process.start",
-                json!({"session": session, "name": "sh", "path": sh, "sha256": sha256, "sandbox": "none",
-                    "framing": "ndjson", "raster": raster, "pixels": true, "arguments": ["-c", "exec cat"]}),
+                json!({"session": session, "name": PROGRAM, "path": sh, "sha256": sha256, "sandbox": "none",
+                    "framing": "ndjson", "raster": raster, "pixels": true, "arguments": [EVAL, script("exec cat", "process.stdin.pipe(process.stdout)")]}),
                 || true,
             )
         };
@@ -2191,11 +2208,11 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn unrestricted_process_needs_a_current_grant_and_takes_its_tree_down() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let access = codex_omd::ModOsAccess {
-            programs: vec!["sh".into()],
+            programs: vec![PROGRAM.into()],
             network: true,
         };
         let owner = ProcessOwner {
@@ -2210,15 +2227,23 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             os_access: Some(&access),
             blit: None,
         };
-        let sh = codex_omd::host::unrestricted_program(&access, "sh", &repository).unwrap();
+        let sh = codex_omd::host::unrestricted_program(&access, PROGRAM, &repository).unwrap();
         let sha256 = codex_omd::sha256_hex(fs::read(&sh).unwrap());
         let pidfile = repository.join("child.pid");
+        let steps = if cfg!(windows) {
+            format!(
+                r#"const child = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {{}}, 300000)"], {{ stdio: "ignore" }});
+                require("fs").writeFileSync({pidfile:?}, String(child.pid)); process.stdin.pipe(process.stdout)"#
+            )
+        } else {
+            format!("sleep 300 & echo $! > {}; exec cat", pidfile.display())
+        };
         let start = |owner: ProcessOwner<'_>, session: &str| {
             processes.call(
                 owner,
                 "process.start",
-                json!({"session": session, "name": "sh", "path": sh, "sha256": sha256, "sandbox": "none",
-                    "arguments": ["-c", format!("sleep 300 & echo $! > {}; exec cat", pidfile.display())]}),
+                json!({"session": session, "name": PROGRAM, "path": sh, "sha256": sha256, "sandbox": "none",
+                    "arguments": [EVAL, steps]}),
                 || true,
             )
         };
@@ -2245,14 +2270,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             .unwrap();
         assert_eq!(answer["messages"][0]["id"], 1);
         let child = fs::read_to_string(&pidfile).unwrap().trim().to_owned();
-        let alive = || {
-            Command::new("kill")
-                .args(["-0", &child])
-                .stderr(Stdio::null())
-                .status()
-                .unwrap()
-                .success()
-        };
+        let alive = || alive(child.parse().unwrap());
         assert!(alive());
         assert_eq!(
             processes
@@ -2434,14 +2452,14 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn exchange_writes_allow_a_slow_reader() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let access = codex_omd::ModOsAccess {
-            programs: vec!["sh".into()],
+            programs: vec![PROGRAM.into()],
             network: false,
         };
-        let sh = codex_omd::host::unrestricted_program(&access, "sh", &repository).unwrap();
+        let sh = codex_omd::host::unrestricted_program(&access, PROGRAM, &repository).unwrap();
         let owner = ProcessOwner {
             thread: None,
             id: "fixture",
@@ -2458,9 +2476,9 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             .call(
                 owner,
                 "process.start",
-                json!({"session":"slow","name":"sh","path":sh,
+                json!({"session":"slow","name":PROGRAM,"path":sh,
             "sha256":codex_omd::host::program_hash(&sh).unwrap(),"sandbox":"none","framing":"ndjson",
-            "arguments":["-c","sleep 3; cat >/dev/null"]}),
+            "arguments":[EVAL, script("sleep 3; cat >/dev/null", "setTimeout(() => process.stdin.resume(), 3000)")]}),
                 || true,
             )
             .unwrap();
@@ -2479,10 +2497,11 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn unsandboxed_which_keeps_a_shim_link_name() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(directory.path()).unwrap();
         let repository = root.join("repository");
         let shim = root.join("multicall");
         let link = root.join("node");
@@ -2521,7 +2540,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn blocked_process_write_observes_cancellation() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -2537,14 +2556,15 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             blit: None,
         };
         let found = processes
-            .call(owner, "process.which", json!({"names":["sleep"]}), || true)
+            .call(owner, "process.which", json!({"names":[PROGRAM]}), || true)
             .unwrap();
         let sleep = found["found"].as_array().unwrap().first().unwrap();
         processes
             .call(
                  owner,
                 "process.start",
-                json!({"session":"blocked","name":"sleep","path":sleep["path"],"sha256":sleep["sha256"],"arguments":["20"]}),
+                json!({"session":"blocked","name":PROGRAM,"path":sleep["path"],"sha256":sleep["sha256"],
+                    "arguments":[EVAL, script("sleep 20", "setTimeout(() => {}, 20000)")]}),
                 || true,
             )
             .unwrap();
@@ -2574,19 +2594,19 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
 
     #[test]
     fn dropping_a_session_kills_what_its_exited_leader_left_in_the_group() {
-        let mut child = Command::new("sh")
-            .args(["-c", "sleep 30 & echo $!"])
-            .stdout(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .unwrap();
+        let mut child = owned(script(
+            "sleep 30 & echo $!",
+            r#"const child = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: ["ignore", 1, "ignore"] });
+            require("fs").writeSync(1, `${child.pid}\n`); child.unref()"#,
+        ));
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
-        let orphan: libc::pid_t = line.trim().parse().unwrap();
+        let orphan = line.trim().parse().unwrap();
+        let group = child.group();
         let process = ManagedProcess {
-            child,
+            process: child,
             unrestricted: false,
             sender: mpsc::sync_channel(1).0,
             receiver: mpsc::sync_channel(1).1,
@@ -2596,18 +2616,16 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             stdin: true,
             scratch: PathBuf::from("/nonexistent/omd-reaped"),
             last_used: Instant::now(),
-            reaped: Arc::default(),
             _raster: None,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !process.exited().unwrap() {
+        while !process.process.exited().unwrap() {
             assert!(Instant::now() < deadline, "the leader never exited");
             std::thread::sleep(Duration::from_millis(10));
         }
-        let reaped = Arc::clone(&process.reaped);
         drop(process);
-        assert!(*reaped.lock().unwrap());
-        while unsafe { libc::kill(orphan, 0) } == 0 {
+        assert!(group.reaped());
+        while alive(orphan) {
             assert!(Instant::now() < deadline, "the background child survived");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -2616,7 +2634,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
     #[test]
     fn process_environment_rejects_host_overrides() {
         let directory = tempfile::tempdir().unwrap();
-        let repository = directory.path().canonicalize().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         let processes = ManagedProcesses::default();
         let policy = FileSystemSandboxPolicy::read_only();
         let owner = ProcessOwner {
@@ -2632,7 +2650,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
             blit: None,
         };
         let found = processes
-            .call(owner, "process.which", json!({"names":["cat"]}), || true)
+            .call(owner, "process.which", json!({"names":[PROGRAM]}), || true)
             .unwrap();
         let cat = found["found"].as_array().unwrap().first().unwrap();
         for environment in [
@@ -2648,7 +2666,7 @@ print(json.dumps({'shm_fd':fd,'errno':error,'denied':error in (errno.EPERM,errno
                     .call(
                          owner,
                         "process.start",
-                        json!({"session":"rejected","name":"cat","path":cat["path"],"sha256":cat["sha256"],"environment":environment}),
+                        json!({"session":"rejected","name":PROGRAM,"path":cat["path"],"sha256":cat["sha256"],"environment":environment}),
                         || true,
                     )
                     .unwrap_err(),

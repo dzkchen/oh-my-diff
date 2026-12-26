@@ -85,7 +85,7 @@ test('truncated status retains the branch and labels the incomplete file count',
   assert.match(rendered, /\+12 -4 3\+f/);
 });
 
-test('a new repository shows tracked line additions and individual untracked files', t => {
+test('a new repository shows tracked line additions and individual untracked files', { skip: process.platform === 'win32' && 'the Git segments run sh, which Windows lacks' }, t => {
   const cwd = mkdtempSync(join(tmpdir(), 'omd-statusline-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   execFileSync('git', ['init', '-q'], { cwd });

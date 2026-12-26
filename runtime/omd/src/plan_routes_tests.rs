@@ -16,7 +16,7 @@ fn host(store: &Path) -> Value {
 #[test]
 fn each_mod_gets_its_own_plan_route_listing_the_repositories_it_was_approved_in() {
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = crate::canonical(temp.path()).unwrap();
     std::fs::write(
         store.join("host.json"),
         json!({"schema": 1, "routes": [{"name": "kept"}], "limits": {"requests": 3}}).to_string(),
@@ -63,7 +63,7 @@ fn each_mod_gets_its_own_plan_route_listing_the_repositories_it_was_approved_in(
 #[test]
 fn a_plan_route_never_replaces_another_route_or_model_of_the_same_name() {
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = crate::canonical(temp.path()).unwrap();
     add(
         &store,
         Path::new("/one"),

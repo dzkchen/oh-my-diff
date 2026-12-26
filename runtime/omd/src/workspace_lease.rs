@@ -45,12 +45,10 @@ fn user_directory() -> Option<PathBuf> {
 /// user must agree on them. `/tmp` serves systems without a per-user directory and outlives one removed at logout.
 fn roots() -> Vec<PathBuf> {
     user_directory()
-        .and_then(|path| path.canonicalize().ok())
+        .and_then(|path| crate::canonical(&path).ok())
         .filter(|path| fs::metadata(path).is_ok_and(|metadata| owned(&metadata)))
         .into_iter()
-        .chain([PathBuf::from("/tmp")
-            .canonicalize()
-            .unwrap_or_else(|_| PathBuf::from("/tmp"))])
+        .chain([crate::canonical(&PathBuf::from("/tmp")).unwrap_or_else(|_| PathBuf::from("/tmp"))])
         .collect()
 }
 
@@ -77,7 +75,7 @@ fn usable(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn identity(path: &Path, exclusive: bool) -> io::Result<(PathBuf, String)> {
-    let path = path.canonicalize()?;
+    let path = crate::canonical(path)?;
     let root = crate::workspace::git_work_tree(&path).unwrap_or(path);
     let metadata = fs::metadata(&root)?;
     let created = metadata

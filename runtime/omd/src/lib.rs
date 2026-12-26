@@ -22,6 +22,7 @@ mod owner;
 pub mod package_controls;
 pub mod peers;
 pub mod plan_routes;
+mod platform;
 pub mod power;
 pub mod process_raster;
 pub mod program_trust;
@@ -29,10 +30,14 @@ pub mod resource_data;
 pub mod route_writes;
 pub mod scoped_data;
 pub mod sessions;
+#[cfg(test)]
+#[path = "../tests/support/files.rs"]
+mod test_files;
 pub mod tool_schema;
 pub mod turn_activity;
 pub mod watch_filter;
 mod workspace;
+#[cfg_attr(windows, path = "workspace_lease_windows.rs")]
 pub mod workspace_lease;
 
 pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
@@ -108,6 +113,46 @@ pub use mode::MODE_ENV;
 pub use mode::RuntimeMode;
 pub use mode::effective_mode;
 pub use owner::PolicyOwner;
+#[cfg(windows)]
+pub use platform::Child;
+#[cfg(windows)]
+pub use platform::Directory;
+pub use platform::FileKind;
+pub use platform::FileStamp;
+pub use platform::FileStatus;
+pub use platform::HOME_NAMES;
+#[cfg(windows)]
+pub use platform::Pipe;
+pub use platform::SANDBOX_ENVIRONMENT;
+pub use platform::TEMPORARY_NAMES;
+#[cfg(windows)]
+pub use platform::Tree;
+pub use platform::canonical;
+pub use platform::create_private;
+pub use platform::file_stamp;
+pub use platform::home;
+pub use platform::launch_refused;
+pub use platform::open_no_follow;
+pub use platform::portable;
+pub use platform::private_dir;
+pub use platform::private_tempdir;
+#[cfg(windows)]
+pub use platform::process_gone;
+pub use platform::program_names;
+pub use platform::random;
+pub use platform::remove_scratch;
+pub use platform::shell_quote;
+pub use platform::slashed;
+#[cfg(windows)]
+pub use platform::spawn_owned;
+#[cfg(windows)]
+pub use platform::startable;
+#[cfg(windows)]
+pub use platform::system_command;
+pub use platform::system_configuration;
+#[cfg(windows)]
+pub use platform::system_roots;
+pub use platform::terminal;
 pub use workspace::File;
 pub use workspace::Fingerprint;
 pub use workspace::SharedIndex;
@@ -138,7 +183,6 @@ pub use mods::CODEX_CONFIG_UPDATE_PLAN;
 pub use mods::CODEX_HOST_RELEASE;
 pub use mods::ConfigurationOverrides;
 pub use mods::ConfigurationStamp;
-pub use mods::FileStamp;
 pub use mods::MOD_API_VERSION;
 pub use mods::MOD_CALLBACK_TOTAL_BUDGET_MS;
 pub use mods::MOD_HOST_FEATURES;
@@ -237,7 +281,6 @@ pub use mods::configuration_stamps;
 pub use mods::continue_operation;
 pub use mods::effective_settings;
 pub use mods::event_shared;
-pub use mods::file_stamp;
 pub use mods::install_profile;
 pub use mods::intercept_shared;
 pub use mods::interceptor_may_match;

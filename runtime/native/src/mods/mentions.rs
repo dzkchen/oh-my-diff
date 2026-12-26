@@ -218,15 +218,18 @@ mod tests {
             "notes\\file.txt",
             "report",
         ] {
-            std::fs::write(directory.path().join(name), name).unwrap();
+            if !cfg!(windows) || !name.contains(['"', '\\']) {
+                std::fs::write(directory.path().join(name), name).unwrap();
+            }
         }
         let input = [UserInput::Text {
             text: r#"@"report!" @"notes \"quoted\".txt" @"notes\\file.txt""#.into(),
             text_elements: Vec::new(),
         }];
+        let expected = ["report!", "notes \"quoted\".txt"];
         assert_eq!(
             mentioned(&input, directory.path()),
-            ["report!", "notes \"quoted\".txt"]
+            expected[..if cfg!(windows) { 1 } else { 2 }]
         );
         let input = [UserInput::Text {
             text: r#"compare @"draft notes and @report"#.into(),

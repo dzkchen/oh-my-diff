@@ -286,21 +286,13 @@ impl Task {
         let parent = evidence
             .parent()
             .ok_or_else(|| denied("task evidence parent missing"))?;
-        let staging = tempfile::Builder::new()
-            .prefix(crate::fsio::STAGING_PREFIX)
-            .tempdir_in(parent)?;
+        let staging = crate::platform::private_tempdir(crate::fsio::STAGING_PREFIX, parent)?;
         prepare(staging.path())?;
         let mut task = Self::create_in(limits, staging.path())?;
-        crate::workspace::rename_exclusive(
-            rustix::fs::CWD,
-            staging.path(),
-            rustix::fs::CWD,
-            evidence.as_path(),
-        )?;
+        crate::platform::rename_new(staging.path(), &evidence)?;
         let _ = staging.keep();
-        fs::File::open(parent)
-            .and_then(|parent| parent.sync_all())
-            .and_then(|()| evidence.canonicalize())
+        crate::platform::sync_directory(parent)
+            .and_then(|()| crate::canonical(&evidence))
             .map(|evidence| {
                 task.evidence = evidence;
                 task
@@ -311,7 +303,7 @@ impl Task {
     }
 
     fn create_in(limits: Limits, evidence: &Path) -> io::Result<Self> {
-        let evidence = evidence.canonicalize()?;
+        let evidence = crate::canonical(evidence)?;
         let task = Self {
             started_unix_millis: Mutex::new(unix_millis()?),
             limits: Mutex::new(limits.clone()),
@@ -359,7 +351,7 @@ impl Task {
         if reference.is_empty() || reference.len() > 4096 {
             return Err(denied("explicit resume reference required"));
         }
-        let evidence = evidence.canonicalize()?;
+        let evidence = crate::canonical(&evidence)?;
         let mut records = fs::read_dir(&evidence)?
             .filter_map(Result::ok)
             .filter(|entry| {

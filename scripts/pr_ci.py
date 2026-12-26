@@ -29,6 +29,19 @@ def native_fingerprint():
     return digest.hexdigest()
 
 
+def process_sandbox():
+    """The name of this Windows build, and whether it has the process sandbox API that `mxc-sdk` needs."""
+    import ctypes
+    import winreg
+
+    implemented = ctypes.WinDLL("api-ms-win-core-apiquery-l2-1-0.dll").IsApiSetImplemented
+    implemented.argtypes = [ctypes.c_char_p]
+    present = bool(implemented(b"api-win-appmodel-processmodel~securityenvironment"))
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
+        build, update = (winreg.QueryValueEx(key, name)[0] for name in ("CurrentBuild", "UBR"))
+    return f"{build}.{update}", present
+
+
 def gate(needs):
     selection = needs["changes"]
     selected = selection.get("outputs", {}).get("native")
@@ -42,11 +55,21 @@ def gate(needs):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("select", "gate", "fingerprint"))
+    parser.add_argument("command", choices=("select", "gate", "fingerprint", "mxc"))
     args = parser.parse_args()
-    if args.command == "fingerprint":
+    if args.command == "mxc":
+        build, present = process_sandbox()
+        print(f"MXC process sandbox: {'available' if present else 'missing'} on Windows build {build}")
+        if not present:
+            print("::warning::This runner has no process sandbox, so the windows_sandbox tests don't run here")
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            output.write(f"key=native-success-v1-macos-15-{native_fingerprint()}\n")
+            output.write(f"present={str(present).lower()}\n")
+        return
+    if args.command == "fingerprint":
+        fingerprint = native_fingerprint()
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write(f"key=native-success-v1-macos-15-{fingerprint}\n")
+            output.write(f"windows-key=windows-success-v1-windows-2025-{fingerprint}\n")
         return
     if args.command == "gate":
         results = json.loads(os.environ["PR_NEEDS"])

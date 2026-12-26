@@ -1,4 +1,4 @@
-use crate::mods::{FileStamp, file_stamp};
+use crate::platform::{FileStamp, file_stamp};
 use crate::resource_data::{redact, token};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -149,8 +149,8 @@ impl SessionIndex<'_> {
         if !active() {
             return Err(cancelled());
         }
-        if self.repository.canonicalize()? != self.repository
-            || self.root.canonicalize()? != self.root
+        if crate::canonical(self.repository)? != self.repository
+            || crate::canonical(self.root)? != self.root
             || !fs::symlink_metadata(self.root)?.is_dir()
         {
             return Err(io::Error::other("session_scope_not_canonical"));
@@ -203,15 +203,13 @@ impl SessionIndex<'_> {
         Ok((paths, truncated))
     }
 
-    fn name<'p>(&self, path: &'p Path) -> io::Result<&'p str> {
-        path.strip_prefix(self.root)
-            .map_err(io::Error::other)?
-            .to_str()
+    fn name(&self, path: &Path) -> io::Result<String> {
+        crate::platform::portable(path.strip_prefix(self.root).map_err(io::Error::other)?)
             .ok_or_else(|| io::Error::other("session_path_encoding"))
     }
 
     fn scoped(&self, cwd: Option<&str>) -> bool {
-        cwd.and_then(|path| Path::new(path).canonicalize().ok())
+        cwd.and_then(|path| crate::canonical(Path::new(path)).ok())
             .as_deref()
             == Some(self.repository)
     }
@@ -220,7 +218,7 @@ impl SessionIndex<'_> {
         let mut line = Vec::new();
         io::BufReader::new(crate::workspace::open_contained(
             self.root,
-            self.name(path)?,
+            &self.name(path)?,
         )?)
         .take(HEAD_BYTES)
         .read_until(b'\n', &mut line)?;
@@ -263,7 +261,7 @@ impl SessionIndex<'_> {
             crate::Snapshot::capture(self.root, &BTreeSet::from([name.to_owned()]), SOURCE_BYTES)?;
         let mut bytes = snapshot
             .files
-            .remove(name)
+            .remove(&name)
             .ok_or_else(|| io::Error::other("session_missing"))?
             .bytes;
         let complete = bytes
@@ -335,7 +333,7 @@ impl SessionIndex<'_> {
             return Err(cancelled());
         }
         let name = self.name(path)?;
-        let stamp = file_stamp(&fs::symlink_metadata(path)?);
+        let stamp = file_stamp(path)?;
         let (parsed, bytes) = match Self::cached(path, &stamp) {
             Some(parsed) => (parsed, None),
             None => {
@@ -637,11 +635,8 @@ impl SessionIndex<'_> {
                 let mut rows = Vec::new();
                 let mut ids = BTreeSet::new();
                 for path in paths.iter().rev() {
-                    let metadata = fs::symlink_metadata(path).ok();
-                    let head = match metadata
-                        .as_ref()
-                        .and_then(|metadata| Self::cached(path, &file_stamp(metadata)))
-                    {
+                    let stamp = file_stamp(path).ok();
+                    let head = match stamp.and_then(|stamp| Self::cached(path, &stamp)) {
                         Some(parsed) => Ok(parsed.map(|parsed| parsed.head.clone())),
                         None => self.head(path),
                     };
@@ -659,7 +654,7 @@ impl SessionIndex<'_> {
                     {
                         continue;
                     }
-                    scanned = scanned.saturating_add(metadata.map_or(0, |meta| meta.len()));
+                    scanned = scanned.saturating_add(stamp.map_or(0, |stamp| stamp.2));
                     if scanned > SCAN_BYTES {
                         truncated = true;
                         break;
@@ -781,17 +776,44 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::test_files::link_folder;
+    use crate::test_files::unlink_folder;
     use std::cell::Cell;
-    use std::os::unix::fs::symlink;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_session_listing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
+        let sessions = root.join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        let index = SessionIndex {
+            database: None,
+            root: &sessions,
+            repository: &root,
+            enabled: true,
+            tools: false,
+        };
+        for (operation, arguments) in [
+            ("sessions.list", json!({})),
+            (
+                "sessions.read",
+                json!({"id": "00000000-0000-4000-8000-000000000001"}),
+            ),
+        ] {
+            let refused = index.call(operation, arguments, || true).unwrap_err();
+            assert_eq!(refused.to_string(), "session_policy_backend_unavailable");
+        }
+    }
 
     #[test]
     fn projection_revalidates_the_scope_used_to_build_its_records() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
         let repo = root.join("repo");
         fs::create_dir(&repo).unwrap();
         let alias = root.join("alias");
-        symlink(&repo, &alias).unwrap();
+        link_folder(&repo, &alias);
         let path = root.join("rollout.jsonl");
         let meta = json!({"type":"session_meta","payload":{"id":"scope-test","cwd":repo,"timestamp":"2026-09-26T12:00:00Z"}});
         let turn = json!({"type":"turn_context","payload":{"turn_id":"turn","cwd":alias}});
@@ -814,8 +836,8 @@ mod tests {
             .projection(&path, load(), &|| {
                 line.set(line.get() + 1);
                 if line.get() == PROJECTION_RECORDS + 2 {
-                    fs::remove_file(&alias).unwrap();
-                    symlink(&root, &alias).unwrap();
+                    unlink_folder(&alias);
+                    link_folder(&root, &alias);
                 }
                 true
             })
