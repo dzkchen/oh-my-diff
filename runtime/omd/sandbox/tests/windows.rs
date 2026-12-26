@@ -58,6 +58,19 @@ fn probe() {
                 .map(|_| ()),
             "udp" => ask(value.parse().unwrap()),
             "resolve" => (value, 443).to_socket_addrs().map(|_| ()),
+            "answer" => answer(value),
+            "serve" => {
+                let (port, ended) = value.split_once(" until ").unwrap();
+                TcpListener::bind("127.0.0.1:0").and_then(|listener| {
+                    let address = listener.local_addr()?.to_string();
+                    std::fs::write(format!("{port}.new"), address)?;
+                    std::fs::rename(format!("{port}.new"), port)?;
+                    while !Path::new(ended).exists() {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Ok(())
+                })
+            }
             "temporary" => {
                 assert_eq!(std::env::temp_dir(), Path::new(value));
                 std::fs::write(std::env::temp_dir().join("temporary"), "")
@@ -436,6 +449,13 @@ fn ask(address: SocketAddr) -> io::Result<()> {
     socket.recv(&mut [0; 16]).map(|_| ())
 }
 
+/// Talks to itself over an address of this computer, as `asyncio` and local servers do.
+fn answer(address: &str) -> io::Result<()> {
+    let listener = TcpListener::bind(address)?;
+    let _client = TcpStream::connect_timeout(&listener.local_addr()?, Duration::from_secs(2))?;
+    listener.accept().map(|_| ())
+}
+
 struct Fixture {
     _temp: tempfile::TempDir,
     root: PathBuf,
@@ -807,7 +827,8 @@ fn windows_sandbox_blocks_network() {
             }
         });
     }
-    let outside = ["resolve example.com", "tcp 1.1.1.1:443", "udp 1.1.1.1:53"].map(str::to_owned);
+    let outside = ["tcp 1.1.1.1:443", "udp 1.1.1.1:53"].map(str::to_owned);
+    let own = ["answer 127.0.0.1:0", "answer [::1]:0"].map(str::to_owned);
     assert!(
         fixture.probe(None, &local).values().all(|allowed| *allowed),
         "the listeners must answer outside the sandbox"
@@ -825,9 +846,14 @@ fn windows_sandbox_blocks_network() {
     );
     fixture.check(
         &fixture.policy(),
-        &[],
+        &own,
         &[local.clone(), outside.to_vec()].concat(),
     );
+    let loopback = Policy {
+        loopback: true,
+        ..fixture.policy()
+    };
+    fixture.check(&loopback, &[local.as_slice(), &own].concat(), &outside);
     let offline = Policy {
         network: Network::Unix,
         ..Policy::default()
@@ -839,8 +865,44 @@ fn windows_sandbox_blocks_network() {
             format!("write {}", fixture.path("outside/new")),
             format!("read {}", fixture.path("store/secret.txt")),
         ],
-        &[local, outside.to_vec()].concat(),
+        &[
+            local,
+            outside.to_vec(),
+            vec!["resolve example.com".to_owned()],
+        ]
+        .concat(),
     );
+}
+
+#[test]
+fn windows_sandbox_keeps_servers_to_themselves() {
+    let fixture = Fixture::new();
+    let reached = |loopback: bool| {
+        let name = format!("scratch/port-{loopback}");
+        let (port, ended) = (fixture.path(&name), fixture.path(&format!("{name}-ended")));
+        let serving = Policy {
+            loopback,
+            ..fixture.policy()
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                fixture.check(&serving, &[format!("serve {port} until {ended}")], &[]);
+            });
+            for _ in 0..1000 {
+                if Path::new(&port).exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let step = [format!("tcp {}", std::fs::read_to_string(&port).unwrap())];
+            let host = fixture.probe(None, &step)[&step[0]];
+            let other = fixture.probe(Some(&fixture.policy()), &step)[&step[0]];
+            std::fs::write(&ended, "").unwrap();
+            [host, other]
+        })
+    };
+    assert_eq!(reached(false), [false, false]);
+    assert!(reached(true)[0], "the host must reach a server that asked for it");
 }
 
 #[test]
@@ -945,23 +1007,6 @@ fn windows_sandbox_refuses_what_it_cannot_enforce() {
         socket.wrap(helper, argv.clone()).unwrap(),
         "exec_socket_unavailable",
     );
-    let loopback = Policy {
-        loopback: true,
-        ..fixture.policy()
-    };
-    refused(
-        loopback.wrap(helper, argv.clone()).unwrap(),
-        "exec_network_unavailable",
-    );
-    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    refused(
-        fixture
-            .policy()
-            .wrap(helper, vec![shell.display().to_string()])
-            .unwrap(),
-        "exec_program_unavailable: Windows PowerShell",
-    );
     let crowded = Policy {
         protected: (0..1100)
             .map(|index| fixture.root.join(format!("secret-{index}")))
@@ -1015,31 +1060,117 @@ fn windows_sandbox_blocks_brokers() {
         .unwrap();
     assert!(stored.status.success());
     let steps = [
-        (
-            "the desktop's folders",
-            "9BA05972-F6A8-11CF-A442-00A0C90A8F39",
-        ),
-        ("Task Scheduler", "0F87369F-A4E5-4CFC-BD3E-73E6154572DD"),
-        ("WMI", "4590F811-1D3A-11D0-891F-00AA004B2E24"),
-        ("the app launcher", "D63B10C5-BB46-4990-A94F-E40B9D520160"),
+        "service {9BA05972-F6A8-11CF-A442-00A0C90A8F39}",
+        &format!("credential {}", target.0),
+        "starter own",
+        "signin NTLM",
+        "signin Negotiate",
+        "seal own",
     ]
-    .map(|(_, class)| format!("service {{{class}}}"))
-    .into_iter()
-    .chain(
-        [
-            &format!("credential {}", target.0),
-            "starter own",
-            "signin NTLM",
-            "signin Negotiate",
-            "seal own",
-        ]
-        .map(str::to_owned),
-    )
-    .collect::<Vec<_>>();
+    .map(str::to_owned);
     for (step, allowed) in fixture.probe(None, &steps) {
         assert!(allowed, "{step} must work outside the sandbox");
     }
     fixture.check(&fixture.policy(), &["user own".to_owned()], &steps);
+}
+
+/// Each line asks something that runs outside to start a program or fetch a file, and says whether it agreed.
+const REQUESTS: &str = r#"
+$ErrorActionPreference = 'Stop'
+function Request($name, $request) { try { $null = & $request; "@$name allowed" } catch { "@$name denied" } }
+"@sum $((1..4 | Measure-Object -Sum).Sum)"
+Request 'task' {
+    $tasks = New-Object -ComObject Schedule.Service
+    $tasks.Connect()
+    $task = $tasks.NewTask(0)
+    $task.Actions.Create(0).Path = 'cmd.exe'
+    $folder = $tasks.GetFolder('\')
+    $folder.RegisterTaskDefinition($env:REQUEST, $task, 6, $null, $null, 3)
+    $folder.DeleteTask($env:REQUEST, 0)
+}
+Request 'wmi' {
+    $made = Invoke-CimMethod Win32_Process Create -Arguments @{ CommandLine = 'cmd.exe /d /c exit' }
+    if ($made.ReturnValue) { throw 'refused' }
+}
+Request 'download' {
+    $job = Start-BitsTransfer $env:REQUEST_URL "$env:TEMP\fetched" -Asynchronous
+    Remove-BitsTransfer $job
+}
+if ($env:REQUEST_LINK) { Request 'link' { Start-Process $env:REQUEST_URL } }
+"#;
+
+#[test]
+fn windows_sandbox_runs_powershell_without_a_way_out() {
+    let fixture = Fixture::new();
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+        .display()
+        .to_string();
+    let script = fixture.path("project/requests.ps1");
+    std::fs::write(&script, REQUESTS).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let answers = |policy: Option<Policy>, argv: &[&str]| {
+        let argv = argv.iter().map(|argument| (*argument).to_owned()).collect();
+        let argv: Vec<String> = match &policy {
+            Some(policy) => policy
+                .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), argv)
+                .unwrap(),
+            None => argv,
+        };
+        let mut command = Command::new(&argv[0]);
+        command
+            .args(&argv[1..])
+            .env("REQUEST", format!("omd-sandbox-test-{}", std::process::id()))
+            .env("REQUEST_URL", &url)
+            .env("TEMP", fixture.root.join("scratch"))
+            .env("TMP", fixture.root.join("scratch"))
+            .current_dir(fixture.root.join("project"))
+            .stdin(std::process::Stdio::null());
+        if policy.is_some() {
+            command.env("REQUEST_LINK", "1");
+        }
+        let output = command.output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let answers = text
+            .lines()
+            .filter_map(|line| line.strip_prefix('@'))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert!(!answers.is_empty(), "{output:?}");
+        answers
+    };
+    let direct = [
+        &shell,
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        &script,
+    ];
+    assert_eq!(
+        answers(None, &direct),
+        ["sum 10", "task allowed", "wmi allowed", "download allowed"],
+        "every request must work outside the sandbox"
+    );
+    let refused = [
+        "sum 10",
+        "task denied",
+        "wmi denied",
+        "download denied",
+        "link denied",
+    ];
+    let loopback = Policy {
+        loopback: true,
+        ..fixture.policy()
+    };
+    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
+    assert_eq!(answers(Some(loopback), &direct), refused);
+    let system = std::env::var("SystemRoot").unwrap();
+    let nested = format!(r"{system}\System32\cmd.exe");
+    let nested = [&[nested.as_str(), "/d", "/c"], direct.as_slice()].concat();
+    assert_eq!(answers(Some(fixture.policy()), &nested), refused);
 }
 
 #[test]

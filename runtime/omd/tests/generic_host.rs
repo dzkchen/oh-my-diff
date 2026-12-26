@@ -2309,8 +2309,14 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         programs: strings(&["*"]),
         network: false,
     };
-    #[cfg(unix)]
-    trust(&offline, "/usr/bin/nc");
+    let programs: &[&str] = if cfg!(windows) {
+        &["findstr", "curl"]
+    } else {
+        &["/usr/bin/nc"]
+    };
+    for program in programs {
+        trust(&offline, program);
+    }
     let offline = Caller {
         os_access: Some(&offline),
         ..caller(&capabilities, &[], Origin::Tool)

@@ -670,6 +670,12 @@ fn windows_offline_command_has_no_network() {
     let offline = run(false, "curl", &request);
     assert_eq!(offline["stdout"], "", "{offline}");
     assert_ne!(offline["exit_code"], 0);
+    let sandboxed = |network: &str| {
+        let run = json!({"program": "curl", "argv": request, "network": network});
+        fixture.exec(run).unwrap()["stdout"].clone()
+    };
+    assert_eq!(sandboxed("loopback"), "REACHED");
+    assert_eq!(sandboxed("none"), "");
 }
 
 #[tokio::test]
@@ -744,8 +750,10 @@ fn windows_code_page_output_is_decoded() {
     );
     let unsandboxed =
         json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
-    let shell = json!({"program": "powershell", "argv": ["-NoProfile", "-Command", "'café'"], "sandbox": "none"});
-    for run in [unsandboxed, shell] {
+    let shell = json!({"program": "powershell", "argv": ["-NoProfile", "-Command", "'café'"], "timeout_ms": 30000});
+    let mut free = shell.clone();
+    free["sandbox"] = json!("none");
+    for run in [unsandboxed, shell, free] {
         let result = fixture
             .exec_while(Some(access.clone()), "exec.run", run, &|| true)
             .unwrap();

@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "2ffefe6a905d50532ff189e5ea6736b86eef720a1f838b5d2f5eb252f35a05b1"
+    "sha256": "0e886c915d068f01453b270f8b65d36b7b3da572505059a7a2521078e1d4e1c0"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1519,11 +1519,11 @@
     },
     "codex-rs/ext/omd/src/sandbox.rs": {
       "before": null,
-      "after": "e9af278e296edd0e06999deab9c15b184b592fa4264574f83306903066ea1382"
+      "after": "55cd7fac225f187d1e700c2facc8ec474e4977716281caa23085c643ec621b4f"
     },
     "codex-rs/ext/omd/src/sandbox_windows_tests.rs": {
       "before": null,
-      "after": "801c8eb93d88749ca5072a017af0489dca6d817e97fd8d807dbb33ad1b0afc0a"
+      "after": "b65dc6861dede3b7416522be81b2139ade8758ebcc360551d08f1449520c20a9"
     },
     "codex-rs/ext/omd/src/test_programs.rs": {
       "before": null,
@@ -1707,7 +1707,7 @@
     },
     "codex-rs/omd/sandbox/src/container.rs": {
       "before": null,
-      "after": "ed3be99931425f71a2a34898442ebf9aec724539e259cc5bb5613a0dd152a1d0"
+      "after": "82744d1657afa030904a9c3e89a2ae18741d08a3c78b657dfc70076c6ec730a0"
     },
     "codex-rs/omd/sandbox/src/desktop.rs": {
       "before": null,
@@ -1747,7 +1747,7 @@
     },
     "codex-rs/omd/sandbox/src/windows.rs": {
       "before": null,
-      "after": "803871a33bb121538d9e34cc6d760a07a997485d53196681782eee4a00e3755d"
+      "after": "684dc47a6cd5061da7cd7d537109fa1c7ba34b0d86de1d5029a9d1b3c01b5e43"
     },
     "codex-rs/omd/sandbox/tests/sandbox.rs": {
       "before": null,
@@ -1755,7 +1755,7 @@
     },
     "codex-rs/omd/sandbox/tests/windows.rs": {
       "before": null,
-      "after": "0113665a370de493229a7dc32fbeced3eab805dd614da9c300b63e9de724d652"
+      "after": "9104effe183f2c508c5bd799e8e54beb92a1e56470584dc88be93fdca288daf9"
     },
     "codex-rs/omd/src/admission.rs": {
       "before": null,
@@ -2151,7 +2151,7 @@
     },
     "codex-rs/omd/tests/generic_host.rs": {
       "before": null,
-      "after": "9fa545cee09f72005f08cc8195289e1e7b69c3c21c7bf5f08b258700aa4e6967"
+      "after": "e7582f510cd12eab288938697f3def625fe67baf174628628cbc2655330ffe1d"
     },
     "codex-rs/omd/tests/integration.rs": {
       "before": null,
@@ -3351,7 +3351,7 @@
     },
     "codex-rs/tui/src/mod_runtime_tests.rs": {
       "before": null,
-      "after": "633818e4d7169bf8b30b4a5360ef140160a0108c2f392f9645c3ff9736b0e940"
+      "after": "a45fb449e86195ee9e5663a7a8c8934797fe272e8e85edcddd0d83088d4bf11a"
     },
     "codex-rs/tui/src/mod_surface.rs": {
       "before": null,

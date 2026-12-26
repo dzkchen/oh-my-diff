@@ -187,12 +187,7 @@ pub fn helper_argv(
     argv: Vec<String>,
 ) -> Result<Vec<String>, String> {
     #[cfg(windows)]
-    {
-        codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
-        if policy.loopback {
-            return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
-        }
-    }
+    codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
     if !policy.container_boundary {
         codex_omd_sandbox::probe()?;
     }

@@ -3768,7 +3768,6 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | --- | --- |
 | `exec_arguments_invalid` | `argv`, `stdin`, `env` or `unix_sockets` is over its limit, or names an undeclared variable |
 | `exec_network_invalid` | `network` is not `"none"` or `"loopback"` |
-| `exec_network_unavailable: <reason>` | Windows: `network: "loopback"` isn't available ([The sandbox on Windows](#the-sandbox-on-windows)) |
 | `exec_network_unavailable_in_commands` | `network: "loopback"` from a command, button or keybinding |
 | `exec_sandbox_invalid` | `sandbox` is not `"none"` |
 | `exec_unrestricted_arguments_invalid` | `sandbox: "none"` with `network`, `unix_sockets`, `guards` or `required_access` |
@@ -3907,25 +3906,28 @@ everything it started.
 - Files: the command can read everything except protected and credential paths, and writes only to its write roots and
   its private `HOME` and temporary folder. The credential paths add Windows' own stores: Credential Manager, DPAPI
   keys, browser profiles and the folders of common command-line tools. It can't see the screen, the clipboard or other
-  windows, or reach Task Scheduler, WMI, Credential Manager, DPAPI or anything else that uses COM, which could start
-  programs outside the sandbox. While it runs, folders above a path it can't write can't be renamed.
-- Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node` and
-  Python work. Windows PowerShell needs COM, so `powershell` fails with `exec_program_unavailable`; run it with
-  `sandbox: "none"` and an `os_access` grant. Started by another program in the sandbox, it ends with a .NET error.
+  windows, or use Credential Manager, DPAPI or the user's Windows sign-in. It can talk to COM services, but Task
+  Scheduler, WMI, background downloads and opening links refuse it, so it can't start programs outside the sandbox.
+  While it runs, folders above a path it can't write can't be renamed.
+- Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node`,
+  Python and Windows PowerShell work. PowerShell cmdlets that ask WMI, such as `Get-CimInstance`, fail.
   `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks and shell aliases don't
   run. Where the repository is read-only, OMD turns hooks, the Git LFS filters and the file system monitor off in the
   command's Git, so `git status` works in repositories that use Git LFS. It can fail in one that requires another
   filter, such as git-crypt.
-- Sockets: without a network grant a program can't even create an IP socket, so what opens one at the start fails with
-  error 10013 (`EACCES`): Python's `asyncio`, Java's `Selector`, any local server. Lists of network adapters fail too.
+- Network: without a network grant a program can open sockets and talk to itself, which Python's `asyncio` and local
+  test servers need. It reaches no other program, the local network or the internet, and no other program reaches it.
+  `network: "loopback"` adds the programs on this computer, in both directions, over TCP and UDP.
 - Output: a program that writes an older Windows code page is decoded line by line, so `stdout` and `stderr` are text.
   `stdout_sha256` and `stdout_bytes` describe the bytes it wrote.
-- Refused: `network: "loopback"` (`exec_network_unavailable`), because Windows can't open this computer's network
-  without also opening DNS and the local network; `unix_sockets` (`exec_socket_unavailable`); `exclusive_workspace`; and
+- Refused: `unix_sockets` (`exec_socket_unavailable`), `exclusive_workspace` and
   [services](reference/routes.md#service-launch-snapshots) (`service_sandbox_unavailable`).
 
 It's weaker than on macOS and Linux in these ways:
 
+- A command without a network grant can still look up host names, because Windows' own resolver does that for it. A
+  hostile command could send out what it read, piece by piece, as names to look up.
+- A command without a network grant can connect to a server that another command runs with `network: "loopback"`.
 - A command can reach a Unix socket in a folder it can write.
 - A command can read part of the registry: the user environment variables saved with `setx` or in System Properties, a
   few of the user's Windows settings, the names of other programs' keys, and the settings for all users in

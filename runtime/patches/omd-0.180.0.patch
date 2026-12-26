@@ -117850,10 +117850,10 @@ index 0000000000000000000000000000000000000000..ebb2be1ffd52100dcb0a6e7a1945eeab
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox.rs b/codex-rs/ext/omd/src/sandbox.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6613ec93d8910a63b2b7d6046486336781592e3
+index 0000000000000000000000000000000000000000..a196ec21d544b8db25cda4002f1a55a07d3ee662
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox.rs
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,199 @@
 +use codex_protocol::permissions::FileSystemAccessMode;
 +use codex_protocol::permissions::FileSystemPath;
 +use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -118043,12 +118043,7 @@ index 0000000000000000000000000000000000000000..f6613ec93d8910a63b2b7d6046486336
 +    argv: Vec<String>,
 +) -> Result<Vec<String>, String> {
 +    #[cfg(windows)]
-+    {
-+        codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
-+        if policy.loopback {
-+            return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
-+        }
-+    }
++    codex_omd::startable(Path::new(argv.first().map_or("", String::as_str)))?;
 +    if !policy.container_boundary {
 +        codex_omd_sandbox::probe()?;
 +    }
@@ -118060,10 +118055,10 @@ index 0000000000000000000000000000000000000000..f6613ec93d8910a63b2b7d6046486336
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bebd69d27b8e8c7a63c2c2709d519170ab9f25b1
+index 0000000000000000000000000000000000000000..be56315a4c383a5f8d26747fd20f15619ae8d424
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1148 @@
+@@ -0,0 +1,1156 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -118736,6 +118731,12 @@ index 0000000000000000000000000000000000000000..bebd69d27b8e8c7a63c2c2709d519170
 +    let offline = run(false, "curl", &request);
 +    assert_eq!(offline["stdout"], "", "{offline}");
 +    assert_ne!(offline["exit_code"], 0);
++    let sandboxed = |network: &str| {
++        let run = json!({"program": "curl", "argv": request, "network": network});
++        fixture.exec(run).unwrap()["stdout"].clone()
++    };
++    assert_eq!(sandboxed("loopback"), "REACHED");
++    assert_eq!(sandboxed("none"), "");
 +}
 +
 +#[tokio::test]
@@ -118810,8 +118811,10 @@ index 0000000000000000000000000000000000000000..bebd69d27b8e8c7a63c2c2709d519170
 +    );
 +    let unsandboxed =
 +        json!({"program": "cmd", "argv": ["/d", "/c", "echo café"], "sandbox": "none"});
-+    let shell = json!({"program": "powershell", "argv": ["-NoProfile", "-Command", "'café'"], "sandbox": "none"});
-+    for run in [unsandboxed, shell] {
++    let shell = json!({"program": "powershell", "argv": ["-NoProfile", "-Command", "'café'"], "timeout_ms": 30000});
++    let mut free = shell.clone();
++    free["sandbox"] = json!("none");
++    for run in [unsandboxed, shell, free] {
 +        let result = fixture
 +            .exec_while(Some(access.clone()), "exec.run", run, &|| true)
 +            .unwrap();
@@ -126641,10 +126644,10 @@ index 0000000000000000000000000000000000000000..69edfdcb8182fd9612ed49aa9739a57b
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/container.rs b/codex-rs/omd/sandbox/src/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c8601ae9d873
+index 0000000000000000000000000000000000000000..28ca7be451d6b22f30d3895c7f332c5fd2338ef5
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/container.rs
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,633 @@
 +//! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 +//! The host starts this helper in a job that ends it and everything it started.
 +
@@ -126660,7 +126663,9 @@ index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c860
 +use mxc_sdk::v1::NetworkAction;
 +use mxc_sdk::v1::NetworkEgressPolicy;
 +use mxc_sdk::v1::NetworkIngressPolicy;
++use mxc_sdk::v1::NetworkPeerPolicy;
 +use mxc_sdk::v1::NetworkPolicy;
++use mxc_sdk::v1::NetworkRulePolicy;
 +use mxc_sdk::v1::UiPolicy;
 +use mxc_sdk::v1::configs::ProcessContainerConfig;
 +use mxc_sdk::v1::configs::ProcessContainerUi;
@@ -126698,8 +126703,15 @@ index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c860
 +/// The launch takes about 1.5 ms longer for each denied path.
 +const DENIED: usize = 1024;
 +/// Winsock and most runtimes start by reading the registry. The second lets a program look up its user, without the
-+/// user's sign-in or stored credentials.
-+const CAPABILITIES: [&str; 2] = ["registryRead", "lpacIdentityServices"];
++/// user's sign-in or stored credentials. Windows PowerShell can't start without the others.
++const CAPABILITIES: [&str; 4] = [
++    "registryRead",
++    "lpacIdentityServices",
++    "lpacCom",
++    "lpacInstrumentation",
++];
++/// A program may only create sockets if it may reach some address. Windows then looks up names for it too.
++const OWN_ADDRESSES: [&str; 2] = ["127.0.0.0/8", "::1/128"];
 +const REDIRECTED: [&str; 3] = ["TEMP", "TMP", "LOCALAPPDATA"];
 +const SPARE: usize = 4 * 1024 * 1024;
 +const OUT_OF_MEMORY: [&str; 6] = [
@@ -126844,19 +126856,6 @@ index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c860
 +            "exec_program_unavailable: only an .exe file with its full path can start".into(),
 +        );
 +    }
-+    if policy.confine_files
-+        && program
-+            .file_name()
-+            .is_some_and(|name| name.eq_ignore_ascii_case("powershell.exe"))
-+    {
-+        return Err(
-+            "exec_program_unavailable: Windows PowerShell needs services that are closed to sandboxed programs"
-+                .into(),
-+        );
-+    }
-+    if policy.loopback {
-+        return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
-+    }
 +    if !policy.unix_sockets.is_empty() {
 +        return Err("exec_socket_unavailable: Windows can't limit a program to one socket".into());
 +    }
@@ -126885,8 +126884,13 @@ index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c860
 +    let _pinned = pinned(&filesystem, &policy.read_only)
 +        .map_err(|error| format!("sandbox_policy_unavailable: {error}"))?;
 +    let network = action(policy.network == Network::All);
++    let own = NetworkRulePolicy {
++        to: Some(OWN_ADDRESSES.map(NetworkPeerPolicy::new).into()),
++        ports: None,
++    };
 +    let egress = NetworkEgressPolicy {
 +        default: Some(network),
++        allow: (policy.confine_files || policy.loopback).then(|| vec![own]),
 +        ..Default::default()
 +    };
 +    let mut container = ProcessContainerConfig::default();
@@ -126908,7 +126912,7 @@ index 0000000000000000000000000000000000000000..e8d50628c200b3c5ad45edec7eb1c860
 +            egress: Some(egress),
 +            ingress: Some(NetworkIngressPolicy {
 +                default: Some(network),
-+                host_loopback: Some(network),
++                host_loopback: Some(action(policy.loopback || policy.network == Network::All)),
 +            }),
 +            ..Default::default()
 +        }),
@@ -130732,10 +130736,10 @@ index 0000000000000000000000000000000000000000..79130a6f45ca1d3c9d7ad508dd82b1a9
 +}
 diff --git a/codex-rs/omd/sandbox/src/windows.rs b/codex-rs/omd/sandbox/src/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef3bccca253a0a90b6743b7f1206db717f087526
+index 0000000000000000000000000000000000000000..5041edc8843aab1bd0728d6b052002694947a108
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/windows.rs
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,90 @@
 +use sha2::Digest;
 +use std::io::Write;
 +use std::os::windows::process::CommandExt;
@@ -130776,10 +130780,6 @@ index 0000000000000000000000000000000000000000..ef3bccca253a0a90b6743b7f1206db71
 +    AVAILABLE.get_or_init(|| ());
 +    Ok(1)
 +}
-+
-+/// Windows opens sockets only to a program that may also look up names, or to one its other services stay open to.
-+pub const LOOPBACK_UNAVAILABLE: &str =
-+    "exec_network_unavailable: Windows can't limit a program to this computer's network";
 +
 +pub const MEMORY_LOW: &str =
 +    "sandbox_memory_low: Windows is out of memory, so nothing was started; try again";
@@ -131801,10 +131801,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace4653b62f
+index 0000000000000000000000000000000000000000..81c97d00b7fc6c98a93374cd6ed688773ff91e62
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,1109 @@
+@@ -0,0 +1,1240 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -131865,6 +131865,19 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +                .map(|_| ()),
 +            "udp" => ask(value.parse().unwrap()),
 +            "resolve" => (value, 443).to_socket_addrs().map(|_| ()),
++            "answer" => answer(value),
++            "serve" => {
++                let (port, ended) = value.split_once(" until ").unwrap();
++                TcpListener::bind("127.0.0.1:0").and_then(|listener| {
++                    let address = listener.local_addr()?.to_string();
++                    std::fs::write(format!("{port}.new"), address)?;
++                    std::fs::rename(format!("{port}.new"), port)?;
++                    while !Path::new(ended).exists() {
++                        std::thread::sleep(Duration::from_millis(20));
++                    }
++                    Ok(())
++                })
++            }
 +            "temporary" => {
 +                assert_eq!(std::env::temp_dir(), Path::new(value));
 +                std::fs::write(std::env::temp_dir().join("temporary"), "")
@@ -132243,6 +132256,13 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +    socket.recv(&mut [0; 16]).map(|_| ())
 +}
 +
++/// Talks to itself over an address of this computer, as `asyncio` and local servers do.
++fn answer(address: &str) -> io::Result<()> {
++    let listener = TcpListener::bind(address)?;
++    let _client = TcpStream::connect_timeout(&listener.local_addr()?, Duration::from_secs(2))?;
++    listener.accept().map(|_| ())
++}
++
 +struct Fixture {
 +    _temp: tempfile::TempDir,
 +    root: PathBuf,
@@ -132614,7 +132634,8 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +            }
 +        });
 +    }
-+    let outside = ["resolve example.com", "tcp 1.1.1.1:443", "udp 1.1.1.1:53"].map(str::to_owned);
++    let outside = ["tcp 1.1.1.1:443", "udp 1.1.1.1:53"].map(str::to_owned);
++    let own = ["answer 127.0.0.1:0", "answer [::1]:0"].map(str::to_owned);
 +    assert!(
 +        fixture.probe(None, &local).values().all(|allowed| *allowed),
 +        "the listeners must answer outside the sandbox"
@@ -132632,9 +132653,14 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +    );
 +    fixture.check(
 +        &fixture.policy(),
-+        &[],
++        &own,
 +        &[local.clone(), outside.to_vec()].concat(),
 +    );
++    let loopback = Policy {
++        loopback: true,
++        ..fixture.policy()
++    };
++    fixture.check(&loopback, &[local.as_slice(), &own].concat(), &outside);
 +    let offline = Policy {
 +        network: Network::Unix,
 +        ..Policy::default()
@@ -132646,8 +132672,44 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +            format!("write {}", fixture.path("outside/new")),
 +            format!("read {}", fixture.path("store/secret.txt")),
 +        ],
-+        &[local, outside.to_vec()].concat(),
++        &[
++            local,
++            outside.to_vec(),
++            vec!["resolve example.com".to_owned()],
++        ]
++        .concat(),
 +    );
++}
++
++#[test]
++fn windows_sandbox_keeps_servers_to_themselves() {
++    let fixture = Fixture::new();
++    let reached = |loopback: bool| {
++        let name = format!("scratch/port-{loopback}");
++        let (port, ended) = (fixture.path(&name), fixture.path(&format!("{name}-ended")));
++        let serving = Policy {
++            loopback,
++            ..fixture.policy()
++        };
++        std::thread::scope(|scope| {
++            scope.spawn(|| {
++                fixture.check(&serving, &[format!("serve {port} until {ended}")], &[]);
++            });
++            for _ in 0..1000 {
++                if Path::new(&port).exists() {
++                    break;
++                }
++                std::thread::sleep(Duration::from_millis(20));
++            }
++            let step = [format!("tcp {}", std::fs::read_to_string(&port).unwrap())];
++            let host = fixture.probe(None, &step)[&step[0]];
++            let other = fixture.probe(Some(&fixture.policy()), &step)[&step[0]];
++            std::fs::write(&ended, "").unwrap();
++            [host, other]
++        })
++    };
++    assert_eq!(reached(false), [false, false]);
++    assert!(reached(true)[0], "the host must reach a server that asked for it");
 +}
 +
 +#[test]
@@ -132752,23 +132814,6 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +        socket.wrap(helper, argv.clone()).unwrap(),
 +        "exec_socket_unavailable",
 +    );
-+    let loopback = Policy {
-+        loopback: true,
-+        ..fixture.policy()
-+    };
-+    refused(
-+        loopback.wrap(helper, argv.clone()).unwrap(),
-+        "exec_network_unavailable",
-+    );
-+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-+    refused(
-+        fixture
-+            .policy()
-+            .wrap(helper, vec![shell.display().to_string()])
-+            .unwrap(),
-+        "exec_program_unavailable: Windows PowerShell",
-+    );
 +    let crowded = Policy {
 +        protected: (0..1100)
 +            .map(|index| fixture.root.join(format!("secret-{index}")))
@@ -132822,31 +132867,117 @@ index 0000000000000000000000000000000000000000..5b68730d742e33ff3a9d93bc76d8cace
 +        .unwrap();
 +    assert!(stored.status.success());
 +    let steps = [
-+        (
-+            "the desktop's folders",
-+            "9BA05972-F6A8-11CF-A442-00A0C90A8F39",
-+        ),
-+        ("Task Scheduler", "0F87369F-A4E5-4CFC-BD3E-73E6154572DD"),
-+        ("WMI", "4590F811-1D3A-11D0-891F-00AA004B2E24"),
-+        ("the app launcher", "D63B10C5-BB46-4990-A94F-E40B9D520160"),
++        "service {9BA05972-F6A8-11CF-A442-00A0C90A8F39}",
++        &format!("credential {}", target.0),
++        "starter own",
++        "signin NTLM",
++        "signin Negotiate",
++        "seal own",
 +    ]
-+    .map(|(_, class)| format!("service {{{class}}}"))
-+    .into_iter()
-+    .chain(
-+        [
-+            &format!("credential {}", target.0),
-+            "starter own",
-+            "signin NTLM",
-+            "signin Negotiate",
-+            "seal own",
-+        ]
-+        .map(str::to_owned),
-+    )
-+    .collect::<Vec<_>>();
++    .map(str::to_owned);
 +    for (step, allowed) in fixture.probe(None, &steps) {
 +        assert!(allowed, "{step} must work outside the sandbox");
 +    }
 +    fixture.check(&fixture.policy(), &["user own".to_owned()], &steps);
++}
++
++/// Each line asks something that runs outside to start a program or fetch a file, and says whether it agreed.
++const REQUESTS: &str = r#"
++$ErrorActionPreference = 'Stop'
++function Request($name, $request) { try { $null = & $request; "@$name allowed" } catch { "@$name denied" } }
++"@sum $((1..4 | Measure-Object -Sum).Sum)"
++Request 'task' {
++    $tasks = New-Object -ComObject Schedule.Service
++    $tasks.Connect()
++    $task = $tasks.NewTask(0)
++    $task.Actions.Create(0).Path = 'cmd.exe'
++    $folder = $tasks.GetFolder('\')
++    $folder.RegisterTaskDefinition($env:REQUEST, $task, 6, $null, $null, 3)
++    $folder.DeleteTask($env:REQUEST, 0)
++}
++Request 'wmi' {
++    $made = Invoke-CimMethod Win32_Process Create -Arguments @{ CommandLine = 'cmd.exe /d /c exit' }
++    if ($made.ReturnValue) { throw 'refused' }
++}
++Request 'download' {
++    $job = Start-BitsTransfer $env:REQUEST_URL "$env:TEMP\fetched" -Asynchronous
++    Remove-BitsTransfer $job
++}
++if ($env:REQUEST_LINK) { Request 'link' { Start-Process $env:REQUEST_URL } }
++"#;
++
++#[test]
++fn windows_sandbox_runs_powershell_without_a_way_out() {
++    let fixture = Fixture::new();
++    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
++        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
++        .display()
++        .to_string();
++    let script = fixture.path("project/requests.ps1");
++    std::fs::write(&script, REQUESTS).unwrap();
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    let url = format!("http://{}/", listener.local_addr().unwrap());
++    let answers = |policy: Option<Policy>, argv: &[&str]| {
++        let argv = argv.iter().map(|argument| (*argument).to_owned()).collect();
++        let argv: Vec<String> = match &policy {
++            Some(policy) => policy
++                .wrap(Path::new(env!("CARGO_BIN_EXE_omd-sandbox")), argv)
++                .unwrap(),
++            None => argv,
++        };
++        let mut command = Command::new(&argv[0]);
++        command
++            .args(&argv[1..])
++            .env("REQUEST", format!("omd-sandbox-test-{}", std::process::id()))
++            .env("REQUEST_URL", &url)
++            .env("TEMP", fixture.root.join("scratch"))
++            .env("TMP", fixture.root.join("scratch"))
++            .current_dir(fixture.root.join("project"))
++            .stdin(std::process::Stdio::null());
++        if policy.is_some() {
++            command.env("REQUEST_LINK", "1");
++        }
++        let output = command.output().unwrap();
++        let text = String::from_utf8_lossy(&output.stdout).into_owned();
++        let answers = text
++            .lines()
++            .filter_map(|line| line.strip_prefix('@'))
++            .map(str::to_owned)
++            .collect::<Vec<_>>();
++        assert!(!answers.is_empty(), "{output:?}");
++        answers
++    };
++    let direct = [
++        &shell,
++        "-NoProfile",
++        "-NonInteractive",
++        "-ExecutionPolicy",
++        "Bypass",
++        "-File",
++        &script,
++    ];
++    assert_eq!(
++        answers(None, &direct),
++        ["sum 10", "task allowed", "wmi allowed", "download allowed"],
++        "every request must work outside the sandbox"
++    );
++    let refused = [
++        "sum 10",
++        "task denied",
++        "wmi denied",
++        "download denied",
++        "link denied",
++    ];
++    let loopback = Policy {
++        loopback: true,
++        ..fixture.policy()
++    };
++    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
++    assert_eq!(answers(Some(loopback), &direct), refused);
++    let system = std::env::var("SystemRoot").unwrap();
++    let nested = format!(r"{system}\System32\cmd.exe");
++    let nested = [&[nested.as_str(), "/d", "/c"], direct.as_slice()].concat();
++    assert_eq!(answers(Some(fixture.policy()), &nested), refused);
 +}
 +
 +#[test]
@@ -190739,10 +190870,10 @@ index 0000000000000000000000000000000000000000..19fc4ef9738bf119ca4f74ded1596d41
 +]
 diff --git a/codex-rs/omd/tests/generic_host.rs b/codex-rs/omd/tests/generic_host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..46999e745211a9fd5075c74d91b7788a349bf9c3
+index 0000000000000000000000000000000000000000..9bb9223815c33b9a63a004b7aa104cad22bd414f
 --- /dev/null
 +++ b/codex-rs/omd/tests/generic_host.rs
-@@ -0,0 +1,2504 @@
+@@ -0,0 +1,2510 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::BuiltinControls;
@@ -193054,8 +193185,14 @@ index 0000000000000000000000000000000000000000..46999e745211a9fd5075c74d91b7788a
 +        programs: strings(&["*"]),
 +        network: false,
 +    };
-+    #[cfg(unix)]
-+    trust(&offline, "/usr/bin/nc");
++    let programs: &[&str] = if cfg!(windows) {
++        &["findstr", "curl"]
++    } else {
++        &["/usr/bin/nc"]
++    };
++    for program in programs {
++        trust(&offline, program);
++    }
 +    let offline = Caller {
 +        os_access: Some(&offline),
 +        ..caller(&capabilities, &[], Origin::Tool)
@@ -230045,10 +230182,10 @@ index 0000000000000000000000000000000000000000..3f7af82e6b86637c1577c3b03f8820ef
 +}
 diff --git a/codex-rs/tui/src/mod_runtime_tests.rs b/codex-rs/tui/src/mod_runtime_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..717dd4d64485f1dce17bc0b0e8672d6533f6cb74
+index 0000000000000000000000000000000000000000..f7b5686dd7915f6a8afbf0148c642dfe801847d7
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_runtime_tests.rs
-@@ -0,0 +1,2073 @@
+@@ -0,0 +1,2070 @@
 +use super::*;
 +use codex_omd::ModOpenOptions;
 +use pretty_assertions::assert_eq;
@@ -230507,10 +230644,7 @@ index 0000000000000000000000000000000000000000..717dd4d64485f1dce17bc0b0e8672d65
 +    let run = invoke(
 +        &scope,
 +        "exec.run",
-+        program(
-+            "printf %s \"$FIXTURE_VALUE\"",
-+            "process.stdout.write(process.env.FIXTURE_VALUE)",
-+        ),
++        serde_json::json!({"program": "sh", "argv": ["-c", "printf %s \"$FIXTURE_VALUE\""]}),
 +    )
 +    .unwrap();
 +    assert_eq!(run["stdout"], "session");
@@ -230527,7 +230661,7 @@ index 0000000000000000000000000000000000000000..717dd4d64485f1dce17bc0b0e8672d65
 +        };
 +        let write = request(
 +            "exec.run",
-+            serde_json::json!({"program": program("", "")["program"], "write": true}),
++            serde_json::json!({"program": "sh", "argv": ["-c", "printf forbidden > proof"], "write": true}),
 +        );
 +        assert_eq!(
 +            command_host_guarded(
@@ -230548,7 +230682,7 @@ index 0000000000000000000000000000000000000000..717dd4d64485f1dce17bc0b0e8672d65
 +        invoke(
 +            &scope,
 +            "exec.run",
-+            serde_json::json!({"program": program("", "")["program"], "network": "loopback"})
++            serde_json::json!({"program": "sh", "network": "loopback"})
 +        )
 +        .unwrap_err()
 +        .to_string(),
@@ -230614,7 +230748,7 @@ index 0000000000000000000000000000000000000000..717dd4d64485f1dce17bc0b0e8672d65
 +    let run = invoke(
 +        &local,
 +        "exec.run",
-+        program("printf local", "process.stdout.write('local')"),
++        serde_json::json!({"program": "sh", "argv": ["-c", "printf local"]}),
 +    )
 +    .unwrap();
 +    assert_eq!(run["stdout"], "local");

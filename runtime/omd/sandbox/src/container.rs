@@ -13,7 +13,9 @@ use mxc_sdk::v1::FilesystemPolicy;
 use mxc_sdk::v1::NetworkAction;
 use mxc_sdk::v1::NetworkEgressPolicy;
 use mxc_sdk::v1::NetworkIngressPolicy;
+use mxc_sdk::v1::NetworkPeerPolicy;
 use mxc_sdk::v1::NetworkPolicy;
+use mxc_sdk::v1::NetworkRulePolicy;
 use mxc_sdk::v1::UiPolicy;
 use mxc_sdk::v1::configs::ProcessContainerConfig;
 use mxc_sdk::v1::configs::ProcessContainerUi;
@@ -51,8 +53,15 @@ const USAGE: &str = "usage: omd-sandbox --policy JSON -- PROGRAM [ARGS...]";
 /// The launch takes about 1.5 ms longer for each denied path.
 const DENIED: usize = 1024;
 /// Winsock and most runtimes start by reading the registry. The second lets a program look up its user, without the
-/// user's sign-in or stored credentials.
-const CAPABILITIES: [&str; 2] = ["registryRead", "lpacIdentityServices"];
+/// user's sign-in or stored credentials. Windows PowerShell can't start without the others.
+const CAPABILITIES: [&str; 4] = [
+    "registryRead",
+    "lpacIdentityServices",
+    "lpacCom",
+    "lpacInstrumentation",
+];
+/// A program may only create sockets if it may reach some address. Windows then looks up names for it too.
+const OWN_ADDRESSES: [&str; 2] = ["127.0.0.0/8", "::1/128"];
 const REDIRECTED: [&str; 3] = ["TEMP", "TMP", "LOCALAPPDATA"];
 const SPARE: usize = 4 * 1024 * 1024;
 const OUT_OF_MEMORY: [&str; 6] = [
@@ -197,19 +206,6 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
             "exec_program_unavailable: only an .exe file with its full path can start".into(),
         );
     }
-    if policy.confine_files
-        && program
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("powershell.exe"))
-    {
-        return Err(
-            "exec_program_unavailable: Windows PowerShell needs services that are closed to sandboxed programs"
-                .into(),
-        );
-    }
-    if policy.loopback {
-        return Err(codex_omd_sandbox::LOOPBACK_UNAVAILABLE.into());
-    }
     if !policy.unix_sockets.is_empty() {
         return Err("exec_socket_unavailable: Windows can't limit a program to one socket".into());
     }
@@ -238,8 +234,13 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
     let _pinned = pinned(&filesystem, &policy.read_only)
         .map_err(|error| format!("sandbox_policy_unavailable: {error}"))?;
     let network = action(policy.network == Network::All);
+    let own = NetworkRulePolicy {
+        to: Some(OWN_ADDRESSES.map(NetworkPeerPolicy::new).into()),
+        ports: None,
+    };
     let egress = NetworkEgressPolicy {
         default: Some(network),
+        allow: (policy.confine_files || policy.loopback).then(|| vec![own]),
         ..Default::default()
     };
     let mut container = ProcessContainerConfig::default();
@@ -261,7 +262,7 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
             egress: Some(egress),
             ingress: Some(NetworkIngressPolicy {
                 default: Some(network),
-                host_loopback: Some(network),
+                host_loopback: Some(action(policy.loopback || policy.network == Network::All)),
             }),
             ..Default::default()
         }),
