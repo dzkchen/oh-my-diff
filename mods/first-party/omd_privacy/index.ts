@@ -250,8 +250,9 @@ const pathEntry = (pattern: string, source: string, parent?: PathPattern): PathP
 };
 
 const pathPattern = (pattern: string) => {
-  const parts = pattern.split('/');
-  return pathEntry(pattern, pattern, !pattern.endsWith('/') && parts.length > 1 ? pathEntry(pattern, parts.slice(0, -1).join('/')) : undefined);
+  const source = pattern.replace(/\\/g, '/');
+  const parts = source.split('/');
+  return pathEntry(pattern, source, !source.endsWith('/') && parts.length > 1 ? pathEntry(pattern, parts.slice(0, -1).join('/')) : undefined);
 };
 
 type Atom = '*' | ((char: string) => boolean);
@@ -364,7 +365,26 @@ function literalCode(command: string) {
   return out + command.slice(at);
 }
 
-function pathHit(command: string, patterns: PathPattern[], exempt: PathPattern[]) {
+const unixPath = (value: Json | undefined) => typeof value === 'string' && /^\/(?!\/)/.test(value);
+const escaped = (word: string) => pathParts(word.replace(/['"`\\]/g, ''));
+const separated = (word: string) => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/'));
+
+function pathParts(path: string) {
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts;
+}
+
+function readings(command: string, windows: boolean): string[][][] {
+  const words = command.split(/[\s;|&<>()=:]+/);
+  if (!windows) return words.map(word => [escaped(word)]);
+  return [...words.map(word => [escaped(word), separated(word)]), ...command.split(/[\s;|&<>()=:,]+/).map(word => [separated(word)])];
+}
+
+function pathHit(command: string, windows: boolean, patterns: PathPattern[], exempt: PathPattern[]) {
   const names = (tokens: string[], { parts, want, directory }: PathPattern, globs = false) => {
     for (let at = 0; at + want.length <= tokens.length; at++) {
       if ((directory || at + want.length === tokens.length)
@@ -372,13 +392,9 @@ function pathHit(command: string, patterns: PathPattern[], exempt: PathPattern[]
     }
     return false;
   };
-  for (const word of command.split(/[\s;|&<>()=:]+/)) {
-    const parts: string[] = [];
-    for (const part of word.replace(/['"`\\]/g, '').split('/')) {
-      if (part === '..') parts.pop();
-      else if (part && part !== '.') parts.push(part);
-    }
-    if (exempt.some(pattern => names(parts, pattern))) continue;
+  for (const reading of readings(command, windows)) {
+    if (exempt.some(pattern => reading.some(parts => names(parts, pattern)))) continue;
+    const [parts] = reading;
     const hit = patterns.find(pattern => names(parts, pattern, true) || pattern.parent && names(parts, pattern.parent, true));
     if (hit) return hit.pattern;
   }
@@ -488,7 +504,7 @@ export default function activate(api: ModAPI) {
     const details = (event.details ?? {}) as Record<string, Json>;
     const text = [details.command, details.input].map(value => Array.isArray(value) ? value.map(String).join(' ') : typeof value === 'string' ? value : '').join(' ');
     const unchecked = event.kind === 'stdin' && typeof details.input !== 'string';
-    const hit = pathHit(literalCode(text), config.sensitive, config.exempt.paths);
+    const hit = pathHit(literalCode(text), !unixPath(details.cwd), config.sensitive, config.exempt.paths);
     if (!hit && !unchecked) return null;
     const reason = hit ? `omd_privacy: this command names a sensitive path (${hit}), so its output would reach the model`
       : 'omd_privacy: this session input is too large to check for sensitive paths';

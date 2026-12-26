@@ -14,9 +14,15 @@ const manifest = JSON.parse(read('mod.json'));
 const source = read('index.ts');
 const assets = Object.fromEntries(manifest.assets.map(name => [name, { text: read(name), sha256: '0'.repeat(64) }]));
 const NOW = 1_800_000_000_000;
-const GIT = '/repo/.git/worktrees/line\n/repo/.git\n/work/line\n@@\ngit@github.com:dzkchen/oh-my-diff.git\n@@\n 3 files changed, 12 insertions(+), 4 deletions(-)\n@@\n'
-  + ['# branch.oid 0123456789abcdef', '# branch.head feat/line', '# branch.ab +2 -1', '1 M. N... 100644 100644 100644 a b src/a.ts', '1 .M N... 100644 100644 100644 a b src/b.ts',
-    '2 R. N... 100644 100644 100644 a b R100 new.ts', 'old.ts', '? scratch.txt', ''].join('\0');
+const STATUS = ['# branch.oid 0123456789abcdef', '# branch.head feat/line', '# branch.ab +2 -1', '1 M. N... 100644 100644 100644 a b src/a.ts', '1 .M N... 100644 100644 100644 a b src/b.ts',
+  '2 R. N... 100644 100644 100644 a b R100 new.ts', 'old.ts', '? scratch.txt', ''].join('\0');
+const GIT = { 'rev-parse': '/repo/.git/worktrees/line\n/repo/.git\n/work/line\n', remote: 'git@github.com:dzkchen/oh-my-diff.git\n',
+  diff: ' 3 files changed, 12 insertions(+), 4 deletions(-)\n', status: STATUS, 'symbolic-ref': 'feat/line\n' };
+const git = (changed = {}) => ({ program, argv }) => {
+  assert.equal(program, 'git');
+  const answer = { ...GIT, ...changed }[argv.find(word => word in GIT)];
+  return { exit_code: 0, timed_out: false, stderr: '', ...typeof answer === 'string' ? { stdout: answer } : { stdout: '', ...answer } };
+};
 
 const host = (overrides = {}) => ({ operation, arguments: args }) => {
   if (operation in overrides) return overrides[operation](args);
@@ -27,7 +33,7 @@ const host = (overrides = {}) => ({ operation, arguments: args }) => {
   if (operation === 'app.request' && args.method === 'account/rateLimits/read') {
     return { rateLimits: { primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: (NOW + 7_200_000) / 1000 }, secondary: { usedPercent: 93, windowDurationMins: 10_080, resetsAt: (NOW + 86_400_000) / 1000 } } };
   }
-  if (operation === 'exec.run') return { exit_code: 0, timed_out: false, stdout: GIT, stderr: '' };
+  if (operation === 'exec.run') return git()(args);
   if (operation === 'credentials.list') return [];
   if (['events.publish', 'events.schedule', 'events.cancel'].includes(operation)) return { delivered: 1, dropped: 0 };
   if (operation === 'settings.write') return { settings: args.values };
@@ -67,7 +73,7 @@ const started = () => settled();
 test('the changes segment counts each modified or conflicted path once', () => {
   const settings = { preset: 'custom', layout: 'changes' };
   for (const record of ['1 MM N... 100644 100644 100644 a b file.ts', 'u UU N... 100644 100644 100644 100644 a b c file.ts']) {
-    const answer = host({ 'exec.run': () => ({ exit_code: 0, timed_out: false, stdout: `@@\n@@\n@@\n${record}\0`, stderr: '' }) });
+    const answer = host({ 'exec.run': git({ status: `${record}\0`, diff: '' }) });
     const start = call({ event: 'start', payload: {}, settings }, answer);
     const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
     assert.match(lines(view(state, settings)).join(' '), /\b1f\b/);
@@ -76,8 +82,8 @@ test('the changes segment counts each modified or conflicted path once', () => {
 
 test('truncated status retains the branch and labels the incomplete file count', () => {
   const settings = { preset: 'custom', layout: 'git changes', glyphs: 'ascii' };
-  const stdout = GIT.slice(0, GIT.indexOf('? scratch.txt')) + '? partial';
-  const answer = host({ 'exec.run': () => ({ exit_code: 0, timed_out: false, stdout, stdout_truncated: true, stderr: '' }) });
+  const stdout = STATUS.slice(0, STATUS.indexOf('? scratch.txt')) + '? partial';
+  const answer = host({ 'exec.run': git({ status: { stdout, stdout_truncated: true } }) });
   const start = call({ event: 'start', payload: {}, settings }, answer);
   const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
   const rendered = lines(view(state, settings)).join(' ');
@@ -85,7 +91,7 @@ test('truncated status retains the branch and labels the incomplete file count',
   assert.match(rendered, /\+12 -4 3\+f/);
 });
 
-test('a new repository shows tracked line additions and individual untracked files', { skip: process.platform === 'win32' && 'the Git segments run sh, which Windows lacks' }, t => {
+test('a new repository shows tracked line additions and individual untracked files', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'omd-statusline-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   execFileSync('git', ['init', '-q'], { cwd });
@@ -95,10 +101,27 @@ test('a new repository shows tracked line additions and individual untracked fil
   mkdirSync(join(cwd, 'nested'));
   for (const name of ['a', 'b']) writeFileSync(join(cwd, 'nested', name), '');
   const settings = { preset: 'custom', layout: 'changes' };
-  const answer = host({ 'exec.run': args => ({ exit_code: 0, stdout: execFileSync(args.program, args.argv, { cwd, encoding: 'utf8' }) }) });
+  const answer = host({ 'exec.run': args => ({ exit_code: 0, stdout: execFileSync(args.program, args.argv, { cwd, input: args.stdin, encoding: 'utf8' }) }) });
   const start = call({ event: 'start', payload: {}, settings }, answer);
   const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
   assert.deepEqual(lines(view(state, settings)), ['+2 -0 3f']);
+});
+
+test('git failures are named, a missing origin or branch is not one', () => {
+  const settings = { preset: 'custom', layout: 'git changes pr' };
+  const after = changed => {
+    const answer = host({ 'exec.run': git(changed) });
+    const start = call({ event: 'start', payload: {}, settings }, answer);
+    return call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state.git;
+  };
+  assert.equal(after({ status: { exit_code: 128 } }).error, 'not a repository');
+  assert.equal(after({ diff: { exit_code: null, timed_out: true } }).error, 'timed out');
+  const local = after({ remote: { exit_code: 2 } });
+  assert.deepEqual([local.error, local.remote, local.branch], [null, null, 'feat/line']);
+  const only = { preset: 'custom', layout: 'pr' };
+  const answer = host({ 'exec.run': git({ 'symbolic-ref': { exit_code: 1 } }) });
+  const start = call({ event: 'start', payload: {}, settings: only }, answer);
+  assert.deepEqual([call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings: only }, answer).state.git].map(({ branch, error }) => [branch, error]), [[null, null]]);
 });
 
 test('child tool results do not schedule refreshes without a session', () => {
@@ -130,7 +153,7 @@ test('user scripts get session JSON on stdin and only safe styled text reaches t
   const settings = { preset: 'custom', layout: 'model script:weather', scripts: JSON.stringify([{ id: 'weather', command: ['sh', 'weather.sh'], interval_s: 60, timeout_ms: 800 }]) };
   const runs = [];
   const run = stdout => args => {
-    if (args.program !== 'sh' || args.argv[0] !== 'weather.sh') return { exit_code: 0, timed_out: false, stdout: GIT, stderr: '' };
+    if (args.program !== 'sh' || args.argv[0] !== 'weather.sh') return git()(args);
     runs.push(args);
     return typeof stdout === 'function' ? stdout() : { exit_code: 0, timed_out: false, stdout, stderr: '' };
   };
@@ -284,7 +307,7 @@ test('the editor keeps an unsaved draft on reopen, saves from both tabs, preview
 test('git runs only for shown segments that need it, with only the commands they need', () => {
   const scripts = settings => {
     const runs = [];
-    const answer = host({ 'exec.run': args => { runs.push(args.argv[1]); return { exit_code: 0, timed_out: false, stdout: GIT, stderr: '' }; } });
+    const answer = host({ 'exec.run': args => { runs.push(args.argv.join(' ')); return git()(args); } });
     const start = call({ event: 'start', payload: null, settings }, answer);
     const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, settings, virtual_time_ms: NOW + 2000 }, answer).state;
     call({ event: 'tool_result', payload: { call_id: 'c1', tool: 'apply_patch', agent_id: null, thread_id: 'lead' }, state, settings }, answer);
@@ -293,12 +316,12 @@ test('git runs only for shown segments that need it, with only the commands they
   const [none, due] = scripts({ preset: 'custom', layout: 'model context' });
   assert.deepEqual([none, 'git' in due], [[], false]);
   const [branch] = scripts({});
-  assert.equal(branch.length, 1);
-  assert.match(branch[0], /status --porcelain/);
-  assert.doesNotMatch(branch[0], /remote get-url|diff --shortstat/);
+  assert.match(branch.join('\n'), /status --porcelain/);
+  assert.doesNotMatch(branch.join('\n'), /remote get-url|diff --shortstat/);
   const [pr] = scripts({ preset: 'custom', layout: 'model pr' });
-  assert.match(pr[0], /remote get-url/);
-  assert.doesNotMatch(pr[0], /status --porcelain|diff --shortstat|rev-parse/);
+  assert.match(pr.join('\n'), /remote get-url/);
+  assert.doesNotMatch(pr.join('\n'), /status --porcelain|diff --shortstat|rev-parse/);
+  assert.ok([...branch, ...pr].every(run => run.startsWith('--no-optional-locks ')));
 });
 
 test('tool, agent and github work is kept only for the segments that show it', () => {
@@ -365,7 +388,7 @@ test('narrow widths keep the most useful segments that fit, so context and limit
 });
 
 test('emoji presentation sequences count two cells so a clipped line never wraps the footer', () => {
-  const answer = host({ 'exec.run': () => ({ exit_code: 0, timed_out: false, stdout: GIT.replace('feat/line', '⚠️'.repeat(6)), stderr: '' }) });
+  const answer = host({ 'exec.run': git({ status: STATUS.replace('feat/line', '⚠️'.repeat(6)) }) });
   const settings = { preset: 'custom', layout: 'git' };
   const start = call({ event: 'start', payload: {}, settings }, answer);
   const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
