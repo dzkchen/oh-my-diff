@@ -367,7 +367,7 @@ function literalCode(command: string) {
 
 const unixFolder = (value: Json | undefined) => typeof value === 'string' && /^(?:file:\/\/)?\/(?!\/|[a-z]:|%00\/)/i.test(value);
 const escaped = (word: string) => pathParts(word.replace(/['"`\\]/g, ''));
-const separated = (word: string) => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/'));
+const separated = (word: string) => pathParts(word.replace(/['"`^\u2018-\u201e]/g, '').replace(/\\/g, '/').replace(/([^./])\.+(?=\/|$)/g, '$1'));
 
 function pathParts(path: string) {
   const parts: string[] = [];
@@ -381,7 +381,7 @@ function pathParts(path: string) {
 function readings(command: string, windows: boolean): string[][][] {
   const words = command.split(/[\s;|&<>()=:]+/);
   if (!windows) return words.map(word => [escaped(word)]);
-  return [...words.map(word => [escaped(word), separated(word)]), ...command.split(/[\s;|&<>()=:,]+/).map(word => [separated(word)])];
+  return [...words.map(word => [escaped(word), separated(word)]), ...command.split(/[\s;|&<>()=:,{}]+/).map(word => [separated(word)])];
 }
 
 function pathHit(command: string, windows: boolean, patterns: PathPattern[], exempt: PathPattern[]) {

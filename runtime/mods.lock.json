@@ -649,11 +649,11 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "46915a6909f7da3eca6340e8e7d057ff2b9cc029eaab6634ee70530d5694d618",
+        "index.ts": "fa37fd088cd5a66ab181c6d0037b8ab682b1d345c3d0a6927ec93b30356b52cc",
         "mod.json": "eec7ba2bdf5fde41d10aa3ce6ce9f247cfd1b0198e544481ea837a412940a7e6"
       },
       "id": "omd_privacy",
-      "package_sha256": "ba9d5ae264851c6029ae7f2453a6c2e539ef87d175ae6f8a96291ed394e52aaa",
+      "package_sha256": "0794e97a89353a332f45216d34bd42c26738f0a017dbdbdbf2cc0e7859c573fa",
       "source": "mods/first-party/omd_privacy",
       "version": "1.0.2"
     },

@@ -266,7 +266,8 @@ test('in a Windows folder a backslash also separates path parts, elsewhere it on
   const powershell = command => ['powershell.exe', '-Command', command];
   for (const command of ['type config\\.env', 'type C:\\x\\.env', 'Get-Content .\\.env', 'gc "$env:USERPROFILE\\.ssh\\id_rsa"', 'cat ~\\.aws\\credentials', 'type %USERPROFILE%\\.kube\\config',
     'gc a.txt,config\\.env', 'gc a.txt,.env', '[IO.File]::ReadAllText("config\\.env")', 'cmd /c type config\\.e^nv', 'type C:\\proj\\sub\\..\\.env', 'gc config\\.e*', 'gc .env::$DATA', 'gc CONFIG\\.ENV',
-    'python -c "print(open(\'config\\\\.env\').read())"', 'type \\\\?\\C:\\x\\.env', 'gc .env.example,config\\.env', 'cat .e\\nv']) {
+    'python -c "print(open(\'config\\\\.env\').read())"', 'type \\\\?\\C:\\x\\.env', 'gc .env.example,config\\.env', 'cat .e\\nv',
+    'dir | % {gc .env}', 'if($true){gc .env}', '&{cat .aws\\credentials}', 'gc server.pem.', 'gc .ssh.\\config', 'gc \u2018.env\u2019', 'gc \u201c.env\u201d', '${C:\\x\\.env}']) {
     for (const cwd of ['file:///C:/repo', 'file://server/share', 'C:\\repo', undefined]) assert.match(ask(powershell(command), cwd), /sensitive path/, `${command} in ${cwd}`);
   }
   assert.match(ask('type config\\.env\r\n', undefined, {}, 'stdin', 'input'), /sensitive path/);
