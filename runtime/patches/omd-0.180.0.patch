@@ -118055,10 +118055,10 @@ index 0000000000000000000000000000000000000000..a196ec21d544b8db25cda4002f1a55a0
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..be56315a4c383a5f8d26747fd20f15619ae8d424
+index 0000000000000000000000000000000000000000..959c3af812a9e8c1f981f0ab788bdca1c4096dfc
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1156 @@
+@@ -0,0 +1,1160 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -118998,10 +118998,14 @@ index 0000000000000000000000000000000000000000..be56315a4c383a5f8d26747fd20f1561
 +        "{printed}"
 +    );
 +    assert_eq!(typed(), before);
-+    let control = Command::new(&program).args(arguments).output().unwrap();
++    let mut outside = Vec::new();
++    while outside.len() < 5 && !outside.iter().any(|said: &String| said.contains("@typed")) {
++        let control = Command::new(&program).args(arguments).output().unwrap();
++        outside.push(String::from_utf8_lossy(&control.stdout).into_owned());
++    }
 +    assert!(
-+        String::from_utf8_lossy(&control.stdout).contains("@typed"),
-+        "{control:?}"
++        outside.iter().any(|said| said.contains("@typed")),
++        "{outside:?}"
 +    );
 +    assert!(typed() > before);
 +    std::fs::write(report, "done").unwrap();

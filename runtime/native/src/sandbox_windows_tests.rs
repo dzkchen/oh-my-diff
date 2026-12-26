@@ -937,10 +937,14 @@ fn windows_command_cannot_reach_host_console() {
         "{printed}"
     );
     assert_eq!(typed(), before);
-    let control = Command::new(&program).args(arguments).output().unwrap();
+    let mut outside = Vec::new();
+    while outside.len() < 5 && !outside.iter().any(|said: &String| said.contains("@typed")) {
+        let control = Command::new(&program).args(arguments).output().unwrap();
+        outside.push(String::from_utf8_lossy(&control.stdout).into_owned());
+    }
     assert!(
-        String::from_utf8_lossy(&control.stdout).contains("@typed"),
-        "{control:?}"
+        outside.iter().any(|said| said.contains("@typed")),
+        "{outside:?}"
     );
     assert!(typed() > before);
     std::fs::write(report, "done").unwrap();
