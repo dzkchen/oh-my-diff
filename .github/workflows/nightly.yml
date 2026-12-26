@@ -16,6 +16,12 @@ jobs:
   validate:
     uses: ./.github/workflows/validate.yml
 
+  windows:
+    name: Windows (not required)
+    uses: ./.github/workflows/windows.yml
+    with:
+      nightly: true
+
   publish:
     needs: validate
     if: github.ref == 'refs/heads/main' && github.repository == 'dzkchen/oh-my-diff'

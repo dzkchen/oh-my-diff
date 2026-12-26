@@ -35,8 +35,8 @@ PR, main-branch, nightly and release jobs share Cargo download and V8 cache keys
   verifies cached files against the pinned checksum before reuse.
 - Only nightly and release jobs save these download caches; PR and main-branch checks restore them.
 - PR and main-branch jobs never save the mise cache (`cache_save: false`).
-- No nightly job runs on Windows yet, so the Windows job keeps its own `windows-cargo` and `windows-sccache` keys. It
-  saves the downloads only on `main`.
+- The Windows job has its own `windows-cargo` and `windows-sccache` keys, the second one apart for pull requests and the
+  nightly. It saves the downloads only on `main`.
 
 ## Compile cache
 
