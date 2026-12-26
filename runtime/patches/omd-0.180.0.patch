@@ -19939,6 +19939,23 @@ index 7120b19906fa33663cdb02f473381ccc4be2388c..621b9113e42cdce951315ae6fd29d2ce
                      }
                  },
              }),
+diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
+index 6fae738cfa2fd53e3f2e4a6b565851094e37d30f..b9bd26537ef20427ba4d8ba178b67cc13877fb9d 100644
+--- a/codex-rs/app-server/src/request_processors.rs
++++ b/codex-rs/app-server/src/request_processors.rs
+@@ -653,8 +653,10 @@ fn apply_thread_view_settings(
+
+ fn resolve_request_cwd(cwd: Option<PathBuf>) -> Result<Option<AbsolutePathBuf>, JSONRPCErrorError> {
+     cwd.map(|cwd| {
+-        AbsolutePathBuf::relative_to_current_dir(path_utils::normalize_for_native_workdir(cwd))
+-            .map_err(|err| invalid_request(format!("invalid cwd: {err}")))
++        AbsolutePathBuf::relative_to_current_dir(codex_omd::working_folder(
++            path_utils::normalize_for_native_workdir(cwd),
++        ))
++        .map_err(|err| invalid_request(format!("invalid cwd: {err}")))
+     })
+     .transpose()
+ }
 diff --git a/codex-rs/app-server/src/request_processors/account_processor/usage.rs b/codex-rs/app-server/src/request_processors/account_processor/usage.rs
 index bb248871f6c73506d1498cd058037655f9dd851e..efc0dece8d2bf03731d0f190bf7743c6247a0f94 100644
 --- a/codex-rs/app-server/src/request_processors/account_processor/usage.rs
@@ -26330,7 +26347,7 @@ index 5181477a8ddd01390465a324a76f51fd56097ce0..243f61f1a7bb5b771ecd66b6a6d9b79f
      candidate.normalize_dependencies();
      // Neither a managed requirement nor a dependency may grant host access.
 diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
-index 0a0afddc1b595df4df78e32c62fa5c5c874a5544..5b2cd9df2d343773df7b3696f6ce1492ac50111f 100644
+index 0a0afddc1b595df4df78e32c62fa5c5c874a5544..6d327027642320d11aef74eb54c44abce1625430 100644
 --- a/codex-rs/core/src/config/mod.rs
 +++ b/codex-rs/core/src/config/mod.rs
 @@ -252,7 +252,9 @@ pub use permissions::resolve_permission_profile;
@@ -26445,7 +26462,7 @@ index 0a0afddc1b595df4df78e32c62fa5c5c874a5544..5b2cd9df2d343773df7b3696f6ce1492
              return Err(std::io::Error::new(
                  std::io::ErrorKind::InvalidInput,
                  "windows.sandbox = \"mxc\" is not allowed when windows.allow_mxc = false",
-@@ -3879,7 +3915,7 @@ impl Config {
+@@ -3879,12 +3915,12 @@ impl Config {
              sandbox_type: windows_sandbox_type,
              level: windows_sandbox_level,
          } = prepare_windows_sandbox_config(
@@ -26454,6 +26471,21 @@ index 0a0afddc1b595df4df78e32c62fa5c5c874a5544..5b2cd9df2d343773df7b3696f6ce1492
              WindowsSandboxLevel::from_features(&features),
              &mut constrained_windows_sandbox_mode,
              &mut startup_warnings,
+         )?;
+-        let resolved_cwd = AbsolutePathBuf::try_from(normalize_for_native_workdir({
++        let resolved_cwd = AbsolutePathBuf::try_from(codex_omd::working_folder(normalize_for_native_workdir({
+             use std::env;
+
+             match cwd {
+@@ -3901,7 +3937,7 @@ impl Config {
+                     current
+                 }
+             }
+-        }))?;
++        })))?;
+         let requested_additional_writable_roots: Vec<AbsolutePathBuf> = additional_writable_roots
+             .into_iter()
+             .map(|path| AbsolutePathBuf::resolve_path_against_base(path, resolved_cwd.as_path()))
 @@ -4368,6 +4404,7 @@ impl Config {
 
          let mut model_providers =
@@ -131805,10 +131837,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..81c97d00b7fc6c98a93374cd6ed688773ff91e62
+index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2b51da76b
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,1240 @@
+@@ -0,0 +1,1246 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -132713,7 +132745,10 @@ index 0000000000000000000000000000000000000000..81c97d00b7fc6c98a93374cd6ed68877
 +        })
 +    };
 +    assert_eq!(reached(false), [false, false]);
-+    assert!(reached(true)[0], "the host must reach a server that asked for it");
++    assert!(
++        reached(true)[0],
++        "the host must reach a server that asked for it"
++    );
 +}
 +
 +#[test]
@@ -132932,7 +132967,10 @@ index 0000000000000000000000000000000000000000..81c97d00b7fc6c98a93374cd6ed68877
 +        let mut command = Command::new(&argv[0]);
 +        command
 +            .args(&argv[1..])
-+            .env("REQUEST", format!("omd-sandbox-test-{}", std::process::id()))
++            .env(
++                "REQUEST",
++                format!("omd-sandbox-test-{}", std::process::id()),
++            )
 +            .env("REQUEST_URL", &url)
 +            .env("TEMP", fixture.root.join("scratch"))
 +            .env("TMP", fixture.root.join("scratch"))
@@ -148899,10 +148937,10 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..559d81765570f47fd326e2a8fc7bfc5f71b291d5
+index 0000000000000000000000000000000000000000..9b25b659a437bbeb99234df85354f054f3e42913
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,323 @@
 +mod admission;
 +pub mod app_routes;
 +mod blob_store;
@@ -149017,6 +149055,7 @@ index 0000000000000000000000000000000000000000..559d81765570f47fd326e2a8fc7bfc5f
 +pub use mode::MODE_ENV;
 +pub use mode::RuntimeMode;
 +pub use mode::effective_mode;
++pub use mode::working_folder;
 +pub use owner::PolicyOwner;
 +#[cfg(windows)]
 +pub use platform::Child;
@@ -149278,10 +149317,12 @@ index 0000000000000000000000000000000000000000..203f1b2d4bf2c1f9a9f4601737ad6335
 +}
 diff --git a/codex-rs/omd/src/mode.rs b/codex-rs/omd/src/mode.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cde03e640c2a6b0352d1217bd1b40abcec632576
+index 0000000000000000000000000000000000000000..4e660acdfb2be98918a12c1f8541d2374aee6fba
 --- /dev/null
 +++ b/codex-rs/omd/src/mode.rs
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,48 @@
++use std::path::PathBuf;
++
 +pub const MODE_ENV: &str = "OMD_MODE";
 +pub const MOD_STORE_ENV: &str = "OMD_MOD_STORE";
 +
@@ -149318,6 +149359,15 @@ index 0000000000000000000000000000000000000000..cde03e640c2a6b0352d1217bd1b40abc
 +            "invalid non-Unicode {MODE_ENV}; expected omd or upstream_direct"
 +        )),
 +    }
++}
++
++/// Windows keeps the spelling and the junctions a folder was opened with, but the mod host compares folders as text.
++pub fn working_folder(path: PathBuf) -> PathBuf {
++    let hosted = cfg!(windows) && effective_mode().is_ok_and(RuntimeMode::mod_host_enabled);
++    hosted
++        .then(|| crate::canonical(&path).ok())
++        .flatten()
++        .unwrap_or(path)
 +}
 diff --git a/codex-rs/omd/src/model_request.rs b/codex-rs/omd/src/model_request.rs
 new file mode 100644
@@ -190874,10 +190924,10 @@ index 0000000000000000000000000000000000000000..19fc4ef9738bf119ca4f74ded1596d41
 +]
 diff --git a/codex-rs/omd/tests/generic_host.rs b/codex-rs/omd/tests/generic_host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9bb9223815c33b9a63a004b7aa104cad22bd414f
+index 0000000000000000000000000000000000000000..e1914f564927a3a17370a0d1c186cca7b9e37ab5
 --- /dev/null
 +++ b/codex-rs/omd/tests/generic_host.rs
-@@ -0,0 +1,2510 @@
+@@ -0,0 +1,2531 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +
 +use codex_omd::BuiltinControls;
@@ -193185,6 +193235,25 @@ index 0000000000000000000000000000000000000000..9bb9223815c33b9a63a004b7aa104cad
 +        refused(&granted, json!({"program": "cat", "sandbox": "lenient"})),
 +        "exec_sandbox_invalid"
 +    );
++    assert!(repository.exists());
++}
++
++#[test]
++fn unrestricted_exec_without_network_access_reads_files_but_reaches_no_address() {
++    let _exec = exec_slot();
++    let (temp, repository, data, authority) = setup();
++    let outside = codex_omd::canonical(temp.path()).unwrap().join("outside");
++    std::fs::create_dir(&outside).unwrap();
++    std::fs::write(outside.join("dummy-secret"), "isolated dummy secret\n").unwrap();
++    let active = || true;
++    let host = Host {
++        authority: &authority,
++        data_root: &data,
++        environment: None,
++        active: &active,
++        record_changes: false,
++    };
++    let capabilities = strings(&["exec", "os"]);
 +    let offline = codex_omd::ModOsAccess {
 +        programs: strings(&["*"]),
 +        network: false,
@@ -193194,8 +193263,11 @@ index 0000000000000000000000000000000000000000..9bb9223815c33b9a63a004b7aa104cad
 +    } else {
 +        &["/usr/bin/nc"]
 +    };
-+    for program in programs {
-+        trust(&offline, program);
++    for name in programs {
++        let program = codex_omd::host::unrestricted_program(&offline, name, &repository)
++            .unwrap_or_else(|error| panic!("{name}: {error}"));
++        let hash = codex_omd::host::program_hash(&program).unwrap();
++        codex_omd::program_trust::pin(&data, "fixture", &program, &hash).unwrap();
 +    }
 +    let offline = Caller {
 +        os_access: Some(&offline),
@@ -193226,7 +193298,6 @@ index 0000000000000000000000000000000000000000..9bb9223815c33b9a63a004b7aa104cad
 +        "isolated dummy secret",
 +        "denying the network still leaves user-readable files exposed"
 +    );
-+    assert!(repository.exists());
 +}
 +
 +#[test]
@@ -206746,6 +206817,40 @@ index 0000000000000000000000000000000000000000..527ad9b32e850cab47655a610910a11e
 +            "{share} was looked up"
 +        );
 +    }
++}
+diff --git a/codex-rs/omd/tests/working_folder.rs b/codex-rs/omd/tests/working_folder.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f0a914e6b7bd1340df0e56a22832f5cf05415ca
+--- /dev/null
++++ b/codex-rs/omd/tests/working_folder.rs
+@@ -0,0 +1,28 @@
++#![cfg(windows)]
++
++#[test]
++fn mods_see_one_spelling_of_the_working_folder() {
++    let temp = tempfile::tempdir().unwrap();
++    let folder = codex_omd::canonical(temp.path())
++        .unwrap()
++        .join("Mixed Größe");
++    std::fs::create_dir(&folder).unwrap();
++    let link = folder.with_file_name("link");
++    let made = std::process::Command::new("cmd")
++        .args(["/d", "/c", "mklink", "/J"])
++        .args([&link, &folder])
++        .output()
++        .unwrap();
++    assert!(made.status.success(), "{made:?}");
++    let other_case = folder.with_file_name("mIXED gRößE");
++    let missing = folder.with_file_name("missing");
++
++    for path in [&other_case, &link] {
++        assert_eq!(&codex_omd::working_folder(path.clone()), path);
++    }
++    unsafe { std::env::set_var("OMD_MODE", "omd") };
++    for path in [&other_case, &link] {
++        assert_eq!(codex_omd::working_folder(path.clone()), folder);
++    }
++    assert_eq!(codex_omd::working_folder(missing.clone()), missing);
 +}
 diff --git a/codex-rs/omd/tests/workspace.rs b/codex-rs/omd/tests/workspace.rs
 new file mode 100644

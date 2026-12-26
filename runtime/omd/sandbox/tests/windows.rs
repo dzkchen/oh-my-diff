@@ -902,7 +902,10 @@ fn windows_sandbox_keeps_servers_to_themselves() {
         })
     };
     assert_eq!(reached(false), [false, false]);
-    assert!(reached(true)[0], "the host must reach a server that asked for it");
+    assert!(
+        reached(true)[0],
+        "the host must reach a server that asked for it"
+    );
 }
 
 #[test]
@@ -1121,7 +1124,10 @@ fn windows_sandbox_runs_powershell_without_a_way_out() {
         let mut command = Command::new(&argv[0]);
         command
             .args(&argv[1..])
-            .env("REQUEST", format!("omd-sandbox-test-{}", std::process::id()))
+            .env(
+                "REQUEST",
+                format!("omd-sandbox-test-{}", std::process::id()),
+            )
             .env("REQUEST_URL", &url)
             .env("TEMP", fixture.root.join("scratch"))
             .env("TMP", fixture.root.join("scratch"))

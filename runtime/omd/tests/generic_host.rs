@@ -2305,6 +2305,25 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         refused(&granted, json!({"program": "cat", "sandbox": "lenient"})),
         "exec_sandbox_invalid"
     );
+    assert!(repository.exists());
+}
+
+#[test]
+fn unrestricted_exec_without_network_access_reads_files_but_reaches_no_address() {
+    let _exec = exec_slot();
+    let (temp, repository, data, authority) = setup();
+    let outside = codex_omd::canonical(temp.path()).unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("dummy-secret"), "isolated dummy secret\n").unwrap();
+    let active = || true;
+    let host = Host {
+        authority: &authority,
+        data_root: &data,
+        environment: None,
+        active: &active,
+        record_changes: false,
+    };
+    let capabilities = strings(&["exec", "os"]);
     let offline = codex_omd::ModOsAccess {
         programs: strings(&["*"]),
         network: false,
@@ -2314,8 +2333,11 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
     } else {
         &["/usr/bin/nc"]
     };
-    for program in programs {
-        trust(&offline, program);
+    for name in programs {
+        let program = codex_omd::host::unrestricted_program(&offline, name, &repository)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let hash = codex_omd::host::program_hash(&program).unwrap();
+        codex_omd::program_trust::pin(&data, "fixture", &program, &hash).unwrap();
     }
     let offline = Caller {
         os_access: Some(&offline),
@@ -2346,7 +2368,6 @@ fn unrestricted_exec_runs_granted_programs_outside_the_sandbox() {
         "isolated dummy secret",
         "denying the network still leaves user-readable files exposed"
     );
-    assert!(repository.exists());
 }
 
 #[test]

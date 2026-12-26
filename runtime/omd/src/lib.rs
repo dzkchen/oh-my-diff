@@ -112,6 +112,7 @@ pub use mode::MOD_STORE_ENV;
 pub use mode::MODE_ENV;
 pub use mode::RuntimeMode;
 pub use mode::effective_mode;
+pub use mode::working_folder;
 pub use owner::PolicyOwner;
 #[cfg(windows)]
 pub use platform::Child;
