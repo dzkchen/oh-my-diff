@@ -6,7 +6,7 @@ These docs describe the `main` branch, which can be ahead of the current release
 ## Platforms
 
 OMD runs on Apple Silicon macOS and on 64-bit Linux, x86_64 and aarch64. The installer refuses Intel Macs and other
-platforms.
+platforms. On Windows 11 it runs [from a source build](contributing/windows.md), which has no release or support yet.
 
 On macOS the host runs mods under the macOS sandbox (Seatbelt). On Linux it uses Landlock and seccomp;
 [Linux](install.md#linux) lists the requirements and the

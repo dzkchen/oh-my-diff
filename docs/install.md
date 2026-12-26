@@ -7,6 +7,8 @@ and removal. For errors, see [troubleshooting](troubleshooting.md).
 
 - An Apple Silicon Mac, or 64-bit Linux (x86_64 or aarch64). [Linux](#linux) lists what Linux needs. The installer
   refuses Intel Macs and other platforms.
+- On Windows, use WSL 2 ([Linux](#linux)). OMD also runs on Windows itself, but only when you
+  [build it from source](contributing/windows.md).
 - Codex 0.180 (any 0.180.x). Don't update Codex until OMD supports the new version.
 - Python 3.12 or later. On a Mac it must be a native arm64 Python: macOS ships 3.9, and the installer skips it and any
   Intel (Rosetta) Python.

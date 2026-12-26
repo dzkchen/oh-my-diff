@@ -6,7 +6,8 @@ processes use [Managed processes](managed-processes.md) instead.
 
 Mod API `1.0.0`: `exec.run` is frozen; `exec.output_page`, `environment.read` and the `unix_sockets` capability are
 experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64), with the sandbox described in
-[The sandbox on Linux](#the-sandbox-on-linux); `exclusive_workspace` needs a Unix filesystem that reports creation
+[The sandbox on Linux](#the-sandbox-on-linux), and Windows 11 in a build from source, with
+[The sandbox on Windows](#the-sandbox-on-windows). `exclusive_workspace` needs a Unix filesystem that reports creation
 identity.
 
 ## `exec.run`
@@ -186,7 +187,7 @@ as `landlock-6 seccomp mounts`.
 
 ### The sandbox on Windows
 
-OMD can't be installed on Windows yet; this describes the sandbox its development builds use. The host runs each
+OMD has no Windows release yet; this describes the sandbox of a build from source. The host runs each
 sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`, as on Linux. `omd-sandbox` starts the program in a
 Windows process container, on a desktop of its own. That needs no administrator and no setup, but Windows 11 24H2 or
 later with current updates. Without it the call fails with `sandbox_unavailable: <reason>`. Ending the command ends
@@ -209,6 +210,8 @@ everything it started.
   `network: "loopback"` adds the programs on this computer, in both directions, over TCP and UDP.
 - Output: a program that writes an older Windows code page is decoded line by line, so `stdout` and `stderr` are text.
   `stdout_sha256` and `stdout_bytes` describe the bytes it wrote.
+- Working folder: its path can have at most 258 characters, a limit Windows sets. A longer one fails with
+  `exec_spawn_failed`. Files inside may have longer paths where the program supports them.
 - Refused: `unix_sockets` (`exec_socket_unavailable`), `exclusive_workspace` and
   [services](routes.md#service-launch-snapshots) (`service_sandbox_unavailable`).
 

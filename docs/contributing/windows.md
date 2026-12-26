@@ -1,13 +1,14 @@
 # Develop on Windows
 
-OMD can't be installed on Windows yet. This page sets up a Windows 11 checkout for porting it and lists what is left. A
-development build runs, with mods and the programs they start in sandboxes. For the rest of the workflow, follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the
-[runtime guide](runtime.md).
+OMD has no installer for Windows yet, but it runs there from a build of this repository, with mods and the programs
+they start in sandboxes. This page shows how to build, run and test it on Windows 11. For the rest of the workflow,
+follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the [runtime guide](runtime.md).
 
 ## Set up
 
-You need Git, Python 3.12 or later, [rustup](https://rustup.rs), [mise](https://mise.jdx.dev) and the Visual Studio
-2022 Build Tools with the C++ workload. Allow 20 GB for a build target.
+You need 64-bit Windows 11 24H2 or later with current updates, because OMD starts programs in its process containers.
+Install Git, Python 3.12 or later, [rustup](https://rustup.rs), [mise](https://mise.jdx.dev) and the Visual Studio 2022
+Build Tools with the C++ workload. Allow 20 GB for a build target.
 
 1. Clone the repository. Git for Windows' default settings work: `.gitattributes` keeps line endings exact, and the
    scratch tree has its own Git settings.
@@ -57,7 +58,28 @@ The first Cargo command downloads V8's Git submodules, more than 1 GB, before it
 The scratch tree's `mods` is a junction to your checkout. Before you delete a tree, remove the junction with
 `cmd /c rmdir D:\omd-work\omd-bwin\codex\mods`, so a recursive delete can't follow it.
 
-## Work on the port
+## Build and run
+
+Give the build a Codex home of its own, so your installed Codex keeps its settings and sessions. Then build it and
+start it on this checkout's mods:
+
+```powershell
+$env:CODEX_HOME = "D:\omd-work\try"
+New-Item -ItemType Directory -Force $env:CODEX_HOME
+mise run dev:run win
+```
+
+The first build takes an hour or more, later ones up to 20 minutes. Codex then asks you to sign in, because the new
+home is empty. The status line shows how many mods are on, and an edit to a mod reloads at the next turn.
+[Run your checkout](runtime.md#run-your-checkout) describes the options.
+
+To work in another folder, build once with `mise run dev:build win` and start
+`D:\omd-work\omd-bwin\target\debug\codex.exe` there. Mods run only when `OMD_MODE` is `omd` and `OMD_MOD_STORE` names
+a store; without them it behaves like Codex without OMD.
+
+Close every session before you build again: Windows can't replace a program that is running.
+
+## Test
 
 Edit Rust in `D:\omd-work\omd-bwin\codex\codex-rs`, then check one crate at a time:
 
@@ -66,13 +88,27 @@ mise run dev:check win codex-omd
 mise run check:changed
 ```
 
-Test the mod host with a Cargo command, which also builds the runner:
+Test the mod host with a Cargo command, which also builds the runner and the sandbox helper:
 
 ```powershell
-mise exec -- python .github/scripts/build.py cargo win D:/omd-work/omd.log nextest run --locked -p codex-omd
+mise exec -- python .github/scripts/build.py cargo win D:/omd-work/omd.log nextest run --locked `
+  -p codex-omd -p codex-omd-runner -p codex-omd-sandbox
 ```
 
+Run the mod tests and the Python tests with the programs you built:
+
+```powershell
+mise run dev:mods win
+mise run mods:test
+mise exec -- python -m unittest discover -s tests
+```
+
+Tests of the installer, profiles and Unix terminals are skipped on Windows. The Python tests read your user folder; set
+`USERPROFILE` to an empty folder first to keep yours out of them, and `RUSTUP_HOME` to where Rust is installed.
+
 Write native edits back with `mise exec -- python .github/scripts/build.py sync win`.
+
+## Change the port
 
 ### Where Windows code goes
 
@@ -117,8 +153,9 @@ program there with fewer rights: a low-privilege token that Windows' COM service
 - In OMD mode Codex's own commands always use the same containers, whatever `windows.sandbox` in `config.toml` says, and
   Codex's `elevated` sandbox setup refuses to start. It changes accounts and firewall rules for the whole computer.
 
-### What is left
+### What doesn't work on Windows
 
-- Services, sidecars, credential gateways, stored sessions, `exclusive_workspace` and `network: "loopback"` are refused
-  on Windows.
-- The installer, profiles and launchers use `fcntl`, user ids, symbolic links and shell scripts.
+- Services, sidecars, credential gateways, stored sessions, `unix_sockets` and `exclusive_workspace` are refused.
+- The installer, install profiles, launchers and updates aren't ported.
+- A working folder path can have at most 258 characters. Files below it can be longer.
+- Batch files (`.cmd`, `.bat`) and Git Bash programs don't start in the sandbox. Mods that need `sh` don't work.
