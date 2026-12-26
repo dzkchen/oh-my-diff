@@ -50,6 +50,7 @@ def uninstalling(record):
             patch.object(profiles.support, "binary_identity"))
 
 
+@unittest.skipIf(os.name == "nt", "the installer doesn't support Windows yet")
 class ProfileModeTests(unittest.TestCase):
     def test_account_purge_logs_out_only_isolated_named_claude_accounts_and_cleans_cursor_data(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -22,8 +22,8 @@ The suite:
 - Runs every Git-tracked or untracked-but-not-ignored `*.test.{mjs,cjs,js}` and `*.spec.*` file under `mods/`,
   `tests/` and `plugins/`. New tests join automatically.
 - Discovery fails if a test file is in another location or has another extension. A test that shouldn't run by default
-  needs its exact path and a reason under `optional` in `tests/suites.json`, or under
-  `windows` while it can't run there. It's reported as not executed.
+  needs its exact path and a reason under `optional` in `tests/suites.json`, or under `windows` while it can't run
+  there. It's reported as not executed.
 - Runs mods through `tests/mod_runner.mjs`, which selects `omd-runner` in this order:
   1. The path in `OMD_TEST_RUNNER`.
   2. The runner beside `omd-mod`, found through `OMD_MOD_BIN` or `PATH`.
@@ -53,6 +53,9 @@ mise exec -- node --test PATH
 python3 -m unittest tests.test_NAME
 python3 .github/scripts/build.py cargo NAME LOG test --locked -p CRATE FILTER
 ```
+
+On Windows, use `python` through mise instead of `python3` ([Develop on Windows](../docs/contributing/windows.md#test)).
+Tests of the installer, install profiles, the Linux sandbox and Unix terminals are skipped there.
 
 [Change the patched Codex code](../docs/contributing/runtime.md#build-and-test-with-cargo) explains `NAME`, `LOG` and
 the scratch tree.

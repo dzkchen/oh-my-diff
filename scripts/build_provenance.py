@@ -20,7 +20,7 @@ def cargo_configs(tree, environment):
     if any(environment.get(key) for key in OVERRIDES if key != "RUSTC_WRAPPER" or not cached_build(environment)):
         raise ValueError("build provenance refuses compiler or target overrides")
     names = ("config", "config.toml")
-    paths = {str(path.relative_to(tree) if path.is_relative_to(tree) else path): path
+    paths = {(path.relative_to(tree) if path.is_relative_to(tree) else path).as_posix(): path
              for parent in (tree / "codex-rs", *(tree / "codex-rs").parents) for path in (parent / ".cargo" / name for name in names)}
     cargo_home = Path(environment.get("CARGO_HOME", Path.home() / ".cargo"))
     paths |= {f"$CARGO_HOME/{name}": cargo_home / name for name in names}

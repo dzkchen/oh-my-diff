@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import select
 import shutil
@@ -24,6 +23,12 @@ import unittest
 from unittest.mock import patch
 
 from scripts import install_support
+
+
+def setUpModule():
+    if sys.platform == "win32":
+        raise unittest.SkipTest("the installer doesn't support Windows yet")
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MACOS = "aarch64-apple-darwin"
@@ -1984,6 +1989,8 @@ class LinuxPreflight(unittest.TestCase):
 class ProfilePrompt(unittest.TestCase):
     def test_piped_install_reads_the_profile_from_the_terminal(self):
         module = installer()
+        import pty
+
         pid, leader = pty.fork()
         if pid == 0:
             try:
@@ -2004,6 +2011,8 @@ class ProfilePrompt(unittest.TestCase):
 
     def test_prompt_asks_again_after_invalid_input_and_fails_at_end_of_input(self):
         module = installer()
+        import pty
+
         pid, leader = pty.fork()
         if pid == 0:
             try:

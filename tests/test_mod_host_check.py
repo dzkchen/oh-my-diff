@@ -22,7 +22,7 @@ class SourceRules(unittest.TestCase):
                 path.mkdir(parents=True)
                 (path / "mod.json").write_text(json.dumps({"id": "fixture"}))
                 (path / "index.ts").write_text(
-                    f'import type {{ ModAPI }} from "{check.ROOT / "mods/api.d.ts"}";\n'
+                    f'import type {{ ModAPI }} from "{(check.ROOT / "mods/api.d.ts").as_posix()}";\n'
                     f'export default function activate(api: ModAPI) {{ {source} }}')
                 self.assertIn("/model conflicts with a built-in command", check.static_problems(path))
 

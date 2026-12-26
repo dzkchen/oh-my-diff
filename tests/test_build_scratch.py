@@ -2,6 +2,7 @@ import importlib.util
 import hashlib
 import json
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
@@ -64,7 +65,7 @@ class PatchManifestTests(unittest.TestCase):
             checkout = Path(temporary)
             git = lambda *args: subprocess.check_output(["git", *args], cwd=checkout)
             git("init", "--quiet")
-            name = "raw\nblob.bin"
+            name = "raw blob.bin" if os.name == "nt" else "raw\nblob.bin"
             contents = b"\x00\n\xff\x00"
             (checkout / name).write_bytes(contents)
             git("add", "--", name)
