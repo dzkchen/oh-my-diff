@@ -30,7 +30,7 @@ def native_fingerprint():
 
 
 def process_sandbox():
-    """Whether this Windows build has the process sandbox API that `mxc-sdk` needs, with the build's name."""
+    """The name of this Windows build, and whether it has the process sandbox API that `mxc-sdk` needs."""
     import ctypes
     import winreg
 
@@ -39,7 +39,7 @@ def process_sandbox():
     present = bool(implemented(b"api-win-appmodel-processmodel~securityenvironment"))
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
         build, update = (winreg.QueryValueEx(key, name)[0] for name in ("CurrentBuild", "UBR"))
-    return f"MXC process sandbox: {'available' if present else 'missing'} on Windows build {build}.{update}"
+    return f"{build}.{update}", present
 
 
 def gate(needs):
@@ -58,7 +58,12 @@ def main():
     parser.add_argument("command", choices=("select", "gate", "fingerprint", "mxc"))
     args = parser.parse_args()
     if args.command == "mxc":
-        print(process_sandbox())
+        build, present = process_sandbox()
+        print(f"MXC process sandbox: {'available' if present else 'missing'} on Windows build {build}")
+        if not present:
+            print("::warning::This runner has no process sandbox, so the windows_sandbox tests don't run here")
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write(f"present={str(present).lower()}\n")
         return
     if args.command == "fingerprint":
         fingerprint = native_fingerprint()

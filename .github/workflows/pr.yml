@@ -206,6 +206,7 @@ jobs:
           install_args: node python@3.14.6 aqua:nextest-rs/nextest/cargo-nextest aqua:mozilla/sccache
           cache_save: false
       - name: Report the process sandbox (MXC)
+        id: mxc
         run: mise exec -- python scripts/pr_ci.py mxc
       - name: Install pinned Rust toolchain
         run: |
@@ -231,10 +232,12 @@ jobs:
       - name: Replay patch
         run: mise exec -- python .github/scripts/build.py setup pr
       - name: Compile and test the mod host
+        env:
+          TESTS: ${{ steps.mxc.outputs.present == 'true' && 'all()' || 'not test(/^windows_sandbox_/)' }}
         run: |
           mise exec -- python .github/scripts/build.py v8 pr
           mise exec -- python .github/scripts/build.py cargo pr "$OMD_WORK_ROOT/omd-bpr/logs/tests.log" nextest run --locked --no-fail-fast \
-            -p codex-omd -p codex-omd-runner -p codex-omd-sandbox
+            -p codex-omd -p codex-omd-runner -p codex-omd-sandbox -E "$TESTS"
       - name: sccache statistics
         if: always()
         continue-on-error: true
