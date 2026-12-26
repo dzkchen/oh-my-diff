@@ -290,6 +290,8 @@ const ROAMING_STORES: &[&str] = &[
     "Microsoft\\Vault",
     "Microsoft\\SystemCertificates",
     "Mozilla",
+    "Opera Software",
+    "postgresql",
     "rclone",
     "Code\\User\\globalStorage",
 ];

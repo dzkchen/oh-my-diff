@@ -375,6 +375,9 @@ async fn windows_commands_deny_real_protected_paths() {
         r"profile\.npmrc",
         r"profile\.git-credentials",
         r"profile\.claude\.credentials.json",
+        r"profile\_netrc",
+        r"profile\AppData\Roaming\postgresql\pgpass.conf",
+        r"profile\AppData\Roaming\Opera Software\Opera Stable\Login Data",
     ] {
         let secret = folder.join(name);
         std::fs::create_dir_all(secret.parent().unwrap()).unwrap();

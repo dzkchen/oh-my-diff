@@ -118087,10 +118087,10 @@ index 0000000000000000000000000000000000000000..a196ec21d544b8db25cda4002f1a55a0
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..959c3af812a9e8c1f981f0ab788bdca1c4096dfc
+index 0000000000000000000000000000000000000000..e7f355c76e79b2598ceb7cefc60f628e6eab3e67
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1160 @@
+@@ -0,0 +1,1163 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -118468,6 +118468,9 @@ index 0000000000000000000000000000000000000000..959c3af812a9e8c1f981f0ab788bdca1
 +        r"profile\.npmrc",
 +        r"profile\.git-credentials",
 +        r"profile\.claude\.credentials.json",
++        r"profile\_netrc",
++        r"profile\AppData\Roaming\postgresql\pgpass.conf",
++        r"profile\AppData\Roaming\Opera Software\Opera Stable\Login Data",
 +    ] {
 +        let secret = folder.join(name);
 +        std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
@@ -146516,10 +146519,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..39e97f701a39a9757fe433d800c4c4797f5a5f91
+index 0000000000000000000000000000000000000000..03fc8fc97d437c627d02961de64dab708141e7f2
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2285 @@
+@@ -0,0 +1,2287 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -146651,6 +146654,8 @@ index 0000000000000000000000000000000000000000..39e97f701a39a9757fe433d800c4c479
 +
 +const CREDENTIAL_FILES: &[&str] = &[
 +    ".netrc",
++    #[cfg(windows)]
++    "_netrc",
 +    ".git-credentials",
 +    ".npmrc",
 +    ".config/containers/auth.json",
@@ -180090,10 +180095,10 @@ index 0000000000000000000000000000000000000000..0326f567bd8d6990b9aa610b5ff15842
 +}
 diff --git a/codex-rs/omd/src/platform/windows/folders.rs b/codex-rs/omd/src/platform/windows/folders.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec887977926654c27ef1dc4f581669c556981a08
+index 0000000000000000000000000000000000000000..4eaf619d26710fd7f440096b59729d1603ae14a3
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/folders.rs
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,342 @@
 +use super::access::token;
 +use super::check;
 +use super::files::SHARE_ALL;
@@ -180386,6 +180391,8 @@ index 0000000000000000000000000000000000000000..ec887977926654c27ef1dc4f581669c5
 +    "Microsoft\\Vault",
 +    "Microsoft\\SystemCertificates",
 +    "Mozilla",
++    "Opera Software",
++    "postgresql",
 +    "rclone",
 +    "Code\\User\\globalStorage",
 +];

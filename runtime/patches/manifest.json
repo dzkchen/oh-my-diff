@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "7f004fe3a2dc3bc4f3ed225629fe29d4f7379bf44677fee43bd3c11268d2658a"
+    "sha256": "732686eee7f39349319687b3e620cb7e3e71ab077753f9fcb3367dd7de35ef2f"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1527,7 +1527,7 @@
     },
     "codex-rs/ext/omd/src/sandbox_windows_tests.rs": {
       "before": null,
-      "after": "d3ec8d1883c4111348d4ccd1a9c157a80b6808eaa114d7107571cb1cf37a113d"
+      "after": "5bb26f110f22c4f56b8d9cf9c965a3b3645ecacd333155b8e5118b90598d86fb"
     },
     "codex-rs/ext/omd/src/test_programs.rs": {
       "before": null,
@@ -1867,7 +1867,7 @@
     },
     "codex-rs/omd/src/host.rs": {
       "before": null,
-      "after": "9c88e868120a5f9f3b17d4a5ccdf4123440a14ee2abb1f3b5c2bc62609fe840e"
+      "after": "6077a1501795b6f17b58fd0f049eb2475e022384e98cf7bec4e413ce4ed52cd9"
     },
     "codex-rs/omd/src/host/environment.rs": {
       "before": null,
@@ -2031,7 +2031,7 @@
     },
     "codex-rs/omd/src/platform/windows/folders.rs": {
       "before": null,
-      "after": "8f974688d3b445ee8f4fc0aa4e54c451e9da47f6d67ffe57b23c73d2a373e1f6"
+      "after": "1a575c91dbf8560d96d9a62f71166a8bca827d342eef4c9ea065894f4f5c257d"
     },
     "codex-rs/omd/src/platform/windows/names.rs": {
       "before": null,

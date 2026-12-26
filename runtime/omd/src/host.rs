@@ -129,6 +129,8 @@ pub struct Host<'a> {
 
 const CREDENTIAL_FILES: &[&str] = &[
     ".netrc",
+    #[cfg(windows)]
+    "_netrc",
     ".git-credentials",
     ".npmrc",
     ".config/containers/auth.json",
