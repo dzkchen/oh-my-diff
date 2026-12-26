@@ -156,6 +156,8 @@ program there with fewer rights: a low-privilege token that Windows' COM service
 ### What doesn't work on Windows
 
 - Services, sidecars, credential gateways, stored sessions, `unix_sockets` and `exclusive_workspace` are refused.
+- `terminal.open` for files and links, `sessions.ports` and the persistent Python and JavaScript kernels of code mode are
+  refused.
 - The installer, install profiles, launchers and updates aren't ported.
 - A working folder path can have at most 258 characters. Files below it can be longer.
 - Batch files (`.cmd`, `.bat`) and Git Bash programs don't start in the sandbox. Mods that need `sh` don't work.

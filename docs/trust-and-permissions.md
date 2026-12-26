@@ -59,7 +59,8 @@ engine:
 - Each mod package gets its own runner processes, never shared with another package.
 - Each runner runs under a sandbox that denies by default: a macOS sandbox profile, on Linux Landlock and seccomp, or on
   Windows an app container with a restricted token. The runner may start only itself (on Windows nothing), can't write
-  files and has no network. Without the sandbox OMD refuses to run mods.
+  files and has no network. Without the sandbox OMD refuses to run mods, except on Linux
+  in a [container you declared as the boundary](../mods/reference/running-commands.md).
 - V8 limits its old-generation heap to 64 MiB, with string evaluation (`eval`) and WebAssembly code generation off.
   The host separately kills a runner whose physical memory footprint exceeds 512 MiB.
 - A callback is one call from the host into a mod's code. By default, callbacks other than render hooks get fresh
