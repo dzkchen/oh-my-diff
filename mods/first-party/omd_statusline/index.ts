@@ -38,12 +38,12 @@ export default function activate(api: ModAPI) {
     const needs = gitNeeds(data);
     if (!needs.length) return;
     const key = data.cwd ?? '';
-    const deadline = Date.now() + 3000;
+    let left = 3000;
     const run = (argv: string[], stdin?: string) => {
-      const left = deadline - Date.now();
       const ran = left > 0 ? api.host.tryCall('exec.run', { program: 'git', argv: ['--no-optional-locks', ...argv], ...stdin === undefined ? {} : { stdin }, timeout_ms: left, max_output_bytes: 65_536 }) : null;
       if (ran && !ran.ok) throw new Error(ran.error);
       if (!ran || ran.value.timed_out) throw new Error('timed out');
+      left -= ran.value.duration_ms;
       return ran.value;
     };
     let git: Git;

@@ -196,7 +196,7 @@ function configure(settings: Readonly<Record<string, Json>>) {
     rules: [...known.secrets.map(name => [name, SECRETS[name]] as const), ...known.pii.map(name => [name, PII[name]] as const)],
     ...known,
     unknown: [...secrets.filter(name => !(name in SECRETS)), ...pii.filter(name => !(name in PII))],
-    scopes: strings(settings.scopes), paths: String(settings.paths), sensitive: strings(settings.sensitive_paths).map(pathPattern),
+    scopes: strings(settings.scopes), paths: String(settings.paths), sensitive: strings(settings.sensitive_paths).map(pattern => pathPattern(pattern)),
     unscanned: String(settings.unscanned), exempt,
   };
 }
@@ -249,8 +249,8 @@ const pathEntry = (pattern: string, source: string, parent?: PathPattern): PathP
     want: parts.map(part => new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i')) };
 };
 
-const pathPattern = (pattern: string) => {
-  const source = pattern.replace(/\\/g, '/');
+const pathPattern = (pattern: string, windows = false) => {
+  const source = windows ? pattern.replace(/\\/g, '/') : pattern;
   const parts = source.split('/');
   return pathEntry(pattern, source, !source.endsWith('/') && parts.length > 1 ? pathEntry(pattern, parts.slice(0, -1).join('/')) : undefined);
 };
@@ -365,7 +365,7 @@ function literalCode(command: string) {
   return out + command.slice(at);
 }
 
-const unixPath = (value: Json | undefined) => typeof value === 'string' && /^\/(?!\/)/.test(value);
+const unixFolder = (value: Json | undefined) => typeof value === 'string' && /^(?:file:\/\/)?\/(?!\/|[a-z]:|%00\/)/i.test(value);
 const escaped = (word: string) => pathParts(word.replace(/['"`\\]/g, ''));
 const separated = (word: string) => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/'));
 
@@ -504,7 +504,9 @@ export default function activate(api: ModAPI) {
     const details = (event.details ?? {}) as Record<string, Json>;
     const text = [details.command, details.input].map(value => Array.isArray(value) ? value.map(String).join(' ') : typeof value === 'string' ? value : '').join(' ');
     const unchecked = event.kind === 'stdin' && typeof details.input !== 'string';
-    const hit = pathHit(literalCode(text), !unixPath(details.cwd), config.sensitive, config.exempt.paths);
+    const windows = !unixFolder(details.cwd);
+    const [sensitive, exempt] = [config.sensitive, config.exempt.paths].map(list => windows ? list.map(({ pattern }) => pathPattern(pattern, true)) : list);
+    const hit = pathHit(literalCode(text), windows, sensitive, exempt);
     if (!hit && !unchecked) return null;
     const reason = hit ? `omd_privacy: this command names a sensitive path (${hit}), so its output would reach the model`
       : 'omd_privacy: this session input is too large to check for sensitive paths';

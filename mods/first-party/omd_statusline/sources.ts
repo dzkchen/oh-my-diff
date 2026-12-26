@@ -26,7 +26,7 @@ export function readGit(shown: string[], git: (argv: string[], stdin?: string) =
   }
   if (state) out.paths = read(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel']).stdout;
   if (changes) {
-    const base = out.status.includes('# branch.oid (initial)') ? read(['hash-object', '-t', 'tree', '--stdin'], '').stdout.trim() : 'HEAD';
+    const base = out.status.startsWith('# branch.oid (initial)') ? read(['hash-object', '-t', 'tree', '--stdin'], '').stdout.trim() : 'HEAD';
     out.shortstat = read(['diff', '--shortstat', base, '--']).stdout;
   }
   if (shown.includes('pr') || shown.includes('ci')) out.origin = git(['remote', 'get-url', 'origin']).stdout;

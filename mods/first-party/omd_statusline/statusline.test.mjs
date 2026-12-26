@@ -21,7 +21,7 @@ const GIT = { 'rev-parse': '/repo/.git/worktrees/line\n/repo/.git\n/work/line\n'
 const git = (changed = {}) => ({ program, argv }) => {
   assert.equal(program, 'git');
   const answer = { ...GIT, ...changed }[argv.find(word => word in GIT)];
-  return { exit_code: 0, timed_out: false, stderr: '', ...typeof answer === 'string' ? { stdout: answer } : { stdout: '', ...answer } };
+  return { exit_code: 0, timed_out: false, duration_ms: 1, stderr: '', ...typeof answer === 'string' ? { stdout: answer } : { stdout: '', ...answer } };
 };
 
 const host = (overrides = {}) => ({ operation, arguments: args }) => {
@@ -101,7 +101,7 @@ test('a new repository shows tracked line additions and individual untracked fil
   mkdirSync(join(cwd, 'nested'));
   for (const name of ['a', 'b']) writeFileSync(join(cwd, 'nested', name), '');
   const settings = { preset: 'custom', layout: 'changes' };
-  const answer = host({ 'exec.run': args => ({ exit_code: 0, stdout: execFileSync(args.program, args.argv, { cwd, input: args.stdin, encoding: 'utf8' }) }) });
+  const answer = host({ 'exec.run': args => ({ exit_code: 0, duration_ms: 1, stdout: execFileSync(args.program, args.argv, { cwd, input: args.stdin, encoding: 'utf8' }) }) });
   const start = call({ event: 'start', payload: {}, settings }, answer);
   const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state;
   assert.deepEqual(lines(view(state, settings)), ['+2 -0 3f']);
@@ -116,6 +116,9 @@ test('git failures are named, a missing origin or branch is not one', () => {
   };
   assert.equal(after({ status: { exit_code: 128 } }).error, 'not a repository');
   assert.equal(after({ diff: { exit_code: null, timed_out: true } }).error, 'timed out');
+  assert.equal(after({ status: { stdout: STATUS, duration_ms: 2000 }, 'rev-parse': { duration_ms: 1000 } }).error, 'timed out', 'all calls together get three seconds');
+  const misnamed = { status: STATUS.replace('scratch.txt', '# branch.oid (initial)'), 'hash-object': { exit_code: 1 } };
+  assert.equal(after(misnamed).error, null, 'a file named like the header changes nothing');
   const local = after({ remote: { exit_code: 2 } });
   assert.deepEqual([local.error, local.remote, local.branch], [null, null, 'feat/line']);
   const only = { preset: 'custom', layout: 'pr' };
