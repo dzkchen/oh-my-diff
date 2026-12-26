@@ -314,7 +314,7 @@ function globMatches(glob: Atom[], text: string) {
   return at === glob.length;
 }
 
-const globReaches = (token: string, part: string) => {
+const globReaches = (token: string, part: string, windows: boolean) => {
   const glob = token.toLowerCase().replace(/\*+/g, '*');
   const wildcards = glob.match(/[*?[{]/g)?.length ?? 0;
   const plain = (value: string) => part.includes('*') && !/[^*?]/.test(value);
@@ -323,7 +323,7 @@ const globReaches = (token: string, part: string) => {
   if (!choices) return true;
   const text = part.replace(/\*/g, '_').toLowerCase();
   return choices.map(choice => choice.replace(/\{[^{}]*\}/g, '*')).some(choice =>
-    !plain(choice) && (choice.startsWith('.') ? choice !== '.*' : !text.startsWith('.')) && globMatches(atoms(choice), text));
+    !plain(choice) && (choice.startsWith('.') ? choice !== '.*' : windows ? /[^*?.]/.test(choice) : !text.startsWith('.')) && globMatches(atoms(choice), text));
 };
 
 const INTERPRETER = /^(?:python[\d.]*|node|bun|deno|ruby|perl|php)$/;
@@ -365,9 +365,11 @@ function literalCode(command: string) {
   return out + command.slice(at);
 }
 
-const unixFolder = (value: Json | undefined) => typeof value === 'string' && /^(?:file:\/\/)?\/(?!\/|[a-z]:|%00\/)/i.test(value);
+const unixFolder = (value: Json | undefined) => typeof value === 'string' && /^(?:file:\/\/)?\/(?!\/|[a-z](?::|%3a)(?:\/|$)|%00\/)/i.test(value);
 const escaped = (word: string) => pathParts(word.replace(/['"`\\]/g, ''));
-const separated = (word: string) => pathParts(word.replace(/['"`^\u2018-\u201e]/g, '').replace(/\\/g, '/').replace(/([^./])\.+(?=\/|$)/g, '$1'));
+const separated = (word: string) => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/'));
+const powershell = (command: string) => command.replace(/[\u2018-\u201e]/g, '').replace(/(\$?)\{([^{}\s]*)\}|[{}]/g, (all, dollar, inner) => inner === undefined || dollar ? ` ${inner ?? ''} ` : all)
+  .split(/[\s;|&<>()=:,]+/).map(word => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/').replace(/([^./*])\.+(?=\/|$)/g, '$1')));
 
 function pathParts(path: string) {
   const parts: string[] = [];
@@ -381,14 +383,14 @@ function pathParts(path: string) {
 function readings(command: string, windows: boolean): string[][][] {
   const words = command.split(/[\s;|&<>()=:]+/);
   if (!windows) return words.map(word => [escaped(word)]);
-  return [...words.map(word => [escaped(word), separated(word)]), ...command.split(/[\s;|&<>()=:,{}]+/).map(word => [separated(word)])];
+  return [...words.map(word => [escaped(word), separated(word)]), ...command.split(/[\s;|&<>()=:,]+/).map(word => [separated(word)]), ...powershell(command).map(parts => [parts])];
 }
 
 function pathHit(command: string, windows: boolean, patterns: PathPattern[], exempt: PathPattern[]) {
   const names = (tokens: string[], { parts, want, directory }: PathPattern, globs = false) => {
     for (let at = 0; at + want.length <= tokens.length; at++) {
       if ((directory || at + want.length === tokens.length)
-        && want.every((part, index) => part.test(tokens[at + index]) || globs && globReaches(tokens[at + index], parts[index]))) return true;
+        && want.every((part, index) => part.test(tokens[at + index]) || globs && globReaches(tokens[at + index], parts[index], windows))) return true;
     }
     return false;
   };

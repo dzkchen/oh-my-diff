@@ -84,7 +84,7 @@ The default `sensitive_paths`: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.p
   The mod can't inspect provider-side tools, other mods' network calls or processes you already allowed.
 - The path check reads command text only. It misses paths built at run time and Windows short names such as `ENV~1`. In a
   Windows folder a `\` counts both as a path separator and as an escape, so `config\.env` asks too. Globs and brace lists that could name a
-  sensitive path ask first. The catch-all patterns `*` and `.*` are the exception, so neither `ls -la .*` nor `cat .*`
+  sensitive path ask first. The catch-all patterns `*` and `.*` (and `*.*` in a Windows folder) are the exception, so neither `ls -la .*` nor `cat .*`
   asks. In inline interpreter code (`python -c`, `node -e`) and in heredoc bodies fed to an interpreter, `cat >` or
   `tee` only quoted strings count, so `open('.env')` asks and `config.key` doesn't. A heredoc piped or fed to a shell
   or `ssh`, and code or an unquoted heredoc holding a `$(…)` or backtick substitution, is checked like any command. Input to a running session that is too large to check is treated as naming

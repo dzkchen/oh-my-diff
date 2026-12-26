@@ -109,14 +109,17 @@ test('a new repository shows tracked line additions and individual untracked fil
 
 test('git failures are named, a missing origin or branch is not one', () => {
   const settings = { preset: 'custom', layout: 'git changes pr' };
-  const after = changed => {
-    const answer = host({ 'exec.run': git(changed) });
+  const after = (changed, seen = () => {}) => {
+    const answer = host({ 'exec.run': args => { seen(args); return git(changed)(args); } });
     const start = call({ event: 'start', payload: {}, settings }, answer);
     return call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000, settings }, answer).state.git;
   };
   assert.equal(after({ status: { exit_code: 128 } }).error, 'not a repository');
   assert.equal(after({ diff: { exit_code: null, timed_out: true } }).error, 'timed out');
   assert.equal(after({ status: { stdout: STATUS, duration_ms: 2000 }, 'rev-parse': { duration_ms: 1000 } }).error, 'timed out', 'all calls together get three seconds');
+  const limits = [];
+  after({ status: { stdout: STATUS, duration_ms: 1200 } }, args => limits.push(args.timeout_ms));
+  assert.deepEqual(limits.slice(0, 2), [3000, 1800]);
   const misnamed = { status: STATUS.replace('scratch.txt', '# branch.oid (initial)'), 'hash-object': { exit_code: 1 } };
   assert.equal(after(misnamed).error, null, 'a file named like the header changes nothing');
   const local = after({ remote: { exit_code: 2 } });

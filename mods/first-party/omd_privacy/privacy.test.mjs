@@ -267,17 +267,21 @@ test('in a Windows folder a backslash also separates path parts, elsewhere it on
   for (const command of ['type config\\.env', 'type C:\\x\\.env', 'Get-Content .\\.env', 'gc "$env:USERPROFILE\\.ssh\\id_rsa"', 'cat ~\\.aws\\credentials', 'type %USERPROFILE%\\.kube\\config',
     'gc a.txt,config\\.env', 'gc a.txt,.env', '[IO.File]::ReadAllText("config\\.env")', 'cmd /c type config\\.e^nv', 'type C:\\proj\\sub\\..\\.env', 'gc config\\.e*', 'gc .env::$DATA', 'gc CONFIG\\.ENV',
     'python -c "print(open(\'config\\\\.env\').read())"', 'type \\\\?\\C:\\x\\.env', 'gc .env.example,config\\.env', 'cat .e\\nv',
-    'dir | % {gc .env}', 'if($true){gc .env}', '&{cat .aws\\credentials}', 'gc server.pem.', 'gc .ssh.\\config', 'gc \u2018.env\u2019', 'gc \u201c.env\u201d', '${C:\\x\\.env}']) {
-    for (const cwd of ['file:///C:/repo', 'file://server/share', 'C:\\repo', undefined]) assert.match(ask(powershell(command), cwd), /sensitive path/, `${command} in ${cwd}`);
+    'dir | % {gc .env}', 'if($true){gc .env}', '&{cat .aws\\credentials}', 'gc server.pem.', 'gc .ssh.\\config', 'gc \u2018.env\u2019', 'gc \u201c.env\u201d', '${C:\\x\\.env}',
+    'gc *.env', 'cmd /c type *env']) {
+    for (const cwd of ['file:///C:/repo', 'file://server/share', 'file:///%00/bad/path/QzpccmVwbw', 'C:\\repo', null]) assert.match(ask(powershell(command), cwd), /sensitive path/, `${command} in ${cwd}`);
   }
   assert.match(ask('type config\\.env\r\n', undefined, {}, 'stdin', 'input'), /sensitive path/);
-  for (const command of ['gc src\\environment.md', 'gc config\\.env.example', 'gc a.txt,b.txt', 'dir C:\\Users\\me\\src', 'gc .ssh-notes\\a.md', 'python -c "print(api.key)"']) {
+  for (const command of ['gc src\\environment.md', 'gc config\\.env.example', 'gc a.txt,b.txt', 'dir C:\\Users\\me\\src', 'gc .ssh-notes\\a.md', 'python -c "print(api.key)"', 'dir env: | %{$_.Key}', 'rg x -g "!{.env,node_modules}"', 'gc *', 'dir *.ts', 'dir *.*']) {
     assert.equal(ask(powershell(command)), '', command);
   }
   for (const exempt of ['path:config\\local.env', 'path:config/local.env']) assert.equal(ask(powershell('gc config\\local.env'), undefined, { exempt: [exempt], sensitive_paths: ['*.env'] }), '', exempt);
   assert.match(ask(powershell('gc deploy\\prod.json'), undefined, { sensitive_paths: ['deploy\\prod.json'] }), /sensitive path/);
+  for (const name of ['{prod}.json', 'O\u2019Neil.txt']) assert.match(ask(powershell(`gc cfg\\${name}`), undefined, { sensitive_paths: [name] }), /sensitive path/, name);
+  assert.equal(ask(powershell('rg x -g "*.{ts,tsx}"'), undefined, { sensitive_paths: ['secrets.json'] }), '');
+  assert.equal(ask(powershell('gc {id}.env'), undefined, { exempt: ['path:{id}.env'], sensitive_paths: ['*.env'] }), '');
   for (const command of ["grep 'x\\.env$' f", "sed 's/a\\.ssh/b/' f", 'echo a,.env']) {
-    for (const cwd of ['file:///home/me/repo', '/repo']) assert.equal(ask(['bash', '-lc', command], cwd), '', `${command} in ${cwd}`);
+    for (const cwd of ['file:///home/me/repo', 'file:///a:b/repo', '/repo']) assert.equal(ask(['bash', '-lc', command], cwd), '', `${command} in ${cwd}`);
   }
   assert.equal(ask(['bash', '-lc', 'cat a/b.txt'], 'file:///home/me/repo', { sensitive_paths: ['c.txt', 'a\\b.txt'] }), '');
 });
