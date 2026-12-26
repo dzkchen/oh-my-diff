@@ -195,7 +195,7 @@ everything it started.
 
 - Files: the command can read everything except protected and credential paths, and writes only to its write roots and
   its private `HOME` and temporary folder. The credential paths add Windows' own stores: Credential Manager, DPAPI
-  keys, browser profiles and the folders of common command-line tools. It can't see the screen, the clipboard or other
+  keys, browser profiles, `_netrc` and the folders of common command-line tools. It can't see the screen, the clipboard or other
   windows, or use Credential Manager, DPAPI or the user's Windows sign-in. It can talk to COM services, but Task
   Scheduler, WMI, background downloads and opening links refuse it, so it can't start programs outside the sandbox.
   While it runs, folders above a path it can't write can't be renamed.
@@ -225,6 +225,8 @@ It's weaker than on macOS and Linux in these ways:
   few of the user's Windows settings, the names of other programs' keys, and the settings for all users in
   `HKLM\SOFTWARE`. Don't keep secrets in user environment variables.
 - A protected file stays readable under another name if a hard link to it already existed.
+- `NuGet.Config` and PowerShell's command history stay readable. So do, as on macOS and Linux, `.azure`, `.pgpass`,
+  `.pypirc`, `.cargo/credentials.toml` and `.config/git/credentials` below the home folder.
 
 ### Container boundary mode (Linux)
 

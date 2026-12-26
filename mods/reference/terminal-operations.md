@@ -24,7 +24,8 @@ sessions.ports → {ports: [{port, pid, address}]}
   is `osc9`, `osc99`, `osc777`, `bel` or `none`, and `reason` says why nothing was delivered.
 - `sessions.ports` (`session_ports_v1`, `sessions` capability) returns the TCP listeners owned by the current
   thread's background terminals and their child processes, read by the host outside the mod sandbox (at most 32
-  ports, 3 s per probe). On Windows it fails with `session_ports_unavailable`.
+  ports, 3 s per probe). On Windows it fails with `session_ports_unavailable` once the thread has
+  a background terminal.
 
 `commands.list`, `commands.describe` and `commands.invoke` are in
 [Commands and configuration](commands-and-composer.md#commands-and-configuration-command_config_middleware_v1), and
