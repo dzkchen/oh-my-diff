@@ -72,7 +72,11 @@ const decode = packed => Buffer.from(packed, 'base64');
 const frameData = (run, drawn = -1, width = 0, height = 0, look = '0', misses = 0) => ({ run, drawn, width, height, look, misses });
 const bare = ({ rows, ...data }) => data;
 const schedules = frame => frame.of('events.schedule').map(item => ({ ...item, data: bare(item.data) }));
-const tick = (state, data, ms, overrides) => call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms }, overrides);
+const tick = (state, data, ms, overrides) => {
+  const frame = call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms }, overrides);
+  const scheduled = frame.of('events.schedule');
+  return { ...frame, of: name => name === 'events.schedule' ? scheduled.slice(-1) : frame.of(name) };
+};
 
 const KEY = `fxe5hx-0-0-0-120-44`;
 const BEHIND_KEY = `fxe5hx-1-0-0-120-44`;
@@ -244,7 +248,7 @@ test('a turn darkens and pauses the scene, a still scene draws once, and both on
   const poll = still.of('events.schedule')[0];
   assert.deepEqual(schedules(still)[0], { key: 'frame', data: frameData(NOW, 0, 120, 44, KEY), delay_ms: 1500 });
   const kept = tick(still.state, poll.data, NOW + 1600);
-  assert.deepEqual(kept.calls.map(item => item.operation), ['terminal.blit', 'events.schedule']);
+  assert.deepEqual(kept.calls.map(item => item.operation), ['events.schedule', 'terminal.blit', 'events.schedule']);
   const corner = decode(still.of('terminal.blit')[0].packed).subarray(0, 12);
   for (const probe of [kept, tick(kept.state, poll.data, NOW + 3200)]) assert.deepEqual(decode(probe.of('terminal.blit')[0].packed), corner);
 });
@@ -524,6 +528,37 @@ test('a turn recovers a newly enabled scene after its first timer was refused', 
   const [timer] = active.of('events.schedule');
   assert.ok(timer);
   assert.ok(tick(active.state, timer.data, NOW + 100).of('terminal.blit').length > 0);
+});
+
+test('a chosen scene still starts when the callback for its wake is lost', () => {
+  const store = { value: { scene: 'off' } };
+  const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state: ready(store.value), virtual_time_ms: NOW + 100 }, { store });
+  assert.equal(chosen.of('events.publish').length, 1);
+  const [fallback] = chosen.of('events.schedule');
+  assert.ok(fallback, 'the scene must not depend on the wake alone');
+  assert.ok(tick(chosen.state, fallback.data, NOW + 100 + fallback.delay_ms).of('terminal.blit').length > 0);
+});
+
+test('a frame lost while it draws is followed by a full repaint', () => {
+  const state = ready();
+  const [next] = tick(state, frameData(NOW), NOW + 16).of('events.schedule');
+  const cut = call({ event: 'timer', payload: { key: 'frame', data: next.data }, state, virtual_time_ms: NOW + 200 });
+  const pending = cut.calls.slice(0, cut.calls.findIndex(item => item.operation === 'terminal.blit')).filter(item => item.operation === 'events.schedule');
+  assert.equal(pending.length, 1, 'a frame must be due before the first cell is drawn');
+  const repaint = tick(state, pending[0].arguments.data, NOW + 1200).of('terminal.blit');
+  assert.equal(repaint.reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 120 * 44);
+});
+
+test('a turn restarts a frame chain whose last callback was lost, unless nothing should draw', () => {
+  const state = ready();
+  for (const [event, payload] of [['turn_start', null], ['turn_end', { turn_id: 'a', outcome: 'completed' }]]) {
+    const turned = call({ event, state, payload, virtual_time_ms: NOW + 60_000 });
+    const [frame] = turned.of('events.schedule');
+    assert.ok(frame, event);
+    assert.ok(tick(turned.state, frame.data, NOW + 60_016).of('terminal.blit').length > 0, event);
+    const hidden = call({ event: 'focus', state, payload: { focused: false } }).state;
+    for (const quiet of [hidden, ready({ scene: 'off' })]) assert.deepEqual(call({ event, state: quiet, payload }).of('events.schedule'), []);
+  }
 });
 
 test('an undelivered wake schedules the replacement frame directly', () => {

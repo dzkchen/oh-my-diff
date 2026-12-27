@@ -100458,10 +100458,10 @@ index 0000000000000000000000000000000000000000..508769308ff445e5868bbc76aed7e69a
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion.rs b/codex-rs/ext/omd/src/mods/expansion.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c27225d89d7e48216c20fab849a2f1db2836783a
+index 0000000000000000000000000000000000000000..f24dde67d60b4d31238381e7ce84de2a26bdf6c0
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion.rs
-@@ -0,0 +1,1081 @@
+@@ -0,0 +1,1099 @@
 +mod activity;
 +mod approvals;
 +mod delivery;
@@ -100579,6 +100579,8 @@ index 0000000000000000000000000000000000000000..c27225d89d7e48216c20fab849a2f1db
 +    dropped: AtomicU64,
 +    timers: Mutex<Timers>,
 +    timer_sequence: AtomicU64,
++    /// Timers in delivery whose callback has only read so far, so it can run again if its time runs out.
++    timer_claims: Mutex<BTreeSet<(String, String, String)>>,
 +    timer_deliveries: Mutex<std::collections::HashMap<(ThreadId, String), std::time::Instant>>,
 +    core: std::sync::OnceLock<std::sync::Weak<Core>>,
 +    pub(super) invokers: Mutex<BTreeMap<String, Arc<codex_extension_api::ToolInvokerSlot>>>,
@@ -100988,11 +100990,27 @@ index 0000000000000000000000000000000000000000..c27225d89d7e48216c20fab849a2f1db
 +                    {
 +                        return Ok(Value::Null);
 +                    }
++                    timer_core
++                        .expansion
++                        .timer_claims
++                        .lock()
++                        .map_err(|_| "timer_state_poisoned")?
++                        .insert(slot);
 +                }
 +                if !runtime.registered(&id, event) {
 +                    return Ok(Value::Null);
 +                }
 +                (runtime.generation(), runtime.state(&id).cloned())
++            };
++            let mut claim = timer.map(|(key, ..)| (timer_thread, id.clone(), key));
++            let mut host = |caller: &str, call: ModHostCall| {
++                if !codex_omd::read_only_call(&call)
++                    && let Some(slot) = claim.take()
++                    && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
++                {
++                    claims.remove(&slot);
++                }
++                host(caller, call)
 +            };
 +            let result = codex_omd::invoke_shared(
 +                runtime,
@@ -101003,7 +101021,7 @@ index 0000000000000000000000000000000000000000..c27225d89d7e48216c20fab849a2f1db
 +                payload,
 +                codex_omd::ModInvokeOptions {
 +                    active,
-+                    host: codex_omd::ModHostCallback::Scoped(host),
++                    host: codex_omd::ModHostCallback::Scoped(&mut host),
 +                    ..codex_omd::ModInvokeOptions::default()
 +                },
 +            )
@@ -102326,10 +102344,10 @@ index 0000000000000000000000000000000000000000..23ad1cbf0865225e2348a5431f67afe1
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/delivery.rs b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b79f1028e6
+index 0000000000000000000000000000000000000000..40c2ff8c0f6b973e496e7c62e77f73a9b65de3c3
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,855 @@
 +use super::*;
 +use crate::managed_process::ProcessNotice;
 +
@@ -102366,6 +102384,7 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +        source: String,
 +        incarnation: u64,
 +        data: Option<Value>,
++        attempt: u32,
 +    },
 +}
 +
@@ -102667,7 +102686,11 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +    None
 +}
 +
-+async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending) {
++/// How often a timer is put back when its callback ran out of time before the mod could act, with doubling pauses.
++const TIMER_RETRIES: u32 = 8;
++const TIMER_RETRY_MAX_MS: u64 = 60_000;
++
++pub(super) async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending) {
 +    match next {
 +        Pending::Process {
 +            thread,
@@ -102730,6 +102753,7 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +            source,
 +            incarnation,
 +            data,
++            attempt,
 +        } => {
 +            let Some(lead) = core.expansion.delivery_thread(thread) else {
 +                if let Ok(mut timers) = core.expansion.timers.lock() {
@@ -102744,18 +102768,41 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +                return;
 +            };
 +            let mut payload = json!({"key": key});
-+            if let Some(data) = data {
-+                payload["data"] = data;
++            if let Some(data) = &data {
++                payload["data"] = data.clone();
 +            }
-+            invoke_one_guarded(
++            let result = invoke_one_guarded(
 +                core,
 +                &lead,
-+                owner,
++                owner.clone(),
 +                "timer",
 +                payload,
-+                Some((key, source, incarnation)),
++                Some((key.clone(), source.clone(), incarnation)),
 +            )
 +            .await;
++            let lost = matches!(&result, Some(Err(error)) if codex_omd::ran_out_of_time(error));
++            let slot = (thread.to_string(), owner, key);
++            let Ok(mut timers) = core.expansion.timers.lock() else {
++                return;
++            };
++            let unseen = core
++                .expansion
++                .timer_claims
++                .lock()
++                .is_ok_and(|mut claims| claims.remove(&slot));
++            if lost && unseen && attempt < TIMER_RETRIES && !timers.contains_key(&slot) {
++                let delay_ms = (1_000 << attempt).min(TIMER_RETRY_MAX_MS);
++                arm(
++                    core,
++                    &mut timers,
++                    thread,
++                    slot,
++                    source,
++                    data,
++                    delay_ms,
++                    attempt + 1,
++                );
++            }
 +        }
 +    }
 +}
@@ -102956,12 +103003,9 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +) -> Result<Value, String> {
 +    let (key, delay_ms) = codex_omd::host::validate_timer_request("events.schedule", &arguments)?;
 +    let data = arguments.get("data").cloned();
-+    let weak = core
-+        .expansion
-+        .core
-+        .get()
-+        .cloned()
-+        .ok_or("timer_unavailable: no session")?;
++    if core.expansion.core.get().is_none() {
++        return Err("timer_unavailable: no session".into());
++    }
 +    let mut timers = core
 +        .expansion
 +        .timers
@@ -102977,14 +103021,41 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +    {
 +        return Err("timer_limit".into());
 +    }
-+    let (owner, timer_key, thread) = (caller.id.to_owned(), key.clone(), lead.thread);
++    arm(
++        core,
++        &mut timers,
++        lead.thread,
++        slot,
++        caller.source.to_owned(),
++        data,
++        delay_ms,
++        0,
++    );
++    Ok(json!({"key": key, "delay_ms": delay_ms}))
++}
++
++#[allow(clippy::too_many_arguments)]
++fn arm(
++    core: &Core,
++    timers: &mut super::Timers,
++    thread: ThreadId,
++    slot: (String, String, String),
++    source: String,
++    data: Option<Value>,
++    delay_ms: u64,
++    attempt: u32,
++) {
++    let Some(weak) = core.expansion.core.get().cloned() else {
++        return;
++    };
++    let (_, owner, timer_key) = slot.clone();
 +    if let Ok(mut queue) = core.expansion.pending.lock() {
 +        queue.retain(|item| {
 +            !matches!(item, Pending::Timer { thread: t, owner: o, key: k, .. }
 +            if *t == thread && o == &owner && k == &timer_key)
 +        });
 +    }
-+    let source = caller.source.to_owned();
++    let recorded = source.clone();
 +    let incarnation = core
 +        .expansion
 +        .timer_sequence
@@ -103001,16 +103072,14 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +                    source,
 +                    incarnation,
 +                    data,
++                    attempt,
 +                },
 +            );
 +        }
 +    });
-+    if let Some((_, _, previous)) =
-+        timers.insert(slot, (caller.source.to_owned(), incarnation, task))
-+    {
++    if let Some((_, _, previous)) = timers.insert(slot, (recorded, incarnation, task)) {
 +        previous.abort();
 +    }
-+    Ok(json!({"key": key, "delay_ms": delay_ms}))
 +}
 +
 +pub(in crate::mods) fn cancel(
@@ -103025,7 +103094,11 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +        .timers
 +        .lock()
 +        .map_err(|_| "timer_state_poisoned")?;
-+    let removed = timers.remove(&(lead.thread.to_string(), caller.to_owned(), key.to_owned()));
++    let slot = (lead.thread.to_string(), caller.to_owned(), key.to_owned());
++    if let Ok(mut claims) = core.expansion.timer_claims.lock() {
++        claims.remove(&slot);
++    }
++    let removed = timers.remove(&slot);
 +    if let Some((_, _, task)) = &removed {
 +        task.abort();
 +    }
@@ -103094,6 +103167,9 @@ index 0000000000000000000000000000000000000000..cef38652c78fa2ba56535a28fb29f5b7
 +        thread.is_none_or(|thread| thread.to_string() == t) && owner.is_none_or(|owner| owner == id)
 +    };
 +    if let Ok(mut timers) = core.expansion.timers.lock() {
++        if let Ok(mut claims) = core.expansion.timer_claims.lock() {
++            claims.retain(|(t, id, _)| !matches(t, id));
++        }
 +        timers.retain(|(t, id, _), (_, _, task)| {
 +            if matches(t, id) {
 +                task.abort();
@@ -103850,10 +103926,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c1d415c2c6799a057ef0ce89d07ab39d076b49a
+index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c0296632cdbd51d
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,8113 @@
+@@ -0,0 +1,8208 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use crate::test_programs::EVAL;
@@ -106426,6 +106502,7 @@ index 0000000000000000000000000000000000000000..3c1d415c2c6799a057ef0ce89d07ab39
 +        source: "source".into(),
 +        incarnation: 0,
 +        data: None,
++        attempt: 0,
 +    };
 +    for item in [
 +        timer("a", "one"),
@@ -109709,6 +109786,100 @@ index 0000000000000000000000000000000000000000..3c1d415c2c6799a057ef0ce89d07ab39
 +    .unwrap();
 +    assert_eq!(command(core, "observer", "seen"), json!("replacement"));
 +    assert!(core.expansion.timers.lock().unwrap().is_empty());
++}
++
++#[tokio::test(flavor = "multi_thread")]
++async fn a_timer_whose_callback_timed_out_fires_again_unless_it_acted_or_was_cancelled() {
++    let Some(fixture) = fixture(&[Package {
++        id: "observer",
++        capabilities: &["events", "store", "commands"],
++        manifest: Value::Null,
++        source: "export default function(api) { api.on('timer', ({ key, data }) => { api.host.tryCall('store.get', { key: 'x' }); if (key === 'acted') api.host.tryCall('store.put', { key: 'x', value: 1, expected_revision: null }); while (Date.now() < data); api.state.set(key); }); api.command('seen', () => api.state.get()); }\n",
++    }]) else {
++        return;
++    };
++    let core = &fixture.core;
++    core.expansion.core.set(Arc::downgrade(core)).unwrap();
++    let source = core
++        .runtime
++        .lock()
++        .unwrap()
++        .grants("observer")
++        .unwrap()
++        .source_sha256
++        .clone();
++    let arm = |key: &str| {
++        core.expansion.timers.lock().unwrap().insert(
++            (
++                fixture.lead.thread.to_string(),
++                "observer".to_owned(),
++                key.to_owned(),
++            ),
++            (source.clone(), 1, tokio::spawn(async {})),
++        );
++    };
++    let deliver = |key: &str| {
++        delivery::deliver_pending(
++            core,
++            None,
++            delivery::Pending::Timer {
++                thread: fixture.lead.thread,
++                owner: "observer".into(),
++                key: key.into(),
++                source: source.clone(),
++                incarnation: 1,
++                data: Some(json!(codex_omd::peers::now_ms() + 1_600)),
++                attempt: 0,
++            },
++        )
++    };
++    let waiting = |key: &str| {
++        core.expansion.timers.lock().unwrap().contains_key(&(
++            fixture.lead.thread.to_string(),
++            "observer".to_owned(),
++            key.to_owned(),
++        ))
++    };
++    arm("acted");
++    deliver("acted").await;
++    assert!(
++        !waiting("acted"),
++        "a callback that already changed something must not run twice"
++    );
++    arm("cancelled");
++    tokio::join!(deliver("cancelled"), async {
++        while core.expansion.timer_claims.lock().unwrap().is_empty() {
++            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
++        }
++        delivery::cancel(
++            core,
++            &fixture.lead,
++            "observer",
++            &json!({"key": "cancelled"}),
++        )
++        .unwrap();
++    });
++    assert!(
++        !waiting("cancelled"),
++        "a timer cancelled meanwhile must stay cancelled"
++    );
++    arm("lost");
++    deliver("lost").await;
++    assert!(waiting("lost"), "the tick the mod never saw must stay due");
++    let mut again = 0;
++    while waiting("lost") {
++        assert!(again < 3, "the tick must reach the mod once it can run");
++        let next = delivery::next_pending(&core.expansion, std::time::Instant::now());
++        match next {
++            Some(next) => {
++                again += 1;
++                delivery::deliver_pending(core, None, next).await;
++            }
++            None => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
++        }
++    }
++    let _thread = codex_omd::StateThread::enter(Some(fixture.lead.thread.to_string()));
++    assert_eq!(command(core, "observer", "seen"), json!("lost"));
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -149089,10 +149260,10 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b25b659a437bbeb99234df85354f054f3e42913
+index 0000000000000000000000000000000000000000..c23befbbea96f825509ffb3e68b4a089937ace82
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,324 @@
 +mod admission;
 +pub mod app_routes;
 +mod blob_store;
@@ -149389,6 +149560,7 @@ index 0000000000000000000000000000000000000000..9b25b659a437bbeb99234df85354f054
 +pub use mods::observe_shared;
 +pub use mods::owned_command;
 +pub use mods::persist_texts;
++pub use mods::ran_out_of_time;
 +pub use mods::read_only_call;
 +pub use mods::render_shared;
 +pub use mods::take_turned_off;
@@ -151109,10 +151281,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..09047562f7b5eadc8859d23d6a2086ff918be15d
+index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee813c8c4fa9
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7572 @@
+@@ -0,0 +1,7579 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -152108,6 +152280,13 @@ index 0000000000000000000000000000000000000000..09047562f7b5eadc8859d23d6a2086ff
 +
 +fn timed_out(error: &str) -> bool {
 +    error.starts_with("callback_timeout")
++}
++
++/// Whether a callback failed because its time ran out: at the host, in the runner, or waiting for an earlier callback.
++pub fn ran_out_of_time(error: &str) -> bool {
++    timed_out(error)
++        || error.starts_with("callback_execution_budget")
++        || error.contains("Script execution timed out after ")
 +}
 +
 +/// The most runner calls `concurrently` runs at once.

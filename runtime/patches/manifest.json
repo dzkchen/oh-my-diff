@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "229faac5487fd154197e7f5c03eba0d415f8f3df7f0a095bedfc1e4cedeb600e"
+    "sha256": "2d363960e9ff1e477dac9506d022204d6268b75088f1f58bf508a6a25612ce53"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1423,7 +1423,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion.rs": {
       "before": null,
-      "after": "3eade08ab44a97a639c0b0adee27d622429e10afe02408c8b4a872ff1b86ab8a"
+      "after": "b17207f0d73081f6530400e6f30c213e9de58c0f0602a5b15980ce118d30d899"
     },
     "codex-rs/ext/omd/src/mods/expansion/activity.rs": {
       "before": null,
@@ -1435,7 +1435,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion/delivery.rs": {
       "before": null,
-      "after": "e8b59be12caa9f5f050d18e1486820c1adb1f6a228605f16150d47acee19a952"
+      "after": "d32738448b8a77f5c17faa1c51b2f89a66877c3aff7e0aa983a38160fb6a7d69"
     },
     "codex-rs/ext/omd/src/mods/expansion/tool_batch.rs": {
       "before": null,
@@ -1451,7 +1451,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion_tests.rs": {
       "before": null,
-      "after": "2ebe5d21ef02e1195d4b645ff7291f27d1cc9b517d4ababad49cd6b46e59b501"
+      "after": "e87e3df74926b4cdf27af58a1e5c9c109c6923c1aa8c745114d73b2c34e78d57"
     },
     "codex-rs/ext/omd/src/mods/intercept.rs": {
       "before": null,
@@ -1875,7 +1875,7 @@
     },
     "codex-rs/omd/src/lib.rs": {
       "before": null,
-      "after": "62ff0ab756a337cc74cf3d06691600d98554d203fcd5f5dfc0f70ee31d5da203"
+      "after": "e3afb9fb1d6a2327fcb2bede3fa090161038478840ed55ff9d9a8e2e1624fd50"
     },
     "codex-rs/omd/src/mod_limits.rs": {
       "before": null,
@@ -1895,7 +1895,7 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "477205369e05be76e0089e9e57fab85f75fb408bcceba68340df5b4d005685a8"
+      "after": "8e5db1649caa8205bac9f264688f99168ee6c176a1330be9dcc480dedd44e78f"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,

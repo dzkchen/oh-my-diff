@@ -34,6 +34,7 @@ pub(in crate::mods) enum Pending {
         source: String,
         incarnation: u64,
         data: Option<Value>,
+        attempt: u32,
     },
 }
 
@@ -335,7 +336,11 @@ fn next_channel_event(
     None
 }
 
-async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending) {
+/// How often a timer is put back when its callback ran out of time before the mod could act, with doubling pauses.
+const TIMER_RETRIES: u32 = 8;
+const TIMER_RETRY_MAX_MS: u64 = 60_000;
+
+pub(super) async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending) {
     match next {
         Pending::Process {
             thread,
@@ -398,6 +403,7 @@ async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending
             source,
             incarnation,
             data,
+            attempt,
         } => {
             let Some(lead) = core.expansion.delivery_thread(thread) else {
                 if let Ok(mut timers) = core.expansion.timers.lock() {
@@ -412,18 +418,41 @@ async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, next: Pending
                 return;
             };
             let mut payload = json!({"key": key});
-            if let Some(data) = data {
-                payload["data"] = data;
+            if let Some(data) = &data {
+                payload["data"] = data.clone();
             }
-            invoke_one_guarded(
+            let result = invoke_one_guarded(
                 core,
                 &lead,
-                owner,
+                owner.clone(),
                 "timer",
                 payload,
-                Some((key, source, incarnation)),
+                Some((key.clone(), source.clone(), incarnation)),
             )
             .await;
+            let lost = matches!(&result, Some(Err(error)) if codex_omd::ran_out_of_time(error));
+            let slot = (thread.to_string(), owner, key);
+            let Ok(mut timers) = core.expansion.timers.lock() else {
+                return;
+            };
+            let unseen = core
+                .expansion
+                .timer_claims
+                .lock()
+                .is_ok_and(|mut claims| claims.remove(&slot));
+            if lost && unseen && attempt < TIMER_RETRIES && !timers.contains_key(&slot) {
+                let delay_ms = (1_000 << attempt).min(TIMER_RETRY_MAX_MS);
+                arm(
+                    core,
+                    &mut timers,
+                    thread,
+                    slot,
+                    source,
+                    data,
+                    delay_ms,
+                    attempt + 1,
+                );
+            }
         }
     }
 }
@@ -624,12 +653,9 @@ pub(in crate::mods) fn schedule(
 ) -> Result<Value, String> {
     let (key, delay_ms) = codex_omd::host::validate_timer_request("events.schedule", &arguments)?;
     let data = arguments.get("data").cloned();
-    let weak = core
-        .expansion
-        .core
-        .get()
-        .cloned()
-        .ok_or("timer_unavailable: no session")?;
+    if core.expansion.core.get().is_none() {
+        return Err("timer_unavailable: no session".into());
+    }
     let mut timers = core
         .expansion
         .timers
@@ -645,14 +671,41 @@ pub(in crate::mods) fn schedule(
     {
         return Err("timer_limit".into());
     }
-    let (owner, timer_key, thread) = (caller.id.to_owned(), key.clone(), lead.thread);
+    arm(
+        core,
+        &mut timers,
+        lead.thread,
+        slot,
+        caller.source.to_owned(),
+        data,
+        delay_ms,
+        0,
+    );
+    Ok(json!({"key": key, "delay_ms": delay_ms}))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arm(
+    core: &Core,
+    timers: &mut super::Timers,
+    thread: ThreadId,
+    slot: (String, String, String),
+    source: String,
+    data: Option<Value>,
+    delay_ms: u64,
+    attempt: u32,
+) {
+    let Some(weak) = core.expansion.core.get().cloned() else {
+        return;
+    };
+    let (_, owner, timer_key) = slot.clone();
     if let Ok(mut queue) = core.expansion.pending.lock() {
         queue.retain(|item| {
             !matches!(item, Pending::Timer { thread: t, owner: o, key: k, .. }
             if *t == thread && o == &owner && k == &timer_key)
         });
     }
-    let source = caller.source.to_owned();
+    let recorded = source.clone();
     let incarnation = core
         .expansion
         .timer_sequence
@@ -669,16 +722,14 @@ pub(in crate::mods) fn schedule(
                     source,
                     incarnation,
                     data,
+                    attempt,
                 },
             );
         }
     });
-    if let Some((_, _, previous)) =
-        timers.insert(slot, (caller.source.to_owned(), incarnation, task))
-    {
+    if let Some((_, _, previous)) = timers.insert(slot, (recorded, incarnation, task)) {
         previous.abort();
     }
-    Ok(json!({"key": key, "delay_ms": delay_ms}))
 }
 
 pub(in crate::mods) fn cancel(
@@ -693,7 +744,11 @@ pub(in crate::mods) fn cancel(
         .timers
         .lock()
         .map_err(|_| "timer_state_poisoned")?;
-    let removed = timers.remove(&(lead.thread.to_string(), caller.to_owned(), key.to_owned()));
+    let slot = (lead.thread.to_string(), caller.to_owned(), key.to_owned());
+    if let Ok(mut claims) = core.expansion.timer_claims.lock() {
+        claims.remove(&slot);
+    }
+    let removed = timers.remove(&slot);
     if let Some((_, _, task)) = &removed {
         task.abort();
     }
@@ -762,6 +817,9 @@ fn clear_timers(core: &Core, thread: Option<ThreadId>, owner: Option<&str>) {
         thread.is_none_or(|thread| thread.to_string() == t) && owner.is_none_or(|owner| owner == id)
     };
     if let Ok(mut timers) = core.expansion.timers.lock() {
+        if let Ok(mut claims) = core.expansion.timer_claims.lock() {
+            claims.retain(|(t, id, _)| !matches(t, id));
+        }
         timers.retain(|(t, id, _), (_, _, task)| {
             if matches(t, id) {
                 task.abort();

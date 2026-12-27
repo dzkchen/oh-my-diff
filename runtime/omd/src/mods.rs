@@ -995,6 +995,13 @@ fn timed_out(error: &str) -> bool {
     error.starts_with("callback_timeout")
 }
 
+/// Whether a callback failed because its time ran out: at the host, in the runner, or waiting for an earlier callback.
+pub fn ran_out_of_time(error: &str) -> bool {
+    timed_out(error)
+        || error.starts_with("callback_execution_budget")
+        || error.contains("Script execution timed out after ")
+}
+
 /// The most runner calls `concurrently` runs at once.
 const MAX_WORKERS: usize = 8;
 /// How often a waiting `concurrently` checks `active`.

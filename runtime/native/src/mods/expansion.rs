@@ -115,6 +115,8 @@ pub(super) struct State {
     dropped: AtomicU64,
     timers: Mutex<Timers>,
     timer_sequence: AtomicU64,
+    /// Timers in delivery whose callback has only read so far, so it can run again if its time runs out.
+    timer_claims: Mutex<BTreeSet<(String, String, String)>>,
     timer_deliveries: Mutex<std::collections::HashMap<(ThreadId, String), std::time::Instant>>,
     core: std::sync::OnceLock<std::sync::Weak<Core>>,
     pub(super) invokers: Mutex<BTreeMap<String, Arc<codex_extension_api::ToolInvokerSlot>>>,
@@ -524,11 +526,27 @@ async fn invoke_one_guarded(
                     {
                         return Ok(Value::Null);
                     }
+                    timer_core
+                        .expansion
+                        .timer_claims
+                        .lock()
+                        .map_err(|_| "timer_state_poisoned")?
+                        .insert(slot);
                 }
                 if !runtime.registered(&id, event) {
                     return Ok(Value::Null);
                 }
                 (runtime.generation(), runtime.state(&id).cloned())
+            };
+            let mut claim = timer.map(|(key, ..)| (timer_thread, id.clone(), key));
+            let mut host = |caller: &str, call: ModHostCall| {
+                if !codex_omd::read_only_call(&call)
+                    && let Some(slot) = claim.take()
+                    && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
+                {
+                    claims.remove(&slot);
+                }
+                host(caller, call)
             };
             let result = codex_omd::invoke_shared(
                 runtime,
@@ -539,7 +557,7 @@ async fn invoke_one_guarded(
                 payload,
                 codex_omd::ModInvokeOptions {
                     active,
-                    host: codex_omd::ModHostCallback::Scoped(host),
+                    host: codex_omd::ModHostCallback::Scoped(&mut host),
                     ..codex_omd::ModInvokeOptions::default()
                 },
             )

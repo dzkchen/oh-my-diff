@@ -148,14 +148,15 @@ export default function activate(api: ModAPI) {
     write({ run, origin: resize ? s.origin ?? s.run : run, frame: resize ? s.frame : -1 });
     return run;
   };
-  const restart = (resize = false) => {
+  const restart = (resize = false, fallback = false) => {
     const run = nextRun();
+    if (fallback) schedule(first(run), HIDDEN_MS);
     const wake = api.host.tryCall('events.publish', { channel: 'wake', data: run });
     if ((wake.ok && wake.value.delivered > 0) || schedule(first(run), 16)) bump(resize, run);
   };
   const active = () => {
     const s = read();
-    if (!s.inactive && s.needsFrame) schedule(first(s.run), 16);
+    if (!s.inactive && s.prefs) schedule(first(s.run), 16);
     if (!s.inactive || !s.idle) return;
     write({ inactive: false, idle: false });
     schedule(first(bump(true)), 16);
@@ -218,6 +219,7 @@ export default function activate(api: ModAPI) {
       again(now - s.run < STARTUP_MS ? RETRY_MS : s.view && blocked(s.view) ? WAIT_MS : HIDDEN_MS);
       return;
     }
+    api.host.tryCall('events.schedule', { key: 'frame', data: first(tick.run), delay_ms: HIDDEN_MS });
     try {
       draw(s, now, tick, again);
     } catch (error) {
@@ -373,7 +375,7 @@ export default function activate(api: ModAPI) {
   const applyPrefs = (prefs: Prefs, patch: Partial<State> = {}) => {
     const changed = JSON.stringify(read().prefs) !== JSON.stringify(prefs);
     write({ ...patch, prefs });
-    if (changed) restart();
+    if (changed) restart(false, true);
   };
   const showListing = (prefs: Prefs, notice: string | null) => {
     if (JSON.stringify(read().prefs) !== JSON.stringify(prefs)) {

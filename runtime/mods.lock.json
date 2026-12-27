@@ -813,13 +813,13 @@
         "collection/prism.omd-scene.json": "197f0368ca9ffa5551aa2d35f33aee1d014544371089442061d0c7bb9f34b9f3",
         "custom.ts": "dc99698e69e7b34c2a3aaf7249b75536d8afb703c5d83a1573ad1f3f76b5462a",
         "effects.ts": "2d4998e734099cba0c9a0cd8ce9930d02828463e7e7c75fe012a79e0d841200f",
-        "index.ts": "7c892b3a677f402508d437cce35913424f17654a1ea88128fddd154d7f704f82",
+        "index.ts": "f7ebf5670f32b88993106fafbe47c145a9a42b69bbda31292962b7074c5fb360",
         "mod.json": "834402c3db336b50b5b4f52d95a43058d9604a589b27cd3240db468890ed8105",
         "scenes.ts": "bd9cbbc119a775aced87d247c360cc0531ae183f34fa43a05ba54a0d74d3d103",
         "steps.ts": "94f79d6f963178b87a347403dee7a8765351afc19b1c4e4ca39be870cfd73127"
       },
       "id": "omd_theme",
-      "package_sha256": "cb78e03bf59c1a17f14a4c36cce2b76e76dcc261a464d4a208b145b51ba1aeea",
+      "package_sha256": "de9ddbd0eb77a8a4387a84a57e9018b1f1d515c2009b8bd4772278af621ac827",
       "source": "mods/first-party/omd_theme",
       "version": "1.1.3"
     },

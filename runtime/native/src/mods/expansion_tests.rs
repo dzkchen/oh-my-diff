@@ -2570,6 +2570,7 @@ fn timer_delivery_budget_coalesces_keys_and_does_not_block_other_owners() {
         source: "source".into(),
         incarnation: 0,
         data: None,
+        attempt: 0,
     };
     for item in [
         timer("a", "one"),
@@ -5853,6 +5854,100 @@ async fn timer_invocation_rechecks_source_and_incarnation_at_generation_capture(
     .unwrap();
     assert_eq!(command(core, "observer", "seen"), json!("replacement"));
     assert!(core.expansion.timers.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_timer_whose_callback_timed_out_fires_again_unless_it_acted_or_was_cancelled() {
+    let Some(fixture) = fixture(&[Package {
+        id: "observer",
+        capabilities: &["events", "store", "commands"],
+        manifest: Value::Null,
+        source: "export default function(api) { api.on('timer', ({ key, data }) => { api.host.tryCall('store.get', { key: 'x' }); if (key === 'acted') api.host.tryCall('store.put', { key: 'x', value: 1, expected_revision: null }); while (Date.now() < data); api.state.set(key); }); api.command('seen', () => api.state.get()); }\n",
+    }]) else {
+        return;
+    };
+    let core = &fixture.core;
+    core.expansion.core.set(Arc::downgrade(core)).unwrap();
+    let source = core
+        .runtime
+        .lock()
+        .unwrap()
+        .grants("observer")
+        .unwrap()
+        .source_sha256
+        .clone();
+    let arm = |key: &str| {
+        core.expansion.timers.lock().unwrap().insert(
+            (
+                fixture.lead.thread.to_string(),
+                "observer".to_owned(),
+                key.to_owned(),
+            ),
+            (source.clone(), 1, tokio::spawn(async {})),
+        );
+    };
+    let deliver = |key: &str| {
+        delivery::deliver_pending(
+            core,
+            None,
+            delivery::Pending::Timer {
+                thread: fixture.lead.thread,
+                owner: "observer".into(),
+                key: key.into(),
+                source: source.clone(),
+                incarnation: 1,
+                data: Some(json!(codex_omd::peers::now_ms() + 1_600)),
+                attempt: 0,
+            },
+        )
+    };
+    let waiting = |key: &str| {
+        core.expansion.timers.lock().unwrap().contains_key(&(
+            fixture.lead.thread.to_string(),
+            "observer".to_owned(),
+            key.to_owned(),
+        ))
+    };
+    arm("acted");
+    deliver("acted").await;
+    assert!(
+        !waiting("acted"),
+        "a callback that already changed something must not run twice"
+    );
+    arm("cancelled");
+    tokio::join!(deliver("cancelled"), async {
+        while core.expansion.timer_claims.lock().unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        delivery::cancel(
+            core,
+            &fixture.lead,
+            "observer",
+            &json!({"key": "cancelled"}),
+        )
+        .unwrap();
+    });
+    assert!(
+        !waiting("cancelled"),
+        "a timer cancelled meanwhile must stay cancelled"
+    );
+    arm("lost");
+    deliver("lost").await;
+    assert!(waiting("lost"), "the tick the mod never saw must stay due");
+    let mut again = 0;
+    while waiting("lost") {
+        assert!(again < 3, "the tick must reach the mod once it can run");
+        let next = delivery::next_pending(&core.expansion, std::time::Instant::now());
+        match next {
+            Some(next) => {
+                again += 1;
+                delivery::deliver_pending(core, None, next).await;
+            }
+            None => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+        }
+    }
+    let _thread = codex_omd::StateThread::enter(Some(fixture.lead.thread.to_string()));
+    assert_eq!(command(core, "observer", "seen"), json!("lost"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
