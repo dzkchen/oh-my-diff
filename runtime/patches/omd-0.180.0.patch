@@ -86695,10 +86695,10 @@ index 0000000000000000000000000000000000000000..9143c9aa4c294b54b73e64be357604f8
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..15b8fa823dcc39b5f43834171ace78787fc5f2ae
+index 0000000000000000000000000000000000000000..554e3dfb6aedb056dc4d0fbd4888f51c1499d465
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
-@@ -0,0 +1,813 @@
+@@ -0,0 +1,915 @@
 +use super::*;
 +use codex_core::exec::ExecCapturePolicy;
 +use codex_core::exec::ExecExpiration;
@@ -87388,6 +87388,108 @@ index 0000000000000000000000000000000000000000..15b8fa823dcc39b5f43834171ace7878
 +        .unwrap();
 +        assert!(output.status.success(), "{output:?}");
 +        assert_eq!(output.stdout, b"sandbox-ok");
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn credentials_below_the_home_stay_unreadable_to_sandboxed_commands() {
++        const HOME: &str = "OMD_TEST_CREDENTIAL_HOME";
++        let Some(home) = std::env::var_os(HOME).map(PathBuf::from) else {
++            // The host finds the home in its environment, so the check runs in its own process.
++            let temp = tempfile::tempdir().unwrap();
++            let home = temp.path().canonicalize().unwrap();
++            let output = std::process::Command::new(std::env::current_exe().unwrap())
++                .args([
++                    "--exact",
++                    "execution::tests::credentials_below_the_home_stay_unreadable_to_sandboxed_commands",
++                ])
++                .env("HOME", &home)
++                .env(HOME, &home)
++                .env_remove("XDG_CONFIG_HOME")
++                .env_remove("XDG_DATA_HOME")
++                .output()
++                .unwrap();
++            assert!(output.status.success(), "{output:?}");
++            assert!(
++                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
++                "{output:?}"
++            );
++            return;
++        };
++        let denied = [
++            ".netrc",
++            ".npmrc",
++            ".ssh/id_ed25519",
++            ".git-credentials",
++            ".config/git/credentials",
++            ".cargo/credentials",
++            ".cargo/credentials.toml",
++            ".composer/auth.json",
++            ".config/composer/auth.json",
++            ".gem/credentials",
++            ".local/share/gem/credentials",
++            ".pypirc",
++            ".my.cnf",
++            ".mylogin.cnf",
++            ".pgpass",
++            ".terraform.d/credentials.tfrc.json",
++            ".vault-token",
++            ".gemini/oauth_creds.json",
++            ".azure/msal_token_cache.json",
++            ".config/github-copilot/apps.json",
++            ".config/glab-cli/config.yml",
++            ".config/hub",
++            ".local/share/opencode/opencode.db",
++        ];
++        let readable = [
++            ".cargo/config.toml",
++            ".composer/config.json",
++            ".config/git/config",
++            ".gemini/settings.json",
++            ".terraform.d/plugin-cache/provider",
++        ];
++        for name in denied.iter().chain(&readable) {
++            let path = home.join(name);
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(path, "content").unwrap();
++        }
++        let repository = home.join("repo");
++        std::fs::create_dir(&repository).unwrap();
++        let mut argv = vec![
++            "/bin/sh".to_owned(),
++            "-c".into(),
++            "for path do if cat \"$path\" >/dev/null 2>&1; then echo \"$path\"; fi; done".into(),
++            "check".into(),
++        ];
++        argv.extend(
++            denied
++                .iter()
++                .chain(&readable)
++                .map(|name| home.join(name).display().to_string()),
++        );
++        let output = crate::generic_host::sandboxed_command(
++            &FileSystemSandboxPolicy::unrestricted(),
++            &repository,
++            &[],
++            argv,
++            &codex_omd::host::ExecAccess {
++                write: false,
++                loopback: false,
++                unix_sockets: &[],
++                scratch: &repository,
++            },
++        )
++        .unwrap()
++        .output()
++        .unwrap();
++        assert!(output.status.success(), "{output:?}");
++        let expected = readable.map(|name| home.join(name).display().to_string());
++        assert_eq!(
++            String::from_utf8_lossy(&output.stdout)
++                .lines()
++                .collect::<Vec<_>>(),
++            expected
++        );
 +    }
 +
 +    #[test]
@@ -141585,10 +141687,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..84b8455d408bbcec2364a9714157073db3fe62e5
+index 0000000000000000000000000000000000000000..a6c36baf74d50c52877bf427bfedfdf5578ec1f0
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2469 @@
+@@ -0,0 +1,2490 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -141739,6 +141841,21 @@ index 0000000000000000000000000000000000000000..84b8455d408bbcec2364a9714157073d
 +    ".npmrc",
 +    ".config/containers/auth.json",
 +    ".claude/.credentials.json",
++    ".gemini/oauth_creds.json",
++    ".config/git/credentials",
++    ".config/hub",
++    ".cargo/credentials",
++    ".cargo/credentials.toml",
++    ".composer/auth.json",
++    ".config/composer/auth.json",
++    ".gem/credentials",
++    ".local/share/gem/credentials",
++    ".pypirc",
++    ".my.cnf",
++    ".mylogin.cnf",
++    ".pgpass",
++    ".terraform.d/credentials.tfrc.json",
++    ".vault-token",
 +];
 +
 +const CREDENTIAL_DIRECTORIES: &[&str] = &[
@@ -141760,6 +141877,12 @@ index 0000000000000000000000000000000000000000..84b8455d408bbcec2364a9714157073d
 +    ".config/BraveSoftware",
 +    ".config/microsoft-edge",
 +    ".config/vivaldi",
++    ".azure",
++    ".config/github-copilot",
++    ".config/glab-cli",
++    #[cfg(target_os = "macos")]
++    "Library/Application Support/glab-cli",
++    ".local/share/opencode",
 +];
 +
 +pub fn secret_like(name: &str) -> bool {

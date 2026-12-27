@@ -148,6 +148,21 @@ const CREDENTIAL_FILES: &[&str] = &[
     ".npmrc",
     ".config/containers/auth.json",
     ".claude/.credentials.json",
+    ".gemini/oauth_creds.json",
+    ".config/git/credentials",
+    ".config/hub",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".composer/auth.json",
+    ".config/composer/auth.json",
+    ".gem/credentials",
+    ".local/share/gem/credentials",
+    ".pypirc",
+    ".my.cnf",
+    ".mylogin.cnf",
+    ".pgpass",
+    ".terraform.d/credentials.tfrc.json",
+    ".vault-token",
 ];
 
 const CREDENTIAL_DIRECTORIES: &[&str] = &[
@@ -169,6 +184,12 @@ const CREDENTIAL_DIRECTORIES: &[&str] = &[
     ".config/BraveSoftware",
     ".config/microsoft-edge",
     ".config/vivaldi",
+    ".azure",
+    ".config/github-copilot",
+    ".config/glab-cli",
+    #[cfg(target_os = "macos")]
+    "Library/Application Support/glab-cli",
+    ".local/share/opencode",
 ];
 
 pub fn secret_like(name: &str) -> bool {

@@ -128,6 +128,34 @@ may connect to. It needs the `unix_sockets` capability (experimental).
   call fails with `exec_socket_unavailable`.
 - The mod never supplies the path and no IP network is added.
 
+### Credential paths
+
+A sandboxed command can't read or write the files where common tools keep the user's sign-ins. A mod that needs a
+sign-in uses a [credential profile](credentials.md) or runs the program with
+[`sandbox: "none"`](#execrun-with-sandbox-none). These paths below the home folder are denied on every system:
+
+- SSH, GnuPG and Git: `.ssh`, `.gnupg`, `.netrc`, `.git-credentials`, `.config/git/credentials`
+- Code hosts: `.config/gh`, `.config/hub`, `.config/glab-cli`
+- Clouds and containers: `.aws`, `.azure`, `.config/gcloud`, `.config/rclone`, `.docker`, `.kube`,
+  `.config/containers/auth.json`, `.terraform.d/credentials.tfrc.json`, `.vault-token`
+- Package registries: `.npmrc`, `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`, `.gem/credentials`,
+  `.local/share/gem/credentials`, `.composer/auth.json`, `.config/composer/auth.json`
+- Databases: `.pgpass`, `.my.cnf`, `.mylogin.cnf`
+- Coding agents: `$CODEX_HOME`, `.claude/.credentials.json`, `.config/github-copilot`, `.gemini/oauth_creds.json`,
+  `.local/share/opencode`
+
+macOS adds `Library/Keychains` and `Library/Application Support/glab-cli`; browser profiles stay readable there. Linux
+adds the paths in the next section. Keep in mind:
+
+- Only these default places are denied, not one moved with a variable such as `CARGO_HOME` or `AZURE_CONFIG_DIR`. On
+  Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are followed.
+- Settings files that can also hold passwords stay readable, because builds need them: `.m2/settings.xml`,
+  `.gradle/gradle.properties` and `.bundle/config`. Maven, for example, fails when it can't read its settings.
+- A command's `HOME` is private, so most tools don't look in these places by themselves. Composer fails when it is
+  pointed at a home with an `auth.json`, for example with a declared `COMPOSER_HOME`, because it can't open that file.
+- An [`fs_access`](authority-grants.md#fs_access-manifest-field) root can't contain one of these paths, so `~/.cargo`
+  and `~/.config/git` are refused with `fs_root_protected`. A folder beside the file, such as `~/.cargo/registry`, works.
+
 ### The sandbox on Linux
 
 On Linux the host runs each sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`: `exec.run`,

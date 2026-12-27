@@ -689,6 +689,108 @@ mod tests {
         assert_eq!(output.stdout, b"sandbox-ok");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn credentials_below_the_home_stay_unreadable_to_sandboxed_commands() {
+        const HOME: &str = "OMD_TEST_CREDENTIAL_HOME";
+        let Some(home) = std::env::var_os(HOME).map(PathBuf::from) else {
+            // The host finds the home in its environment, so the check runs in its own process.
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path().canonicalize().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "execution::tests::credentials_below_the_home_stay_unreadable_to_sandboxed_commands",
+                ])
+                .env("HOME", &home)
+                .env(HOME, &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{output:?}"
+            );
+            return;
+        };
+        let denied = [
+            ".netrc",
+            ".npmrc",
+            ".ssh/id_ed25519",
+            ".git-credentials",
+            ".config/git/credentials",
+            ".cargo/credentials",
+            ".cargo/credentials.toml",
+            ".composer/auth.json",
+            ".config/composer/auth.json",
+            ".gem/credentials",
+            ".local/share/gem/credentials",
+            ".pypirc",
+            ".my.cnf",
+            ".mylogin.cnf",
+            ".pgpass",
+            ".terraform.d/credentials.tfrc.json",
+            ".vault-token",
+            ".gemini/oauth_creds.json",
+            ".azure/msal_token_cache.json",
+            ".config/github-copilot/apps.json",
+            ".config/glab-cli/config.yml",
+            ".config/hub",
+            ".local/share/opencode/opencode.db",
+        ];
+        let readable = [
+            ".cargo/config.toml",
+            ".composer/config.json",
+            ".config/git/config",
+            ".gemini/settings.json",
+            ".terraform.d/plugin-cache/provider",
+        ];
+        for name in denied.iter().chain(&readable) {
+            let path = home.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "content").unwrap();
+        }
+        let repository = home.join("repo");
+        std::fs::create_dir(&repository).unwrap();
+        let mut argv = vec![
+            "/bin/sh".to_owned(),
+            "-c".into(),
+            "for path do if cat \"$path\" >/dev/null 2>&1; then echo \"$path\"; fi; done".into(),
+            "check".into(),
+        ];
+        argv.extend(
+            denied
+                .iter()
+                .chain(&readable)
+                .map(|name| home.join(name).display().to_string()),
+        );
+        let output = crate::generic_host::sandboxed_command(
+            &FileSystemSandboxPolicy::unrestricted(),
+            &repository,
+            &[],
+            argv,
+            &codex_omd::host::ExecAccess {
+                write: false,
+                loopback: false,
+                unix_sockets: &[],
+                scratch: &repository,
+            },
+        )
+        .unwrap()
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected = readable.map(|name| home.join(name).display().to_string());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
     #[test]
     fn protected_host_paths_stay_unreadable_even_under_an_unrestricted_session() {
         let temp = tempfile::tempdir().unwrap();
