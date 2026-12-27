@@ -80,7 +80,7 @@ jobs:
       - name: Test the host extension
         if: inputs.nightly && !cancelled()
         env:
-          TESTS: ${{ steps.mxc.outputs.present == 'true' && 'all()' || 'not test(/sandbox_windows_tests/)' }}
+          TESTS: ${{ steps.mxc.outputs.present == 'true' && 'all()' || 'not test(/sandbox_windows_tests|^managed_process::tests::|^execution::tests::(isolated_commands|protected_host_paths)_|^mods::expansion::tests::(scoped_environment|windows_mods_see)_/)' }}
         run: |
           mise exec -- python .github/scripts/build.py cargo pr "$OMD_WORK_ROOT/omd-bpr/logs/extension.log" nextest run --locked --no-fail-fast \
             -p codex-omd-extension -E "$TESTS"
