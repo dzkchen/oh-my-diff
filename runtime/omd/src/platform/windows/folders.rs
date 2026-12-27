@@ -281,6 +281,7 @@ pub(crate) fn thread_cpu_nanos() -> u64 {
 pub(crate) const SQLITE: Option<&str> = None;
 
 const ROAMING_STORES: &[&str] = &[
+    "Composer\\auth.json",
     "GitHub CLI",
     "gcloud",
     "gnupg",
@@ -290,9 +291,11 @@ const ROAMING_STORES: &[&str] = &[
     "Microsoft\\Vault",
     "Microsoft\\SystemCertificates",
     "Mozilla",
+    "MySQL",
     "Opera Software",
     "postgresql",
     "rclone",
+    "terraform.d\\credentials.tfrc.json",
     "Code\\User\\globalStorage",
 ];
 const LOCAL_STORES: &[&str] = &[
@@ -306,9 +309,11 @@ const LOCAL_STORES: &[&str] = &[
     "BraveSoftware",
     "Vivaldi\\User Data",
     "Mozilla",
+    "github-copilot",
+    "glab-cli",
 ];
 
-/// Credential folders only this system has, besides the ones below a home.
+/// Credential folders and files only this system has, besides the ones below a home.
 pub(crate) fn credential_stores() -> Result<Vec<PathBuf>, String> {
     let mut stores = Vec::new();
     for (id, default, names) in [

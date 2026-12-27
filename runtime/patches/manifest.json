@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "732686eee7f39349319687b3e620cb7e3e71ab077753f9fcb3367dd7de35ef2f"
+    "sha256": "229faac5487fd154197e7f5c03eba0d415f8f3df7f0a095bedfc1e4cedeb600e"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1371,7 +1371,7 @@
     },
     "codex-rs/ext/omd/src/execution.rs": {
       "before": null,
-      "after": "a70fb9f921172dc3914544001b6c071f29448d65e8e69f71c39cc85e765948ac"
+      "after": "686b72c23bb52dddbc76fe80c11b2c6d22b782fc9682f846d01c4a7a5e461c4b"
     },
     "codex-rs/ext/omd/src/generic_host.rs": {
       "before": null,
@@ -1527,7 +1527,7 @@
     },
     "codex-rs/ext/omd/src/sandbox_windows_tests.rs": {
       "before": null,
-      "after": "5bb26f110f22c4f56b8d9cf9c965a3b3645ecacd333155b8e5118b90598d86fb"
+      "after": "888049777ec8a9c67cd33d863a6c346800613ffefeb16a895dfb2471db45f9d1"
     },
     "codex-rs/ext/omd/src/test_programs.rs": {
       "before": null,
@@ -1867,7 +1867,7 @@
     },
     "codex-rs/omd/src/host.rs": {
       "before": null,
-      "after": "6077a1501795b6f17b58fd0f049eb2475e022384e98cf7bec4e413ce4ed52cd9"
+      "after": "95d446be9d8479bedbfd0d10cb509bf2a7f73e566d303e97c89e46c8ca9c8ad6"
     },
     "codex-rs/omd/src/host/environment.rs": {
       "before": null,
@@ -2031,7 +2031,7 @@
     },
     "codex-rs/omd/src/platform/windows/folders.rs": {
       "before": null,
-      "after": "1a575c91dbf8560d96d9a62f71166a8bca827d342eef4c9ea065894f4f5c257d"
+      "after": "3eafb328859f8019edd96944103cad9fc278897fde4a3ccd3a64f3c5672b6536"
     },
     "codex-rs/omd/src/platform/windows/names.rs": {
       "before": null,

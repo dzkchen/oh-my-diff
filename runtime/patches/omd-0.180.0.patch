@@ -86947,10 +86947,10 @@ index 0000000000000000000000000000000000000000..9e97002e0a17061254b32027901cbe43
 +}
 diff --git a/codex-rs/ext/omd/src/execution.rs b/codex-rs/ext/omd/src/execution.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..898f4752d5a5ad3beca63be34fe6e66a436cd1ad
+index 0000000000000000000000000000000000000000..cd49155ff7ddbdd9343d51f3a3db8665409889e1
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/execution.rs
-@@ -0,0 +1,1004 @@
+@@ -0,0 +1,1106 @@
 +use super::*;
 +use codex_core::exec::ExecCapturePolicy;
 +use codex_core::exec::ExecExpiration;
@@ -87827,6 +87827,108 @@ index 0000000000000000000000000000000000000000..898f4752d5a5ad3beca63be34fe6e66a
 +                }
 +            }
 +        }
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn credentials_below_the_home_stay_unreadable_to_sandboxed_commands() {
++        const HOME: &str = "OMD_TEST_CREDENTIAL_HOME";
++        let Some(home) = std::env::var_os(HOME).map(PathBuf::from) else {
++            // The host finds the home in its environment, so the check runs in its own process.
++            let temp = tempfile::tempdir().unwrap();
++            let home = temp.path().canonicalize().unwrap();
++            let output = std::process::Command::new(std::env::current_exe().unwrap())
++                .args([
++                    "--exact",
++                    "execution::tests::credentials_below_the_home_stay_unreadable_to_sandboxed_commands",
++                ])
++                .env("HOME", &home)
++                .env(HOME, &home)
++                .env_remove("XDG_CONFIG_HOME")
++                .env_remove("XDG_DATA_HOME")
++                .output()
++                .unwrap();
++            assert!(output.status.success(), "{output:?}");
++            assert!(
++                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
++                "{output:?}"
++            );
++            return;
++        };
++        let denied = [
++            ".netrc",
++            ".npmrc",
++            ".ssh/id_ed25519",
++            ".git-credentials",
++            ".config/git/credentials",
++            ".cargo/credentials",
++            ".cargo/credentials.toml",
++            ".composer/auth.json",
++            ".config/composer/auth.json",
++            ".gem/credentials",
++            ".local/share/gem/credentials",
++            ".pypirc",
++            ".my.cnf",
++            ".mylogin.cnf",
++            ".pgpass",
++            ".terraform.d/credentials.tfrc.json",
++            ".vault-token",
++            ".gemini/oauth_creds.json",
++            ".azure/msal_token_cache.json",
++            ".config/github-copilot/apps.json",
++            ".config/glab-cli/config.yml",
++            ".config/hub",
++            ".local/share/opencode/opencode.db",
++        ];
++        let readable = [
++            ".cargo/config.toml",
++            ".composer/config.json",
++            ".config/git/config",
++            ".gemini/settings.json",
++            ".terraform.d/plugin-cache/provider",
++        ];
++        for name in denied.iter().chain(&readable) {
++            let path = home.join(name);
++            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++            std::fs::write(path, "content").unwrap();
++        }
++        let repository = home.join("repo");
++        std::fs::create_dir(&repository).unwrap();
++        let mut argv = vec![
++            "/bin/sh".to_owned(),
++            "-c".into(),
++            "for path do if cat \"$path\" >/dev/null 2>&1; then echo \"$path\"; fi; done".into(),
++            "check".into(),
++        ];
++        argv.extend(
++            denied
++                .iter()
++                .chain(&readable)
++                .map(|name| home.join(name).display().to_string()),
++        );
++        let output = crate::generic_host::sandboxed_command(
++            &FileSystemSandboxPolicy::unrestricted(),
++            &repository,
++            &[],
++            argv,
++            &codex_omd::host::ExecAccess {
++                write: false,
++                loopback: false,
++                unix_sockets: &[],
++                scratch: &repository,
++            },
++        )
++        .unwrap()
++        .output()
++        .unwrap();
++        assert!(output.status.success(), "{output:?}");
++        let expected = readable.map(|name| home.join(name).display().to_string());
++        assert_eq!(
++            String::from_utf8_lossy(&output.stdout)
++                .lines()
++                .collect::<Vec<_>>(),
++            expected
++        );
 +    }
 +
 +    #[test]
@@ -118087,10 +118189,10 @@ index 0000000000000000000000000000000000000000..a196ec21d544b8db25cda4002f1a55a0
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7f355c76e79b2598ceb7cefc60f628e6eab3e67
+index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb3d6ba0f7
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1163 @@
+@@ -0,0 +1,1187 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -118471,6 +118573,30 @@ index 0000000000000000000000000000000000000000..e7f355c76e79b2598ceb7cefc60f628e
 +        r"profile\_netrc",
 +        r"profile\AppData\Roaming\postgresql\pgpass.conf",
 +        r"profile\AppData\Roaming\Opera Software\Opera Stable\Login Data",
++        r"profile\.azure\msal_token_cache.json",
++        r"profile\.cargo\credentials",
++        r"profile\.cargo\credentials.toml",
++        r"profile\.composer\auth.json",
++        r"profile\.config\composer\auth.json",
++        r"profile\.config\git\credentials",
++        r"profile\.config\github-copilot\apps.json",
++        r"profile\.config\glab-cli\config.yml",
++        r"profile\.config\hub",
++        r"profile\.gem\credentials",
++        r"profile\.gemini\oauth_creds.json",
++        r"profile\.local\share\gem\credentials",
++        r"profile\.local\share\opencode\auth.json",
++        r"profile\.my.cnf",
++        r"profile\.mylogin.cnf",
++        r"profile\.pgpass",
++        r"profile\.pypirc",
++        r"profile\.terraform.d\credentials.tfrc.json",
++        r"profile\.vault-token",
++        r"profile\AppData\Local\github-copilot\apps.json",
++        r"profile\AppData\Local\glab-cli\config.yml",
++        r"profile\AppData\Roaming\Composer\auth.json",
++        r"profile\AppData\Roaming\MySQL\.mylogin.cnf",
++        r"profile\AppData\Roaming\terraform.d\credentials.tfrc.json",
 +    ] {
 +        let secret = folder.join(name);
 +        std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
@@ -146519,10 +146645,10 @@ index 0000000000000000000000000000000000000000..4faadf4798f2d3d2f1eed4399fe867fc
 +}
 diff --git a/codex-rs/omd/src/host.rs b/codex-rs/omd/src/host.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..03fc8fc97d437c627d02961de64dab708141e7f2
+index 0000000000000000000000000000000000000000..b43d7bdf45f0d81090a5f99288a9b9ca6f43d408
 --- /dev/null
 +++ b/codex-rs/omd/src/host.rs
-@@ -0,0 +1,2287 @@
+@@ -0,0 +1,2308 @@
 +use crate::data_store::DataStore;
 +use crate::data_store::Origin;
 +use crate::data_store::StoreProvenance;
@@ -146660,6 +146786,21 @@ index 0000000000000000000000000000000000000000..03fc8fc97d437c627d02961de64dab70
 +    ".npmrc",
 +    ".config/containers/auth.json",
 +    ".claude/.credentials.json",
++    ".gemini/oauth_creds.json",
++    ".config/git/credentials",
++    ".config/hub",
++    ".cargo/credentials",
++    ".cargo/credentials.toml",
++    ".composer/auth.json",
++    ".config/composer/auth.json",
++    ".gem/credentials",
++    ".local/share/gem/credentials",
++    ".pypirc",
++    ".my.cnf",
++    ".mylogin.cnf",
++    ".pgpass",
++    ".terraform.d/credentials.tfrc.json",
++    ".vault-token",
 +];
 +
 +const CREDENTIAL_DIRECTORIES: &[&str] = &[
@@ -146681,6 +146822,12 @@ index 0000000000000000000000000000000000000000..03fc8fc97d437c627d02961de64dab70
 +    ".config/BraveSoftware",
 +    ".config/microsoft-edge",
 +    ".config/vivaldi",
++    ".azure",
++    ".config/github-copilot",
++    ".config/glab-cli",
++    #[cfg(target_os = "macos")]
++    "Library/Application Support/glab-cli",
++    ".local/share/opencode",
 +];
 +
 +pub fn secret_like(name: &str) -> bool {
@@ -180095,10 +180242,10 @@ index 0000000000000000000000000000000000000000..0326f567bd8d6990b9aa610b5ff15842
 +}
 diff --git a/codex-rs/omd/src/platform/windows/folders.rs b/codex-rs/omd/src/platform/windows/folders.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4eaf619d26710fd7f440096b59729d1603ae14a3
+index 0000000000000000000000000000000000000000..2fbd5ea607e2a6adb89b371463c83d5eb3675427
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/folders.rs
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,347 @@
 +use super::access::token;
 +use super::check;
 +use super::files::SHARE_ALL;
@@ -180382,6 +180529,7 @@ index 0000000000000000000000000000000000000000..4eaf619d26710fd7f440096b59729d16
 +pub(crate) const SQLITE: Option<&str> = None;
 +
 +const ROAMING_STORES: &[&str] = &[
++    "Composer\\auth.json",
 +    "GitHub CLI",
 +    "gcloud",
 +    "gnupg",
@@ -180391,9 +180539,11 @@ index 0000000000000000000000000000000000000000..4eaf619d26710fd7f440096b59729d16
 +    "Microsoft\\Vault",
 +    "Microsoft\\SystemCertificates",
 +    "Mozilla",
++    "MySQL",
 +    "Opera Software",
 +    "postgresql",
 +    "rclone",
++    "terraform.d\\credentials.tfrc.json",
 +    "Code\\User\\globalStorage",
 +];
 +const LOCAL_STORES: &[&str] = &[
@@ -180407,9 +180557,11 @@ index 0000000000000000000000000000000000000000..4eaf619d26710fd7f440096b59729d16
 +    "BraveSoftware",
 +    "Vivaldi\\User Data",
 +    "Mozilla",
++    "github-copilot",
++    "glab-cli",
 +];
 +
-+/// Credential folders only this system has, besides the ones below a home.
++/// Credential folders and files only this system has, besides the ones below a home.
 +pub(crate) fn credential_stores() -> Result<Vec<PathBuf>, String> {
 +    let mut stores = Vec::new();
 +    for (id, default, names) in [

@@ -131,6 +131,34 @@ may connect to. It needs the `unix_sockets` capability (experimental).
   call fails with `exec_socket_unavailable`.
 - The mod never supplies the path and no IP network is added.
 
+### Credential paths
+
+A sandboxed command can't read or write the files where common tools keep the user's sign-ins. A mod that needs a
+sign-in uses a [credential profile](credentials.md) or runs the program with
+[`sandbox: "none"`](#execrun-with-sandbox-none). These paths below the home folder are denied on every system:
+
+- SSH, GnuPG and Git: `.ssh`, `.gnupg`, `.netrc`, `.git-credentials`, `.config/git/credentials`
+- Code hosts: `.config/gh`, `.config/hub`, `.config/glab-cli`
+- Clouds and containers: `.aws`, `.azure`, `.config/gcloud`, `.config/rclone`, `.docker`, `.kube`,
+  `.config/containers/auth.json`, `.terraform.d/credentials.tfrc.json`, `.vault-token`
+- Package registries: `.npmrc`, `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`, `.gem/credentials`,
+  `.local/share/gem/credentials`, `.composer/auth.json`, `.config/composer/auth.json`
+- Databases: `.pgpass`, `.my.cnf`, `.mylogin.cnf`
+- Coding agents: `$CODEX_HOME`, `.claude/.credentials.json`, `.config/github-copilot`, `.gemini/oauth_creds.json`,
+  `.local/share/opencode`
+
+macOS adds `Library/Keychains` and `Library/Application Support/glab-cli`; browser profiles stay readable there. Linux
+and Windows add the paths in their sections below. Keep in mind:
+
+- Only these default places are denied, not one moved with a variable such as `CARGO_HOME` or `AZURE_CONFIG_DIR`. On
+  Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are followed.
+- Settings files that can also hold passwords stay readable, because builds need them: `.m2/settings.xml`,
+  `.gradle/gradle.properties` and `.bundle/config`. Maven, for example, fails when it can't read its settings.
+- A command's `HOME` is private, so most tools don't look in these places by themselves. Composer fails when it is
+  pointed at a home with an `auth.json`, for example with a declared `COMPOSER_HOME`, because it can't open that file.
+- An [`fs_access`](authority-grants.md#fs_access-manifest-field) root can't contain one of these paths, so `~/.cargo`
+  and `~/.config/git` are refused with `fs_root_protected`. A folder beside the file, such as `~/.cargo/registry`, works.
+
 ### The sandbox on Linux
 
 On Linux the host runs each sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`: `exec.run`,
@@ -194,11 +222,13 @@ later with current updates. Without it the call fails with `sandbox_unavailable:
 everything it started.
 
 - Files: the command can read everything except protected and credential paths, and writes only to its write roots and
-  its private `HOME` and temporary folder. The credential paths add Windows' own stores: Credential Manager, DPAPI
-  keys, browser profiles, `_netrc` and the folders of common command-line tools. It can't see the screen, the clipboard or other
-  windows, or use Credential Manager, DPAPI or the user's Windows sign-in. It can talk to COM services, but Task
-  Scheduler, WMI, background downloads and opening links refuse it, so it can't start programs outside the sandbox.
-  While it runs, folders above a path it can't write can't be renamed.
+  its private `HOME` and temporary folder. The [credential paths](#credential-paths) add Windows' own stores:
+  Credential Manager, DPAPI keys, browser profiles, `_netrc`, and below `AppData` the folders of the GitHub and GitLab
+  tools, Google Cloud, GnuPG, rclone, PostgreSQL, MySQL and GitHub Copilot, and the sign-in files of Composer and
+  Terraform. It can't see the screen, the clipboard or other windows, or use Credential Manager, DPAPI or the user's
+  Windows sign-in. It can talk to COM services, but Task Scheduler, WMI, background downloads and opening links refuse
+  it, so it can't start programs outside the sandbox. While it runs, folders above a path it can't write can't be
+  renamed.
 - Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node`,
   Python and Windows PowerShell work. PowerShell cmdlets that ask WMI, such as `Get-CimInstance`, fail.
   `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks and shell aliases don't
@@ -225,8 +255,7 @@ It's weaker than on macOS and Linux in these ways:
   few of the user's Windows settings, the names of other programs' keys, and the settings for all users in
   `HKLM\SOFTWARE`. Don't keep secrets in user environment variables.
 - A protected file stays readable under another name if a hard link to it already existed.
-- `NuGet.Config` and PowerShell's command history stay readable. So do, as on macOS and Linux, `.azure`, `.pgpass`,
-  `.pypirc`, `.cargo/credentials.toml` and `.config/git/credentials` below the home folder.
+- `NuGet.Config` and PowerShell's command history stay readable.
 
 ### Container boundary mode (Linux)
 
