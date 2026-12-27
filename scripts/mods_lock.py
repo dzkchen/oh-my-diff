@@ -46,7 +46,7 @@ def build():
 
 
 def published_digest(revision, subdirectory):
-    archive = subprocess.run(["git", "-C", ROOT, "archive", revision, subdirectory], capture_output=True)
+    archive = subprocess.run(["git", "-C", ROOT, "-c", "core.autocrlf=false", "archive", revision, subdirectory], capture_output=True)
     if archive.returncode:
         raise ValueError(f"{subdirectory} at {revision}: {archive.stderr.decode().strip()}")
     with tempfile.TemporaryDirectory(prefix="omd-published-") as temporary:
