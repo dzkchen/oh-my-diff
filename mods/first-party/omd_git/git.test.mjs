@@ -215,27 +215,30 @@ test('Enter on a binary file says Space stages it whole', () => {
 });
 
 test('discarding a displayed hunk preserves an edit made in the confirmation dialog in a real repository', () => {
-  const root = mkdtempSync(join(tmpdir(), 'omd-git-hunk-'));
-  const git = (...argv) => {
-    const result = spawnSync('git', ['-C', root, ...argv], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-  };
-  try {
-    git('init', '-q');
-    writeFileSync(join(root, 'file'), 'base\n');
-    git('add', 'file');
-    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'base');
-    writeFileSync(join(root, 'file'), 'reviewed\n');
-    const world = { real: true, cwd: root, answer: true };
-    const displayed = key(started(world), 'Enter', world).state;
-    const result = key(displayed, 'd', { ...world, onPrompt: () => writeFileSync(join(root, 'file'), 'unreviewed\n') });
-    assert.equal(readFileSync(join(root, 'file'), 'utf8'), 'unreviewed\n');
-    assert.equal(result.state.repo.notice, 'The file changed: look again');
-    const fresh = key(result.state, 'R', world);
-    key(fresh.state, 'd', world);
-    assert.equal(readFileSync(join(root, 'file'), 'utf8'), 'base\n');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+  for (const [converts, end] of [['false', '\n'], ['true', '\r\n']]) {
+    const root = mkdtempSync(join(tmpdir(), 'omd-git-hunk-'));
+    const git = (...argv) => {
+      const result = spawnSync('git', ['-C', root, ...argv], { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    try {
+      git('init', '-q');
+      git('config', 'core.autocrlf', converts);
+      writeFileSync(join(root, 'file'), `base${end}`);
+      git('add', 'file');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'base');
+      writeFileSync(join(root, 'file'), `reviewed${end}`);
+      const world = { real: true, cwd: root, answer: true };
+      const displayed = key(started(world), 'Enter', world).state;
+      const result = key(displayed, 'd', { ...world, onPrompt: () => writeFileSync(join(root, 'file'), `unreviewed${end}`) });
+      assert.equal(readFileSync(join(root, 'file'), 'utf8'), `unreviewed${end}`);
+      assert.equal(result.state.repo.notice, 'The file changed: look again');
+      const fresh = key(result.state, 'R', world);
+      key(fresh.state, 'd', world);
+      assert.equal(readFileSync(join(root, 'file'), 'utf8'), `base${end}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 
