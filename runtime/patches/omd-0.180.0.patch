@@ -220884,10 +220884,10 @@ index 0000000000000000000000000000000000000000..444a73f47042d6e6a9d8cba4746d0a5c
 +}
 diff --git a/codex-rs/tui/src/mod_layout.rs b/codex-rs/tui/src/mod_layout.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..aca68967c53bba2e91f1496fd1376bb876924bdb
+index 0000000000000000000000000000000000000000..beda243422c3959e89fa2baec8ac545ecb7c8df1
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_layout.rs
-@@ -0,0 +1,540 @@
+@@ -0,0 +1,542 @@
 +use crate::omd::LockExt;
 +use codex_omd::ModBoxBorder;
 +use codex_omd::ModLayout;
@@ -221098,7 +221098,9 @@ index 0000000000000000000000000000000000000000..aca68967c53bba2e91f1496fd1376bb8
 +                    }
 +                };
 +                walk(child, rect, (&format!("{path}.{index}"), outer), state, out);
-+                if index + 1 < count {
++                if let Some(next) = split.children.get(index + 1)
++                    && !matches!(next, ModLayout::Leaf(leaf) if leaf.content == "composer")
++                {
 +                    out.handles.push(Handle {
 +                        path: path.to_owned(),
 +                        index,
@@ -241924,10 +241926,10 @@ index 0000000000000000000000000000000000000000..db9882f2468090380f949e1c1e144114
 +}
 diff --git a/codex-rs/tui/src/mod_ui_tests.rs b/codex-rs/tui/src/mod_ui_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..25b627d61bd21e514c7ac350c0d715686022ecd0
+index 0000000000000000000000000000000000000000..559e8f4e502b6219605b4f101fade964458790b4
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_ui_tests.rs
-@@ -0,0 +1,3090 @@
+@@ -0,0 +1,3134 @@
 +use super::*;
 +use pretty_assertions::assert_eq;
 +
@@ -244603,6 +244605,50 @@ index 0000000000000000000000000000000000000000..25b627d61bd21e514c7ac350c0d71568
 +    press(KeyCode::Char('0'), KeyModifiers::NONE);
 +    let (buffer, _) = draw(&view(0));
 +    assert_eq!((region(), focused(), accent(&buffer)), (None, None, true));
++    preview(ModViewSnapshot::default());
++}
++
++#[test]
++#[serial_test::serial]
++fn a_click_on_the_prompt_focuses_the_chat_and_reaches_the_composer() {
++    let test_interaction = INTERACTION.capture();
++    preview(ModViewSnapshot::default());
++    let snapshot = snapshot(serde_json::json!({
++        "layout": {"split": "vertical", "ratio": [3, 1, 2], "children": [
++            {"content": "transcript"}, {"content": "composer"}, {"content": "site:demo/side"}]},
++        "sites": {"demo/side": {"components": [{"type": "text", "id": "side", "label": "Side", "text": "s"}]}},
++        "key_contexts": [{"when": {"focus": "site"}, "owner": "demo", "keys": {"0": {"region": "chat"}}}]
++    }));
++    preview(snapshot.clone());
++    let area = Rect::new(0, 0, 100, 24);
++    render_owned(
++        area,
++        owned_chat_area(area, &snapshot, 0),
++        &mut Buffer::empty(area),
++        &snapshot,
++    );
++    let click = |row| {
++        input(
++            KeyEvent::new(KeyCode::Char(']'), KeyModifiers::CONTROL),
++            true,
++        );
++        let region = || test_interaction.lock().unwrap().focus_region.clone();
++        assert_eq!(region().as_deref(), Some("demo/side"));
++        let taken = pointer(MouseEvent {
++            kind: MouseEventKind::Down(MouseButton::Left),
++            column: 10,
++            row,
++            modifiers: KeyModifiers::NONE,
++        })
++        .is_some();
++        let focused = region();
++        input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), true);
++        (taken, focused)
++    };
++    for row in [5, 11, 12, 13] {
++        assert_eq!(click(row), (false, None), "row {row}");
++    }
++    assert_eq!(click(16), (true, Some("demo/side".to_owned())));
 +    preview(ModViewSnapshot::default());
 +}
 +

@@ -7523,7 +7523,8 @@ rows left after the region's other components and gaps. In a row layout each get
 
 - Releasing a mouse drag on a split border sends `component_event {kind: 'resize', component, ratio}`, where
   `component` is the split's path (`r` for the root, then `.N` per child index) and `ratio` its new percentages, so
-  a mod can keep the ratio in its layout.
+  a mod can keep the ratio in its layout. The border between the transcript and the composer can't be dragged,
+  because the chat draws as one area.
 - Clicking a tab title switches the tab and sends `component_event {kind: 'select', component, index}` with the
   `tabs` node's path (`terminal_tabs_v1`), so the owner can keep `active` in its layout.
 - Releasing a drag that started on a `site:` leaf's top frame row (not a tab bar or split border) over another site
