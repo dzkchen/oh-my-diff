@@ -177,6 +177,7 @@ struct InvocationScope {
     execution: Cell<Duration>,
     receipt_bytes: Cell<usize>,
     stack: RefCell<Vec<String>>,
+    retries: Cell<bool>,
 }
 
 struct InvocationFrame<'a>(&'a InvocationScope);
@@ -997,6 +998,7 @@ fn timed_out(error: &str) -> bool {
 
 /// Whether a callback failed because its time ran out: at the host, in the runner, or waiting for an earlier callback.
 pub fn ran_out_of_time(error: &str) -> bool {
+    let error = error.trim_start_matches("Error: ");
     timed_out(error)
         || error.starts_with("callback_execution_budget")
         || error.contains("Script execution timed out after ")
@@ -3841,6 +3843,7 @@ struct Invocation {
     started: Instant,
     migrate: bool,
     rethrown: bool,
+    retried: bool,
 }
 
 fn registered_call(loaded: &Loaded, dynamic: &[String], event: &str, name: &str) -> Result<()> {
@@ -4066,6 +4069,9 @@ fn invoke(
                 if matches!(event, "terminal" | "component") {
                     return host(id, call);
                 }
+                if !read_only(&call.operation, &call.arguments) {
+                    scope.retries.set(false);
+                }
                 let mut call = call;
                 if call.operation == "turns.queue"
                     && let Some(arguments) = call.arguments.as_object_mut()
@@ -4135,6 +4141,7 @@ fn invoke(
         // A handler that only rethrows what `next` rejected with is not at fault.
         invocation.rethrown = matches!((&reply, &downstream), (Err(error), Some(downstream))
             if rethrown(&error.to_string(), downstream));
+        invocation.retried = event == "timer" && scope.retries.get();
         // A retry replays recorded host results; a divergent replay of read-only calls runs fresh.
         if replaying && reply.is_err() {
             if replay.iter().all(read_only_receipt) && started.elapsed() < budget {
@@ -4239,7 +4246,10 @@ fn invoke_with_options(
         active,
         mut host,
         progress,
+        retries,
     } = options;
+    let scope = InvocationScope::default();
+    scope.retries.set(retries.is_some_and(Cell::get));
     let mut dispatch = |caller: &str, call: ModHostCall| match &mut host {
         ModHostCallback::Scoped(host) => host(caller, call),
         _ if caller != id => Err(failure("service_provider_host_dispatch_unavailable")),
@@ -4248,7 +4258,7 @@ fn invoke_with_options(
             "host_operation_unavailable: requires a native task",
         )),
     };
-    invoke(
+    let result = invoke(
         access,
         id,
         generation,
@@ -4258,9 +4268,13 @@ fn invoke_with_options(
         active,
         &mut dispatch,
         progress.unwrap_or(&mut |_| {}),
-        &InvocationScope::default(),
+        &scope,
         None,
-    )
+    );
+    if let Some(retries) = retries {
+        retries.set(scope.retries.get());
+    }
+    result
 }
 
 pub fn invoke_shared(
@@ -4373,6 +4387,8 @@ pub struct ModInvokeOptions<'a> {
     pub active: &'a dyn Fn() -> bool,
     pub host: ModHostCallback<'a>,
     pub progress: Option<&'a mut dyn FnMut(String)>,
+    /// True while the caller runs a timer callback again if its time runs out; any host call but a read clears it.
+    pub retries: Option<&'a Cell<bool>>,
 }
 
 impl Default for ModInvokeOptions<'_> {
@@ -4381,6 +4397,7 @@ impl Default for ModInvokeOptions<'_> {
             active: &always_active,
             host: ModHostCallback::Unavailable,
             progress: None,
+            retries: None,
         }
     }
 }
@@ -4395,6 +4412,7 @@ impl ModInvokeOptions<'_> {
                 ModHostCallback::Scoped(host) => ModHostCallback::Scoped(&mut **host),
             },
             progress: self.progress.as_deref_mut().map(|progress| progress as _),
+            retries: self.retries,
         }
     }
 }
@@ -6105,6 +6123,7 @@ impl ModHost {
             started: Instant::now(),
             migrate,
             rethrown: false,
+            retried: false,
         })
     }
 
@@ -6323,10 +6342,11 @@ impl ModHost {
                 active,
             )
         });
-        let (started, previous_state, rethrown) = (
+        let (started, previous_state, rethrown, retried) = (
             invocation.started,
             invocation.loaded.state,
             invocation.rethrown,
+            invocation.retried,
         );
         let current = self
             .loaded
@@ -6364,6 +6384,7 @@ impl ModHost {
                 .any(|transient| message.trim_start_matches("Error: ").starts_with(transient))
                     && !matches!(event, "service" | "component")
                     && !rethrown
+                    && !(retried && ran_out_of_time(&message))
                 {
                     current.fault(message);
                 }

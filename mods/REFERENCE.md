@@ -346,7 +346,8 @@ These failures don't count:
 - errors starting `state_conflict`, `store_busy`, `state_thread_unavailable`, `state_checkout_unavailable`,
   `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
-- an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back.
+- an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back;
+- a timer callback that ran out of time, if the host delivers its tick again.
 
 The count is kept in process memory and is not persisted, so each `omd-mod command` starts at 0 and `omd-mod status`
 shows `faults: 0` afterwards.
@@ -4988,6 +4989,7 @@ rows; a mod can show its latest asynchronous result through an `above_composer` 
 - If the callback runs out of time, for example on an overloaded computer, the host delivers the same tick again after
   1 s, then after doubling pauses of up to 60 s, at most 8 times. Scheduling the key again replaces that tick and
   `events.cancel` stops it. A callback that already made a host call other than a read isn't repeated.
+  Only the last try counts toward the [fault limit](#fault-limit).
 - A timer never starts a turn by itself; only [`turns.queue`](reference/sessions-and-turns.md#turnsqueue) under an `autonomous`
   grant can.
 

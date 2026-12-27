@@ -219,7 +219,8 @@ These failures don't count:
 - errors starting `state_conflict`, `store_busy`, `state_thread_unavailable`, `state_checkout_unavailable`,
   `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
-- an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back.
+- an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back;
+- a timer callback that ran out of time, if the host delivers its tick again.
 
 The count is kept in process memory and is not persisted, so each `omd-mod command` starts at 0 and `omd-mod status`
 shows `faults: 0` afterwards.

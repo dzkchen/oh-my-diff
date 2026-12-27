@@ -100458,10 +100458,10 @@ index 0000000000000000000000000000000000000000..508769308ff445e5868bbc76aed7e69a
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion.rs b/codex-rs/ext/omd/src/mods/expansion.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f24dde67d60b4d31238381e7ce84de2a26bdf6c0
+index 0000000000000000000000000000000000000000..77b09d597f63312bed0750a60bc1a2e9d390f5b2
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion.rs
-@@ -0,0 +1,1099 @@
+@@ -0,0 +1,1097 @@
 +mod activity;
 +mod approvals;
 +mod delivery;
@@ -100941,7 +100941,7 @@ index 0000000000000000000000000000000000000000..f24dde67d60b4d31238381e7ce84de2a
 +    id: String,
 +    event: &'static str,
 +    payload: Value,
-+    timer: Option<(String, String, u64)>,
++    timer: Option<(String, String, u64, bool)>,
 +) -> Option<Result<Value, String>> {
 +    let (views, owner, ledger) = (core.views.clone(), core.host.clone(), lead.ledger());
 +    let terminal_owner = core.terminal_owner.clone();
@@ -100968,7 +100968,7 @@ index 0000000000000000000000000000000000000000..f24dde67d60b4d31238381e7ce84de2a
 +                        return Err("peer_scope_denied".to_owned());
 +                    }
 +                }
-+                if let Some((key, source, incarnation)) = &timer {
++                if let Some((key, source, incarnation, _)) = &timer {
 +                    // Validate source and schedule identity at the generation capture boundary.
 +                    let mut timers = timer_core
 +                        .expansion
@@ -101002,16 +101002,7 @@ index 0000000000000000000000000000000000000000..f24dde67d60b4d31238381e7ce84de2a
 +                }
 +                (runtime.generation(), runtime.state(&id).cloned())
 +            };
-+            let mut claim = timer.map(|(key, ..)| (timer_thread, id.clone(), key));
-+            let mut host = |caller: &str, call: ModHostCall| {
-+                if !codex_omd::read_only_call(&call)
-+                    && let Some(slot) = claim.take()
-+                    && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
-+                {
-+                    claims.remove(&slot);
-+                }
-+                host(caller, call)
-+            };
++            let retries = std::cell::Cell::new(matches!(&timer, Some((.., true))));
 +            let result = codex_omd::invoke_shared(
 +                runtime,
 +                &id,
@@ -101021,11 +101012,18 @@ index 0000000000000000000000000000000000000000..f24dde67d60b4d31238381e7ce84de2a
 +                payload,
 +                codex_omd::ModInvokeOptions {
 +                    active,
-+                    host: codex_omd::ModHostCallback::Scoped(&mut host),
++                    host: codex_omd::ModHostCallback::Scoped(host),
++                    retries: Some(&retries),
 +                    ..codex_omd::ModInvokeOptions::default()
 +                },
 +            )
 +            .map_err(|error| error.to_string());
++            if !retries.get()
++                && let Some((key, ..)) = timer
++                && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
++            {
++                claims.remove(&(timer_thread, id.clone(), key));
++            }
 +            // The tool_result event that follows every tool_output republishes the view.
 +            if event != "tool_output"
 +                && let Ok(mut runtime) = runtime.lock()
@@ -102344,10 +102342,10 @@ index 0000000000000000000000000000000000000000..23ad1cbf0865225e2348a5431f67afe1
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion/delivery.rs b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..40c2ff8c0f6b973e496e7c62e77f73a9b65de3c3
+index 0000000000000000000000000000000000000000..e41c70a5930c58a76529eb96ac361144a22e07e7
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion/delivery.rs
-@@ -0,0 +1,855 @@
+@@ -0,0 +1,860 @@
 +use super::*;
 +use crate::managed_process::ProcessNotice;
 +
@@ -102777,7 +102775,12 @@ index 0000000000000000000000000000000000000000..40c2ff8c0f6b973e496e7c62e77f73a9
 +                owner.clone(),
 +                "timer",
 +                payload,
-+                Some((key.clone(), source.clone(), incarnation)),
++                Some((
++                    key.clone(),
++                    source.clone(),
++                    incarnation,
++                    attempt < TIMER_RETRIES,
++                )),
 +            )
 +            .await;
 +            let lost = matches!(&result, Some(Err(error)) if codex_omd::ran_out_of_time(error));
@@ -102790,7 +102793,7 @@ index 0000000000000000000000000000000000000000..40c2ff8c0f6b973e496e7c62e77f73a9
 +                .timer_claims
 +                .lock()
 +                .is_ok_and(|mut claims| claims.remove(&slot));
-+            if lost && unseen && attempt < TIMER_RETRIES && !timers.contains_key(&slot) {
++            if lost && unseen && !timers.contains_key(&slot) {
 +                let delay_ms = (1_000 << attempt).min(TIMER_RETRY_MAX_MS);
 +                arm(
 +                    core,
@@ -103926,10 +103929,10 @@ index 0000000000000000000000000000000000000000..708e3e710b8c9b6974f4c32640ca2c49
 +}
 diff --git a/codex-rs/ext/omd/src/mods/expansion_tests.rs b/codex-rs/ext/omd/src/mods/expansion_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c0296632cdbd51d
+index 0000000000000000000000000000000000000000..d4c0cb2d7fbff71258aaaeb850623ce9639dcd63
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/expansion_tests.rs
-@@ -0,0 +1,8208 @@
+@@ -0,0 +1,8209 @@
 +use super::*;
 +use crate::mods::DISPATCHER_TEST;
 +use crate::test_programs::EVAL;
@@ -104361,6 +104364,23 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +    assert_eq!(cwd(info), Some(sub.to_path_buf()));
 +}
 +
++async fn first_message(fixture: &Fixture, session: &str) -> Value {
++    for _ in 0..10 {
++        let result = control_call(
++            fixture,
++            Origin::Event,
++            "process.exchange",
++            json!({"session": session, "wait_ms": 1000}),
++        )
++        .await
++        .unwrap();
++        if !result["messages"][0].is_null() {
++            return result["messages"][0].clone();
++        }
++    }
++    Value::Null
++}
++
 +#[tokio::test(flavor = "multi_thread")]
 +async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
 +    let Some(mut fixture) = fixture(&[Package {
@@ -104396,15 +104416,8 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +    ] {
 +        control_call(&fixture, Origin::Event, "process.start", json!({"session": session, "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": explicit,
 +            "arguments": [EVAL, script("printf '{\"value\":\"%s\"}\\n' \"${FIXTURE_VALUE-unset}\"; read marker", r#"console.log(JSON.stringify({value: process.env.FIXTURE_VALUE ?? "unset"})); process.stdin.resume()"#)], "framing": "ndjson"})).await.unwrap();
-+        let result = control_call(
-+            &fixture,
-+            Origin::Event,
-+            "process.exchange",
-+            json!({"session": session, "wait_ms": 1000}),
-+        )
-+        .await
-+        .unwrap();
-+        assert_eq!(result["messages"][0]["value"], expected);
++        let message = first_message(&fixture, session).await;
++        assert_eq!(message["value"], expected);
 +        control_call(
 +            &fixture,
 +            Origin::Event,
@@ -104454,18 +104467,8 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +        .await
 +        .is_ok()
 +    );
-+    let result = control_call(
-+        &fixture,
-+        Origin::Event,
-+        "process.exchange",
-+        json!({"session": "large", "wait_ms": 1000}),
-+    )
-+    .await
-+    .unwrap();
-+    assert_eq!(
-+        result["messages"][0],
-+        json!({"length": 1025, "python": "0"})
-+    );
++    let message = first_message(&fixture, "large").await;
++    assert_eq!(message, json!({"length": 1025, "python": "0"}));
 +    control_call(
 +        &fixture,
 +        Origin::Event,
@@ -104509,18 +104512,8 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +    }
 +    control_call(&fixture, Origin::Event, "process.start", json!({"session": "separate_bounds", "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": {"E3": "z".repeat(1024)},
 +        "arguments": [EVAL, script("printf '{\"persistent\":%s,\"explicit\":%s}\\n' \"${#FIXTURE_VALUE}\" \"${#E3}\"; read marker", r#"console.log(JSON.stringify({persistent: process.env.FIXTURE_VALUE.length, explicit: process.env.E3.length})); process.stdin.resume()"#)], "framing": "ndjson"})).await.unwrap();
-+    let result = control_call(
-+        &fixture,
-+        Origin::Event,
-+        "process.exchange",
-+        json!({"session": "separate_bounds", "wait_ms": 1000}),
-+    )
-+    .await
-+    .unwrap();
-+    assert_eq!(
-+        result["messages"][0],
-+        json!({"persistent": 4096, "explicit": 1024})
-+    );
++    let message = first_message(&fixture, "separate_bounds").await;
++    assert_eq!(message, json!({"persistent": 4096, "explicit": 1024}));
 +    control_call(
 +        &fixture,
 +        Origin::Event,
@@ -109740,7 +109733,7 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +        "observer".into(),
 +        "timer",
 +        json!({"key":"tick"}),
-+        Some(("tick".into(), old_source, 1)),
++        Some(("tick".into(), old_source, 1, true)),
 +    )
 +    .await
 +    .unwrap()
@@ -109766,7 +109759,7 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +        "observer".into(),
 +        "timer",
 +        json!({"key":"tick"}),
-+        Some(("tick".into(), source.clone(), 2)),
++        Some(("tick".into(), source.clone(), 2, true)),
 +    )
 +    .await
 +    .unwrap()
@@ -109779,7 +109772,7 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +        "observer".into(),
 +        "timer",
 +        json!({"key":"tick"}),
-+        Some(("tick".into(), source, 3)),
++        Some(("tick".into(), source, 3, true)),
 +    )
 +    .await
 +    .unwrap()
@@ -109880,6 +109873,17 @@ index 0000000000000000000000000000000000000000..3e996ce724ccc559ac87d40e1c029663
 +    }
 +    let _thread = codex_omd::StateThread::enter(Some(fixture.lead.thread.to_string()));
 +    assert_eq!(command(core, "observer", "seen"), json!("lost"));
++    for _ in 0..5 {
++        arm("late");
++        deliver("late").await;
++        assert!(waiting("late"));
++        delivery::cancel(core, &fixture.lead, "observer", &json!({"key": "late"})).unwrap();
++    }
++    assert_eq!(
++        command(core, "observer", "seen"),
++        json!("lost"),
++        "ticks the host delivers again must not turn the mod off"
++    );
 +}
 +
 +#[tokio::test(flavor = "multi_thread")]
@@ -117383,10 +117387,10 @@ index 0000000000000000000000000000000000000000..8285518982692438de6e5b4b0fe62323
 +}
 diff --git a/codex-rs/ext/omd/src/mods/tools.rs b/codex-rs/ext/omd/src/mods/tools.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c27212857f2f2494261df544ae4971da17ff82c
+index 0000000000000000000000000000000000000000..74b9ec8f663f6d7bd7c787b0a47df9640349c89c
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/tools.rs
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,238 @@
 +use super::*;
 +
 +struct Tool {
@@ -117575,6 +117579,7 @@ index 0000000000000000000000000000000000000000..3c27212857f2f2494261df544ae4971d
 +                        active: &active,
 +                        host: codex_omd::ModHostCallback::Scoped(&mut host),
 +                        progress: Some(&mut progress),
++                        retries: None,
 +                    },
 +                )
 +            });
@@ -151281,10 +151286,10 @@ index 0000000000000000000000000000000000000000..e5240208b6fac37f87b9b9e1aaf135bf
 +}
 diff --git a/codex-rs/omd/src/mods.rs b/codex-rs/omd/src/mods.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee813c8c4fa9
+index 0000000000000000000000000000000000000000..d710d675e1fd1b46ccee0282e38d6a8df1c416e9
 --- /dev/null
 +++ b/codex-rs/omd/src/mods.rs
-@@ -0,0 +1,7579 @@
+@@ -0,0 +1,7600 @@
 +mod author;
 +mod bridge;
 +mod chain;
@@ -151464,6 +151469,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +    execution: Cell<Duration>,
 +    receipt_bytes: Cell<usize>,
 +    stack: RefCell<Vec<String>>,
++    retries: Cell<bool>,
 +}
 +
 +struct InvocationFrame<'a>(&'a InvocationScope);
@@ -152284,6 +152290,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +
 +/// Whether a callback failed because its time ran out: at the host, in the runner, or waiting for an earlier callback.
 +pub fn ran_out_of_time(error: &str) -> bool {
++    let error = error.trim_start_matches("Error: ");
 +    timed_out(error)
 +        || error.starts_with("callback_execution_budget")
 +        || error.contains("Script execution timed out after ")
@@ -155128,6 +155135,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +    started: Instant,
 +    migrate: bool,
 +    rethrown: bool,
++    retried: bool,
 +}
 +
 +fn registered_call(loaded: &Loaded, dynamic: &[String], event: &str, name: &str) -> Result<()> {
@@ -155353,6 +155361,9 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +                if matches!(event, "terminal" | "component") {
 +                    return host(id, call);
 +                }
++                if !read_only(&call.operation, &call.arguments) {
++                    scope.retries.set(false);
++                }
 +                let mut call = call;
 +                if call.operation == "turns.queue"
 +                    && let Some(arguments) = call.arguments.as_object_mut()
@@ -155422,6 +155433,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +        // A handler that only rethrows what `next` rejected with is not at fault.
 +        invocation.rethrown = matches!((&reply, &downstream), (Err(error), Some(downstream))
 +            if rethrown(&error.to_string(), downstream));
++        invocation.retried = event == "timer" && scope.retries.get();
 +        // A retry replays recorded host results; a divergent replay of read-only calls runs fresh.
 +        if replaying && reply.is_err() {
 +            if replay.iter().all(read_only_receipt) && started.elapsed() < budget {
@@ -155526,7 +155538,10 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +        active,
 +        mut host,
 +        progress,
++        retries,
 +    } = options;
++    let scope = InvocationScope::default();
++    scope.retries.set(retries.is_some_and(Cell::get));
 +    let mut dispatch = |caller: &str, call: ModHostCall| match &mut host {
 +        ModHostCallback::Scoped(host) => host(caller, call),
 +        _ if caller != id => Err(failure("service_provider_host_dispatch_unavailable")),
@@ -155535,7 +155550,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +            "host_operation_unavailable: requires a native task",
 +        )),
 +    };
-+    invoke(
++    let result = invoke(
 +        access,
 +        id,
 +        generation,
@@ -155545,9 +155560,13 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +        active,
 +        &mut dispatch,
 +        progress.unwrap_or(&mut |_| {}),
-+        &InvocationScope::default(),
++        &scope,
 +        None,
-+    )
++    );
++    if let Some(retries) = retries {
++        retries.set(scope.retries.get());
++    }
++    result
 +}
 +
 +pub fn invoke_shared(
@@ -155660,6 +155679,8 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +    pub active: &'a dyn Fn() -> bool,
 +    pub host: ModHostCallback<'a>,
 +    pub progress: Option<&'a mut dyn FnMut(String)>,
++    /// True while the caller runs a timer callback again if its time runs out; any host call but a read clears it.
++    pub retries: Option<&'a Cell<bool>>,
 +}
 +
 +impl Default for ModInvokeOptions<'_> {
@@ -155668,6 +155689,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +            active: &always_active,
 +            host: ModHostCallback::Unavailable,
 +            progress: None,
++            retries: None,
 +        }
 +    }
 +}
@@ -155682,6 +155704,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +                ModHostCallback::Scoped(host) => ModHostCallback::Scoped(&mut **host),
 +            },
 +            progress: self.progress.as_deref_mut().map(|progress| progress as _),
++            retries: self.retries,
 +        }
 +    }
 +}
@@ -157392,6 +157415,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +            started: Instant::now(),
 +            migrate,
 +            rethrown: false,
++            retried: false,
 +        })
 +    }
 +
@@ -157610,10 +157634,11 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +                active,
 +            )
 +        });
-+        let (started, previous_state, rethrown) = (
++        let (started, previous_state, rethrown, retried) = (
 +            invocation.started,
 +            invocation.loaded.state,
 +            invocation.rethrown,
++            invocation.retried,
 +        );
 +        let current = self
 +            .loaded
@@ -157651,6 +157676,7 @@ index 0000000000000000000000000000000000000000..15aab080df56c78b4bd66fea610cee81
 +                .any(|transient| message.trim_start_matches("Error: ").starts_with(transient))
 +                    && !matches!(event, "service" | "component")
 +                    && !rethrown
++                    && !(retried && ran_out_of_time(&message))
 +                {
 +                    current.fault(message);
 +                }
@@ -170958,10 +170984,10 @@ index 0000000000000000000000000000000000000000..071bbe38436eb0681a58d4c2dc8a371f
 +}
 diff --git a/codex-rs/omd/src/mods/resources.rs b/codex-rs/omd/src/mods/resources.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189fffe89d8
+index 0000000000000000000000000000000000000000..cfb17b56e4860864d6e9fa0c46844539b00e6a75
 --- /dev/null
 +++ b/codex-rs/omd/src/mods/resources.rs
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,345 @@
 +use super::*;
 +
 +#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -171227,6 +171253,7 @@ index 0000000000000000000000000000000000000000..42a6f21f76db858a7e18f132a9ad4189
 +                    active: &active,
 +                    host: ModHostCallback::Scoped(&mut host),
 +                    progress: Some(&mut progress),
++                    retries: None,
 +                },
 +            );
 +        }

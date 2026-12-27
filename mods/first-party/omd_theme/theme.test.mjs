@@ -549,6 +549,27 @@ test('a frame lost while it draws is followed by a full repaint', () => {
   assert.equal(repaint.reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 120 * 44);
 });
 
+test('frames that keep running out of time pause ever longer and stop before the host turns the mod off', () => {
+  const state = ready();
+  let data = frameData(NOW), ms = NOW;
+  const delays = [];
+  for (let lost = 0; lost < 5 && data; lost++) {
+    const cut = call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms += 5000 });
+    const due = cut.calls.slice(0, cut.calls.findIndex(item => item.operation === 'terminal.blit')).filter(item => item.operation === 'events.schedule').at(-1);
+    if (due) delays.push(due.arguments.delay_ms);
+    data = due?.arguments.data;
+  }
+  assert.deepEqual(delays, [1000, 2000, 4000]);
+  assert.equal(schedules(call({ event: 'turn_start', payload: { turn_id: 'a' }, state, virtual_time_ms: ms })).length, 1);
+});
+
+test('returning to the terminal starts the scene even when the callback for its wake is lost', () => {
+  const hidden = call({ event: 'focus', state: ready(), payload: { focused: false } }).state;
+  const back = call({ event: 'focus', state: hidden, payload: { focused: true }, virtual_time_ms: NOW + 2000 });
+  assert.equal(back.of('events.publish').length, 1);
+  assert.ok(tick(back.state, back.of('events.schedule')[0].data, NOW + 3000).of('terminal.blit').length);
+});
+
 test('a turn restarts a frame chain whose last callback was lost, unless nothing should draw', () => {
   const state = ready();
   for (const [event, payload] of [['turn_start', null], ['turn_end', { turn_id: 'a', outcome: 'completed' }]]) {

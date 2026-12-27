@@ -477,7 +477,7 @@ async fn invoke_one_guarded(
     id: String,
     event: &'static str,
     payload: Value,
-    timer: Option<(String, String, u64)>,
+    timer: Option<(String, String, u64, bool)>,
 ) -> Option<Result<Value, String>> {
     let (views, owner, ledger) = (core.views.clone(), core.host.clone(), lead.ledger());
     let terminal_owner = core.terminal_owner.clone();
@@ -504,7 +504,7 @@ async fn invoke_one_guarded(
                         return Err("peer_scope_denied".to_owned());
                     }
                 }
-                if let Some((key, source, incarnation)) = &timer {
+                if let Some((key, source, incarnation, _)) = &timer {
                     // Validate source and schedule identity at the generation capture boundary.
                     let mut timers = timer_core
                         .expansion
@@ -538,16 +538,7 @@ async fn invoke_one_guarded(
                 }
                 (runtime.generation(), runtime.state(&id).cloned())
             };
-            let mut claim = timer.map(|(key, ..)| (timer_thread, id.clone(), key));
-            let mut host = |caller: &str, call: ModHostCall| {
-                if !codex_omd::read_only_call(&call)
-                    && let Some(slot) = claim.take()
-                    && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
-                {
-                    claims.remove(&slot);
-                }
-                host(caller, call)
-            };
+            let retries = std::cell::Cell::new(matches!(&timer, Some((.., true))));
             let result = codex_omd::invoke_shared(
                 runtime,
                 &id,
@@ -557,11 +548,18 @@ async fn invoke_one_guarded(
                 payload,
                 codex_omd::ModInvokeOptions {
                     active,
-                    host: codex_omd::ModHostCallback::Scoped(&mut host),
+                    host: codex_omd::ModHostCallback::Scoped(host),
+                    retries: Some(&retries),
                     ..codex_omd::ModInvokeOptions::default()
                 },
             )
             .map_err(|error| error.to_string());
+            if !retries.get()
+                && let Some((key, ..)) = timer
+                && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
+            {
+                claims.remove(&(timer_thread, id.clone(), key));
+            }
             // The tool_result event that follows every tool_output republishes the view.
             if event != "tool_output"
                 && let Ok(mut runtime) = runtime.lock()

@@ -263,6 +263,7 @@ impl ModHost {
                     active: &active,
                     host: ModHostCallback::Scoped(&mut host),
                     progress: Some(&mut progress),
+                    retries: None,
                 },
             );
         }

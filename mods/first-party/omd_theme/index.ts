@@ -14,7 +14,7 @@ type Area = { x: number; y: number; columns: number; rows: number };
 type View = { columns: number; rows: number; reduced: boolean; color: boolean; colors: string; phase: string | null; surface: string | null; chat: Area | null; raster: string };
 type State = { thread?: string; needsFrame?: boolean; inactive?: boolean; idle?: boolean; prefs: Prefs | null; view: View | null; run: number; origin?: number; frame?: number; switched: { from: string; at: number } | null; busy: boolean; ended?: number; keep?: { id: string; cell: string } };
 type Remembered = { selected?: string; query?: string };
-type Tick = { run: number; drawn: number; rest?: number; rows?: number[]; width: number; height: number; look: string; misses: number };
+type Tick = { run: number; drawn: number; rest?: number; rows?: number[]; width: number; height: number; look: string; misses: number; lost?: number };
 
 const SPEEDS: Speed[] = ['normal', 'slow', 'off'];
 const DENSITIES: Density[] = ['normal', 'sparse', 'dense'];
@@ -35,6 +35,7 @@ const STARTUP_MS = 3000;
 const RETRY_MS = 50;
 const FLARE_MS = 1800;
 const HIDDEN_MS = 1000;
+const LOST_FRAMES = 3;
 const STILL_POLL_MS = 1500;
 const PAUSE_POLL_MS = 400;
 const UNKNOWN_RETRIES = 40;
@@ -186,7 +187,7 @@ export default function activate(api: ModAPI) {
     const inactive = !focused || idle === true;
     const wasInactive = read().inactive;
     write({ inactive, idle: focused && idle === true });
-    if (wasInactive && !inactive) restart(true);
+    if (wasInactive && !inactive) restart(true, true);
   });
   api.on('turn_start', () => {
     active();
@@ -219,7 +220,8 @@ export default function activate(api: ModAPI) {
       again(now - s.run < STARTUP_MS ? RETRY_MS : s.view && blocked(s.view) ? WAIT_MS : HIDDEN_MS);
       return;
     }
-    api.host.tryCall('events.schedule', { key: 'frame', data: first(tick.run), delay_ms: HIDDEN_MS });
+    const lost = tick.lost ?? 0;
+    if (lost < LOST_FRAMES) api.host.tryCall('events.schedule', { key: 'frame', data: { ...first(tick.run), lost: lost + 1 }, delay_ms: HIDDEN_MS << lost });
     try {
       draw(s, now, tick, again);
     } catch (error) {

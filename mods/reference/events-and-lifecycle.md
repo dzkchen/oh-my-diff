@@ -242,6 +242,7 @@ rows; a mod can show its latest asynchronous result through an `above_composer` 
 - If the callback runs out of time, for example on an overloaded computer, the host delivers the same tick again after
   1 s, then after doubling pauses of up to 60 s, at most 8 times. Scheduling the key again replaces that tick and
   `events.cancel` stops it. A callback that already made a host call other than a read isn't repeated.
+  Only the last try counts toward the [fault limit](host-model.md#fault-limit).
 - A timer never starts a turn by itself; only [`turns.queue`](sessions-and-turns.md#turnsqueue) under an `autonomous`
   grant can.
 

@@ -429,6 +429,23 @@ async fn session_info_reports_the_threads_current_cwd_and_model() {
     assert_eq!(cwd(info), Some(sub.to_path_buf()));
 }
 
+async fn first_message(fixture: &Fixture, session: &str) -> Value {
+    for _ in 0..10 {
+        let result = control_call(
+            fixture,
+            Origin::Event,
+            "process.exchange",
+            json!({"session": session, "wait_ms": 1000}),
+        )
+        .await
+        .unwrap();
+        if !result["messages"][0].is_null() {
+            return result["messages"][0].clone();
+        }
+    }
+    Value::Null
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
     let Some(mut fixture) = fixture(&[Package {
@@ -464,15 +481,8 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
     ] {
         control_call(&fixture, Origin::Event, "process.start", json!({"session": session, "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": explicit,
             "arguments": [EVAL, script("printf '{\"value\":\"%s\"}\\n' \"${FIXTURE_VALUE-unset}\"; read marker", r#"console.log(JSON.stringify({value: process.env.FIXTURE_VALUE ?? "unset"})); process.stdin.resume()"#)], "framing": "ndjson"})).await.unwrap();
-        let result = control_call(
-            &fixture,
-            Origin::Event,
-            "process.exchange",
-            json!({"session": session, "wait_ms": 1000}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(result["messages"][0]["value"], expected);
+        let message = first_message(&fixture, session).await;
+        assert_eq!(message["value"], expected);
         control_call(
             &fixture,
             Origin::Event,
@@ -522,18 +532,8 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
         .await
         .is_ok()
     );
-    let result = control_call(
-        &fixture,
-        Origin::Event,
-        "process.exchange",
-        json!({"session": "large", "wait_ms": 1000}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        result["messages"][0],
-        json!({"length": 1025, "python": "0"})
-    );
+    let message = first_message(&fixture, "large").await;
+    assert_eq!(message, json!({"length": 1025, "python": "0"}));
     control_call(
         &fixture,
         Origin::Event,
@@ -577,18 +577,8 @@ async fn scoped_environment_reaches_managed_children_and_clears_on_unload() {
     }
     control_call(&fixture, Origin::Event, "process.start", json!({"session": "separate_bounds", "name": PROGRAM, "path": sh["path"], "sha256": sh["sha256"], "environment": {"E3": "z".repeat(1024)},
         "arguments": [EVAL, script("printf '{\"persistent\":%s,\"explicit\":%s}\\n' \"${#FIXTURE_VALUE}\" \"${#E3}\"; read marker", r#"console.log(JSON.stringify({persistent: process.env.FIXTURE_VALUE.length, explicit: process.env.E3.length})); process.stdin.resume()"#)], "framing": "ndjson"})).await.unwrap();
-    let result = control_call(
-        &fixture,
-        Origin::Event,
-        "process.exchange",
-        json!({"session": "separate_bounds", "wait_ms": 1000}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        result["messages"][0],
-        json!({"persistent": 4096, "explicit": 1024})
-    );
+    let message = first_message(&fixture, "separate_bounds").await;
+    assert_eq!(message, json!({"persistent": 4096, "explicit": 1024}));
     control_call(
         &fixture,
         Origin::Event,
@@ -5808,7 +5798,7 @@ async fn timer_invocation_rechecks_source_and_incarnation_at_generation_capture(
         "observer".into(),
         "timer",
         json!({"key":"tick"}),
-        Some(("tick".into(), old_source, 1)),
+        Some(("tick".into(), old_source, 1, true)),
     )
     .await
     .unwrap()
@@ -5834,7 +5824,7 @@ async fn timer_invocation_rechecks_source_and_incarnation_at_generation_capture(
         "observer".into(),
         "timer",
         json!({"key":"tick"}),
-        Some(("tick".into(), source.clone(), 2)),
+        Some(("tick".into(), source.clone(), 2, true)),
     )
     .await
     .unwrap()
@@ -5847,7 +5837,7 @@ async fn timer_invocation_rechecks_source_and_incarnation_at_generation_capture(
         "observer".into(),
         "timer",
         json!({"key":"tick"}),
-        Some(("tick".into(), source, 3)),
+        Some(("tick".into(), source, 3, true)),
     )
     .await
     .unwrap()
@@ -5948,6 +5938,17 @@ async fn a_timer_whose_callback_timed_out_fires_again_unless_it_acted_or_was_can
     }
     let _thread = codex_omd::StateThread::enter(Some(fixture.lead.thread.to_string()));
     assert_eq!(command(core, "observer", "seen"), json!("lost"));
+    for _ in 0..5 {
+        arm("late");
+        deliver("late").await;
+        assert!(waiting("late"));
+        delivery::cancel(core, &fixture.lead, "observer", &json!({"key": "late"})).unwrap();
+    }
+    assert_eq!(
+        command(core, "observer", "seen"),
+        json!("lost"),
+        "ticks the host delivers again must not turn the mod off"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

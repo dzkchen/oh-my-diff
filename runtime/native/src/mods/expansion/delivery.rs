@@ -427,7 +427,12 @@ pub(super) async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, ne
                 owner.clone(),
                 "timer",
                 payload,
-                Some((key.clone(), source.clone(), incarnation)),
+                Some((
+                    key.clone(),
+                    source.clone(),
+                    incarnation,
+                    attempt < TIMER_RETRIES,
+                )),
             )
             .await;
             let lost = matches!(&result, Some(Err(error)) if codex_omd::ran_out_of_time(error));
@@ -440,7 +445,7 @@ pub(super) async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, ne
                 .timer_claims
                 .lock()
                 .is_ok_and(|mut claims| claims.remove(&slot));
-            if lost && unseen && attempt < TIMER_RETRIES && !timers.contains_key(&slot) {
+            if lost && unseen && !timers.contains_key(&slot) {
                 let delay_ms = (1_000 << attempt).min(TIMER_RETRY_MAX_MS);
                 arm(
                     core,

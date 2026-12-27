@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "05893b90a4cfa5a444a22c9497007d3da95900bbda3b881fde8fb95efa79363e"
+    "sha256": "d33095048c3eafcea550fb73a1af3950afa1a763f8de763b7705b6f786670023"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1423,7 +1423,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion.rs": {
       "before": null,
-      "after": "b17207f0d73081f6530400e6f30c213e9de58c0f0602a5b15980ce118d30d899"
+      "after": "9a00c099d50692352bd7562c3b7dff507e2ef7c2997866f059dd3db1aae49db7"
     },
     "codex-rs/ext/omd/src/mods/expansion/activity.rs": {
       "before": null,
@@ -1435,7 +1435,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion/delivery.rs": {
       "before": null,
-      "after": "d32738448b8a77f5c17faa1c51b2f89a66877c3aff7e0aa983a38160fb6a7d69"
+      "after": "40ae25b1054d075374742cd419fd423eb8de8954a8afb6812046dfacbf624454"
     },
     "codex-rs/ext/omd/src/mods/expansion/tool_batch.rs": {
       "before": null,
@@ -1451,7 +1451,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion_tests.rs": {
       "before": null,
-      "after": "e87e3df74926b4cdf27af58a1e5c9c109c6923c1aa8c745114d73b2c34e78d57"
+      "after": "14ed8f2c3d8e7a7b00c8f7ea2cf656cfcea76d3c49ca69e90a0237e4ea88284b"
     },
     "codex-rs/ext/omd/src/mods/intercept.rs": {
       "before": null,
@@ -1503,7 +1503,7 @@
     },
     "codex-rs/ext/omd/src/mods/tools.rs": {
       "before": null,
-      "after": "9b2e260a1577e74df2e03c866cbb8e53b56aa37fcccf172d87e0097c61e0dab1"
+      "after": "01aeb2443ea4f4bc10bac636d683628ee1054b4a0a85f35cf845572178774581"
     },
     "codex-rs/ext/omd/src/mods/view.rs": {
       "before": null,
@@ -1895,7 +1895,7 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "8e5db1649caa8205bac9f264688f99168ee6c176a1330be9dcc480dedd44e78f"
+      "after": "0fb8eab143cbea72a39ecab1fd114bc503ad0d37ad83c01874a11fbdfea26ee3"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
@@ -1959,7 +1959,7 @@
     },
     "codex-rs/omd/src/mods/resources.rs": {
       "before": null,
-      "after": "2bcd9a8cd02338ffd7ff19071527670280c0b9179b85ebd6cbd44e9b63f896dd"
+      "after": "e52c7e519f2328fcd78ce387a626287924d988f2657564b9a404053d9cd9d2f8"
     },
     "codex-rs/omd/src/mods/store.rs": {
       "before": null,
