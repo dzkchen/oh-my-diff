@@ -2,6 +2,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,7 @@ class ReleaseReviewFixes(unittest.TestCase):
     def test_install_sh_carries_the_installer_module(self):
         self.assertEqual((Path(__file__).resolve().parents[1] / 'install.sh').read_text(), install_bundle.bundled())
 
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
     def test_truncated_curl_installer_fails_before_running_python(self):
         source = (Path(__file__).resolve().parents[1] / 'install.sh').read_text()
         for end in (source.index('import argparse'), source.rindex('install_main "$@"')):

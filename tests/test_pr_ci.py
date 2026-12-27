@@ -4,6 +4,7 @@ import io
 import itertools
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -159,6 +160,7 @@ class PullRequestChecks(unittest.TestCase):
             with self.subTest(results=results):
                 self.assertEqual(gate(results), expected)
 
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
     def test_drift_reports_untracked_files(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
