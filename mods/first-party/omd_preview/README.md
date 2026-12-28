@@ -56,7 +56,8 @@ Change settings in `/mods`.
 - Files can be up to 5 MB and responses up to about 48 KB. The inline view shows the first 4 KB or 2,000 lines of a
   response, and a notice says when it was cut.
 - Highlighting, math and browser diagrams load pinned files from a CDN. Offline they stay as plain source.
-- Browser pages escape source HTML but can load remote and local images.
+- Browser pages escape source HTML and load local images only. A remote image shows its alt text as a link to the
+  image, so opening a page makes no request to another server.
 - Terminal diagrams cover flowcharts, sequence, class, state and ER diagrams and bar and line charts, up to 4 per
   response. Others keep their original fence.
 - There is no PDF export.
