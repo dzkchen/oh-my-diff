@@ -19,6 +19,16 @@ const compose = (id, previous, progress, width, height, density, sample, t, ener
   composeScene(id, previous, progress, width, height, density, sample, t, energy, [], BUNDLED);
 
 function call(input, overrides = {}) {
+  const picked = deliver(input, overrides);
+  const due = picked.of('events.schedule').find(item => item.key === 'prefs');
+  if (input.event !== 'command' || !due) return picked;
+  const store = overrides.store ?? { value: picked.of('store.put').findLast(item => item.key === 'prefs').value };
+  const applied = deliver({ ...input, event: 'timer', name: undefined, payload: { key: 'prefs', data: due.data }, state: picked.state }, { ...overrides, store });
+  const calls = [...picked.calls, ...applied.calls].filter(item => item.arguments.key !== 'prefs' || item.operation !== 'events.schedule');
+  return { ...picked, state: applied.state, calls, of: name => calls.filter(item => item.operation === name).map(item => item.arguments) };
+}
+
+function deliver(input, overrides = {}) {
   const calls = [];
   const store = overrides.store ?? { value: input.state?.prefs ?? null };
   store.files ??= new Map();
@@ -528,6 +538,26 @@ test('a turn recovers a newly enabled scene after its first timer was refused', 
   const [timer] = active.of('events.schedule');
   assert.ok(timer);
   assert.ok(tick(active.state, timer.data, NOW + 100).of('terminal.blit').length > 0);
+});
+
+test('a pick saves the scene without touching the state that running frames write, and is applied by a timer', () => {
+  const store = { value: null };
+  const state = ready();
+  const command = payload => deliver({ event: 'command', name: 'theme', payload, state }, { store });
+  for (const payload of ['lagoon', 'panel scene:koi', 'panel remove:koi', 'panel speed slow', 'font Iosevka', '']) {
+    const picked = command(payload);
+    assert.deepEqual(picked.state, state, `${payload}: a state write could conflict and fail the pick`);
+    assert.equal(picked.of('events.schedule').filter(item => item.key === 'prefs').length, 1, payload);
+  }
+  const apply = (state, data, overrides) => deliver({ event: 'timer', payload: { key: 'prefs', data }, state }, { store, ...overrides });
+  const applied = apply(state, { lost: 0 });
+  assert.deepEqual([applied.state.prefs.scene, applied.state.prefs.speed], ['off', 'slow']);
+  const again = applied.of('events.schedule').find(item => item.key === 'prefs');
+  assert.ok(again, 'a pick whose callback is lost must be applied later');
+  assert.deepEqual(apply(applied.state, again.data).of('events.schedule'), [], 'an applied pick needs no more timers');
+  let data = { lost: 0 }, tries = 0;
+  for (; data && tries < 9; tries++) data = apply(state, data).of('events.schedule').find(item => item.key === 'prefs')?.data;
+  assert.equal(tries, 4);
 });
 
 test('a chosen scene still starts when the callback for its wake is lost', () => {

@@ -132,7 +132,19 @@ export default function activate(api: ModAPI) {
     const value = { ...prefs, library: (prefs.library ?? []).map(file => sceneKeys.get(file.id)!) };
     const saved = api.host.call('store.put', { key: 'prefs', value: value, expected_revision: prefsRevision, scope: 'user' });
     prefsRevision = saved.revision;
-    applyPrefs(prefs, { switched: reveal(prefs), ...patch });
+    settle(prefs, patch.switched === null);
+  };
+  let settling = false;
+  const settle = (prefs: Prefs, cut = false) => {
+    if (settling) return;
+    settling = api.host.tryCall('events.schedule', { key: 'prefs', data: { cut, lost: 0 }, delay_ms: 16 }).ok;
+    if (!settling) applyPrefs(prefs, { switched: cut ? null : reveal(prefs) });
+  };
+  const applySaved = ({ cut, lost }: { cut: boolean; lost: number }) => {
+    const prefs = load(api.host.call('store.get', { key: 'prefs', scope: 'user' }));
+    if (JSON.stringify(read().prefs) === JSON.stringify(prefs)) return;
+    if (lost < LOST_FRAMES) api.host.tryCall('events.schedule', { key: 'prefs', data: { cut, lost: lost + 1 }, delay_ms: HIDDEN_MS << lost });
+    applyPrefs(prefs, { switched: cut ? null : reveal(prefs) });
   };
   const schedule = (tick: Tick, delay: number) => {
     const s = read();
@@ -202,7 +214,9 @@ export default function activate(api: ModAPI) {
   });
 
   api.on('timer', ({ key, data }) => {
-    if (key !== 'frame' || !data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (key === 'prefs') applySaved({ cut: data.cut === true, lost: Number(data.lost) || 0 });
+    if (key !== 'frame') return;
     const tick = data as Tick;
     const s = read();
     if (tick.run < s.run || !s.prefs) return;
@@ -380,9 +394,7 @@ export default function activate(api: ModAPI) {
     if (changed) restart(false, true);
   };
   const showListing = (prefs: Prefs, notice: string | null) => {
-    if (JSON.stringify(read().prefs) !== JSON.stringify(prefs)) {
-      applyPrefs(prefs, { switched: reveal(prefs) });
-    }
+    if (JSON.stringify(read().prefs) !== JSON.stringify(prefs)) settle(prefs);
     return show(listing(prefs, notice));
   };
   const choose = (prefs: Prefs, id: string) => {
