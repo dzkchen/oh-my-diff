@@ -23,6 +23,7 @@ use windows_sys::Win32::Foundation::GENERIC_WRITE;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
 use windows_sys::Win32::Storage::FileSystem::CreateFileW;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
@@ -113,8 +114,12 @@ impl Pipe {
         })
     }
 
-    /// Runs one read or write to its end, or until the program ends.
-    fn transfer(&self, start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> BOOL) -> io::Result<usize> {
+    /// Runs one read or write to its end, or until the program ends or `going` says no.
+    fn transfer(
+        &self,
+        going: Option<&dyn Fn() -> bool>,
+        start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> BOOL,
+    ) -> io::Result<usize> {
         let file = self.file.as_raw_handle();
         let mut state = OVERLAPPED {
             hEvent: self.ready.as_raw_handle(),
@@ -129,7 +134,12 @@ impl Pipe {
                     return Err(error);
                 }
                 let either = [state.hEvent, self.program.as_raw_handle()];
-                if WaitForMultipleObjects(2, either.as_ptr(), 0, INFINITE) != WAIT_OBJECT_0 {
+                let pause = if going.is_some() { 10 } else { INFINITE };
+                let mut waited = WAIT_TIMEOUT;
+                while waited == WAIT_TIMEOUT && going.is_none_or(|going| going()) {
+                    waited = WaitForMultipleObjects(2, either.as_ptr(), 0, pause);
+                }
+                if waited != WAIT_OBJECT_0 {
                     CancelIoEx(file, &state);
                 }
             }
@@ -163,7 +173,7 @@ impl Read for Pipe {
         let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
         loop {
             // SAFETY: the buffer holds `length` bytes.
-            let read = self.transfer(|file, state| unsafe {
+            let read = self.transfer(None, |file, state| unsafe {
                 ReadFile(file, buffer.as_mut_ptr(), length, null_mut(), state)
             });
             match read {
@@ -179,15 +189,34 @@ impl Read for Pipe {
     }
 }
 
-impl Write for Pipe {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+/// Writes all of `bytes`, or fails with `TimedOut` once the reader is behind and `going` says no.
+pub(crate) fn write_while(
+    pipe: &mut Pipe,
+    mut bytes: &[u8],
+    going: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let count = pipe.send(bytes, Some(going)).map_err(|error| {
+            if error.kind() == io::ErrorKind::BrokenPipe && !going() {
+                io::ErrorKind::TimedOut.into()
+            } else {
+                error
+            }
+        })?;
+        bytes = &bytes[count..];
+    }
+    Ok(())
+}
+
+impl Pipe {
+    fn send(&self, bytes: &[u8], going: Option<&dyn Fn() -> bool>) -> io::Result<usize> {
         // SAFETY: the handle is open.
         if unsafe { WaitForSingleObject(self.program.as_raw_handle(), 0) } == WAIT_OBJECT_0 {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
         // SAFETY: `bytes` holds `length` bytes.
-        self.transfer(|file, state| unsafe {
+        self.transfer(going, |file, state| unsafe {
             WriteFile(file, bytes.as_ptr(), length, null_mut(), state)
         })
         .map_err(|error| {
@@ -197,6 +226,12 @@ impl Write for Pipe {
                 error
             }
         })
+    }
+}
+
+impl Write for Pipe {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.send(bytes, None)
     }
 
     fn flush(&mut self) -> io::Result<()> {

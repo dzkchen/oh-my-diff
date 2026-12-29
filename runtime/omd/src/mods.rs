@@ -996,12 +996,21 @@ fn timed_out(error: &str) -> bool {
     error.starts_with("callback_timeout")
 }
 
-/// Whether a callback failed because its time ran out: at the host, in the runner, or waiting for an earlier callback.
-pub fn ran_out_of_time(error: &str) -> bool {
-    let error = error.trim_start_matches("Error: ");
-    timed_out(error)
-        || error.starts_with("callback_execution_budget")
-        || error.contains("Script execution timed out after ")
+/// Whether a callback may succeed later: it never started, its time ran out, its store was busy or the mods reloaded.
+fn passes(error: &std::io::Error) -> bool {
+    let text = error.to_string();
+    let text = text.trim_start_matches("Error: ");
+    process::never_started(error)
+        || timed_out(text)
+        || text.contains("Script execution timed out after ")
+        || [
+            "callback_execution_budget",
+            "state_conflict",
+            "store_busy",
+            "stale_mod_generation",
+        ]
+        .iter()
+        .any(|reason| text.starts_with(reason))
 }
 
 /// The most runner calls `concurrently` runs at once.
@@ -4272,7 +4281,7 @@ fn invoke_with_options(
         None,
     );
     if let Some(retries) = retries {
-        retries.set(scope.retries.get());
+        retries.set(scope.retries.get() && result.as_ref().is_err_and(passes));
     }
     result
 }
@@ -4387,7 +4396,7 @@ pub struct ModInvokeOptions<'a> {
     pub active: &'a dyn Fn() -> bool,
     pub host: ModHostCallback<'a>,
     pub progress: Option<&'a mut dyn FnMut(String)>,
-    /// True while the caller runs a timer callback again if its time runs out; any host call but a read clears it.
+    /// Whether the caller would run a timer callback again; afterwards, whether it should: the failure can pass and the callback made no host call but reads.
     pub retries: Option<&'a Cell<bool>>,
 }
 
@@ -6384,7 +6393,7 @@ impl ModHost {
                 .any(|transient| message.trim_start_matches("Error: ").starts_with(transient))
                     && !matches!(event, "service" | "component")
                     && !rethrown
-                    && !(retried && ran_out_of_time(&message))
+                    && !(retried && passes(&error))
                 {
                     current.fault(message);
                 }

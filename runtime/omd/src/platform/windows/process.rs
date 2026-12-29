@@ -67,6 +67,7 @@ pub(crate) use container::spawn_runner;
 use pipe::Direction;
 pub use pipe::Pipe;
 use pipe::pipe;
+pub(crate) use pipe::write_while;
 
 const KILLED: u32 = 1;
 const KILL_WAIT_MS: u32 = 10_000;

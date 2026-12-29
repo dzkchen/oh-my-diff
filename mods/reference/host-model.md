@@ -220,7 +220,7 @@ These failures don't count:
   `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
 - an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back;
-- a timer callback that ran out of time, if the host delivers its tick again.
+- a timer callback whose tick the host [delivers again](events-and-lifecycle.md#timers-timers_v1).
 
 The count is kept in process memory and is not persisted, so each `omd-mod command` starts at 0 and `omd-mod status`
 shows `faults: 0` afterwards.

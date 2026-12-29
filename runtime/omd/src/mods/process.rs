@@ -8,13 +8,13 @@ use crate::platform::Pipe;
 use crate::platform::footprint;
 use crate::platform::spawn_runner;
 use crate::platform::terminate;
+use crate::platform::write_while;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Condvar;
 use std::sync::Mutex;
@@ -189,6 +189,11 @@ fn reap() {
     });
 }
 
+#[cfg(test)]
+thread_local! {
+    static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn spawn() -> Result<Child> {
     let runner = runner_path()?;
     let child = spawn_runner(&runner)?;
@@ -197,6 +202,10 @@ fn spawn() -> Result<Child> {
 }
 
 fn runner(event: &Value) -> Result<Child> {
+    #[cfg(test)]
+    if REFUSED.get() {
+        return Err(failure("refused for a test"));
+    }
     let (warm, wanted, missing) = {
         let mut spares = SPARES.lock().map_err(|_| failure("mod_runner_poisoned"))?;
         let busy = spares.1.is_some_and(|last| last.elapsed() < IDLE_AFTER);
@@ -372,6 +381,29 @@ fn lines(
     (lines, reader)
 }
 
+#[derive(Debug)]
+struct NeverStarted(std::io::Error);
+
+impl std::fmt::Display for NeverStarted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl std::error::Error for NeverStarted {}
+
+/// Marks a failure from before any mod code could run.
+fn unstarted(error: std::io::Error) -> std::io::Error {
+    if error.to_string().starts_with("callback_cancelled") {
+        return error;
+    }
+    std::io::Error::new(error.kind(), NeverStarted(error))
+}
+
+pub(super) fn never_started(error: &std::io::Error) -> bool {
+    matches!(error.get_ref(), Some(inner) if inner.is::<NeverStarted>())
+}
+
 /// How long a fresh runner may take to report ready; its callback budget starts then.
 const RUNNER_START: Duration = Duration::from_secs(10);
 
@@ -385,7 +417,7 @@ fn converse(
     budget: Duration,
     active: &dyn Fn() -> bool,
     host: &mut dyn FnMut(Value) -> Result<Value>,
-) -> (Result<Option<Value>>, Instant) {
+) -> (Result<Option<Value>>, Instant, bool) {
     let _in_flight = InFlight::enter();
     let budgeted = || Instant::now() + budget + Duration::from_millis(250);
     let mut deadline = if fresh {
@@ -393,8 +425,18 @@ fn converse(
     } else {
         budgeted()
     };
-    if let Err(error) = stdin.write_all(bytes) {
-        return (Err(error), deadline);
+    let send = |stdin: &mut Pipe, bytes: &[u8], deadline: Instant| {
+        write_while(stdin, bytes, &|| active() && Instant::now() < deadline).map_err(|error| {
+            match error.kind() {
+                std::io::ErrorKind::TimedOut if active() => failure("callback_timeout"),
+                std::io::ErrorKind::TimedOut => failure("callback_cancelled"),
+                _ => error,
+            }
+        })
+    };
+    let mut ready = !fresh;
+    if let Err(error) = send(stdin, bytes, deadline) {
+        return (Err(error), deadline, ready);
     }
     let output = loop {
         if !active() {
@@ -412,6 +454,7 @@ fn converse(
         let frame = match serde_json::from_slice::<Value>(&line) {
             Ok(frame) if frame.get("call").is_some() || frame.get("call_batch").is_some() => frame,
             Ok(frame) if frame == serde_json::json!({"ready": true}) => {
+                ready = true;
                 deadline = budgeted();
                 continue;
             }
@@ -432,11 +475,11 @@ fn converse(
         deadline += started.elapsed();
         let mut receipt = receipt.to_string().into_bytes();
         receipt.push(b'\n');
-        if let Err(error) = stdin.write_all(&receipt) {
+        if let Err(error) = send(stdin, &receipt, deadline) {
             break Err(error);
         }
     };
-    (output, deadline)
+    (output, deadline, ready)
 }
 
 struct Warm {
@@ -847,7 +890,7 @@ where
     if let Some(dead) = reused.take_if(|warm| exited(&mut warm.child)) {
         if dead.session {
             dead.halt();
-            return Err(failure("session_activation_lost"));
+            return Err(unstarted(failure("session_activation_lost")));
         }
         let stateful = dead.serve || dead.pinned.is_some();
         if dead.halt().1 && stateful {
@@ -905,7 +948,7 @@ where
                     if let (Some(owner), Ok(mut mounted)) = (&pinned, MOUNTED.lock()) {
                         mounted.remove(&(owner.clone(), key.to_owned()));
                     }
-                    return Err(error);
+                    return Err(unstarted(error));
                 }
             };
             warm.session = request["session_activation"] == true;
@@ -916,7 +959,7 @@ where
         }
     };
     warm.kept = kept;
-    let (output, _) = converse(
+    let (output, _, ready) = converse(
         &mut warm.stdin,
         &warm.output.lines,
         &bytes,
@@ -947,7 +990,8 @@ where
         Ok(None) => None,
         Err(error) => Some(error),
     };
-    Err(warm.fail(error))
+    let error = warm.fail(error);
+    Err(if ready { error } else { unstarted(error) })
 }
 
 /// Packages in one host that take non-render callbacks and that render.
@@ -1083,7 +1127,7 @@ where
     let cache = cache.and_then(|root| CodeCache::open(root, request));
     let bytes = offer(cache.as_ref(), request_line(request)?);
     let (mut child, mut stdin, pipes) = start_runner(&request["event"])?;
-    let (output, deadline) = converse(
+    let (output, deadline, _) = converse(
         &mut stdin,
         &pipes.lines,
         &bytes,

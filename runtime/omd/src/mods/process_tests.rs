@@ -784,3 +784,120 @@ fn grow_role() {
         drop(grown);
     }
 }
+
+#[test]
+fn a_program_that_stops_reading_ends_the_callback_in_time() {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new(
+        std::path::Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/PING.EXE"),
+    );
+    #[cfg(windows)]
+    command.args(["-n", "60", "127.0.0.1"]);
+    #[cfg(unix)]
+    let mut command = std::process::Command::new("/bin/sleep");
+    #[cfg(unix)]
+    command.arg("60");
+    let budget = Duration::from_millis(300);
+    for (frame, stopped, expected) in [
+        (None, false, "callback_timeout"),
+        (None, true, "callback_cancelled"),
+        (Some(json!({"call": {}})), false, "callback_timeout"),
+    ] {
+        let mut child = crate::platform::spawn_child(&command, true, false).unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let (answered, lines) = std::sync::mpsc::channel();
+        let request = match &frame {
+            Some(frame) => {
+                answered.send(frame.to_string().into_bytes()).unwrap();
+                Vec::new()
+            }
+            None => vec![b' '; 1 << 20],
+        };
+        let (sent, received) = std::sync::mpsc::channel();
+        let talk = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let output = super::converse(
+                &mut stdin,
+                &lines,
+                &request,
+                None,
+                false,
+                budget,
+                &|| !stopped || started.elapsed() < Duration::from_millis(50),
+                &mut |_| Ok(json!("x".repeat(1 << 20))),
+            );
+            sent.send(output.0.unwrap_err().to_string())
+        });
+        let result = received.recv_timeout(Duration::from_secs(10));
+        child.kill();
+        let _ = child.wait();
+        let _ = talk.join();
+        drop(answered);
+        assert_eq!(result.as_deref(), Ok(expected), "{frame:?}");
+    }
+}
+
+#[test]
+fn a_timer_that_never_reached_its_mod_is_due_again_and_is_no_fault() {
+    use crate::ModHost;
+    use crate::ModOpenOptions;
+    use crate::ModStore;
+
+    let _pools = exclusive_pools();
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
+    let store = ModStore::create(root.join("store")).unwrap();
+    let path = root.join("ticker");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(
+        path.join("mod.json"),
+        json!({"schema":1,"id":"ticker","version":"1.0.0","api":crate::MOD_API_VERSION,"state_version":1,"capabilities":["events"]}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        path.join("index.ts"),
+        "export default api => api.on('timer', () => {});",
+    )
+    .unwrap();
+    let inspected = ModStore::inspect_package(&path).unwrap();
+    store
+        .trust(
+            path.clone(),
+            inspected["sha256"].as_str().unwrap(),
+            vec!["events".into()],
+            "user",
+        )
+        .unwrap();
+    store.enable(&path, true).unwrap();
+    let host = std::sync::Mutex::new(
+        ModHost::open(root.join("store"), ModOpenOptions::default()).unwrap(),
+    );
+    let generation = host.lock().unwrap().generation;
+    let fire = || {
+        let retries = std::cell::Cell::new(true);
+        let result = crate::invoke_shared(
+            &host,
+            "ticker",
+            generation,
+            "timer",
+            "",
+            json!({"key": "tick"}),
+            crate::ModInvokeOptions {
+                retries: Some(&retries),
+                ..crate::ModInvokeOptions::default()
+            },
+        );
+        (result, retries.get())
+    };
+    for _ in 0..5 {
+        super::stop_runners();
+        super::REFUSED.set(true);
+        let (result, due) = fire();
+        super::REFUSED.set(false);
+        assert_eq!(result.unwrap_err().to_string(), "refused for a test");
+        assert!(due);
+    }
+    let (result, due) = fire();
+    result.expect("ticks the mod never saw must not turn it off");
+    assert!(!due);
+}

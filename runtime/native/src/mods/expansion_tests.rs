@@ -5927,7 +5927,7 @@ async fn a_timer_whose_callback_timed_out_fires_again_unless_it_acted_or_was_can
     let mut again = 0;
     while waiting("lost") {
         assert!(again < 3, "the tick must reach the mod once it can run");
-        let next = delivery::next_pending(&core.expansion, std::time::Instant::now());
+        let next = delivery::next_repeated(&core.expansion, std::time::Instant::now());
         match next {
             Some(next) => {
                 again += 1;
@@ -5949,6 +5949,111 @@ async fn a_timer_whose_callback_timed_out_fires_again_unless_it_acted_or_was_can
         json!("lost"),
         "ticks the host delivers again must not turn the mod off"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_timer_whose_store_was_busy_fires_again() {
+    let Some(fixture) = fixture(&[Package {
+        id: "observer",
+        capabilities: &["events", "store", "commands"],
+        manifest: Value::Null,
+        source: "export default function(api) { api.on('timer', ({ key }) => { api.state.set(key); }); api.command('seen', () => api.state.get()); }\n",
+    }]) else {
+        return;
+    };
+    let core = &fixture.core;
+    core.expansion.core.set(Arc::downgrade(core)).unwrap();
+    let busy = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(fixture.lead.host.root.join("store.lock"))
+        .unwrap();
+    busy.lock().unwrap();
+    let grants = core.runtime.lock().unwrap().grants("observer").unwrap();
+    let source = grants.source_sha256.clone();
+    delivery::schedule(
+        core,
+        &fixture.lead,
+        &Caller {
+            source: &source,
+            ..caller(core, "observer")
+        },
+        json!({"key": "busy", "delay_ms": 16}),
+    )
+    .unwrap();
+    delivery::ensure_delivery(core);
+    let _thread = codex_omd::StateThread::enter(Some(fixture.lead.thread.to_string()));
+    tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
+    drop(busy);
+    let seen = async {
+        while command(core, "observer", "seen") != json!("busy") {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), seen)
+        .await
+        .expect("the tick must reach the mod once its store is free");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_timer_does_not_hold_up_other_mods() {
+    let package = |id, source| Package {
+        id,
+        capabilities: &["events", "store", "commands"],
+        manifest: Value::Null,
+        source,
+    };
+    let Some(fixture) = fixture(&[
+        package(
+            "slow",
+            "export default function(api) { api.on('timer', () => { for (;;); }); api.command('seen', () => 1); }\n",
+        ),
+        package(
+            "quick",
+            "export default function(api) { api.on('timer', () => { api.state.set(Date.now()); }); api.command('seen', () => api.state.get()); }\n",
+        ),
+    ]) else {
+        return;
+    };
+    let core = &fixture.core;
+    core.expansion.core.set(Arc::downgrade(core)).unwrap();
+    let _thread = codex_omd::StateThread::enter(Some(fixture.lead.thread.to_string()));
+    for owner in ["slow", "quick"] {
+        command(core, owner, "seen");
+    }
+    for (owner, attempt) in [("slow", 1), ("quick", 0)] {
+        let grants = core.runtime.lock().unwrap().grants(owner).unwrap();
+        let source = grants.source_sha256.clone();
+        core.expansion.timers.lock().unwrap().insert(
+            (
+                fixture.lead.thread.to_string(),
+                owner.to_owned(),
+                "tick".to_owned(),
+            ),
+            (source.clone(), 1, tokio::spawn(async {})),
+        );
+        delivery::push(
+            &core.expansion,
+            delivery::Pending::Timer {
+                thread: fixture.lead.thread,
+                owner: owner.into(),
+                key: "tick".into(),
+                source,
+                incarnation: 1,
+                data: None,
+                attempt,
+            },
+        );
+    }
+    let started = codex_omd::peers::now_ms();
+    delivery::ensure_delivery(core);
+    let mut seen = Value::Null;
+    while seen.is_null() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        seen = command(core, "quick", "seen");
+    }
+    let waited = seen.as_u64().unwrap() - started;
+    assert!(waited < 900, "the other mod waited {waited} ms");
 }
 
 #[tokio::test(flavor = "multi_thread")]

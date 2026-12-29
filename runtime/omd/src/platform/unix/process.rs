@@ -370,6 +370,45 @@ pub fn launch_refused(_code: Option<i32>, _stderr: &str) -> Option<String> {
     None
 }
 
+/// Writes all of `bytes`, or fails with `TimedOut` once the reader is behind and `going` says no.
+pub(crate) fn write_while(
+    pipe: &mut Pipe,
+    mut bytes: &[u8],
+    going: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    use rustix::event::PollFd;
+    use rustix::event::PollFlags;
+    use rustix::event::Timespec;
+    use rustix::fs::OFlags;
+    let flags = rustix::fs::fcntl_getfl(&*pipe)?;
+    if !flags.contains(OFlags::NONBLOCK) {
+        rustix::fs::fcntl_setfl(&*pipe, flags | OFlags::NONBLOCK)?;
+    }
+    let pause = Timespec {
+        tv_sec: 0,
+        tv_nsec: 10_000_000,
+    };
+    while !bytes.is_empty() {
+        match io::Write::write(pipe, bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(count) => bytes = &bytes[count..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if !going() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                match rustix::event::poll(&mut [PollFd::new(&*pipe, PollFlags::OUT)], Some(&pause))
+                {
+                    Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 /// Ends reads that wait on a pipe some other process still holds open.
 pub(crate) struct Interrupt {
     pub(crate) shutdown: UnixStream,

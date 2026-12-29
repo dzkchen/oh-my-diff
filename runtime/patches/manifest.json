@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "d33095048c3eafcea550fb73a1af3950afa1a763f8de763b7705b6f786670023"
+    "sha256": "71c6678b49f468fbbe3f2e5a704e2b7dbd94af81f2e022a94d887d480aa75d4d"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1423,7 +1423,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion.rs": {
       "before": null,
-      "after": "9a00c099d50692352bd7562c3b7dff507e2ef7c2997866f059dd3db1aae49db7"
+      "after": "241682041588989b5c31f6241fb92d02a8ce96f707f6762895b254d6af1ac15b"
     },
     "codex-rs/ext/omd/src/mods/expansion/activity.rs": {
       "before": null,
@@ -1435,7 +1435,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion/delivery.rs": {
       "before": null,
-      "after": "40ae25b1054d075374742cd419fd423eb8de8954a8afb6812046dfacbf624454"
+      "after": "545069f0794d3d5be36386871873d3d7f08bed9759b5f6299b867417b97972b9"
     },
     "codex-rs/ext/omd/src/mods/expansion/tool_batch.rs": {
       "before": null,
@@ -1451,7 +1451,7 @@
     },
     "codex-rs/ext/omd/src/mods/expansion_tests.rs": {
       "before": null,
-      "after": "14ed8f2c3d8e7a7b00c8f7ea2cf656cfcea76d3c49ca69e90a0237e4ea88284b"
+      "after": "7ae694988cddec9723dccf37f0208b690501800d5fe19df8671456aa8c460882"
     },
     "codex-rs/ext/omd/src/mods/intercept.rs": {
       "before": null,
@@ -1467,7 +1467,7 @@
     },
     "codex-rs/ext/omd/src/mods/mentions.rs": {
       "before": null,
-      "after": "0a6f0a9b86786da0b1b011a73050be7cdaa3c242919fa4926d49ad4cdaf6d7ff"
+      "after": "43164bfaba20d58adc451d29669d72f9a3f440ee366e7b236a64131f219c3188"
     },
     "codex-rs/ext/omd/src/mods/operations.rs": {
       "before": null,
@@ -1875,7 +1875,7 @@
     },
     "codex-rs/omd/src/lib.rs": {
       "before": null,
-      "after": "e3afb9fb1d6a2327fcb2bede3fa090161038478840ed55ff9d9a8e2e1624fd50"
+      "after": "62ff0ab756a337cc74cf3d06691600d98554d203fcd5f5dfc0f70ee31d5da203"
     },
     "codex-rs/omd/src/mod_limits.rs": {
       "before": null,
@@ -1895,7 +1895,7 @@
     },
     "codex-rs/omd/src/mods.rs": {
       "before": null,
-      "after": "0fb8eab143cbea72a39ecab1fd114bc503ad0d37ad83c01874a11fbdfea26ee3"
+      "after": "06566187eb109835c35ce011219cd80c3de4e609d26cb14f537fba4dd2201648"
     },
     "codex-rs/omd/src/mods/author.rs": {
       "before": null,
@@ -1943,11 +1943,11 @@
     },
     "codex-rs/omd/src/mods/process.rs": {
       "before": null,
-      "after": "e9b054e37481ab757acaa18dbd1179e8c630951e742a8fa383946d60acf460b2"
+      "after": "cafd0359514516c44249288eb5584352749e909a6b65e973ff354d79f09a4367"
     },
     "codex-rs/omd/src/mods/process_tests.rs": {
       "before": null,
-      "after": "32d5d3ebe5d7e547fb6cb9d716bebbab297342262f2523c795aa66c5776e05f3"
+      "after": "e549df707d25751a2195b2c0288ac3effbfa3b01208535601a3b9730b18ec708"
     },
     "codex-rs/omd/src/mods/reload_tests.rs": {
       "before": null,
@@ -2011,7 +2011,7 @@
     },
     "codex-rs/omd/src/platform/unix/process.rs": {
       "before": null,
-      "after": "9b5004e7a40b4a3a05a02b374852112081dec88a11cab93e02d66f25bf6f0231"
+      "after": "c1331cb20df9dac232bd3cbbcf5dc45f381708d956b9c6bfe3cf34f90d5fee3b"
     },
     "codex-rs/omd/src/platform/windows.rs": {
       "before": null,
@@ -2043,7 +2043,7 @@
     },
     "codex-rs/omd/src/platform/windows/process.rs": {
       "before": null,
-      "after": "08493c64ed64e5f6fe5f716934170cb17187f1e91e1e483cda01a6045fcb3ab9"
+      "after": "11fc1f33b7fd487e43fa9ba06592b75358e7461d0095b2b531b7bd104f929d42"
     },
     "codex-rs/omd/src/platform/windows/process/container.rs": {
       "before": null,
@@ -2051,7 +2051,7 @@
     },
     "codex-rs/omd/src/platform/windows/process/pipe.rs": {
       "before": null,
-      "after": "0dbfc43c5b5457458ee83970546c99eb89e20a3fc9f43c44f73514ea3c16dbc2"
+      "after": "4c65d6013dae31d77651d0badaf47124978f4055fef32e5cffa7fb9b4dbd7f7b"
     },
     "codex-rs/omd/src/platform/windows/process/tests.rs": {
       "before": null,

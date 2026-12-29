@@ -110,12 +110,14 @@ pub(super) struct State {
     bus_cursor: Mutex<String>,
     subscriptions: Mutex<Vec<(String, codex_omd::ModSubscriptions)>>,
     wake: Arc<tokio::sync::Notify>,
+    /// Wakes the task that repeats timers, so a slow repeat holds up no other mod.
+    repeat: Arc<tokio::sync::Notify>,
     delivery: Mutex<Option<Delivery>>,
     pending: Mutex<std::collections::VecDeque<delivery::Pending>>,
     dropped: AtomicU64,
     timers: Mutex<Timers>,
     timer_sequence: AtomicU64,
-    /// Timers in delivery whose callback has only read so far, so it can run again if its time runs out.
+    /// Timers in delivery that can still be delivered again: their callback only read, and wasn't cancelled.
     timer_claims: Mutex<BTreeSet<(String, String, String)>>,
     timer_deliveries: Mutex<std::collections::HashMap<(ThreadId, String), std::time::Instant>>,
     core: std::sync::OnceLock<std::sync::Weak<Core>>,
@@ -153,6 +155,7 @@ impl Drop for BusScope {
 
 struct Delivery {
     task: tokio::task::JoinHandle<()>,
+    repeats: tokio::task::JoinHandle<()>,
     _wake: codex_omd::client_surface::Registration,
     _activity: codex_omd::turn_activity::ReaderRegistration,
 }
@@ -160,6 +163,7 @@ struct Delivery {
 impl Drop for Delivery {
     fn drop(&mut self) {
         self.task.abort();
+        self.repeats.abort();
     }
 }
 

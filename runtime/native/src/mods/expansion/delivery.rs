@@ -38,8 +38,19 @@ pub(in crate::mods) enum Pending {
     },
 }
 
+impl Pending {
+    fn repeated(&self) -> bool {
+        matches!(self, Self::Timer { attempt, .. } if *attempt > 0)
+    }
+}
+
 pub(super) fn push(state: &State, pending: Pending) -> bool {
     let mut admitted = false;
+    let wake = if pending.repeated() {
+        &state.repeat
+    } else {
+        &state.wake
+    };
     if let Ok(mut queue) = state.pending.lock() {
         if let Pending::Timer {
             thread, owner, key, ..
@@ -108,7 +119,7 @@ pub(super) fn push(state: &State, pending: Pending) -> bool {
             state.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
-    state.wake.notify_one();
+    wake.notify_one();
     admitted
 }
 
@@ -235,8 +246,26 @@ pub(super) fn ensure_delivery(core: &Arc<Core>) {
             }
         }
     });
+    let repeat = core.expansion.repeat.clone();
+    let weak = Arc::downgrade(core);
+    let repeats = tokio::spawn(async move {
+        loop {
+            repeat.notified().await;
+            let Some(core) = weak.upgrade() else {
+                return;
+            };
+            while let Some(next) = next_repeated(&core.expansion, std::time::Instant::now()) {
+                deliver_pending(&core, None, next).await;
+            }
+            if waiting(&core.expansion, true) {
+                tokio::time::sleep(std::time::Duration::from_millis(TIMER_FLOOR_MS)).await;
+                core.expansion.repeat.notify_one();
+            }
+        }
+    });
     *delivery = Some(Delivery {
         task,
+        repeats,
         _wake: registration,
         _activity: activity,
     });
@@ -289,18 +318,29 @@ pub(super) async fn deliver(core: &Arc<Core>) -> bool {
             invoke_one(core, &lead, id, "channel", payload).await;
         }
     }
-    budget == 0
-        || core
-            .expansion
-            .pending
-            .lock()
-            .is_ok_and(|queue| !queue.is_empty())
+    budget == 0 || waiting(&core.expansion, false)
+}
+
+fn waiting(state: &State, repeated: bool) -> bool {
+    state
+        .pending
+        .lock()
+        .is_ok_and(|queue| queue.iter().any(|item| item.repeated() == repeated))
 }
 
 pub(super) fn next_pending(state: &State, now: std::time::Instant) -> Option<Pending> {
+    next(state, now, false)
+}
+
+pub(super) fn next_repeated(state: &State, now: std::time::Instant) -> Option<Pending> {
+    next(state, now, true)
+}
+
+fn next(state: &State, now: std::time::Instant, repeated: bool) -> Option<Pending> {
     let mut rates = state.timer_deliveries.lock().ok()?;
     let mut queue = state.pending.lock().ok()?;
     let index = queue.iter().position(|item| match item {
+        item if item.repeated() != repeated => false,
         Pending::Timer { thread, owner, .. } => {
             rates.get(&(*thread, owner.clone())).is_none_or(|last| {
                 now.duration_since(*last) >= std::time::Duration::from_millis(TIMER_FLOOR_MS)
@@ -336,7 +376,7 @@ fn next_channel_event(
     None
 }
 
-/// How often a timer is put back when its callback ran out of time before the mod could act, with doubling pauses.
+/// How often a timer is put back when its callback failed for a passing reason before the mod could act, with doubling pauses.
 const TIMER_RETRIES: u32 = 8;
 const TIMER_RETRY_MAX_MS: u64 = 60_000;
 
@@ -421,7 +461,7 @@ pub(super) async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, ne
             if let Some(data) = &data {
                 payload["data"] = data.clone();
             }
-            let result = invoke_one_guarded(
+            let failed = invoke_one_guarded(
                 core,
                 &lead,
                 owner.clone(),
@@ -434,18 +474,18 @@ pub(super) async fn deliver_pending(core: &Arc<Core>, current: Option<&Lead>, ne
                     attempt < TIMER_RETRIES,
                 )),
             )
-            .await;
-            let lost = matches!(&result, Some(Err(error)) if codex_omd::ran_out_of_time(error));
+            .await
+            .is_some_and(|result| result.is_err());
             let slot = (thread.to_string(), owner, key);
             let Ok(mut timers) = core.expansion.timers.lock() else {
                 return;
             };
-            let unseen = core
+            let due = core
                 .expansion
                 .timer_claims
                 .lock()
                 .is_ok_and(|mut claims| claims.remove(&slot));
-            if lost && unseen && !timers.contains_key(&slot) {
+            if failed && due && !timers.contains_key(&slot) {
                 let delay_ms = (1_000 << attempt).min(TIMER_RETRY_MAX_MS);
                 arm(
                     core,

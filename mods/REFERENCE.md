@@ -347,7 +347,7 @@ These failures don't count:
   `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
 - an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back;
-- a timer callback that ran out of time, if the host delivers its tick again.
+- a timer callback whose tick the host [delivers again](#timers-timers_v1).
 
 The count is kept in process memory and is not persisted, so each `omd-mod command` starts at 0 and `omd-mod status`
 shows `faults: 0` afterwards.
@@ -4986,10 +4986,13 @@ rows; a mod can show its latest asynchronous result through an `above_composer` 
   a component module's frame clock instead.
 - Pending ticks with the same key coalesce. While one mod's timer waits for its callback budget, other mods' timers
   still fire.
-- If the callback runs out of time, for example on an overloaded computer, the host delivers the same tick again after
-  1 s, then after doubling pauses of up to 60 s, at most 8 times. Scheduling the key again replaces that tick and
-  `events.cancel` stops it. A callback that already made a host call other than a read isn't repeated.
-  Only the last try counts toward the [fault limit](#fault-limit).
+- If the callback fails for a reason that can pass, the host delivers the same tick again after 1 s, then after
+  doubling pauses of up to 60 s, at most 8 times. Those reasons are that the mod's process couldn't start, the
+  callback ran out of time, the mod's store was busy or its state changed meanwhile, or the mods reloaded.
+  - Scheduling the key again replaces that tick and `events.cancel` stops it.
+  - A callback that already made a host call other than a read isn't repeated.
+  - Only the last try counts toward the [fault limit](#fault-limit).
+  - Repeats run apart from other deliveries, so they don't hold up other mods.
 - A timer never starts a turn by itself; only [`turns.queue`](reference/sessions-and-turns.md#turnsqueue) under an `autonomous`
   grant can.
 
