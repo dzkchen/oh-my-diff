@@ -77,12 +77,13 @@ class PullRequestChecks(unittest.TestCase):
             git(root, "clone", "-q", "--depth", "2", "--branch", "pr-merge", origin.as_uri(), str(checkout))
             event, output = root / "event.json", root / "output"
             event.write_text(ci.json.dumps({"action": "synchronize", "before": before,
-                                            "after": git(origin, "rev-parse", "feature")}))
-            for branch, selected in (("feature", "native=true\nmods=true\nrelease=false\nversion=\n"),
-                                     ("release/v1.2.3", "native=false\nmods=true\nrelease=true\nversion=1.2.3\n")):
+                                            "after": git(origin, "rev-parse", "feature"), "pull_request": {"head": {"repo": {"full_name": "o/r"}}}}))
+            ordinary = "native=true\nmods=true\nrelease=false\nversion=\n"
+            for repository, branch, selected in (("o/r", "feature", ordinary), ("upstream/r", "release/v1.2.3", ordinary),
+                                                 ("o/r", "release/v1.2.3", "native=false\nmods=true\nrelease=true\nversion=1.2.3\n")):
                 output.write_text("")
                 env = os.environ | {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
-                                    "GITHUB_OUTPUT": str(output), "GITHUB_HEAD_REF": branch}
+                                    "GITHUB_OUTPUT": str(output), "GITHUB_HEAD_REF": branch, "GITHUB_REPOSITORY": repository}
                 result = subprocess.run([sys.executable, script, "select"], cwd=checkout, env=env, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output.read_text(), selected)
@@ -92,7 +93,7 @@ class PullRequestChecks(unittest.TestCase):
             "runtime/patches/codex.patch", "runtime/omd/src/lib.rs", "runtime/omd/README.md", "upstream.lock.json",
             "scripts/build_provenance.py", ".github/scripts/build.py", ".github/workflows/pr.yml",
             "mods/api.d.ts", "mods/pnpm-lock.yaml", "mods/conformance/host.json", "mise.toml",
-            "build.py", "docker/Dockerfile", "new-build-input",
+            "build.py", "docker/Dockerfile", "new-build-input", "tests/test_linux_sandbox.py",
         ):
             with self.subTest(path=path):
                 self.assertTrue(needs_native(["README.md", path]))
@@ -206,6 +207,21 @@ class HostedJobs(unittest.TestCase):
             (Path(directory) / "logs").mkdir()
             result = ci.run_step(ci.Step("native", [sys.executable, "-c", f"print({chr(10).join(log)!r}); raise SystemExit(1)"]))
         self.assertEqual(result["tail"], [*log[:4], *log[-6:]])
+
+    def test_mods_whose_tests_fail_on_the_released_host_are_named_and_an_unpublished_release_ships_nothing(self):
+        for live, expected in ((True, "failing=omd_logo\npublished=true\n"), (False, "failing=\npublished=false\n")):
+            with self.subTest(live=live), TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                run = mock.Mock(side_effect=lambda argv, **_: mock.Mock(returncode=int("omd_logo" in argv[-1])))
+                with mock.patch.object(ci.mods_bundle, "candidates", return_value=("1.0.0", ["omd_logo", "omd_mods"])), \
+                        mock.patch.object(ci.mods_bundle, "git", side_effect=lambda *args: f"{args[1]}".replace("*", "a")), \
+                        mock.patch.object(ci, "published", return_value=live), \
+                        mock.patch.object(ci, "released_host", return_value=Path("/host")), \
+                        mock.patch.object(ci.subprocess, "run", run), \
+                        mock.patch.dict(ci.os.environ, {"GITHUB_OUTPUT": str(output)}), contextlib.redirect_stdout(io.StringIO()):
+                    ci.test_released_mods("x86_64-unknown-linux-musl")
+                self.assertEqual(output.read_text(), expected)
+                self.assertEqual(run.call_count, 2 * live)
 
     def test_linux_job_requires_the_namespace_layers_only_when_expected(self):
         weaker = "Landlock 6, seccomp; no user namespaces, so the weaker fallback layer"

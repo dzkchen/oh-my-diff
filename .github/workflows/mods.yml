@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mods
+  group: mods-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -58,6 +58,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       failing: ${{ steps.released.outputs.failing }}
+      published: ${{ steps.released.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -81,7 +82,7 @@ jobs:
 
   publish:
     needs: [check, test, released]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.released.outputs.published != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release

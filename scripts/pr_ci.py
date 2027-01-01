@@ -10,7 +10,7 @@ RELEASE_METADATA = ("release/changelog.json", "extensions/index.json", "runtime/
 
 def needs_native(paths):
     return any(
-        path.startswith(("runtime/omd/", "runtime/native/"))
+        path.startswith(("runtime/omd/", "runtime/native/")) or path == "tests/test_linux_sandbox.py"
         or not (path.endswith(".md") or path in RELEASE_METADATA
                 or path.startswith(("docs/", "mods/first-party/", "mods/examples/", "plugins/", "tests/")))
         for path in paths
@@ -68,7 +68,8 @@ def main():
     ]).decode().split("\0")
     paths = [path for path in paths if path]
     branch = os.environ.get("GITHUB_HEAD_REF", "")
-    release = branch.startswith("release/v")
+    head = (event.get("pull_request") or {}).get("head", {}).get("repo") or {}
+    release = branch.startswith("release/v") and head.get("full_name") == os.environ["GITHUB_REPOSITORY"]
     # On a release branch validate.yml covers the native jobs.
     selected = {"native": needs_native(paths) and not release, "mods": needs_mods(paths), "release": release}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

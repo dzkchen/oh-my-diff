@@ -92,6 +92,7 @@ jobs:
       SCCACHE_DIR: /Users/runner/omd/sccache
       SCCACHE_CACHE_SIZE: 1G
       SCCACHE_IDLE_TIMEOUT: '0'
+      OMD_NIGHTLY_ROOT: /Users/runner/omd/omd-nightly
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -185,8 +186,9 @@ jobs:
         with:
           name: pr-${{ github.job }}-logs
           path: |
-            ${{ env.OMD_WORK_ROOT }}/omd-nightly/report.md
-            ${{ env.OMD_WORK_ROOT }}/omd-nightly/logs/
+            ${{ env.OMD_NIGHTLY_ROOT }}/report.md
+            ${{ env.OMD_NIGHTLY_ROOT }}/logs/
+            ${{ env.OMD_WORK_ROOT }}/omd-bnightly/logs/
           retention-days: 7
 
   linux:
@@ -200,6 +202,7 @@ jobs:
       CARGO_BUILD_JOBS: '3'
       CARGO_PROFILE_TEST_DEBUG: '0'
       OMD_WORK_ROOT: /home/runner/omd
+      OMD_NIGHTLY_ROOT: /home/runner/omd/omd-nightly
     steps:
       - *checkout
       - name: Install build packages

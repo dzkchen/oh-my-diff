@@ -521,6 +521,10 @@ def test_released_mods(target, exclude=()):
     """Names the mods the next bundle would add or change whose own tests fail on the release it is for."""
     version, new = mods_bundle.candidates(exclude)
     failing = []
+    live = not new or published(f"https://github.com/{REPOSITORY}/releases/download/v{version}/{release_artifacts.manifest_name(target)}")
+    if not live:
+        print(f"::warning::OMD {version} is tagged but not published, so no mods ship; run the Mods workflow once it is live")
+        new = []
     with tempfile.TemporaryDirectory(prefix="omd-released-host-", dir=support.scratch_root()) as temporary:
         base = Path(temporary).resolve()
         host = released_host(version, target, base) if new else None
@@ -537,7 +541,7 @@ def test_released_mods(target, exclude=()):
     print(f"Need a newer host than OMD {version}: {', '.join(failing) or 'none'}")
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a") as written:
-            written.write(f"failing={' '.join(failing)}\n")
+            written.write(f"failing={' '.join(failing)}\npublished={str(live).lower()}\n")
 
 
 def publish_mods(directory, dry_run=False):

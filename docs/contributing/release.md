@@ -143,7 +143,8 @@ that differ from what they have.
 
 Nothing is built or signed until three jobs pass on the commit: `check` (`mise run mods:check`), `test` (all mod tests
 on a host built from the commit) and `released`. `released` downloads the signed VERSION release and runs the tests of
-each new or changed mod on its host. A mod whose tests fail there is held for the next release.
+each new or changed mod on its host: the Node tests in the mod's folder, not its `mod.test.json` scenarios. A mod whose
+tests fail there is held for the next release; a run by hand refuses it until you exclude it.
 
 Every push to `main` that changes `mods/first-party` or `runtime/mods.lock.json` runs the workflow with `--auto`. It
 leaves out each changed or added mod the release can't run and publishes the rest. A mod is left out when it needs
@@ -153,7 +154,7 @@ schema changed since the tag, directly or through an SDK helper such as `api.ses
 tests on the release (`needs_newer`), or changed in a
 commit or merged pull request that also changed `runtime/` or `mods/api.d.ts` (`needs_runtime`; any other merge, such
 as one from `git pull`, counts each change it brought in on its own). Those mods wait for the next release. The run
-publishes nothing, and still passes, when no mod is new, the release isn't tagged yet, `main` hosts a different mod
+publishes nothing, and still passes, when no mod is new, the release isn't tagged or published yet, `main` hosts a different mod
 API, or `mods/api.d.ts` changed since the tag (run it by hand with `api_reviewed` once you have checked no bundled mod
 uses the change). When a mod an earlier bundle shipped can no longer be shipped, the run fails: cut a release. The
 run's summary lists what shipped and each held mod with its reason, and the run warns when anything waits.

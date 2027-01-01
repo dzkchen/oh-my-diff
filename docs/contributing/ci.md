@@ -29,7 +29,7 @@ intentionally unselected or exactly reused job may be skipped. `main` requires `
 ### When native checks run
 
 `scripts/pr_ci.py` selects the native jobs. A pull request skips them only when every change is in Markdown, `docs/`,
-mod examples, first-party packages, plugins, the Python and Node `tests/`, or the release metadata a release pull
+mod examples, first-party packages, plugins, the Python and Node `tests/` (except `tests/test_linux_sandbox.py`), or the release metadata a release pull
 request writes (`release/changelog.json`, `extensions/index.json`, `runtime/release.lock.json`). Anything else selects them, including
 unknown paths, API definitions, dependency locks, shared scripts and workflow changes. Every change in the
 `runtime/omd/` and `runtime/native/` mirrors selects them, Markdown included, to detect patch drift.
@@ -59,7 +59,7 @@ native inputs.
 
 ### Release pull requests
 
-A pull request from a `release/vVERSION` branch runs all of `validate.yml` for VERSION, so a release that can't be
+A pull request from a `release/vVERSION` branch of this repository runs all of `validate.yml` for VERSION, so a release that can't be
 published fails before the merge. `validate.yml` covers the three native jobs, so they are skipped.
 
 ## Validation
