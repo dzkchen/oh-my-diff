@@ -177586,10 +177586,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cbc7b13f6549c7d3b9ab69041a70461ae17330f
+index 0000000000000000000000000000000000000000..7b75517652fc7ddd116bb28f72a6b08721e493a7
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1870 @@
+@@ -0,0 +1,1869 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -179014,13 +179014,12 @@ index 0000000000000000000000000000000000000000..0cbc7b13f6549c7d3b9ab69041a70461
 +            .or_default()
 +            .clone();
 +        let running = slot.lock().unwrap();
-+        let mut waiting = Vec::new();
-+        for _ in 0..3 {
-+            let root = root.clone();
-+            waiting.push(std::thread::spawn(move || {
-+                WorkspaceIndex::shared(&root).unwrap()
-+            }));
-+        }
++        let waiting: Vec<_> = (0..3)
++            .map(|_| {
++                let root = root.clone();
++                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
++            })
++            .collect();
 +        while std::sync::Arc::strong_count(&slot) < 5 {
 +            std::thread::yield_now();
 +        }
