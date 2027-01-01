@@ -96228,10 +96228,10 @@ index 0000000000000000000000000000000000000000..8b7d3ce87660f207a57ddc85c696aebb
 +}
 diff --git a/codex-rs/ext/omd/src/mods/agents.rs b/codex-rs/ext/omd/src/mods/agents.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..eba8b5bfef210d9dddc54e0f681c250e489e4a38
+index 0000000000000000000000000000000000000000..90eac45458b2a7f190ae98357ffe44100ebab7dd
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/mods/agents.rs
-@@ -0,0 +1,3227 @@
+@@ -0,0 +1,3228 @@
 +use super::*;
 +use codex_core::CodexThread;
 +use codex_protocol::protocol::AgentStatus;
@@ -97900,7 +97900,7 @@ index 0000000000000000000000000000000000000000..eba8b5bfef210d9dddc54e0f681c250e
 +            }
 +            let directory = session.scratch.join(format!("mod-exec-{}", ThreadId::new()));
 +            let mut cleanup = IntegrationScratch { parent: session.scratch.clone(), directory: Some(directory.clone()) };
-+            let root = codex_omd::create_worktree(&snapshot, &directory, host.config.snapshot_bytes).map_err(|e| e.to_string())?;
++            let root = codex_omd::create_worktree(&snapshot, &directory, &session.evidence, host.config.snapshot_bytes).map_err(|e| e.to_string())?;
 +            let config = execution::isolated(&parent, &root, &host.config.toolchain_reads, &host.protected_paths(), arguments["write"] == true)?;
 +            let mut profile = config.permissions.effective_permission_profile();
 +            if let Some(policy) = &policy {
@@ -98986,9 +98986,10 @@ index 0000000000000000000000000000000000000000..eba8b5bfef210d9dddc54e0f681c250e
 +            }
 +            let approved = host.config.approved_untracked.iter().cloned().collect();
 +            let directory = session.scratch.join(format!("mod-agent-{thread_id}"));
-+            let (repository, scratch, target, limit) = (
++            let (repository, scratch, staging, target, limit) = (
 +                host.repository.clone(),
 +                session.scratch.clone(),
++                session.evidence.clone(),
 +                directory.clone(),
 +                host.config.snapshot_bytes,
 +            );
@@ -98999,7 +99000,7 @@ index 0000000000000000000000000000000000000000..eba8b5bfef210d9dddc54e0f681c250e
 +                    None => codex_omd::capture_tracked(&repository, &approved, limit)
 +                        .map_err(|e| e.to_string())?,
 +                };
-+                match codex_omd::create_worktree(&base, &target, limit) {
++                match codex_omd::create_worktree(&base, &target, &staging, limit) {
 +                    Ok(root) => Ok((base, root)),
 +                    Err(error) => {
 +                        let _ = codex_omd::cleanup_owned_directory(&scratch, &target);
@@ -189058,10 +189059,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d84f6ec542cf494ae5fbf786b92940f71b0ae42
+index 0000000000000000000000000000000000000000..a74a317faed8b1dbad34c5091fe6fe979cd7ba4b
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1842 @@
+@@ -0,0 +1,1880 @@
 +use crate::platform::Access;
 +use crate::platform::Directory;
 +use crate::platform::FileStatus;
@@ -190254,20 +190255,35 @@ index 0000000000000000000000000000000000000000..3d84f6ec542cf494ae5fbf786b92940f
 +    Ok(command)
 +}
 +
++/// Git only runs in `staging`, which sandboxed commands can't change. They may write to `directory`, and settings planted
++/// there would run as the host.
 +pub fn create_worktree(
 +    snapshot: &Snapshot,
 +    directory: &Path,
++    staging: &Path,
 +    max_bytes: usize,
 +) -> io::Result<PathBuf> {
-+    fs::create_dir(directory)?;
-+    let directory = crate::canonical(directory)?;
-+    let depot = directory.join("depot");
++    let staging = crate::platform::private_tempdir("worktree-", staging)?;
++    let depot = crate::canonical(staging.path())?.join("depot");
++    let metadata = depot.join(".git");
 +    snapshot.write_new(&depot, max_bytes)?;
-+    let worker = directory.join("worker");
-+    for arguments in [
-+        vec!["init", "--quiet"],
-+        vec!["add", "--all", "--force"],
-+        vec![
++    let run = |folder: &Path, arguments: &[&str]| {
++        if git(folder)?.args(arguments).output()?.status.success() {
++            Ok(())
++        } else {
++            Err(invalid("isolated worktree preparation failed"))
++        }
++    };
++    run(&depot, &["init", "--quiet", "--template="])?;
++    fs::create_dir_all(metadata.join("info"))?;
++    fs::write(
++        metadata.join("info/attributes"),
++        "* -text -filter -ident -working-tree-encoding -eol\n",
++    )?;
++    run(&depot, &["add", "--all", "--force"])?;
++    run(
++        &depot,
++        &[
 +            "-c",
 +            "user.name=Oh My Diff",
 +            "-c",
@@ -190278,35 +190294,57 @@ index 0000000000000000000000000000000000000000..3d84f6ec542cf494ae5fbf786b92940f
 +            "-m",
 +            "Isolated task input",
 +        ],
-+        vec![
++    )?;
++    run(
++        &depot,
++        &[
 +            "worktree",
 +            "add",
 +            "--quiet",
 +            "--detach",
-+            worker
-+                .to_str()
-+                .ok_or_else(|| invalid("non-UTF8 workspace"))?,
++            "--no-checkout",
++            "../worker",
 +            "HEAD",
 +        ],
-+    ] {
-+        let output = git(&depot)?.args(arguments).output()?;
-+        if !output.status.success() {
-+            return Err(invalid(
-+                "isolated worktree preparation failed; retained depot for diagnosis",
-+            ));
-+        }
-+        if !depot.join(".git/info/attributes").exists() {
-+            fs::write(
-+                depot.join(".git/info/attributes"),
-+                "* -text -filter -ident -working-tree-encoding -eol\n",
-+            )?;
-+        }
-+    }
-+    let paths = snapshot.files.keys().cloned().collect();
-+    if Snapshot::capture_tree(&worker, &paths, max_bytes)? != *snapshot {
-+        return Err(invalid("worktree bytes differ from captured input"));
-+    }
++    )?;
++    run(&depot.with_file_name("worker"), &["read-tree", "HEAD"])?;
++
++    fs::create_dir(directory)?;
++    let directory = crate::canonical(directory)?;
++    let worker = directory.join("worker");
++    snapshot.write_new(&worker, max_bytes)?;
++    let git_path = |path: PathBuf| {
++        path.to_str()
++            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"))
++            .ok_or_else(|| invalid("non-UTF8 workspace"))
++    };
++    let link = git_path(worker.join(".git"))?;
++    fs::write(metadata.join("worktrees/worker/gitdir"), link + "\n")?;
++    let target = Directory::open(&directory)?;
++    copy_directory(
++        &metadata,
++        &target
++            .create_directory("depot".as_ref())?
++            .create_directory(".git".as_ref())?,
++    )?;
++    let link = git_path(directory.join("depot/.git/worktrees/worker"))?;
++    writeln!(
++        target.child("worker".as_ref())?.create(".git".as_ref())?,
++        "gitdir: {link}"
++    )?;
 +    Ok(worker)
++}
++
++fn copy_directory(source: &Path, target: &Directory) -> io::Result<()> {
++    for entry in fs::read_dir(source)? {
++        let (entry, name) = entry.map(|entry| (entry.path(), entry.file_name()))?;
++        if entry.is_dir() {
++            copy_directory(&entry, &target.create_directory(&name)?)?;
++        } else {
++            io::copy(&mut fs::File::open(&entry)?, &mut target.create(&name)?)?;
++        }
++    }
++    Ok(())
 +}
 +
 +pub fn cleanup_owned_directory(parent: &Path, directory: &Path) -> io::Result<()> {
@@ -190586,7 +190624,8 @@ index 0000000000000000000000000000000000000000..3d84f6ec542cf494ae5fbf786b92940f
 +        let link = BTreeSet::from(["CLAUDE.md".into()]);
 +        assert_eq!(Snapshot::capture(&root, &link, 1024).is_err(), cfg!(unix));
 +        let output = tempfile::tempdir().unwrap();
-+        let worker = create_worktree(&snapshot, &output.path().join("agent"), 1024).unwrap();
++        let worker =
++            create_worktree(&snapshot, &output.path().join("agent"), output.path(), 1024).unwrap();
 +        assert_eq!(fs::read(worker.join("AGENTS.md")).unwrap(), b"rules\n");
 +        #[cfg(unix)]
 +        assert_eq!(
@@ -207889,10 +207928,10 @@ index 0000000000000000000000000000000000000000..9f0a914e6b7bd1340df0e56a22832f5c
 +}
 diff --git a/codex-rs/omd/tests/workspace.rs b/codex-rs/omd/tests/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c534559926ac7f9ab18402b5ad144bed5529c9c1
+index 0000000000000000000000000000000000000000..f4323979d8d784e3826b4bb5be2d6435e3f9e455
 --- /dev/null
 +++ b/codex-rs/omd/tests/workspace.rs
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,273 @@
 +use codex_omd::File;
 +use codex_omd::ModStore;
 +use codex_omd::Snapshot;
@@ -207928,15 +207967,64 @@ index 0000000000000000000000000000000000000000..c534559926ac7f9ab18402b5ad144bed
 +            symlink: false,
 +        },
 +    );
-+    let workspace = create_worktree(&input, &temp.path().join("isolated"), 4096).unwrap();
++    let staging = temp.path().join("staging");
++    fs::create_dir(&staging).unwrap();
++    let workspace = create_worktree(&input, &temp.path().join("isolated"), &staging, 4096).unwrap();
++    assert!(fs::read_dir(&staging).unwrap().next().is_none());
 +    assert!(workspace.join(".git").is_file());
 +    let paths = tracked_paths(&workspace, &BTreeSet::new()).unwrap();
 +    assert_eq!(Snapshot::capture(&workspace, &paths, 4096).unwrap(), input);
++    let git = |arguments: &[&str]| {
++        let output = std::process::Command::new("git")
++            .arg("-C")
++            .arg(&workspace)
++            .args(arguments)
++            .output()
++            .unwrap();
++        assert!(output.status.success(), "{output:?}");
++        String::from_utf8(output.stdout).unwrap()
++    };
++    assert_eq!(git(&["status", "--porcelain"]), "");
 +    fs::write(workspace.join("source.txt"), "worker edit").unwrap();
-+    assert_eq!(
-+        fs::read(temp.path().join("isolated/depot/source.txt")).unwrap(),
-+        b"dirty tracked input"
++    assert_eq!(git(&["status", "--porcelain"]), " M source.txt\n");
++    assert_eq!(git(&["show", "HEAD:source.txt"]), "dirty tracked input");
++}
++
++#[test]
++fn worktree_ignores_git_settings_planted_while_it_is_made() {
++    let temp = tempfile::tempdir().unwrap();
++    let (staging, target) = (temp.path().join("staging"), temp.path().join("isolated"));
++    fs::create_dir(&staging).unwrap();
++    let marker = temp.path().join("ran");
++    let mut input = snapshot();
++    input.files.insert(
++        ".gitattributes".into(),
++        File {
++            bytes: b"* filter=planted\n".to_vec(),
++            executable: false,
++            symlink: false,
++        },
 +    );
++    let metadata = target.join("depot/.git");
++    let command = format!("touch '{}'; cat", marker.display()).replace('\\', "/");
++    let config =
++        format!("[filter \"planted\"]\n\tclean = \"{command}\"\n\tsmudge = \"{command}\"\n");
++    let done = std::sync::atomic::AtomicBool::new(false);
++    std::thread::scope(|scope| {
++        scope.spawn(|| {
++            while !done.load(std::sync::atomic::Ordering::Relaxed) {
++                if metadata.join("config").exists() {
++                    let _ = fs::write(metadata.join("config"), &config);
++                    let _ = fs::write(metadata.join("info/attributes"), "");
++                }
++                std::thread::yield_now();
++            }
++        });
++        let _ = create_worktree(&input, &target, &staging, 4096);
++        done.store(true, std::sync::atomic::Ordering::Relaxed);
++    });
++    assert!(metadata.is_dir());
++    assert!(!marker.exists());
 +}
 +
 +#[test]

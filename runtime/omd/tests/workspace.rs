@@ -33,15 +33,64 @@ fn worktree_contains_snapshot_without_touching_original_inputs() {
             symlink: false,
         },
     );
-    let workspace = create_worktree(&input, &temp.path().join("isolated"), 4096).unwrap();
+    let staging = temp.path().join("staging");
+    fs::create_dir(&staging).unwrap();
+    let workspace = create_worktree(&input, &temp.path().join("isolated"), &staging, 4096).unwrap();
+    assert!(fs::read_dir(&staging).unwrap().next().is_none());
     assert!(workspace.join(".git").is_file());
     let paths = tracked_paths(&workspace, &BTreeSet::new()).unwrap();
     assert_eq!(Snapshot::capture(&workspace, &paths, 4096).unwrap(), input);
+    let git = |arguments: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&workspace)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(git(&["status", "--porcelain"]), "");
     fs::write(workspace.join("source.txt"), "worker edit").unwrap();
-    assert_eq!(
-        fs::read(temp.path().join("isolated/depot/source.txt")).unwrap(),
-        b"dirty tracked input"
+    assert_eq!(git(&["status", "--porcelain"]), " M source.txt\n");
+    assert_eq!(git(&["show", "HEAD:source.txt"]), "dirty tracked input");
+}
+
+#[test]
+fn worktree_ignores_git_settings_planted_while_it_is_made() {
+    let temp = tempfile::tempdir().unwrap();
+    let (staging, target) = (temp.path().join("staging"), temp.path().join("isolated"));
+    fs::create_dir(&staging).unwrap();
+    let marker = temp.path().join("ran");
+    let mut input = snapshot();
+    input.files.insert(
+        ".gitattributes".into(),
+        File {
+            bytes: b"* filter=planted\n".to_vec(),
+            executable: false,
+            symlink: false,
+        },
     );
+    let metadata = target.join("depot/.git");
+    let command = format!("touch '{}'; cat", marker.display()).replace('\\', "/");
+    let config =
+        format!("[filter \"planted\"]\n\tclean = \"{command}\"\n\tsmudge = \"{command}\"\n");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                if metadata.join("config").exists() {
+                    let _ = fs::write(metadata.join("config"), &config);
+                    let _ = fs::write(metadata.join("info/attributes"), "");
+                }
+                std::thread::yield_now();
+            }
+        });
+        let _ = create_worktree(&input, &target, &staging, 4096);
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    assert!(metadata.is_dir());
+    assert!(!marker.exists());
 }
 
 #[test]

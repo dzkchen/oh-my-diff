@@ -2,7 +2,7 @@
   "schema": 1,
   "patch": {
     "path": "runtime/patches/omd-0.180.0.patch",
-    "sha256": "bd2236e180243ada0b08c0e5ad667a26770046cc3da8bf9e687aa752eec74774"
+    "sha256": "525a9349788225fdc533b567e4c2c3b9dbb726d6dc16f5d1bc5680a58f21ec00"
   },
   "files": {
     "codex-rs/Cargo.lock": {
@@ -1407,7 +1407,7 @@
     },
     "codex-rs/ext/omd/src/mods/agents.rs": {
       "before": null,
-      "after": "ea90dcdd8e34d2f44acd6dc2ff8efc06ce1eabca22cb77c39cb4d66e71491222"
+      "after": "e8fb510db0c4527c8b363069213125ac48fabfafbda3e0e52a2d9a9f82f96a78"
     },
     "codex-rs/ext/omd/src/mods/autonomy.rs": {
       "before": null,
@@ -2135,7 +2135,7 @@
     },
     "codex-rs/omd/src/workspace.rs": {
       "before": null,
-      "after": "726180897725464827e0414384649a1622bd12b98ae0443cf91b94678f8daa98"
+      "after": "b1e626dae589952c273b4a6147d9add5a30fcaed7993371faa6d5b5c490fb6d9"
     },
     "codex-rs/omd/src/workspace_lease.rs": {
       "before": null,
@@ -2219,7 +2219,7 @@
     },
     "codex-rs/omd/tests/workspace.rs": {
       "before": null,
-      "after": "031e63eedd3367cc78e17f6d726e01b45bdde4576306ca0fd6d0a76cc93c3da2"
+      "after": "fdaeeac92c46b76ff8d97ac53cbf02fa115ba4346ec32fb813f13cc3a09a7eff"
     },
     "codex-rs/plugin-materialization/src/plugin_bundle_archive_tests.rs": {
       "before": "f2190011ba1b97e88def2c9c51b97afac85d02c04513236f453dfcff09ecb5b3",

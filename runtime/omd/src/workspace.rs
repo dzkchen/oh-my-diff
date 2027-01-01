@@ -1190,20 +1190,35 @@ fn git(root: &Path) -> io::Result<Command> {
     Ok(command)
 }
 
+/// Git only runs in `staging`, which sandboxed commands can't change. They may write to `directory`, and settings planted
+/// there would run as the host.
 pub fn create_worktree(
     snapshot: &Snapshot,
     directory: &Path,
+    staging: &Path,
     max_bytes: usize,
 ) -> io::Result<PathBuf> {
-    fs::create_dir(directory)?;
-    let directory = crate::canonical(directory)?;
-    let depot = directory.join("depot");
+    let staging = crate::platform::private_tempdir("worktree-", staging)?;
+    let depot = crate::canonical(staging.path())?.join("depot");
+    let metadata = depot.join(".git");
     snapshot.write_new(&depot, max_bytes)?;
-    let worker = directory.join("worker");
-    for arguments in [
-        vec!["init", "--quiet"],
-        vec!["add", "--all", "--force"],
-        vec![
+    let run = |folder: &Path, arguments: &[&str]| {
+        if git(folder)?.args(arguments).output()?.status.success() {
+            Ok(())
+        } else {
+            Err(invalid("isolated worktree preparation failed"))
+        }
+    };
+    run(&depot, &["init", "--quiet", "--template="])?;
+    fs::create_dir_all(metadata.join("info"))?;
+    fs::write(
+        metadata.join("info/attributes"),
+        "* -text -filter -ident -working-tree-encoding -eol\n",
+    )?;
+    run(&depot, &["add", "--all", "--force"])?;
+    run(
+        &depot,
+        &[
             "-c",
             "user.name=Oh My Diff",
             "-c",
@@ -1214,35 +1229,57 @@ pub fn create_worktree(
             "-m",
             "Isolated task input",
         ],
-        vec![
+    )?;
+    run(
+        &depot,
+        &[
             "worktree",
             "add",
             "--quiet",
             "--detach",
-            worker
-                .to_str()
-                .ok_or_else(|| invalid("non-UTF8 workspace"))?,
+            "--no-checkout",
+            "../worker",
             "HEAD",
         ],
-    ] {
-        let output = git(&depot)?.args(arguments).output()?;
-        if !output.status.success() {
-            return Err(invalid(
-                "isolated worktree preparation failed; retained depot for diagnosis",
-            ));
-        }
-        if !depot.join(".git/info/attributes").exists() {
-            fs::write(
-                depot.join(".git/info/attributes"),
-                "* -text -filter -ident -working-tree-encoding -eol\n",
-            )?;
-        }
-    }
-    let paths = snapshot.files.keys().cloned().collect();
-    if Snapshot::capture_tree(&worker, &paths, max_bytes)? != *snapshot {
-        return Err(invalid("worktree bytes differ from captured input"));
-    }
+    )?;
+    run(&depot.with_file_name("worker"), &["read-tree", "HEAD"])?;
+
+    fs::create_dir(directory)?;
+    let directory = crate::canonical(directory)?;
+    let worker = directory.join("worker");
+    snapshot.write_new(&worker, max_bytes)?;
+    let git_path = |path: PathBuf| {
+        path.to_str()
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"))
+            .ok_or_else(|| invalid("non-UTF8 workspace"))
+    };
+    let link = git_path(worker.join(".git"))?;
+    fs::write(metadata.join("worktrees/worker/gitdir"), link + "\n")?;
+    let target = Directory::open(&directory)?;
+    copy_directory(
+        &metadata,
+        &target
+            .create_directory("depot".as_ref())?
+            .create_directory(".git".as_ref())?,
+    )?;
+    let link = git_path(directory.join("depot/.git/worktrees/worker"))?;
+    writeln!(
+        target.child("worker".as_ref())?.create(".git".as_ref())?,
+        "gitdir: {link}"
+    )?;
     Ok(worker)
+}
+
+fn copy_directory(source: &Path, target: &Directory) -> io::Result<()> {
+    for entry in fs::read_dir(source)? {
+        let (entry, name) = entry.map(|entry| (entry.path(), entry.file_name()))?;
+        if entry.is_dir() {
+            copy_directory(&entry, &target.create_directory(&name)?)?;
+        } else {
+            io::copy(&mut fs::File::open(&entry)?, &mut target.create(&name)?)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn cleanup_owned_directory(parent: &Path, directory: &Path) -> io::Result<()> {
@@ -1522,7 +1559,8 @@ mod transaction_tests {
         let link = BTreeSet::from(["CLAUDE.md".into()]);
         assert_eq!(Snapshot::capture(&root, &link, 1024).is_err(), cfg!(unix));
         let output = tempfile::tempdir().unwrap();
-        let worker = create_worktree(&snapshot, &output.path().join("agent"), 1024).unwrap();
+        let worker =
+            create_worktree(&snapshot, &output.path().join("agent"), output.path(), 1024).unwrap();
         assert_eq!(fs::read(worker.join("AGENTS.md")).unwrap(), b"rules\n");
         #[cfg(unix)]
         assert_eq!(
