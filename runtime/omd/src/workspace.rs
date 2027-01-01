@@ -1761,8 +1761,8 @@ mod windows_tests {
     struct Drive(String);
 
     impl Drive {
-        fn to(folder: &Path) -> Self {
-            let name = ('G'..='Z')
+        fn to(folder: &Path) -> Option<Self> {
+            ('G'..='Z')
                 .map(|letter| format!("{letter}:"))
                 .find(|name| {
                     !Path::new(&format!("{name}\\")).exists()
@@ -1770,11 +1770,9 @@ mod windows_tests {
                             .arg(name)
                             .arg(folder)
                             .status()
-                            .unwrap()
-                            .success()
+                            .is_ok_and(|status| status.success())
                 })
-                .unwrap();
-            Self(name)
+                .map(Self)
         }
     }
 
@@ -1816,7 +1814,7 @@ mod windows_tests {
             fs::copy(&hook, folder.join("post-checkout.exe")).unwrap();
         }
         fs::copy(&hook, root.join("dev/null/reference-transaction.exe")).unwrap();
-        let drive = Drive::to(&root);
+        let drive = Drive::to(&root).unwrap();
         let drive = PathBuf::from(format!("{}\\", drive.0));
         let works = |folder: &Path, setting: Option<&str>, arguments: [&str; 3]| {
             let mut command = git(folder).unwrap();

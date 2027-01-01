@@ -189058,10 +189058,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..92e73a7108949637ec5cb1c68475993c90453b4a
+index 0000000000000000000000000000000000000000..3d84f6ec542cf494ae5fbf786b92940f71b0ae42
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1844 @@
+@@ -0,0 +1,1842 @@
 +use crate::platform::Access;
 +use crate::platform::Directory;
 +use crate::platform::FileStatus;
@@ -190825,8 +190825,8 @@ index 0000000000000000000000000000000000000000..92e73a7108949637ec5cb1c68475993c
 +    struct Drive(String);
 +
 +    impl Drive {
-+        fn to(folder: &Path) -> Self {
-+            let name = ('G'..='Z')
++        fn to(folder: &Path) -> Option<Self> {
++            ('G'..='Z')
 +                .map(|letter| format!("{letter}:"))
 +                .find(|name| {
 +                    !Path::new(&format!("{name}\\")).exists()
@@ -190834,11 +190834,9 @@ index 0000000000000000000000000000000000000000..92e73a7108949637ec5cb1c68475993c
 +                            .arg(name)
 +                            .arg(folder)
 +                            .status()
-+                            .unwrap()
-+                            .success()
++                            .is_ok_and(|status| status.success())
 +                })
-+                .unwrap();
-+            Self(name)
++                .map(Self)
 +        }
 +    }
 +
@@ -190880,7 +190878,7 @@ index 0000000000000000000000000000000000000000..92e73a7108949637ec5cb1c68475993c
 +            fs::copy(&hook, folder.join("post-checkout.exe")).unwrap();
 +        }
 +        fs::copy(&hook, root.join("dev/null/reference-transaction.exe")).unwrap();
-+        let drive = Drive::to(&root);
++        let drive = Drive::to(&root).unwrap();
 +        let drive = PathBuf::from(format!("{}\\", drive.0));
 +        let works = |folder: &Path, setting: Option<&str>, arguments: [&str; 3]| {
 +            let mut command = git(folder).unwrap();
