@@ -552,29 +552,45 @@ def omd_text(record, tool, control):
 
 
 def omd_help(record, tool):
-    rows = [("Mods", [("omd mods list", "Installed mods and whether each is on"),
-                      ("omd mods catalog [QUERY]", "Search the mod directory"),
-                      ("omd install MOD", "Install a mod and turn it on: a name, npm:PACKAGE, git+URL or ./folder"),
-                      ("omd mods enable MOD", "Turn on a mod that is off (disable turns it off)"),
-                      ("omd mods remove MOD", "Uninstall a mod")])]
-    rows.append(("Oh My Diff", [*([("omd update", "Install the newest release"),
-                                   ("omd update status", "Check the install and update settings"),
-                                   ("omd update rollback", "Undo the last update")] if record.get("update") else []),
-                                ("omd doctor [--json]", "Check this install and codex doctor; each problem names its fix"),
-                                ("omd uninstall [--purge]", "Remove OMD; --purge removes its mod data and sign-ins too; Codex data stays"),
-                                ("omd help --all", "Every command and flag")]))
-    row = lambda name, text: f"  {name:<26}${{d}}{text}${{r}}"
-    lines = ["", "${b}Oh My Diff${r}  Codex CLI, extended with mods", "",
-             "Run ${b}codex${r} as usual, and type ${b}/mods${r} inside it to turn mods on or off."]
-    for title, commands in rows:
-        lines += ["", f"${{b}}{title}${{r}}", *(row(name, text) for name, text in commands)]
-    mini = ["", "${b}Sessions${r}", row("omd mini", "Start Codex in the minimal scrollback interface (omd_mini mod)")]
-    return (f"if [ \"$1\" = help ] && [ \"$2\" = --all ]; then exec {shlex.quote(tool)} --help; fi\n"
+    mods = [("omd mods list", "Installed mods and whether each is on"),
+            ("omd mods catalog [QUERY]", "Search the mod directory"),
+            ("omd install MOD", "Install a mod and turn it on: a name, npm:PACKAGE, git+URL or ./folder"),
+            ("omd mods enable MOD", "Turn on a mod that is off (disable turns it off)"),
+            ("omd mods remove MOD", "Uninstall a mod")]
+    update = [("omd update", "Install the newest release"),
+              ("omd update status", "Check the install and update settings"),
+              ("omd update rollback", "Undo the last update")]
+    update_all = [update[0], update[1],
+                  ("omd update check", "Check for a release or first-party mod updates without installing them"),
+                  update[2],
+                  ("omd update enable|disable", "Install updates automatically, or only when you run omd update"),
+                  ("omd update checks on|off", "Turn update checks on or off"),
+                  ("omd update cadence daily|weekly", "How often to check"),
+                  ("omd update channel stable|prerelease|nightly", "Which releases to follow"),
+                  ("omd update pin VERSION|none", "Stay on one version, or stop pinning")]
+    oh_my_diff = [("omd doctor [--json]", "Check this install and codex doctor; each problem names its fix"),
+                  ("omd uninstall [--purge]", "Remove OMD; --purge removes its mod data and sign-ins too; Codex data stays"),
+                  ("omd help --all", "Every command and flag")]
+    mods_json = shlex.quote(str(Path(record["store"]) / "mods.json"))
+
+    def body(updates):
+        sections = [("Mods", mods), ("Oh My Diff", [*(updates if record.get("update") else []), *oh_my_diff])]
+        sessions = [("omd mini", "Start Codex in the minimal scrollback interface (omd_mini mod)")]
+        width = max(len(name) for _, commands in (*sections, ("Sessions", sessions)) for name, _ in commands) + 2
+        row = lambda name, text: f"  {name:<{width}}${{d}}{text}${{r}}"
+        lines = ["", "${b}Oh My Diff${r}  Codex CLI, extended with mods", "",
+                 "Run ${b}codex${r} as usual, and type ${b}/mods${r} inside it to turn mods on or off."]
+        for title, commands in sections:
+            lines += ["", f"${{b}}{title}${{r}}", *(row(name, text) for name, text in commands)]
+        mini = ["", "${b}Sessions${r}", *(row(name, text) for name, text in sessions)]
+        return ("  b= d= r=; if [ -t 1 ]; then b=$(printf '\\033[1m') d=$(printf '\\033[2m') r=$(printf '\\033[0m'); fi\n"
+                "  cat <<EOF\n" + "\n".join(lines) + "\nEOF\n"
+                f"  if grep -q '/omd_mini\"' {mods_json} 2>/dev/null; then cat <<EOF\n"
+                + "\n".join(mini) + "\nEOF\n  fi\n")
+
+    return (f"if [ \"$1\" = help ] && [ \"$2\" = --all ]; then\n{body(update_all)}  exec {shlex.quote(tool)} --help\nfi\n"
             "case \"$1\" in ''|help|-h|--help)\n"
-            "  b= d= r=; if [ -t 1 ]; then b=$(printf '\\033[1m') d=$(printf '\\033[2m') r=$(printf '\\033[0m'); fi\n"
-            "  cat <<EOF\n" + "\n".join(lines) + "\nEOF\n"
-            f"  if grep -q '/omd_mini\"' {shlex.quote(str(Path(record['store']) / 'mods.json'))} 2>/dev/null; then cat <<EOF\n"
-            + "\n".join(mini) + "\nEOF\n  fi\n"
+            f"{body(update)}"
             "  printf '\\n%sDocs: https://github.com/dzkchen/oh-my-diff%s\\n\\n' \"$d\" \"$r\"\n  exit 0;;\nesac\n")
 
 
