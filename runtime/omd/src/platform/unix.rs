@@ -358,6 +358,9 @@ impl Directory {
 /// Options every git call here needs on this system.
 pub(crate) const GIT_OPTIONS: &[&str] = &[];
 
+/// Git's setting for a hooks folder that can't hold any.
+pub(crate) const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+
 /// A program the system installs, with a cleared environment whose `PATH` holds only system folders.
 pub(crate) fn system_command(program: &str) -> io::Result<Command> {
     let mut command = Command::new(program);

@@ -670,6 +670,78 @@ fn windows_sandbox_denies_reads() {
     );
 }
 
+/// A spare drive letter that leads to a folder.
+struct Drive(String);
+
+impl Drive {
+    fn to(folder: &str) -> Self {
+        let name = ('G'..='Z')
+            .map(|letter| format!("{letter}:"))
+            .find(|name| {
+                !Path::new(&format!("{name}\\")).exists()
+                    && Command::new("subst")
+                        .args([name, folder])
+                        .status()
+                        .unwrap()
+                        .success()
+            })
+            .unwrap();
+        Self(name)
+    }
+}
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        let _ = Command::new("subst").args([&self.0, "/d"]).status();
+    }
+}
+
+#[test]
+fn windows_sandbox_sees_through_links_and_drive_letters() {
+    let fixture = Fixture::new();
+    for folder in ["moved", "store/inner"] {
+        std::fs::create_dir(fixture.path(folder)).unwrap();
+    }
+    std::fs::write(fixture.path("store/inner/secret.txt"), "planted").unwrap();
+    let made = Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .args([fixture.path("linked"), fixture.path("moved")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mut policy = fixture.policy();
+    policy.write.push(fixture.root.join("moved"));
+    policy.protected.push(fixture.root.join("linked/later.txt"));
+    let project = Drive::to(&fixture.path("project"));
+    let inner = Drive::to(&fixture.path("store/inner"));
+    fixture.check(
+        &policy,
+        &[
+            format!("read {}\\a.txt", project.0),
+            format!("write {}", fixture.path("project/new.txt")),
+            format!("write {}", fixture.path("moved/other.txt")),
+        ],
+        &[
+            format!("write {}", fixture.path("moved/later.txt")),
+            format!("write {}", fixture.path("linked/later.txt")),
+            format!("read {}\\secret.txt", inner.0),
+            format!("read {}", fixture.path("store/inner/secret.txt")),
+        ],
+    );
+}
+
+/// A refused download leaves an empty job behind, and Windows allows each user 60.
+struct Jobs(String);
+
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        let clear = format!("Get-BitsTransfer -Name {} | Remove-BitsTransfer", self.0);
+        let _ = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &clear])
+            .output();
+    }
+}
+
 #[test]
 fn windows_sandbox_limits_writes() {
     let fixture = Fixture::new();
@@ -1096,7 +1168,7 @@ Request 'wmi' {
     if ($made.ReturnValue) { throw 'refused' }
 }
 Request 'download' {
-    $job = Start-BitsTransfer $env:REQUEST_URL "$env:TEMP\fetched" -Asynchronous
+    $job = Start-BitsTransfer $env:REQUEST_URL "$env:TEMP\fetched" -Asynchronous -DisplayName $env:REQUEST
     Remove-BitsTransfer $job
 }
 if ($env:REQUEST_LINK) { Request 'link' { Start-Process $env:REQUEST_URL } }
@@ -1113,6 +1185,7 @@ fn windows_sandbox_runs_powershell_without_a_way_out() {
     std::fs::write(&script, REQUESTS).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
+    let jobs = Jobs(format!("omd-sandbox-test-{}", std::process::id()));
     let answers = |policy: Option<Policy>, argv: &[&str]| {
         let argv = argv.iter().map(|argument| (*argument).to_owned()).collect();
         let argv: Vec<String> = match &policy {
@@ -1124,10 +1197,7 @@ fn windows_sandbox_runs_powershell_without_a_way_out() {
         let mut command = Command::new(&argv[0]);
         command
             .args(&argv[1..])
-            .env(
-                "REQUEST",
-                format!("omd-sandbox-test-{}", std::process::id()),
-            )
+            .env("REQUEST", &jobs.0)
             .env("REQUEST_URL", &url)
             .env("TEMP", fixture.root.join("scratch"))
             .env("TMP", fixture.root.join("scratch"))
@@ -1171,11 +1241,11 @@ fn windows_sandbox_runs_powershell_without_a_way_out() {
         loopback: true,
         ..fixture.policy()
     };
-    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
-    assert_eq!(answers(Some(loopback), &direct), refused);
     let system = std::env::var("SystemRoot").unwrap();
     let nested = format!(r"{system}\System32\cmd.exe");
     let nested = [&[nested.as_str(), "/d", "/c"], direct.as_slice()].concat();
+    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
+    assert_eq!(answers(Some(loopback), &direct), refused);
     assert_eq!(answers(Some(fixture.policy()), &nested), refused);
 }
 

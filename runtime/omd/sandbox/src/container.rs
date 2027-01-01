@@ -517,12 +517,16 @@ fn grant(path: &Path, volumes: &[PathBuf], granted: &mut Vec<PathBuf>) {
 }
 
 /// Windows can only deny a path in a folder that exists, so a missing folder is denied in place of what it would hold.
+/// It refuses to look for a missing name behind a link.
 fn deniable(path: &Path) -> Option<PathBuf> {
     let mut path = path;
     loop {
         let parent = path.parent()?;
         match std::fs::metadata(parent) {
-            Ok(parent) => return parent.is_dir().then(|| path.to_path_buf()),
+            Ok(found) => {
+                let name = path.file_name().unwrap_or_default();
+                return found.is_dir().then(|| actual(parent).join(name));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => path = parent,
             Err(_) => return Some(path.to_path_buf()),
         }
@@ -544,10 +548,19 @@ fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths
 }
 
+/// The folder a link or a drive letter of `subst` leads to.
+fn actual(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .ok()
+        .and_then(plain)
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Leaves out a `subst` letter's folder on another volume: a grant of its own would outweigh the denial of a folder above.
 fn volumes() -> Vec<PathBuf> {
     // SAFETY: the call takes no arguments.
     let drives = unsafe { GetLogicalDrives() };
-    (0..26_u8)
+    let roots = (0..26_u8)
         .filter(|index| drives & (1 << index) != 0)
         .filter_map(|index| {
             let root = format!("{}:\\", char::from(b'A' + index));
@@ -556,9 +569,10 @@ fn volumes() -> Vec<PathBuf> {
             let kind = unsafe { GetDriveTypeW(name.as_ptr()) };
             (matches!(kind, DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_RAMDISK)
                 && std::fs::read_dir(&root).is_ok())
-            .then(|| root.into())
+            .then(|| actual(Path::new(&root)))
         })
-        .collect()
+        .collect();
+    outermost(roots)
 }
 
 /// A write grant on a volume's root reaches nothing inside it, so its folders are granted one by one.

@@ -370,6 +370,7 @@ async fn windows_commands_deny_real_protected_paths() {
     let mut secrets = vec![fixture.store.join("secret.txt")];
     for name in [
         r"codex\auth.json",
+        r"profile\.codex\auth.json",
         r"profile\.ssh\id_ed25519",
         r"profile\.aws\credentials",
         r"profile\.npmrc",
@@ -400,6 +401,7 @@ async fn windows_commands_deny_real_protected_paths() {
         r"profile\AppData\Local\github-copilot\apps.json",
         r"profile\AppData\Local\glab-cli\config.yml",
         r"profile\AppData\Roaming\Composer\auth.json",
+        r"profile\AppData\Roaming\Cursor\User\globalStorage\state.vscdb",
         r"profile\AppData\Roaming\MySQL\.mylogin.cnf",
         r"profile\AppData\Roaming\terraform.d\credentials.tfrc.json",
     ] {
@@ -477,9 +479,13 @@ async fn windows_sandbox_unavailable_is_refused() {
         let alone = temp.path().join("host/bin/host.exe");
         std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
         std::fs::copy(std::env::current_exe().unwrap(), &alone).unwrap();
-        for helper in [None, Some("where.exe")] {
-            if let Some(helper) = helper {
-                std::fs::copy(system(helper), alone.with_file_name("omd-sandbox.exe")).unwrap();
+        let mut helpers = vec![None, Some(system("where.exe"))];
+        if let (Err(_), Ok(real)) = (codex_omd_sandbox::probe(), codex_omd_sandbox::helper()) {
+            helpers.push(Some(real));
+        }
+        for helper in helpers {
+            if let Some(helper) = &helper {
+                std::fs::copy(helper, alone.with_file_name("omd-sandbox.exe")).unwrap();
             }
             for boundary in ["", "container"] {
                 let output = this_binary(&alone, name, "host")
@@ -808,6 +814,32 @@ fn windows_code_page_output_is_decoded() {
     }
 }
 
+/// Whether the volume keeps access lists. Nothing in the sandbox can read one that doesn't, such as a FAT32 drive.
+fn keeps_access_lists(root: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+    use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
+    let root = root
+        .replace('/', "\\")
+        .encode_utf16()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let (none, mut flags) = (std::ptr::null_mut(), 0);
+    // SAFETY: the name ends in a NUL, and `flags` outlives the call. What isn't asked for may be null.
+    let found = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            none,
+            0,
+            none.cast(),
+            none.cast(),
+            &mut flags,
+            none,
+            0,
+        )
+    };
+    found != 0 && flags & FILE_PERSISTENT_ACLS != 0
+}
+
 #[test]
 fn windows_default_mode_commands_write_the_workspace() {
     let mut fixture = Fixture::workspace();
@@ -819,7 +851,7 @@ fn windows_default_mode_commands_write_the_workspace() {
     let effective = execution::intersect(&profile, &profile, &fixture.repository).unwrap();
     let volumes = ('A'..='Z')
         .map(|letter| format!("{letter}:/"))
-        .filter(|root| std::fs::read_dir(root).is_ok())
+        .filter(|root| std::fs::read_dir(root).is_ok() && keeps_access_lists(root))
         .collect::<Vec<_>>();
     let mut policies = vec![effective.file_system_sandbox_policy()];
     for volume in &volumes {

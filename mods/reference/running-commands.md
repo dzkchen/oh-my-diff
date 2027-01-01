@@ -223,12 +223,15 @@ everything it started.
 
 - Files: the command can read everything except protected and credential paths, and writes only to its write roots and
   its private `HOME` and temporary folder. The [credential paths](#credential-paths) add Windows' own stores:
-  Credential Manager, DPAPI keys, browser profiles, `_netrc`, and below `AppData` the folders of the GitHub and GitLab
-  tools, Google Cloud, GnuPG, rclone, PostgreSQL, MySQL and GitHub Copilot, and the sign-in files of Composer and
-  Terraform. It can't see the screen, the clipboard or other windows, or use Credential Manager, DPAPI or the user's
-  Windows sign-in. It can talk to COM services, but Task Scheduler, WMI, background downloads and opening links refuse
-  it, so it can't start programs outside the sandbox. While it runs, folders above a path it can't write can't be
-  renamed.
+  Credential Manager, DPAPI keys, browser profiles, `_netrc`, `.codex` in the home folder even when `CODEX_HOME` points
+  elsewhere, and below `AppData` the folders of the GitHub and GitLab tools, Google Cloud, GnuPG, rclone, PostgreSQL,
+  MySQL, GitHub Copilot, FileZilla, Slack and Discord, the extension data of VS Code, Cursor, VSCodium and Windsurf, and
+  the sign-in files of Composer and Terraform. It can't see the screen, the clipboard or other windows, or use
+  Credential Manager, DPAPI or the user's Windows sign-in. It can talk to COM services, but Task Scheduler, WMI,
+  background downloads and opening links refuse it, so it can't start programs outside the sandbox. While it runs,
+  folders above a path it can't write can't be renamed. In a repository that is a whole drive, such as `D:\`, it writes
+  only in the folders that exist when it starts, not in the top folder itself. It can't read a drive without access
+  lists, such as a USB stick with FAT32 or exFAT.
 - Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node`,
   Python and Windows PowerShell work. PowerShell cmdlets that ask WMI, such as `Get-CimInstance`, fail.
   `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks and shell aliases don't

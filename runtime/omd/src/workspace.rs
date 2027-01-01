@@ -1178,7 +1178,7 @@ fn git(root: &Path) -> io::Result<Command> {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args([
             "-c",
-            "core.hooksPath=/dev/null",
+            crate::platform::NO_HOOKS,
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -1757,6 +1757,33 @@ mod transaction_tests {
 mod windows_tests {
     use super::*;
 
+    /// A spare drive letter that leads to a folder.
+    struct Drive(String);
+
+    impl Drive {
+        fn to(folder: &Path) -> Self {
+            let name = ('G'..='Z')
+                .map(|letter| format!("{letter}:"))
+                .find(|name| {
+                    !Path::new(&format!("{name}\\")).exists()
+                        && Command::new("subst")
+                            .arg(name)
+                            .arg(folder)
+                            .status()
+                            .unwrap()
+                            .success()
+                })
+                .unwrap();
+            Self(name)
+        }
+    }
+
+    impl Drop for Drive {
+        fn drop(&mut self) {
+            let _ = Command::new("subst").args([&self.0, "/d"]).status();
+        }
+    }
+
     /// `where` fails when it can't find its arguments, so a hook that is a copy of it fails the command that ran it.
     #[test]
     fn windows_host_git_ignores_planted_hooks() {
@@ -1788,15 +1815,18 @@ mod windows_tests {
             fs::create_dir_all(&folder).unwrap();
             fs::copy(&hook, folder.join("post-checkout.exe")).unwrap();
         }
-        let switch = |setting: Option<&str>| {
-            let mut command = git(&root).unwrap();
+        fs::copy(&hook, root.join("dev/null/reference-transaction.exe")).unwrap();
+        let drive = Drive::to(&root);
+        let drive = PathBuf::from(format!("{}\\", drive.0));
+        let works = |folder: &Path, setting: Option<&str>, arguments: [&str; 3]| {
+            let mut command = git(folder).unwrap();
             if let Some(setting) = setting {
                 command.args(["-c", setting]);
             }
-            run(command.args(["checkout", "--quiet", "--detach"]))
-                .status
-                .success()
+            run(command.args(arguments)).status.success()
         };
+        let switch = |setting| works(&root, setting, ["checkout", "--quiet", "--detach"]);
+        let branch = |setting| works(&drive, setting, ["update-ref", "refs/heads/new", "HEAD"]);
         assert!(
             !switch(Some("core.hooksPath=.git/hooks")),
             "the planted hook never runs"
@@ -1805,6 +1835,10 @@ mod windows_tests {
             !switch(Some("core.hooksPath=NUL")),
             "the hook in the folder named NUL never runs"
         );
-        assert!(switch(None), "a planted hook ran");
+        assert!(
+            !branch(Some("core.hooksPath=/dev/null")),
+            "the hook in the drive's dev\\null never runs"
+        );
+        assert!(switch(None) && branch(None), "a planted hook ran");
     }
 }

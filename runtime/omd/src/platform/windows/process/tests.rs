@@ -16,9 +16,13 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+use std::ptr::null_mut;
 use std::time::Duration;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Security::CreateWellKnownSid;
+use windows_sys::Win32::Security::SID_AND_ATTRIBUTES;
+use windows_sys::Win32::Security::WinCapabilityInternetClientSid;
 use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::CreateToolhelp32Snapshot;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::TH32CS_SNAPTHREAD;
@@ -33,6 +37,7 @@ use windows_sys::Win32::System::JobObjects::JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
 use windows_sys::Win32::System::JobObjects::QueryInformationJobObject;
 use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
 use windows_sys::Win32::System::Threading::GetProcessMitigationPolicy;
 use windows_sys::Win32::System::Threading::ProcessChildProcessPolicy;
 use windows_sys::Win32::System::Threading::ProcessControlFlowGuardPolicy;
@@ -314,10 +319,32 @@ fn runner_container_checks_token() {
     open.opted_out = 0;
     let mut writing = container.confinement().unwrap();
     writing.token = None;
+    let mut internet = [0_u64; 9];
+    let mut size = size_of_val(&internet) as u32;
+    // SAFETY: `internet` holds the largest SID.
+    unsafe {
+        assert_ne!(
+            CreateWellKnownSid(
+                WinCapabilityInternetClientSid,
+                null_mut(),
+                internet.as_mut_ptr().cast(),
+                &mut size,
+            ),
+            0
+        );
+    }
+    let mut online = container.confinement().unwrap();
+    let mut capability = SID_AND_ATTRIBUTES {
+        Sid: internet.as_mut_ptr().cast(),
+        Attributes: SE_GROUP_ENABLED as u32,
+    };
+    online.capabilities.Capabilities = &mut capability;
+    online.capabilities.CapabilityCount = 1;
     for (weaker, reason) in [
         (None, "the runner has no app container"),
         (Some(&open), "the runner can reach what every app may read"),
         (Some(&writing), "the runner can write where every app may"),
+        (Some(&online), "the runner has a capability"),
     ] {
         let child = start(&command, true, true, weaker).unwrap();
         let error = container.check(&child).unwrap_err().to_string();

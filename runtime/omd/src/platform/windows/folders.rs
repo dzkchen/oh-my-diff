@@ -144,6 +144,9 @@ pub(super) fn homes_with(profile: Option<PathBuf>) -> Result<Vec<PathBuf>, Strin
 /// Options every git call here needs on this system.
 pub(crate) const GIT_OPTIONS: &[&str] = &["-c", "core.longpaths=true"];
 
+/// Git's setting for a hooks folder that can't hold any. Git takes `/dev/null/HOOK` for a file on the current drive.
+pub(crate) const NO_HOOKS: &str = "core.hooksPath=//./NUL";
+
 /// A program the system installs, with a cleared environment whose `PATH` holds only system folders.
 pub fn system_command(program: &str) -> io::Result<Command> {
     let name = Path::new(program)
@@ -297,6 +300,13 @@ const ROAMING_STORES: &[&str] = &[
     "rclone",
     "terraform.d\\credentials.tfrc.json",
     "Code\\User\\globalStorage",
+    "Code - Insiders\\User\\globalStorage",
+    "Cursor\\User\\globalStorage",
+    "VSCodium\\User\\globalStorage",
+    "Windsurf\\User\\globalStorage",
+    "FileZilla",
+    "Slack",
+    "discord",
 ];
 const LOCAL_STORES: &[&str] = &[
     "Microsoft\\Credentials",
@@ -313,9 +323,13 @@ const LOCAL_STORES: &[&str] = &[
     "glab-cli",
 ];
 
-/// Credential folders and files only this system has, besides the ones below a home.
+/// Credential folders and files only this system has, besides the ones below a home, and the usual Codex home, which
+/// holds the user's sign-in also while `CODEX_HOME` names another.
 pub(crate) fn credential_stores() -> Result<Vec<PathBuf>, String> {
-    let mut stores = Vec::new();
+    let mut stores = homes()?
+        .iter()
+        .map(|home| home.join(".codex"))
+        .collect::<Vec<_>>();
     for (id, default, names) in [
         (&FOLDERID_RoamingAppData, r"AppData\Roaming", ROAMING_STORES),
         (&FOLDERID_LocalAppData, r"AppData\Local", LOCAL_STORES),

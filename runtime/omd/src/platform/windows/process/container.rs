@@ -99,7 +99,7 @@ impl Drop for Container {
 }
 
 pub(super) struct Confinement {
-    capabilities: SECURITY_CAPABILITIES,
+    pub(super) capabilities: SECURITY_CAPABILITIES,
     pub(super) opted_out: u32,
     no_children: u32,
     mitigations: u64,

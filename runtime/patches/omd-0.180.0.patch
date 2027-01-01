@@ -26667,6 +26667,47 @@ index 0b681f1d8ad654e7e8b1db1a50bef8dc938b4fd8..30bf9163c62ce7cfed956231b6cce9d0
  #[derive(Debug, PartialEq)]
  pub struct PreparedWindowsSandboxConfig {
      /// Explicit or requirement-constrained mode; excludes feature-only fallback.
+diff --git a/codex-rs/core/src/config/windows_sandbox_config_tests.rs b/codex-rs/core/src/config/windows_sandbox_config_tests.rs
+index 14ff5f4d9c00b5294722f6d9b3665bed16f2fddf..e1d105c567a9b3b3c57f0202b76febb8d360db5b 100644
+--- a/codex-rs/core/src/config/windows_sandbox_config_tests.rs
++++ b/codex-rs/core/src/config/windows_sandbox_config_tests.rs
+@@ -42,3 +42,36 @@ fn configured_mode_takes_priority_without_persisting_feature_fallback() -> std::
+     }
+     Ok(())
+ }
++
++#[cfg(windows)]
++#[tokio::test]
++async fn omd_mode_always_selects_mxc() -> std::io::Result<()> {
++    // SAFETY: each test has its own process, and nothing else here reads the environment yet.
++    unsafe { std::env::set_var("OMD_MODE", "omd") };
++    let home = tempfile::tempdir()?;
++    let load = |text: &'static str| {
++        let home = home.path().to_path_buf();
++        async move {
++            std::fs::write(home.join("config.toml"), text)?;
++            crate::config::ConfigBuilder::without_managed_config_for_tests()
++                .codex_home(home)
++                .build()
++                .await
++        }
++    };
++    for text in [
++        "",
++        "[windows]\nsandbox = \"elevated\"\n",
++        "[windows]\nsandbox = \"unelevated\"\n",
++    ] {
++        let config = load(text).await?;
++        assert_eq!(
++            config.effective_local_windows_sandbox_type(),
++            SandboxType::WindowsMxc,
++            "{text}"
++        );
++    }
++    let error = load("[windows]\nallow_mxc = false\n").await.unwrap_err();
++    assert!(error.to_string().contains("allow_mxc"), "{error}");
++    Ok(())
++}
 diff --git a/codex-rs/core/src/context/world_state/model_catalog.rs b/codex-rs/core/src/context/world_state/model_catalog.rs
 index 4e479eb07d6e3b77c8a63d7c6fe7d17ac4d03a04..10b7379ef98224aa8f34b47d6d4036c0055d55bc 100644
 --- a/codex-rs/core/src/context/world_state/model_catalog.rs
@@ -67166,7 +67207,7 @@ index 03cbfd61d7a1d9a10d02ac7f207017d370e32832..ae4a723dcccb9dd3999b21a6667fc2cc
      if shared_secret.len() < MIN_SIGNED_BEARER_SECRET_BYTES {
          return Err(io::Error::new(
 diff --git a/codex-rs/windows-sandbox-rs/src/setup.rs b/codex-rs/windows-sandbox-rs/src/setup.rs
-index 85896cdbec4d518b4fcf31f6be1bb9580f106273..a4435bbe32e9bfd9ff85051bd15552701aed9248 100644
+index 85896cdbec4d518b4fcf31f6be1bb9580f106273..0360249218171707d3d6968c84dd97d06eb68edf 100644
 --- a/codex-rs/windows-sandbox-rs/src/setup.rs
 +++ b/codex-rs/windows-sandbox-rs/src/setup.rs
 @@ -960,12 +960,24 @@ fn verify_setup_completed(codex_home: &Path) -> Result<()> {
@@ -67194,6 +67235,31 @@ index 85896cdbec4d518b4fcf31f6be1bb9580f106273..a4435bbe32e9bfd9ff85051bd1555270
      let payload_json = serde_json::to_string(payload).map_err(|err| {
          failure(
              SetupErrorCode::OrchestratorPayloadSerializeFailed,
+@@ -1467,6 +1479,7 @@ mod tests {
+     use super::offline_proxy_settings_from_env;
+     use super::profile_read_roots;
+     use super::proxy_ports_from_env;
++    use super::refuse_in_omd_mode;
+     use super::verify_setup_completed;
+     use crate::WindowsSandboxProvisioningSettings;
+     use crate::WindowsSandboxProxyListeners;
+@@ -1510,6 +1523,16 @@ mod tests {
+             .collect()
+     }
+
++    #[test]
++    fn omd_mode_refuses_the_setup() {
++        let refused =
++            |mode: Option<&str>| refuse_in_omd_mode(mode.map(std::ffi::OsStr::new)).is_err();
++        assert!(!refused(None));
++        assert!(!refused(Some("upstream_direct")));
++        assert!(refused(Some("omd")));
++        assert!(refused(Some("anything else")));
++    }
++
+     #[test]
+     fn setup_completion_requires_ready_artifacts() {
+         let codex_home = TempDir::new().expect("tempdir");
 diff --git a/codex-rs/app-server-client/src/model_catalog.rs b/codex-rs/app-server-client/src/model_catalog.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..3b6ecc47960d9c36fad67dc29f2f9401b12f0918
@@ -78283,10 +78349,10 @@ index 0000000000000000000000000000000000000000..6c44c5e1a9ca4ca9112bbb7d872c06b4
 +)
 diff --git a/codex-rs/ext/omd/Cargo.toml b/codex-rs/ext/omd/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..611576c20ca7cf9318ca57af60e0a21917a2172e
+index 0000000000000000000000000000000000000000..1489e65262500db6549ecdf18a217b81f865a8f3
 --- /dev/null
 +++ b/codex-rs/ext/omd/Cargo.toml
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,74 @@
 +[package]
 +name = "codex-omd-extension"
 +version = "0.180.0"
@@ -78352,8 +78418,10 @@ index 0000000000000000000000000000000000000000..611576c20ca7cf9318ca57af60e0a219
 +windows-sys = { workspace = true, features = [
 +    "Win32_Foundation",
 +    "Win32_Security",
++    "Win32_Storage_FileSystem",
 +    "Win32_System_Console",
 +    "Win32_System_JobObjects",
++    "Win32_System_SystemServices",
 +    "Win32_System_Threading",
 +] }
 +
@@ -118531,10 +118599,10 @@ index 0000000000000000000000000000000000000000..a196ec21d544b8db25cda4002f1a55a0
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb3d6ba0f7
+index 0000000000000000000000000000000000000000..63980af14936d89644ce4f90886b103fa377e3c8
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1187 @@
+@@ -0,0 +1,1219 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -118907,6 +118975,7 @@ index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb
 +    let mut secrets = vec![fixture.store.join("secret.txt")];
 +    for name in [
 +        r"codex\auth.json",
++        r"profile\.codex\auth.json",
 +        r"profile\.ssh\id_ed25519",
 +        r"profile\.aws\credentials",
 +        r"profile\.npmrc",
@@ -118937,6 +119006,7 @@ index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb
 +        r"profile\AppData\Local\github-copilot\apps.json",
 +        r"profile\AppData\Local\glab-cli\config.yml",
 +        r"profile\AppData\Roaming\Composer\auth.json",
++        r"profile\AppData\Roaming\Cursor\User\globalStorage\state.vscdb",
 +        r"profile\AppData\Roaming\MySQL\.mylogin.cnf",
 +        r"profile\AppData\Roaming\terraform.d\credentials.tfrc.json",
 +    ] {
@@ -119014,9 +119084,13 @@ index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb
 +        let alone = temp.path().join("host/bin/host.exe");
 +        std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
 +        std::fs::copy(std::env::current_exe().unwrap(), &alone).unwrap();
-+        for helper in [None, Some("where.exe")] {
-+            if let Some(helper) = helper {
-+                std::fs::copy(system(helper), alone.with_file_name("omd-sandbox.exe")).unwrap();
++        let mut helpers = vec![None, Some(system("where.exe"))];
++        if let (Err(_), Ok(real)) = (codex_omd_sandbox::probe(), codex_omd_sandbox::helper()) {
++            helpers.push(Some(real));
++        }
++        for helper in helpers {
++            if let Some(helper) = &helper {
++                std::fs::copy(helper, alone.with_file_name("omd-sandbox.exe")).unwrap();
 +            }
 +            for boundary in ["", "container"] {
 +                let output = this_binary(&alone, name, "host")
@@ -119345,6 +119419,32 @@ index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb
 +    }
 +}
 +
++/// Whether the volume keeps access lists. Nothing in the sandbox can read one that doesn't, such as a FAT32 drive.
++fn keeps_access_lists(root: &str) -> bool {
++    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
++    use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
++    let root = root
++        .replace('/', "\\")
++        .encode_utf16()
++        .chain([0])
++        .collect::<Vec<_>>();
++    let (none, mut flags) = (std::ptr::null_mut(), 0);
++    // SAFETY: the name ends in a NUL, and `flags` outlives the call. What isn't asked for may be null.
++    let found = unsafe {
++        GetVolumeInformationW(
++            root.as_ptr(),
++            none,
++            0,
++            none.cast(),
++            none.cast(),
++            &mut flags,
++            none,
++            0,
++        )
++    };
++    found != 0 && flags & FILE_PERSISTENT_ACLS != 0
++}
++
 +#[test]
 +fn windows_default_mode_commands_write_the_workspace() {
 +    let mut fixture = Fixture::workspace();
@@ -119356,7 +119456,7 @@ index 0000000000000000000000000000000000000000..6cf0a05cab106b6ec4b19510e0888bbb
 +    let effective = execution::intersect(&profile, &profile, &fixture.repository).unwrap();
 +    let volumes = ('A'..='Z')
 +        .map(|letter| format!("{letter}:/"))
-+        .filter(|root| std::fs::read_dir(root).is_ok())
++        .filter(|root| std::fs::read_dir(root).is_ok() && keeps_access_lists(root))
 +        .collect::<Vec<_>>();
 +    let mut policies = vec![effective.file_system_sandbox_policy()];
 +    for volume in &volumes {
@@ -127151,10 +127251,10 @@ index 0000000000000000000000000000000000000000..69edfdcb8182fd9612ed49aa9739a57b
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/container.rs b/codex-rs/omd/sandbox/src/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..28ca7be451d6b22f30d3895c7f332c5fd2338ef5
+index 0000000000000000000000000000000000000000..4745ba93dec3eb5e79016909b2ff2e72e94ee844
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/container.rs
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,647 @@
 +//! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 +//! The host starts this helper in a job that ends it and everything it started.
 +
@@ -127674,12 +127774,16 @@ index 0000000000000000000000000000000000000000..28ca7be451d6b22f30d3895c7f332c5f
 +}
 +
 +/// Windows can only deny a path in a folder that exists, so a missing folder is denied in place of what it would hold.
++/// It refuses to look for a missing name behind a link.
 +fn deniable(path: &Path) -> Option<PathBuf> {
 +    let mut path = path;
 +    loop {
 +        let parent = path.parent()?;
 +        match std::fs::metadata(parent) {
-+            Ok(parent) => return parent.is_dir().then(|| path.to_path_buf()),
++            Ok(found) => {
++                let name = path.file_name().unwrap_or_default();
++                return found.is_dir().then(|| actual(parent).join(name));
++            }
 +            Err(error) if error.kind() == std::io::ErrorKind::NotFound => path = parent,
 +            Err(_) => return Some(path.to_path_buf()),
 +        }
@@ -127701,10 +127805,19 @@ index 0000000000000000000000000000000000000000..28ca7be451d6b22f30d3895c7f332c5f
 +    paths
 +}
 +
++/// The folder a link or a drive letter of `subst` leads to.
++fn actual(path: &Path) -> PathBuf {
++    std::fs::canonicalize(path)
++        .ok()
++        .and_then(plain)
++        .unwrap_or_else(|| path.to_path_buf())
++}
++
++/// Leaves out a `subst` letter's folder on another volume: a grant of its own would outweigh the denial of a folder above.
 +fn volumes() -> Vec<PathBuf> {
 +    // SAFETY: the call takes no arguments.
 +    let drives = unsafe { GetLogicalDrives() };
-+    (0..26_u8)
++    let roots = (0..26_u8)
 +        .filter(|index| drives & (1 << index) != 0)
 +        .filter_map(|index| {
 +            let root = format!("{}:\\", char::from(b'A' + index));
@@ -127713,9 +127826,10 @@ index 0000000000000000000000000000000000000000..28ca7be451d6b22f30d3895c7f332c5f
 +            let kind = unsafe { GetDriveTypeW(name.as_ptr()) };
 +            (matches!(kind, DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_RAMDISK)
 +                && std::fs::read_dir(&root).is_ok())
-+            .then(|| root.into())
++            .then(|| actual(Path::new(&root)))
 +        })
-+        .collect()
++        .collect();
++    outermost(roots)
 +}
 +
 +/// A write grant on a volume's root reaches nothing inside it, so its folders are granted one by one.
@@ -132308,10 +132422,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2b51da76b
+index 0000000000000000000000000000000000000000..13e7d0abdaa3b61d949ca6b6a9a2a888f683e2d0
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,1246 @@
+@@ -0,0 +1,1316 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -132984,6 +133098,78 @@ index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2
 +    );
 +}
 +
++/// A spare drive letter that leads to a folder.
++struct Drive(String);
++
++impl Drive {
++    fn to(folder: &str) -> Self {
++        let name = ('G'..='Z')
++            .map(|letter| format!("{letter}:"))
++            .find(|name| {
++                !Path::new(&format!("{name}\\")).exists()
++                    && Command::new("subst")
++                        .args([name, folder])
++                        .status()
++                        .unwrap()
++                        .success()
++            })
++            .unwrap();
++        Self(name)
++    }
++}
++
++impl Drop for Drive {
++    fn drop(&mut self) {
++        let _ = Command::new("subst").args([&self.0, "/d"]).status();
++    }
++}
++
++#[test]
++fn windows_sandbox_sees_through_links_and_drive_letters() {
++    let fixture = Fixture::new();
++    for folder in ["moved", "store/inner"] {
++        std::fs::create_dir(fixture.path(folder)).unwrap();
++    }
++    std::fs::write(fixture.path("store/inner/secret.txt"), "planted").unwrap();
++    let made = Command::new("cmd")
++        .args(["/d", "/c", "mklink", "/J"])
++        .args([fixture.path("linked"), fixture.path("moved")])
++        .output()
++        .unwrap();
++    assert!(made.status.success(), "{made:?}");
++    let mut policy = fixture.policy();
++    policy.write.push(fixture.root.join("moved"));
++    policy.protected.push(fixture.root.join("linked/later.txt"));
++    let project = Drive::to(&fixture.path("project"));
++    let inner = Drive::to(&fixture.path("store/inner"));
++    fixture.check(
++        &policy,
++        &[
++            format!("read {}\\a.txt", project.0),
++            format!("write {}", fixture.path("project/new.txt")),
++            format!("write {}", fixture.path("moved/other.txt")),
++        ],
++        &[
++            format!("write {}", fixture.path("moved/later.txt")),
++            format!("write {}", fixture.path("linked/later.txt")),
++            format!("read {}\\secret.txt", inner.0),
++            format!("read {}", fixture.path("store/inner/secret.txt")),
++        ],
++    );
++}
++
++/// A refused download leaves an empty job behind, and Windows allows each user 60.
++struct Jobs(String);
++
++impl Drop for Jobs {
++    fn drop(&mut self) {
++        let clear = format!("Get-BitsTransfer -Name {} | Remove-BitsTransfer", self.0);
++        let _ = Command::new("powershell")
++            .args(["-NoProfile", "-NonInteractive", "-Command", &clear])
++            .output();
++    }
++}
++
 +#[test]
 +fn windows_sandbox_limits_writes() {
 +    let fixture = Fixture::new();
@@ -133410,7 +133596,7 @@ index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2
 +    if ($made.ReturnValue) { throw 'refused' }
 +}
 +Request 'download' {
-+    $job = Start-BitsTransfer $env:REQUEST_URL "$env:TEMP\fetched" -Asynchronous
++    $job = Start-BitsTransfer $env:REQUEST_URL "$env:TEMP\fetched" -Asynchronous -DisplayName $env:REQUEST
 +    Remove-BitsTransfer $job
 +}
 +if ($env:REQUEST_LINK) { Request 'link' { Start-Process $env:REQUEST_URL } }
@@ -133427,6 +133613,7 @@ index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2
 +    std::fs::write(&script, REQUESTS).unwrap();
 +    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 +    let url = format!("http://{}/", listener.local_addr().unwrap());
++    let jobs = Jobs(format!("omd-sandbox-test-{}", std::process::id()));
 +    let answers = |policy: Option<Policy>, argv: &[&str]| {
 +        let argv = argv.iter().map(|argument| (*argument).to_owned()).collect();
 +        let argv: Vec<String> = match &policy {
@@ -133438,10 +133625,7 @@ index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2
 +        let mut command = Command::new(&argv[0]);
 +        command
 +            .args(&argv[1..])
-+            .env(
-+                "REQUEST",
-+                format!("omd-sandbox-test-{}", std::process::id()),
-+            )
++            .env("REQUEST", &jobs.0)
 +            .env("REQUEST_URL", &url)
 +            .env("TEMP", fixture.root.join("scratch"))
 +            .env("TMP", fixture.root.join("scratch"))
@@ -133485,11 +133669,11 @@ index 0000000000000000000000000000000000000000..72736b1799be986996da47f195acfaa2
 +        loopback: true,
 +        ..fixture.policy()
 +    };
-+    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
-+    assert_eq!(answers(Some(loopback), &direct), refused);
 +    let system = std::env::var("SystemRoot").unwrap();
 +    let nested = format!(r"{system}\System32\cmd.exe");
 +    let nested = [&[nested.as_str(), "/d", "/c"], direct.as_slice()].concat();
++    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
++    assert_eq!(answers(Some(loopback), &direct), refused);
 +    assert_eq!(answers(Some(fixture.policy()), &nested), refused);
 +}
 +
@@ -178419,10 +178603,10 @@ index 0000000000000000000000000000000000000000..2f80f7beae1468137571c6e4debe2662
 +}
 diff --git a/codex-rs/omd/src/platform/unix.rs b/codex-rs/omd/src/platform/unix.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f06fecd2af29793fd4ea0856deaf4653954fc3aa
+index 0000000000000000000000000000000000000000..fbfc1b1471eb9b230206a005c5ef9c7dedde5991
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/unix.rs
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,564 @@
 +use super::FileStatus;
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
@@ -178782,6 +178966,9 @@ index 0000000000000000000000000000000000000000..f06fecd2af29793fd4ea0856deaf4653
 +
 +/// Options every git call here needs on this system.
 +pub(crate) const GIT_OPTIONS: &[&str] = &[];
++
++/// Git's setting for a hooks folder that can't hold any.
++pub(crate) const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 +
 +/// A program the system installs, with a cleared environment whose `PATH` holds only system folders.
 +pub(crate) fn system_command(program: &str) -> io::Result<Command> {
@@ -180822,10 +181009,10 @@ index 0000000000000000000000000000000000000000..0326f567bd8d6990b9aa610b5ff15842
 +}
 diff --git a/codex-rs/omd/src/platform/windows/folders.rs b/codex-rs/omd/src/platform/windows/folders.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2fbd5ea607e2a6adb89b371463c83d5eb3675427
+index 0000000000000000000000000000000000000000..10ccb2d6a745aa4a3485ee093941ead3b3961919
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/folders.rs
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,361 @@
 +use super::access::token;
 +use super::check;
 +use super::files::SHARE_ALL;
@@ -180971,6 +181158,9 @@ index 0000000000000000000000000000000000000000..2fbd5ea607e2a6adb89b371463c83d5e
 +
 +/// Options every git call here needs on this system.
 +pub(crate) const GIT_OPTIONS: &[&str] = &["-c", "core.longpaths=true"];
++
++/// Git's setting for a hooks folder that can't hold any. Git takes `/dev/null/HOOK` for a file on the current drive.
++pub(crate) const NO_HOOKS: &str = "core.hooksPath=//./NUL";
 +
 +/// A program the system installs, with a cleared environment whose `PATH` holds only system folders.
 +pub fn system_command(program: &str) -> io::Result<Command> {
@@ -181125,6 +181315,13 @@ index 0000000000000000000000000000000000000000..2fbd5ea607e2a6adb89b371463c83d5e
 +    "rclone",
 +    "terraform.d\\credentials.tfrc.json",
 +    "Code\\User\\globalStorage",
++    "Code - Insiders\\User\\globalStorage",
++    "Cursor\\User\\globalStorage",
++    "VSCodium\\User\\globalStorage",
++    "Windsurf\\User\\globalStorage",
++    "FileZilla",
++    "Slack",
++    "discord",
 +];
 +const LOCAL_STORES: &[&str] = &[
 +    "Microsoft\\Credentials",
@@ -181141,9 +181338,13 @@ index 0000000000000000000000000000000000000000..2fbd5ea607e2a6adb89b371463c83d5e
 +    "glab-cli",
 +];
 +
-+/// Credential folders and files only this system has, besides the ones below a home.
++/// Credential folders and files only this system has, besides the ones below a home, and the usual Codex home, which
++/// holds the user's sign-in also while `CODEX_HOME` names another.
 +pub(crate) fn credential_stores() -> Result<Vec<PathBuf>, String> {
-+    let mut stores = Vec::new();
++    let mut stores = homes()?
++        .iter()
++        .map(|home| home.join(".codex"))
++        .collect::<Vec<_>>();
 +    for (id, default, names) in [
 +        (&FOLDERID_RoamingAppData, r"AppData\Roaming", ROAMING_STORES),
 +        (&FOLDERID_LocalAppData, r"AppData\Local", LOCAL_STORES),
@@ -182176,7 +182377,7 @@ index 0000000000000000000000000000000000000000..bc4ca46a7b4712b8faf18957cb238c43
 +mod tests;
 diff --git a/codex-rs/omd/src/platform/windows/process/container.rs b/codex-rs/omd/src/platform/windows/process/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e997409ccf281ccf1919bfc8cd36735d90af120
+index 0000000000000000000000000000000000000000..405eae7e0b20423cd2b74b8395841553320f5439
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/container.rs
 @@ -0,0 +1,476 @@
@@ -182281,7 +182482,7 @@ index 0000000000000000000000000000000000000000..5e997409ccf281ccf1919bfc8cd36735
 +}
 +
 +pub(super) struct Confinement {
-+    capabilities: SECURITY_CAPABILITIES,
++    pub(super) capabilities: SECURITY_CAPABILITIES,
 +    pub(super) opted_out: u32,
 +    no_children: u32,
 +    mitigations: u64,
@@ -182904,10 +183105,10 @@ index 0000000000000000000000000000000000000000..8e1cd3863f24e9cb2cd6d1ab7b2816c1
 +}
 diff --git a/codex-rs/omd/src/platform/windows/process/tests.rs b/codex-rs/omd/src/platform/windows/process/tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..76a98e6227c4afcff6a3e0590a3a7e5a05e73dc6
+index 0000000000000000000000000000000000000000..b2b5f5e0d20c548be2539c14eef9a1cff4a3d2a2
 --- /dev/null
 +++ b/codex-rs/omd/src/platform/windows/process/tests.rs
-@@ -0,0 +1,600 @@
+@@ -0,0 +1,627 @@
 +use super::Child;
 +use super::container::confined;
 +use super::container::container;
@@ -182926,9 +183127,13 @@ index 0000000000000000000000000000000000000000..76a98e6227c4afcff6a3e0590a3a7e5a
 +use std::path::PathBuf;
 +use std::process::Command;
 +use std::process::Stdio;
++use std::ptr::null_mut;
 +use std::time::Duration;
 +use std::time::Instant;
 +use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
++use windows_sys::Win32::Security::CreateWellKnownSid;
++use windows_sys::Win32::Security::SID_AND_ATTRIBUTES;
++use windows_sys::Win32::Security::WinCapabilityInternetClientSid;
 +use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
 +use windows_sys::Win32::System::Diagnostics::ToolHelp::CreateToolhelp32Snapshot;
 +use windows_sys::Win32::System::Diagnostics::ToolHelp::TH32CS_SNAPTHREAD;
@@ -182943,6 +183148,7 @@ index 0000000000000000000000000000000000000000..76a98e6227c4afcff6a3e0590a3a7e5a
 +use windows_sys::Win32::System::JobObjects::JobObjectExtendedLimitInformation;
 +use windows_sys::Win32::System::JobObjects::QueryInformationJobObject;
 +use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
++use windows_sys::Win32::System::SystemServices::SE_GROUP_ENABLED;
 +use windows_sys::Win32::System::Threading::GetProcessMitigationPolicy;
 +use windows_sys::Win32::System::Threading::ProcessChildProcessPolicy;
 +use windows_sys::Win32::System::Threading::ProcessControlFlowGuardPolicy;
@@ -183224,10 +183430,32 @@ index 0000000000000000000000000000000000000000..76a98e6227c4afcff6a3e0590a3a7e5a
 +    open.opted_out = 0;
 +    let mut writing = container.confinement().unwrap();
 +    writing.token = None;
++    let mut internet = [0_u64; 9];
++    let mut size = size_of_val(&internet) as u32;
++    // SAFETY: `internet` holds the largest SID.
++    unsafe {
++        assert_ne!(
++            CreateWellKnownSid(
++                WinCapabilityInternetClientSid,
++                null_mut(),
++                internet.as_mut_ptr().cast(),
++                &mut size,
++            ),
++            0
++        );
++    }
++    let mut online = container.confinement().unwrap();
++    let mut capability = SID_AND_ATTRIBUTES {
++        Sid: internet.as_mut_ptr().cast(),
++        Attributes: SE_GROUP_ENABLED as u32,
++    };
++    online.capabilities.Capabilities = &mut capability;
++    online.capabilities.CapabilityCount = 1;
 +    for (weaker, reason) in [
 +        (None, "the runner has no app container"),
 +        (Some(&open), "the runner can reach what every app may read"),
 +        (Some(&writing), "the runner can write where every app may"),
++        (Some(&online), "the runner has a capability"),
 +    ] {
 +        let child = start(&command, true, true, weaker).unwrap();
 +        let error = container.check(&child).unwrap_err().to_string();
@@ -188830,10 +189058,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..36c0c0bb1ba44654141eb1dbd6a7bbdd38587263
+index 0000000000000000000000000000000000000000..92e73a7108949637ec5cb1c68475993c90453b4a
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1810 @@
+@@ -0,0 +1,1844 @@
 +use crate::platform::Access;
 +use crate::platform::Directory;
 +use crate::platform::FileStatus;
@@ -190014,7 +190242,7 @@ index 0000000000000000000000000000000000000000..36c0c0bb1ba44654141eb1dbd6a7bbdd
 +        .env("GIT_CONFIG_GLOBAL", "/dev/null")
 +        .args([
 +            "-c",
-+            "core.hooksPath=/dev/null",
++            crate::platform::NO_HOOKS,
 +            "-c",
 +            "core.fsmonitor=false",
 +            "-c",
@@ -190593,6 +190821,33 @@ index 0000000000000000000000000000000000000000..36c0c0bb1ba44654141eb1dbd6a7bbdd
 +mod windows_tests {
 +    use super::*;
 +
++    /// A spare drive letter that leads to a folder.
++    struct Drive(String);
++
++    impl Drive {
++        fn to(folder: &Path) -> Self {
++            let name = ('G'..='Z')
++                .map(|letter| format!("{letter}:"))
++                .find(|name| {
++                    !Path::new(&format!("{name}\\")).exists()
++                        && Command::new("subst")
++                            .arg(name)
++                            .arg(folder)
++                            .status()
++                            .unwrap()
++                            .success()
++                })
++                .unwrap();
++            Self(name)
++        }
++    }
++
++    impl Drop for Drive {
++        fn drop(&mut self) {
++            let _ = Command::new("subst").args([&self.0, "/d"]).status();
++        }
++    }
++
 +    /// `where` fails when it can't find its arguments, so a hook that is a copy of it fails the command that ran it.
 +    #[test]
 +    fn windows_host_git_ignores_planted_hooks() {
@@ -190624,15 +190879,18 @@ index 0000000000000000000000000000000000000000..36c0c0bb1ba44654141eb1dbd6a7bbdd
 +            fs::create_dir_all(&folder).unwrap();
 +            fs::copy(&hook, folder.join("post-checkout.exe")).unwrap();
 +        }
-+        let switch = |setting: Option<&str>| {
-+            let mut command = git(&root).unwrap();
++        fs::copy(&hook, root.join("dev/null/reference-transaction.exe")).unwrap();
++        let drive = Drive::to(&root);
++        let drive = PathBuf::from(format!("{}\\", drive.0));
++        let works = |folder: &Path, setting: Option<&str>, arguments: [&str; 3]| {
++            let mut command = git(folder).unwrap();
 +            if let Some(setting) = setting {
 +                command.args(["-c", setting]);
 +            }
-+            run(command.args(["checkout", "--quiet", "--detach"]))
-+                .status
-+                .success()
++            run(command.args(arguments)).status.success()
 +        };
++        let switch = |setting| works(&root, setting, ["checkout", "--quiet", "--detach"]);
++        let branch = |setting| works(&drive, setting, ["update-ref", "refs/heads/new", "HEAD"]);
 +        assert!(
 +            !switch(Some("core.hooksPath=.git/hooks")),
 +            "the planted hook never runs"
@@ -190641,7 +190899,11 @@ index 0000000000000000000000000000000000000000..36c0c0bb1ba44654141eb1dbd6a7bbdd
 +            !switch(Some("core.hooksPath=NUL")),
 +            "the hook in the folder named NUL never runs"
 +        );
-+        assert!(switch(None), "a planted hook ran");
++        assert!(
++            !branch(Some("core.hooksPath=/dev/null")),
++            "the hook in the drive's dev\\null never runs"
++        );
++        assert!(switch(None) && branch(None), "a planted hook ran");
 +    }
 +}
 diff --git a/codex-rs/omd/src/workspace_lease.rs b/codex-rs/omd/src/workspace_lease.rs
@@ -224866,7 +225128,7 @@ index 0000000000000000000000000000000000000000..d8f58a46b585f6dc062ffb10a5872d1c
 +pub(super) const ENVIRONMENT: &[&str] = &["PATH", "LANG", "USER", "SHELL"];
 diff --git a/codex-rs/tui/src/mod_pty/windows.rs b/codex-rs/tui/src/mod_pty/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..efcb99773a4c8bbe5de972fa5e96a99d55249759
+index 0000000000000000000000000000000000000000..3d51c58deb57c40b51895967ee2358b889a87537
 --- /dev/null
 +++ b/codex-rs/tui/src/mod_pty/windows.rs
 @@ -0,0 +1,42 @@
@@ -224901,7 +225163,7 @@ index 0000000000000000000000000000000000000000..efcb99773a4c8bbe5de972fa5e96a99d
 +    }
 +}
 +
-+/// PowerShell needs COM services that a sandboxed program can't use.
++/// The user's own shell may be one that can't start in the sandbox, such as Git Bash.
 +pub(super) fn default_shell(unrestricted: bool) -> Vec<String> {
 +    if !unrestricted {
 +        return vec!["cmd.exe".to_owned()];
