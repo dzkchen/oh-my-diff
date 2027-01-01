@@ -48,7 +48,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7
         with:
           install_args: node python@3.14.6 aqua:nextest-rs/nextest/cargo-nextest aqua:mozilla/sccache
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -146,7 +146,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7
         with:
           install_args: node python@3.14.6
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -196,7 +196,7 @@ jobs:
         run: &linux-packages |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config libcap-dev libssl-dev clang cmake python3
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7
         with:
           install_args: node python@3.14.6
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -258,7 +258,7 @@ jobs:
           persist-credentials: false
       - name: Install build packages
         run: *linux-packages
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7
         with:
           install_args: node python@3.14.6
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -322,7 +322,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7
         with:
           install_args: node python@3.14.6
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
