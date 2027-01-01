@@ -177586,10 +177586,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b75517652fc7ddd116bb28f72a6b08721e493a7
+index 0000000000000000000000000000000000000000..0cbc7b13f6549c7d3b9ab69041a70461ae17330f
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1869 @@
+@@ -0,0 +1,1870 @@
 +use rustix::fs::AtFlags;
 +use rustix::fs::Mode;
 +use rustix::fs::OFlags;
@@ -179014,12 +179014,13 @@ index 0000000000000000000000000000000000000000..7b75517652fc7ddd116bb28f72a6b087
 +            .or_default()
 +            .clone();
 +        let running = slot.lock().unwrap();
-+        let waiting: Vec<_> = (0..3)
-+            .map(|_| {
-+                let root = root.clone();
-+                std::thread::spawn(move || WorkspaceIndex::shared(&root).unwrap())
-+            })
-+            .collect();
++        let mut waiting = Vec::new();
++        for _ in 0..3 {
++            let root = root.clone();
++            waiting.push(std::thread::spawn(move || {
++                WorkspaceIndex::shared(&root).unwrap()
++            }));
++        }
 +        while std::sync::Arc::strong_count(&slot) < 5 {
 +            std::thread::yield_now();
 +        }
@@ -191676,7 +191677,7 @@ index 0000000000000000000000000000000000000000..581326f285bdb2fd66d042ccdc2db28e
 +}
 diff --git a/codex-rs/omd/tests/packages.rs b/codex-rs/omd/tests/packages.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ae1b6e83505d694501c1a91b74a13ca24fccd3e
+index 0000000000000000000000000000000000000000..6f00e0998e34ec768496c304b1178ea2a6a48ec7
 --- /dev/null
 +++ b/codex-rs/omd/tests/packages.rs
 @@ -0,0 +1,2087 @@
@@ -192615,7 +192616,7 @@ index 0000000000000000000000000000000000000000..8ae1b6e83505d694501c1a91b74a13ca
 +        let store = store(&temp);
 +        let mut lock = install(&store, request(&package, &[]));
 +        let original = lock.packages["fixture"].clone();
-+        let mut fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
++        let fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
 +            for index in 0..30 {
 +                let mut other = original.clone();
 +                other.id = format!("other_{index}");

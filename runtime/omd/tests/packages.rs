@@ -933,7 +933,7 @@ fn a_full_package_lock_drops_old_history_but_keeps_rollback() {
         let store = store(&temp);
         let mut lock = install(&store, request(&package, &[]));
         let original = lock.packages["fixture"].clone();
-        let mut fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
+        let fill = |lock: &mut codex_omd::ModPackageLock, padding: usize| {
             for index in 0..30 {
                 let mut other = original.clone();
                 other.id = format!("other_{index}");

@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from scripts import build_provenance, release_lock
-from scripts.pr_ci import gate, needs_native
+from scripts.pr_ci import gate, needs_mods, needs_native
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
 import build
@@ -45,11 +45,11 @@ class PullRequestChecks(unittest.TestCase):
                                                        else {"merge_group": {"base_sha": revision}}))
                         output.write_text("")
                         env = os.environ | {"GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event),
-                                            "GITHUB_OUTPUT": str(output)}
+                                            "GITHUB_OUTPUT": str(output), "GITHUB_HEAD_REF": ""}
                         result = subprocess.run([sys.executable, script, "select"], cwd=root, env=env, capture_output=True)
                         if revision == base:
                             self.assertEqual(result.returncode, 0, result.stderr)
-                            self.assertEqual(output.read_text(), "native=true\n")
+                            self.assertEqual(output.read_text(), "native=true\nmods=true\nrelease=false\nversion=\n")
                         else:
                             self.assertNotEqual(result.returncode, 0)
                             self.assertEqual(output.read_text(), "")
@@ -77,19 +77,23 @@ class PullRequestChecks(unittest.TestCase):
             git(root, "clone", "-q", "--depth", "2", "--branch", "pr-merge", origin.as_uri(), str(checkout))
             event, output = root / "event.json", root / "output"
             event.write_text(ci.json.dumps({"action": "synchronize", "before": before,
-                                            "after": git(origin, "rev-parse", "feature")}))
-            env = os.environ | {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
-                                "GITHUB_OUTPUT": str(output)}
-            result = subprocess.run([sys.executable, script, "select"], cwd=checkout, env=env, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(output.read_text(), "native=true\n")
+                                            "after": git(origin, "rev-parse", "feature"), "pull_request": {"head": {"repo": {"full_name": "o/r"}}}}))
+            ordinary = "native=true\nmods=true\nrelease=false\nversion=\n"
+            for repository, branch, selected in (("o/r", "feature", ordinary), ("upstream/r", "release/v1.2.3", ordinary),
+                                                 ("o/r", "release/v1.2.3", "native=false\nmods=true\nrelease=true\nversion=1.2.3\n")):
+                output.write_text("")
+                env = os.environ | {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
+                                    "GITHUB_OUTPUT": str(output), "GITHUB_HEAD_REF": branch, "GITHUB_REPOSITORY": repository}
+                result = subprocess.run([sys.executable, script, "select"], cwd=checkout, env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), selected)
 
     def test_native_selection_covers_shared_inputs_and_unknown_paths(self):
         for path in (
             "runtime/patches/codex.patch", "runtime/omd/src/lib.rs", "runtime/omd/README.md", "upstream.lock.json",
             "scripts/build_provenance.py", ".github/scripts/build.py", ".github/workflows/pr.yml",
             "mods/api.d.ts", "mods/pnpm-lock.yaml", "mods/conformance/host.json", "mise.toml",
-            "build.py", "docker/Dockerfile", "new-build-input",
+            "build.py", "docker/Dockerfile", "new-build-input", "tests/test_linux_sandbox.py",
         ):
             with self.subTest(path=path):
                 self.assertTrue(needs_native(["README.md", path]))
@@ -100,6 +104,9 @@ class PullRequestChecks(unittest.TestCase):
             "plugins/omd-code-execution/plugin.json", "tests/test_package.py",
             "release/changelog.json", "extensions/index.json", "runtime/release.lock.json",
         ]))
+        for path in ("mods/first-party/omd_logo/index.ts", "plugins/omd-code-execution/plugin.json", "tests/mod_runner.mjs", "mise.toml"):
+            self.assertTrue(needs_mods(["README.md", path]), path)
+        self.assertFalse(needs_mods(["README.md", "docs/contributing/ci.md", "release/changelog.json"]))
 
     def test_native_fingerprint_tracks_inputs_across_main_syncs(self):
         script = Path(__file__).resolve().parents[1] / "scripts/pr_ci.py"
@@ -144,17 +151,20 @@ class PullRequestChecks(unittest.TestCase):
             self.assertNotEqual(fingerprint(), initial)
 
     def test_gate_requires_all_selected_jobs_and_valid_selection(self):
-        states = ("success", "failure", "cancelled", "skipped")
-        for selected, changes, portable, native in itertools.product(("true", "false", "", "invalid"), states, states, states):
-            results = {
-                "changes": {"result": changes, "outputs": {"native": selected}},
-                "portable": {"result": portable}, "native": {"result": native},
-            }
-            expected = changes == portable == "success" and (
-                (selected, native) in (("true", "success"), ("false", "skipped"))
-            )
-            with self.subTest(results=results):
-                self.assertEqual(gate(results), expected)
+        wanted = {"true": "success", "false": "skipped"}
+        jobs = {"native": "native", "clippy": "native", "linux": "native", "mods": "mods", "validate": "release"}
+        for native, mods, release in itertools.product(wanted, repeat=3):
+            outputs = {"native": native, "mods": mods, "release": release}
+            results = {"changes": {"result": "success", "outputs": outputs}, "portable": {"result": "success"},
+                       **{job: {"result": wanted[outputs[output]]} for job, output in jobs.items()}}
+            self.assertTrue(gate(results), results)
+            for job, state in itertools.product(results, ("success", "failure", "cancelled", "skipped")):
+                if state != results[job]["result"]:
+                    with self.subTest(outputs=outputs, job=job, state=state):
+                        self.assertFalse(gate(results | {job: results[job] | {"result": state}}))
+            for output, value in itertools.product(outputs, ("", "invalid", None)):
+                with self.subTest(outputs=outputs, output=output, value=value):
+                    self.assertFalse(gate(results | {"changes": {"result": "success", "outputs": outputs | {output: value}}}))
 
     def test_drift_reports_untracked_files(self):
         with TemporaryDirectory() as directory:
@@ -188,6 +198,30 @@ class HostedJobs(unittest.TestCase):
                 self.assertTrue(set(ci.SUITE_CRATES[suite]) <= set(selected))
                 self.assertTrue(set(ci.HELPERS) <= set(selected))
         self.assertEqual(ci.scope("core"), ci.scope("core-integration"))
+
+    def test_a_failed_step_names_the_failure_that_later_output_hides(self):
+        log = ["test store::keeps_rollback ... FAILED", "thread 'store' panicked at src/store.rs:9:5:", "exit=101 elapsed_s=3.00 log=native-9.cargo.log",
+               "error: this line repeats", "error: this line repeats", *(f"test later::{index} ... ok" for index in range(20)),
+               "exit=0 elapsed_s=4.44 log=native-26.cargo.log"]
+        with TemporaryDirectory() as directory, mock.patch.object(ci, "WORK", Path(directory)):
+            (Path(directory) / "logs").mkdir()
+            result = ci.run_step(ci.Step("native", [sys.executable, "-c", f"print({chr(10).join(log)!r}); raise SystemExit(1)"]))
+        self.assertEqual(result["tail"], [*log[:4], *log[-6:]])
+
+    def test_mods_whose_tests_fail_on_the_released_host_are_named_and_an_unpublished_release_ships_nothing(self):
+        for live, expected in ((True, "failing=omd_logo\npublished=true\n"), (False, "failing=\npublished=false\n")):
+            with self.subTest(live=live), TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                run = mock.Mock(side_effect=lambda argv, **_: mock.Mock(returncode=int("omd_logo" in argv[-1])))
+                with mock.patch.object(ci.mods_bundle, "candidates", return_value=("1.0.0", ["omd_logo", "omd_mods"])), \
+                        mock.patch.object(ci.mods_bundle, "git", side_effect=lambda *args: f"{args[1]}".replace("*", "a")), \
+                        mock.patch.object(ci, "published", return_value=live), \
+                        mock.patch.object(ci, "released_host", return_value=Path("/host")), \
+                        mock.patch.object(ci.subprocess, "run", run), \
+                        mock.patch.dict(ci.os.environ, {"GITHUB_OUTPUT": str(output)}), contextlib.redirect_stdout(io.StringIO()):
+                    ci.test_released_mods("x86_64-unknown-linux-musl")
+                self.assertEqual(output.read_text(), expected)
+                self.assertEqual(run.call_count, 2 * live)
 
     def test_linux_job_requires_the_namespace_layers_only_when_expected(self):
         weaker = "Landlock 6, seccomp; no user namespaces, so the weaker fallback layer"
