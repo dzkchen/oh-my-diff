@@ -390,7 +390,7 @@ export default function activate(api: ModAPI) {
   };
   const applyPrefs = (prefs: Prefs, patch: Partial<State> = {}) => {
     const changed = JSON.stringify(read().prefs) !== JSON.stringify(prefs);
-    write({ ...patch, prefs });
+    write({ ...patch, prefs, inactive: false, idle: false });
     if (changed) restart(false, true);
   };
   const showListing = (prefs: Prefs, notice: string | null) => {

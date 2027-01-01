@@ -560,6 +560,15 @@ test('a pick saves the scene without touching the state that running frames writ
   assert.equal(tries, 4);
 });
 
+test('a pick shows the scene although the terminal was last reported as unfocused', () => {
+  const store = { value: null };
+  const away = call({ event: 'focus', state: ready(), payload: { focused: false } }).state;
+  assert.equal(away.inactive, true);
+  const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state: away }, { store });
+  const [due] = chosen.of('events.schedule');
+  assert.ok(tick(chosen.state, due.data, NOW + 1000).of('terminal.blit').length > 0);
+});
+
 test('a chosen scene still starts when the callback for its wake is lost', () => {
   const store = { value: { scene: 'off' } };
   const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state: ready(store.value), virtual_time_ms: NOW + 100 }, { store });
