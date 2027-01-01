@@ -47,6 +47,8 @@ mod container;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod downloads;
+#[cfg(windows)]
 mod stage;
 
 #[cfg(windows)]

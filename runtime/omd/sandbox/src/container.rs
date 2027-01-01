@@ -2,6 +2,7 @@
 //! The host starts this helper in a job that ends it and everything it started.
 
 use crate::desktop;
+use crate::downloads;
 use crate::stage;
 use crate::stage::STAGE;
 use codex_omd_sandbox::Network;
@@ -276,7 +277,9 @@ fn launch(policy: &Policy, argv: &[String]) -> Result<i32, String> {
     let mut options = v1::SpawnExtendedOptions::default();
     options.stdio = v1::SpawnStdio::Inherit;
     let mut child = v1::spawn_with_extended_options(request, options).map_err(refusal)?;
-    match child.wait() {
+    let result = child.wait();
+    let _ = downloads::clear();
+    match result {
         Ok(v1::WaitResult::Exited(code)) => Ok(code),
         Ok(v1::WaitResult::TimedOut) => Err("sandbox_wait_failed: timed out".into()),
         Err(error) => Err(format!("sandbox_wait_failed: {error}")),

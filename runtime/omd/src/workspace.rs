@@ -656,6 +656,19 @@ pub fn git_work_tree(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The folder below `.omd` that holds a session's isolated worktrees.
+pub fn session_scratch(repository: &Path, thread: &str) -> PathBuf {
+    repository.join(".omd").join(format!("session-{thread}"))
+}
+
+/// Whether `path` lies in a [`session_scratch`], where the lead's commands can change a worktree's Git settings.
+pub fn in_session_scratch(path: &Path) -> bool {
+    let names: Vec<_> = path.iter().map(|name| name.to_string_lossy()).collect();
+    names
+        .windows(2)
+        .any(|pair| pair[0] == ".omd" && pair[1].starts_with("session-"))
+}
+
 pub fn agent_writable(path: &Path, launch: &Path) -> bool {
     path.starts_with(git_work_tree(launch).as_deref().unwrap_or(launch))
 }

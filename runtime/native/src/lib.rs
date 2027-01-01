@@ -510,10 +510,7 @@ impl Host {
             self.config.limits.clone(),
             resumed,
         )?);
-        let scratch = self
-            .repository
-            .join(".omd")
-            .join(format!("session-{thread}"));
+        let scratch = codex_omd::session_scratch(&self.repository, &thread.to_string());
         if resumed && scratch.symlink_metadata().is_ok() {
             codex_omd::cleanup_owned_directory(
                 scratch.parent().ok_or("scratch_parent_missing")?,

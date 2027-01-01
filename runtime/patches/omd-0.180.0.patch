@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f8673eceae5 100644
+index 01be1165f132d252714445a2aa63bdf89b8eb2a8..46d2f87196d73001da2a5e077ae1c94d85a5951e 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -480,6 +480,17 @@ version = "1.5.0"
@@ -132,7 +132,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
   "codex-otel",
   "codex-protocol",
   "codex-rollout",
-@@ -4726,6 +4779,116 @@ dependencies = [
+@@ -4726,6 +4779,117 @@ dependencies = [
   "wiremock",
  ]
 
@@ -243,13 +243,14 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
 + "serde_json",
 + "sha2 0.10.9",
 + "tempfile",
++ "windows 0.62.2",
 + "windows-sys 0.61.2",
 +]
 +
  [[package]]
  name = "codex-otel"
  version = "0.180.0"
-@@ -5464,6 +5627,7 @@ dependencies = [
+@@ -5464,6 +5628,7 @@ dependencies = [
   "pulldown-cmark",
   "serde",
   "serde_json",
@@ -257,7 +258,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
   "sqlx",
   "sqlx-macros",
   "tempfile",
-@@ -5550,6 +5714,9 @@ dependencies = [
+@@ -5550,6 +5715,9 @@ dependencies = [
   "codex-model-provider",
   "codex-model-provider-info",
   "codex-models-manager",
@@ -267,7 +268,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
   "codex-otel",
   "codex-plugin",
   "codex-prompts",
-@@ -5578,6 +5745,7 @@ dependencies = [
+@@ -5578,6 +5746,7 @@ dependencies = [
   "codex-utils-path-uri",
   "codex-utils-plugins",
   "codex-utils-process",
@@ -275,7 +276,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
   "codex-utils-sandbox-summary",
   "codex-utils-sleep-inhibitor",
   "codex-utils-string",
-@@ -6277,6 +6445,19 @@ dependencies = [
+@@ -6277,6 +6446,19 @@ dependencies = [
   "memchr",
  ]
 
@@ -295,7 +296,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "compact_str"
  version = "0.9.1"
-@@ -7539,6 +7720,12 @@ version = "1.2.1"
+@@ -7539,6 +7721,12 @@ version = "1.2.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
@@ -308,7 +309,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "dtor"
  version = "0.1.1"
-@@ -8214,6 +8401,16 @@ dependencies = [
+@@ -8214,6 +8402,16 @@ dependencies = [
   "percent-encoding",
  ]
 
@@ -325,7 +326,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "fs-set-times"
  version = "0.20.3"
-@@ -8250,6 +8447,12 @@ dependencies = [
+@@ -8250,6 +8448,12 @@ dependencies = [
   "winapi",
  ]
 
@@ -338,7 +339,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "futures"
  version = "0.3.34"
-@@ -9426,6 +9629,10 @@ name = "hashbrown"
+@@ -9426,6 +9630,10 @@ name = "hashbrown"
  version = "0.14.5"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
@@ -349,7 +350,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
 
  [[package]]
  name = "hashbrown"
-@@ -9675,6 +9882,20 @@ dependencies = [
+@@ -9675,6 +9883,20 @@ dependencies = [
   "zeroize",
  ]
 
@@ -370,7 +371,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "http"
  version = "0.2.12"
-@@ -10153,6 +10374,12 @@ dependencies = [
+@@ -10153,6 +10375,12 @@ dependencies = [
   "icu_properties",
  ]
 
@@ -383,7 +384,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "ignore"
  version = "0.4.30"
-@@ -10399,6 +10626,18 @@ dependencies = [
+@@ -10399,6 +10627,18 @@ dependencies = [
   "serde",
  ]
 
@@ -402,7 +403,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "is-terminal"
  version = "0.4.17"
-@@ -12319,6 +12558,15 @@ dependencies = [
+@@ -12319,6 +12559,15 @@ dependencies = [
   "syn 2.0.117",
  ]
 
@@ -418,7 +419,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "parking"
  version = "2.2.1"
-@@ -12531,7 +12779,7 @@ version = "0.11.3"
+@@ -12531,7 +12780,7 @@ version = "0.11.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
  dependencies = [
@@ -427,7 +428,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  ]
 
  [[package]]
-@@ -12540,7 +12788,7 @@ version = "0.13.1"
+@@ -12540,7 +12789,7 @@ version = "0.13.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
  dependencies = [
@@ -436,7 +437,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  ]
 
  [[package]]
-@@ -12549,7 +12797,7 @@ version = "0.14.0"
+@@ -12549,7 +12798,7 @@ version = "0.14.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
  dependencies = [
@@ -445,7 +446,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  ]
 
  [[package]]
-@@ -13203,6 +13451,12 @@ version = "6.0.0"
+@@ -13203,6 +13452,12 @@ version = "6.0.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
@@ -458,7 +459,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "radix_trie"
  version = "0.2.1"
-@@ -13669,7 +13923,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -13669,7 +13924,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "cbb175c433c8e28a809d1f5773a2ae96e68c0ce40db865cbab1020bf33ae479c"
  dependencies = [
   "bitflags 2.13.1",
@@ -467,7 +468,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
   "critical-section",
   "hashbrown 0.17.1",
   "itertools 0.14.0",
-@@ -14921,6 +15175,12 @@ dependencies = [
+@@ -14921,6 +15176,12 @@ dependencies = [
   "uuid",
  ]
 
@@ -480,7 +481,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "sequence_trie"
  version = "0.3.6"
-@@ -15308,6 +15568,12 @@ dependencies = [
+@@ -15308,6 +15569,12 @@ dependencies = [
   "time",
  ]
 
@@ -493,7 +494,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "siphasher"
  version = "1.0.3"
-@@ -15858,6 +16124,17 @@ dependencies = [
+@@ -15858,6 +16125,17 @@ dependencies = [
   "serde",
  ]
 
@@ -511,7 +512,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "stringprep"
  version = "0.1.5"
-@@ -15977,6 +16254,335 @@ dependencies = [
+@@ -15977,6 +16255,335 @@ dependencies = [
   "is_ci",
  ]
 
@@ -847,7 +848,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "symphonia"
  version = "0.6.0"
-@@ -16218,11 +16824,17 @@ version = "0.2.2"
+@@ -16218,11 +16825,17 @@ version = "0.2.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f764005d11ee5f36500a149ace24e00e3da98b0158b3e2d53a7495660d3f4d60"
 
@@ -867,7 +868,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  dependencies = [
   "filetime",
   "libc",
-@@ -16377,7 +16989,7 @@ dependencies = [
+@@ -16377,7 +16990,7 @@ dependencies = [
   "phf 0.11.3",
   "sha2 0.10.9",
   "signal-hook",
@@ -876,7 +877,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
   "terminfo",
   "termios",
   "thiserror 1.0.69",
-@@ -17354,6 +17966,12 @@ version = "1.1.0"
+@@ -17354,6 +17967,12 @@ version = "1.1.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
 
@@ -889,7 +890,7 @@ index 01be1165f132d252714445a2aa63bdf89b8eb2a8..fbb81c28a7ca8d65b605f34fd4297f86
  [[package]]
  name = "unicode-ident"
  version = "1.0.22"
-@@ -18757,6 +19375,15 @@ version = "0.6.2"
+@@ -18757,6 +19376,15 @@ version = "0.6.2"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
@@ -39256,6 +39257,68 @@ index f6b84257efaa64d57c477ab96bf54258af245102..53fce8ee8d14048770c860028709aa18
                  },
                  "{}",
              ),
+diff --git a/codex-rs/core/src/turn_metadata.rs b/codex-rs/core/src/turn_metadata.rs
+index b119c711517d95f232887f0aec9f75279df36768..537f4809ed52b146e9bd6bf1a5c35450c8a7615a 100644
+--- a/codex-rs/core/src/turn_metadata.rs
++++ b/codex-rs/core/src/turn_metadata.rs
+@@ -696,8 +696,14 @@ async fn collect_git_workspaces(
+         return;
+     };
+     let workspace_key = repo_root.to_string_lossy().into_owned();
+-    let status =
+-        collect_git_status_after_admission(admission, get_worktree_status_in_repo(cwd, &repo_root));
++    let status = async {
++        // Git status runs filters from the repository's settings.
++        if codex_omd::in_session_scratch(cwd) {
++            return None;
++        }
++        let status = get_worktree_status_in_repo(cwd, &repo_root);
++        collect_git_status_after_admission(admission, status).await
++    };
+     collect_workspace_git_metadata(
+         get_head_state(cwd),
+         |updates| async move { observe_git_remote_urls(cwd, &updates).await },
+diff --git a/codex-rs/core/src/turn_metadata_tests.rs b/codex-rs/core/src/turn_metadata_tests.rs
+index bd050d9453bb1a7ec43525a49a9bd53fdb6c35ad..35a24509f9d79c6e0c85c427cb2e09742580ba48 100644
+--- a/codex-rs/core/src/turn_metadata_tests.rs
++++ b/codex-rs/core/src/turn_metadata_tests.rs
+@@ -1867,6 +1867,36 @@ async fn collect_with_status_after_refs(
+     updates
+ }
+
++#[tokio::test]
++async fn isolated_worktree_metadata_runs_no_planted_git_filter() {
++    let (temp_dir, repo_path) =
++        create_clean_git_repo("repo/.omd/session-a/mod-agent-b/worker").await;
++    let marker = temp_dir.path().join("ran");
++    let command = format!("touch '{}'; cat", marker.display()).replace('\\', "/");
++    let planted = Command::new("git")
++        .args(["config", "filter.planted.clean", &command])
++        .current_dir(&repo_path)
++        .status()
++        .await
++        .expect("git config filter");
++    assert!(planted.success());
++    std::fs::write(repo_path.join(".gitattributes"), "* filter=planted\n").expect("attributes");
++    std::fs::write(repo_path.join("README.md"), "HELLO").expect("change file");
++
++    let mut published = BTreeMap::new();
++    collect_git_workspaces(
++        &repo_path,
++        std::future::ready(Some(repo_path.to_path_buf())),
++        GitCollectionAdmission::Immediate,
++        |workspaces| published = workspaces,
++    )
++    .await;
++
++    let workspace = published.values().next().expect("workspace");
++    assert!(workspace.latest_git_commit_hash.is_some());
++    assert!(!marker.exists());
++}
++
+ #[tokio::test]
+ async fn turn_metadata_state_preserves_subagent_parent_after_git_enrichment() {
+     let (_temp_dir, repo_path) = create_clean_git_repo("repo").await;
 diff --git a/codex-rs/core/src/unified_exec/mod.rs b/codex-rs/core/src/unified_exec/mod.rs
 index 54ae5a8d70f78f1a83f59a90cda409057167b49b..6be2a6875d7c89de82bf919567d34f6ec61e9f45 100644
 --- a/codex-rs/core/src/unified_exec/mod.rs
@@ -88578,10 +88641,10 @@ index 0000000000000000000000000000000000000000..c5211b6c8e670325a820519a16af5256
 +}
 diff --git a/codex-rs/ext/omd/src/lib.rs b/codex-rs/ext/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..dff669ceecc9be4e665534bba4a3617b144e0e29
+index 0000000000000000000000000000000000000000..c2daeaef81dd01d0def97392c97b4efeddb384c4
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/lib.rs
-@@ -0,0 +1,879 @@
+@@ -0,0 +1,876 @@
 +mod accounting;
 +mod config;
 +mod contract;
@@ -89094,10 +89157,7 @@ index 0000000000000000000000000000000000000000..dff669ceecc9be4e665534bba4a3617b
 +            self.config.limits.clone(),
 +            resumed,
 +        )?);
-+        let scratch = self
-+            .repository
-+            .join(".omd")
-+            .join(format!("session-{thread}"));
++        let scratch = codex_omd::session_scratch(&self.repository, &thread.to_string());
 +        if resumed && scratch.symlink_metadata().is_ok() {
 +            codex_omd::cleanup_owned_directory(
 +                scratch.parent().ok_or("scratch_parent_missing")?,
@@ -118600,10 +118660,10 @@ index 0000000000000000000000000000000000000000..a196ec21d544b8db25cda4002f1a55a0
 +}
 diff --git a/codex-rs/ext/omd/src/sandbox_windows_tests.rs b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..63980af14936d89644ce4f90886b103fa377e3c8
+index 0000000000000000000000000000000000000000..6b43d9f584655e9fcbc717fb24e588cf3e26d2bf
 --- /dev/null
 +++ b/codex-rs/ext/omd/src/sandbox_windows_tests.rs
-@@ -0,0 +1,1219 @@
+@@ -0,0 +1,1221 @@
 +//! What a mod's commands can do on Windows, started the four ways a host starts them.
 +#![allow(clippy::unwrap_used)]
 +
@@ -119125,6 +119185,8 @@ index 0000000000000000000000000000000000000000..63980af14936d89644ce4f90886b103f
 +        programs: vec!["cmd".into()],
 +        network: false,
 +    };
++    // An administrator can change cmd.exe, so the host would ask about it first.
++    codex_omd::program_trust::allow(&fixture.store, "fixture", &access, "cmd").unwrap();
 +    let offline = json!({"program": "cmd", "argv": ["/d", "/c", command], "sandbox": "none"});
 +    let error = fixture
 +        .exec_while(Some(access), "exec.run", offline, &|| true)
@@ -127195,10 +127257,10 @@ index 0000000000000000000000000000000000000000..4f8e1b8e8c864f425f50c55d109f5330
 +}
 diff --git a/codex-rs/omd/sandbox/Cargo.toml b/codex-rs/omd/sandbox/Cargo.toml
 new file mode 100644
-index 0000000000000000000000000000000000000000..69edfdcb8182fd9612ed49aa9739a57bb117d85b
+index 0000000000000000000000000000000000000000..9bb7338058ba6d2f3868a063856b30d9d99cc57a
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/Cargo.toml
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,57 @@
 +[package]
 +name = "codex-omd-sandbox"
 +version = "1.7.0"
@@ -127218,6 +127280,12 @@ index 0000000000000000000000000000000000000000..69edfdcb8182fd9612ed49aa9739a57b
 +[target.'cfg(windows)'.dependencies]
 +mxc-sdk = { workspace = true }
 +sha2 = "=0.10.9"
++windows = { version = "=0.62.2", features = [
++    "Win32_Networking_BackgroundIntelligentTransferService",
++    "Win32_Security",
++    "Win32_System_Com",
++    "Win32_System_Services",
++] }
 +windows-sys = { workspace = true, features = [
 +    "Wdk_System_Threading",
 +    "Win32_Foundation",
@@ -127252,14 +127320,15 @@ index 0000000000000000000000000000000000000000..69edfdcb8182fd9612ed49aa9739a57b
 +workspace = true
 diff --git a/codex-rs/omd/sandbox/src/container.rs b/codex-rs/omd/sandbox/src/container.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4745ba93dec3eb5e79016909b2ff2e72e94ee844
+index 0000000000000000000000000000000000000000..afc9c25c805c5ba2fb08751c98dbe42090d0ee5b
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/container.rs
-@@ -0,0 +1,647 @@
+@@ -0,0 +1,650 @@
 +//! Runs one program in a Windows process container, from the policy the Linux helper takes too.
 +//! The host starts this helper in a job that ends it and everything it started.
 +
 +use crate::desktop;
++use crate::downloads;
 +use crate::stage;
 +use crate::stage::STAGE;
 +use codex_omd_sandbox::Network;
@@ -127534,7 +127603,9 @@ index 0000000000000000000000000000000000000000..4745ba93dec3eb5e79016909b2ff2e72
 +    let mut options = v1::SpawnExtendedOptions::default();
 +    options.stdio = v1::SpawnStdio::Inherit;
 +    let mut child = v1::spawn_with_extended_options(request, options).map_err(refusal)?;
-+    match child.wait() {
++    let result = child.wait();
++    let _ = downloads::clear();
++    match result {
 +        Ok(v1::WaitResult::Exited(code)) => Ok(code),
 +        Ok(v1::WaitResult::TimedOut) => Err("sandbox_wait_failed: timed out".into()),
 +        Err(error) => Err(format!("sandbox_wait_failed: {error}")),
@@ -128049,6 +128120,85 @@ index 0000000000000000000000000000000000000000..23601f0e6c7e47577d613af84081ff67
 +
 +fn present<T>(handle: *mut T) -> io::Result<()> {
 +    checked(i32::from(!handle.is_null()))
++}
+diff --git a/codex-rs/omd/sandbox/src/downloads.rs b/codex-rs/omd/sandbox/src/downloads.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..70f43fe87469aad0e6ebe80fb696ef36db868f12
+--- /dev/null
++++ b/codex-rs/omd/sandbox/src/downloads.rs
+@@ -0,0 +1,73 @@
++//! Removes the empty jobs that refused background downloads leave in the user's download queue, which holds 60.
++
++use windows::Win32::Networking::BackgroundIntelligentTransferService::BG_JOB_PROGRESS;
++use windows::Win32::Networking::BackgroundIntelligentTransferService::BackgroundCopyManager;
++use windows::Win32::Networking::BackgroundIntelligentTransferService::IBackgroundCopyJob4;
++use windows::Win32::Networking::BackgroundIntelligentTransferService::IBackgroundCopyManager;
++use windows::Win32::System::Com::CLSCTX_LOCAL_SERVER;
++use windows::Win32::System::Com::COINIT_MULTITHREADED;
++use windows::Win32::System::Com::CoCreateInstance;
++use windows::Win32::System::Com::CoInitializeEx;
++use windows::Win32::System::Com::CoInitializeSecurity;
++use windows::Win32::System::Com::EOAC_NONE;
++use windows::Win32::System::Com::RPC_C_AUTHN_LEVEL_DEFAULT;
++use windows::Win32::System::Com::RPC_C_IMP_LEVEL_IMPERSONATE;
++use windows::Win32::System::Services::OpenSCManagerW;
++use windows::Win32::System::Services::OpenServiceW;
++use windows::Win32::System::Services::QueryServiceStatus;
++use windows::Win32::System::Services::SC_MANAGER_CONNECT;
++use windows::Win32::System::Services::SERVICE_QUERY_STATUS;
++use windows::Win32::System::Services::SERVICE_RUNNING;
++use windows::Win32::System::Services::SERVICE_STATUS;
++use windows::core::Interface;
++use windows::core::PCWSTR;
++use windows::core::Result;
++use windows::core::w;
++
++/// Windows runs sandboxed programs at this integrity level, and the user's own programs above it.
++const LOW_INTEGRITY: u32 = 0x1000;
++
++pub(crate) fn clear() -> Result<()> {
++    // SAFETY: every pointer is to a local that outlives its call, and this process ends after this.
++    unsafe {
++        let manager = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)?;
++        let service = OpenServiceW(manager, w!("BITS"), SERVICE_QUERY_STATUS)?;
++        let mut status = SERVICE_STATUS::default();
++        QueryServiceStatus(service, &mut status)?;
++        // Asking a stopped service for its jobs would start it.
++        if status.dwCurrentState != SERVICE_RUNNING {
++            return Ok(());
++        }
++        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
++        CoInitializeSecurity(
++            None,
++            -1,
++            None,
++            None,
++            RPC_C_AUTHN_LEVEL_DEFAULT,
++            RPC_C_IMP_LEVEL_IMPERSONATE,
++            None,
++            EOAC_NONE,
++            None,
++        )?;
++        let manager: IBackgroundCopyManager =
++            CoCreateInstance(&BackgroundCopyManager, None, CLSCTX_LOCAL_SERVER)?;
++        let jobs = manager.EnumJobs(0)?;
++        let mut found = vec![None; jobs.GetCount()? as usize];
++        let mut count = 0;
++        jobs.Next(&mut found, &mut count)?;
++        for job in found.into_iter().flatten() {
++            let mut progress = BG_JOB_PROGRESS::default();
++            if job.GetProgress(&mut progress).is_ok()
++                && progress.FilesTotal == 0
++                && job
++                    .cast::<IBackgroundCopyJob4>()
++                    .and_then(|job| job.GetOwnerIntegrityLevel())
++                    .is_ok_and(|level| level <= LOW_INTEGRITY)
++            {
++                let _ = job.Cancel();
++            }
++        }
++    }
++    Ok(())
 +}
 diff --git a/codex-rs/omd/sandbox/src/landlock.rs b/codex-rs/omd/sandbox/src/landlock.rs
 new file mode 100644
@@ -129863,10 +130013,10 @@ index 0000000000000000000000000000000000000000..5e96d0a7413f88fb0efdce252bcd3164
 +}
 diff --git a/codex-rs/omd/sandbox/src/main.rs b/codex-rs/omd/sandbox/src/main.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6082f2e14f4b501fc7191704e258179a1e911ff
+index 0000000000000000000000000000000000000000..0c60a156e761d5a5d43b66fd4cbc38e73dccaa0b
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/src/main.rs
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,63 @@
 +#[cfg(target_os = "linux")]
 +fn main() {
 +    let mut args = std::env::args().skip(1);
@@ -129915,6 +130065,8 @@ index 0000000000000000000000000000000000000000..d6082f2e14f4b501fc7191704e258179
 +mod container;
 +#[cfg(windows)]
 +mod desktop;
++#[cfg(windows)]
++mod downloads;
 +#[cfg(windows)]
 +mod stage;
 +
@@ -132423,10 +132575,10 @@ index 0000000000000000000000000000000000000000..8c319509f3b729c160e4dc48082342ed
 +}
 diff --git a/codex-rs/omd/sandbox/tests/windows.rs b/codex-rs/omd/sandbox/tests/windows.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..13e7d0abdaa3b61d949ca6b6a9a2a888f683e2d0
+index 0000000000000000000000000000000000000000..9da577d0580f860e6592ca29793d45adbd05902a
 --- /dev/null
 +++ b/codex-rs/omd/sandbox/tests/windows.rs
-@@ -0,0 +1,1316 @@
+@@ -0,0 +1,1331 @@
 +#![allow(clippy::unwrap_used, clippy::expect_used)]
 +#![cfg(windows)]
 +
@@ -133162,6 +133314,20 @@ index 0000000000000000000000000000000000000000..13e7d0abdaa3b61d949ca6b6a9a2a888
 +/// A refused download leaves an empty job behind, and Windows allows each user 60.
 +struct Jobs(String);
 +
++impl Jobs {
++    fn left(&self) -> String {
++        let count = format!(
++            "@(Get-BitsTransfer | Where-Object DisplayName -eq {}).Count",
++            self.0
++        );
++        let output = Command::new("powershell")
++            .args(["-NoProfile", "-NonInteractive", "-Command", &count])
++            .output()
++            .unwrap();
++        String::from_utf8_lossy(&output.stdout).trim().to_owned()
++    }
++}
++
 +impl Drop for Jobs {
 +    fn drop(&mut self) {
 +        let clear = format!("Get-BitsTransfer -Name {} | Remove-BitsTransfer", self.0);
@@ -133676,6 +133842,7 @@ index 0000000000000000000000000000000000000000..13e7d0abdaa3b61d949ca6b6a9a2a888
 +    assert_eq!(answers(Some(fixture.policy()), &direct), refused);
 +    assert_eq!(answers(Some(loopback), &direct), refused);
 +    assert_eq!(answers(Some(fixture.policy()), &nested), refused);
++    assert_eq!(jobs.left(), "0", "a refused download must leave no job");
 +}
 +
 +#[test]
@@ -149616,10 +149783,10 @@ index 0000000000000000000000000000000000000000..25d342f996877770e42d4910b98f7ff2
 +}
 diff --git a/codex-rs/omd/src/lib.rs b/codex-rs/omd/src/lib.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b25b659a437bbeb99234df85354f054f3e42913
+index 0000000000000000000000000000000000000000..478ce34c3ca0e0ab00993665a380ce650f8ae19e
 --- /dev/null
 +++ b/codex-rs/omd/src/lib.rs
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,325 @@
 +mod admission;
 +pub mod app_routes;
 +mod blob_store;
@@ -149790,9 +149957,11 @@ index 0000000000000000000000000000000000000000..9b25b659a437bbeb99234df85354f054
 +pub use workspace::create_worktree;
 +pub use workspace::git_work_tree;
 +pub use workspace::hash_tracked;
++pub use workspace::in_session_scratch;
 +pub use workspace::inside_repository;
 +pub use workspace::observe_workspace_changes;
 +pub use workspace::record_workspace_change;
++pub use workspace::session_scratch;
 +pub use workspace::take_workspace_changes;
 +pub use workspace::tracked_paths;
 +pub use workspace::tree_path;
@@ -189059,10 +189228,10 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a74a317faed8b1dbad34c5091fe6fe979cd7ba4b
+index 0000000000000000000000000000000000000000..7a8adc724d7c6d3f99595c61dfdbde1e79f28c2b
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
-@@ -0,0 +1,1880 @@
+@@ -0,0 +1,1893 @@
 +use crate::platform::Access;
 +use crate::platform::Directory;
 +use crate::platform::FileStatus;
@@ -189719,6 +189888,19 @@ index 0000000000000000000000000000000000000000..a74a317faed8b1dbad34c5091fe6fe97
 +    path.ancestors()
 +        .find(|directory| directory.join(".git").exists())
 +        .map(Path::to_path_buf)
++}
++
++/// The folder below `.omd` that holds a session's isolated worktrees.
++pub fn session_scratch(repository: &Path, thread: &str) -> PathBuf {
++    repository.join(".omd").join(format!("session-{thread}"))
++}
++
++/// Whether `path` lies in a [`session_scratch`], where the lead's commands can change a worktree's Git settings.
++pub fn in_session_scratch(path: &Path) -> bool {
++    let names: Vec<_> = path.iter().map(|name| name.to_string_lossy()).collect();
++    names
++        .windows(2)
++        .any(|pair| pair[0] == ".omd" && pair[1].starts_with("session-"))
 +}
 +
 +pub fn agent_writable(path: &Path, launch: &Path) -> bool {

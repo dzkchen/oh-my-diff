@@ -733,6 +733,20 @@ fn windows_sandbox_sees_through_links_and_drive_letters() {
 /// A refused download leaves an empty job behind, and Windows allows each user 60.
 struct Jobs(String);
 
+impl Jobs {
+    fn left(&self) -> String {
+        let count = format!(
+            "@(Get-BitsTransfer | Where-Object DisplayName -eq {}).Count",
+            self.0
+        );
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &count])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+}
+
 impl Drop for Jobs {
     fn drop(&mut self) {
         let clear = format!("Get-BitsTransfer -Name {} | Remove-BitsTransfer", self.0);
@@ -1247,6 +1261,7 @@ fn windows_sandbox_runs_powershell_without_a_way_out() {
     assert_eq!(answers(Some(fixture.policy()), &direct), refused);
     assert_eq!(answers(Some(loopback), &direct), refused);
     assert_eq!(answers(Some(fixture.policy()), &nested), refused);
+    assert_eq!(jobs.left(), "0", "a refused download must leave no job");
 }
 
 #[test]

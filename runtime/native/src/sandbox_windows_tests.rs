@@ -519,6 +519,8 @@ async fn windows_sandbox_unavailable_is_refused() {
         programs: vec!["cmd".into()],
         network: false,
     };
+    // An administrator can change cmd.exe, so the host would ask about it first.
+    codex_omd::program_trust::allow(&fixture.store, "fixture", &access, "cmd").unwrap();
     let offline = json!({"program": "cmd", "argv": ["/d", "/c", command], "sandbox": "none"});
     let error = fixture
         .exec_while(Some(access), "exec.run", offline, &|| true)
