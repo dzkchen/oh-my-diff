@@ -31,3 +31,5 @@ test('an unknown profile drops the suffix, ascii swaps the mark and later phases
   assert.doesNotMatch(text(plain.sites.welcome.components[0]), /[╭│╰]/);
   assert.deepEqual(render({ identity: identity('full'), presentation: { phase: 'active', surface: 'fullscreen' } }).sites, {});
 });
+
+test('the gate refuses a failing mod test', () => { throw new Error('deliberate'); });
