@@ -64277,6 +64277,24 @@ index 2241f39642daa4e290891ae02d2b9ca97c0a5b28..a3d39d2f139a643816780f47c39018bc
      config.sqlite =
          codex_state::SqliteConfig::new_for_testing(codex_home.path().to_path_buf().abs());
 
+diff --git a/codex-rs/tui/src/terminal_capabilities.rs b/codex-rs/tui/src/terminal_capabilities.rs
+index df2f0a8e09da1d3e41bd760d4b22affc439e6330..cea912b3bec0d5dcbee290718077ac043fb91ab5 100644
+--- a/codex-rs/tui/src/terminal_capabilities.rs
++++ b/codex-rs/tui/src/terminal_capabilities.rs
+@@ -291,7 +291,12 @@ fn is_herdr_pane(terminal: &TerminalInfo) -> bool {
+ pub(crate) fn ambiguous_width() -> crate::width::AmbiguousWidth {
+     #[cfg(windows)]
+     if !is_ssh_session() {
+-        return measured_ambiguous_width(direct_terminal_name(), ambiguous_width::cursor_advance);
++        static MEASURED: std::sync::OnceLock<crate::width::AmbiguousWidth> =
++            std::sync::OnceLock::new();
++        // Measuring on the alternate screen makes Windows Terminal copy it onto the main one.
++        return *MEASURED.get_or_init(|| {
++            measured_ambiguous_width(direct_terminal_name(), ambiguous_width::cursor_advance)
++        });
+     }
+     crate::width::AmbiguousWidth::Narrow
+ }
 diff --git a/codex-rs/tui/src/terminal_capabilities/terminal_probe.rs b/codex-rs/tui/src/terminal_capabilities/terminal_probe.rs
 index 3ce8dbe27ed3af79f6cbbe0d7a3c2ed154c6d090..88318f1478aa0098dfea54d146a6ca4c6429a603 100644
 --- a/codex-rs/tui/src/terminal_capabilities/terminal_probe.rs
@@ -66152,7 +66170,7 @@ index 10690a445d8e1e5d4dfdefc83671b3688e6e103f..c7576678235f5bad4ae86da3a52b9140
 +    );
 +}
 diff --git a/codex-rs/tui/src/tui.rs b/codex-rs/tui/src/tui.rs
-index 72d7e01753dd6bb1353178899e6a8618d7972cd7..8bf294fab8ac1d35630c9bf98fc896a1d18d2b82 100644
+index 72d7e01753dd6bb1353178899e6a8618d7972cd7..7fa82e264a26d536db78412777e901cb8bad6cfa 100644
 --- a/codex-rs/tui/src/tui.rs
 +++ b/codex-rs/tui/src/tui.rs
 @@ -140,6 +140,7 @@ fn should_emit_notification(condition: NotificationCondition, terminal_focused:
@@ -66217,7 +66235,7 @@ index 72d7e01753dd6bb1353178899e6a8618d7972cd7..8bf294fab8ac1d35630c9bf98fc896a1
      }
 
      /// Defer interactive color queries until protected startup decisions have completed.
-@@ -1307,8 +1334,28 @@ impl Tui {
+@@ -1307,6 +1334,23 @@ impl Tui {
          }
      }
 
@@ -66239,14 +66257,16 @@ index 72d7e01753dd6bb1353178899e6a8618d7972cd7..8bf294fab8ac1d35630c9bf98fc896a1
 +    }
 +
      pub fn event_stream(&self) -> Pin<Box<dyn Stream<Item = TuiEvent> + Send + 'static>> {
--        Box::pin(self.input_stream())
-+        Box::pin(
-+            self.input_stream()
-+                .with_frames(self.frame_requester.clone()),
-+        )
+         Box::pin(self.input_stream())
+     }
+@@ -1334,6 +1378,7 @@ impl Tui {
+             #[cfg(unix)]
+             self.alt_screen_active.clone(),
+         )
++        .with_frames(self.frame_requester.clone())
      }
 
-     /// Standalone prompts have fixed shortcuts. Surfaces with a keymap
+     /// Overlays and in-place history edits can flush a replay before the scheduled draw.
 diff --git a/codex-rs/tui/src/tui/alternate_screen.rs b/codex-rs/tui/src/tui/alternate_screen.rs
 index 9a0a7210948f92c9d15e322df09f487a1649db8e..2594c7760eaefbbe80d3566fe1aa493925390fda 100644
 --- a/codex-rs/tui/src/tui/alternate_screen.rs
@@ -66272,7 +66292,7 @@ index 9a0a7210948f92c9d15e322df09f487a1649db8e..2594c7760eaefbbe80d3566fe1aa4939
              #[cfg(windows)]
              let result = {
 diff --git a/codex-rs/tui/src/tui/event_stream.rs b/codex-rs/tui/src/tui/event_stream.rs
-index b618ee1883ce757fa372942a33ac2bc0f865a968..eeef020f611189ea7e2b9869e2a9ff15dfe50861 100644
+index b618ee1883ce757fa372942a33ac2bc0f865a968..d1f1492d5715543fab23441e031e5c678ba762ee 100644
 --- a/codex-rs/tui/src/tui/event_stream.rs
 +++ b/codex-rs/tui/src/tui/event_stream.rs
 @@ -368,6 +368,7 @@ pub struct TuiEventStream<S: EventSource + Default + Unpin = CrosstermEventSourc
@@ -66342,20 +66362,15 @@ index b618ee1883ce757fa372942a33ac2bc0f865a968..eeef020f611189ea7e2b9869e2a9ff15
              }
          }
      }
-@@ -756,6 +779,30 @@ mod tests {
+@@ -756,6 +779,25 @@ mod tests {
          }
      }
 
 +    #[tokio::test(start_paused = true)]
 +    async fn background_resize_does_not_wake_but_key_input_does() {
-+        let (draw_tx, draw_rx) = broadcast::channel(16);
-+        let frames = super::super::FrameRequester::new(draw_tx);
-+        let mut stream = make_stream(
-+            Arc::new(EventBroker::new()),
-+            draw_rx,
-+            Arc::new(AtomicBool::new(true)),
-+        )
-+        .with_frames(frames.clone());
++        let tui = super::super::test_support::make_test_tui().expect("test terminal");
++        let frames = tui.frame_requester();
++        let mut stream = tui.input_stream();
 +        stream.map_crossterm_event(Event::FocusLost);
 +        tokio::task::yield_now().await;
 +        assert!(!frames.is_awake());
