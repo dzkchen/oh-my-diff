@@ -71,7 +71,7 @@ python3 .github/scripts/build.py cargo NAME LOG test -p codex-omd -p codex-omd-e
 
 ### Windows
 
-OMD doesn't run on Windows yet. To work on the port, see [Develop on Windows](docs/contributing/windows.md).
+OMD runs on Windows 11 from a source build. See [Develop on Windows](docs/contributing/windows.md).
 
 ## Check your change
 

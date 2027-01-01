@@ -161,3 +161,4 @@ program there with fewer rights: a low-privilege token that Windows' COM service
 - The installer, install profiles, launchers and updates aren't ported.
 - A working folder path can have at most 258 characters. Files below it can be longer.
 - Batch files (`.cmd`, `.bat`) and Git Bash programs don't start in the sandbox. Mods that need `sh` don't work.
+- `omd_monitor` doesn't find the GitHub CLI, and `omd_preview` doesn't recognize paths written with `\`.
