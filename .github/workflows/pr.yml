@@ -20,7 +20,10 @@ jobs:
     outputs:
       native: ${{ steps.select.outputs.native == 'true' && steps.native-success.outputs.cache-hit != 'true' }}
       native-key: ${{ steps.fingerprint.outputs.key }}
-      windows: ${{ steps.select.outputs.native == 'true' && steps.windows-success.outputs.cache-hit != 'true' }}
+      mods: ${{ steps.select.outputs.mods }}
+      release: ${{ steps.select.outputs.release }}
+      version: ${{ steps.select.outputs.version }}
+      windows: ${{ steps.select.outputs.windows == 'true' && steps.windows-success.outputs.cache-hit != 'true' }}
       windows-key: ${{ steps.fingerprint.outputs.windows-key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -42,10 +45,10 @@ jobs:
           lookup-only: true
       - name: Report reused native validation
         if: steps.native-success.outputs.cache-hit == 'true'
-        run: echo 'Native inputs match a successful macos-15 validation; reusing it.'
+        run: echo 'Native inputs match a successful validation; reusing it.'
       - name: Look up successful Windows validation
         id: windows-success
-        if: steps.select.outputs.native == 'true'
+        if: steps.select.outputs.windows == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .windows-success
@@ -83,7 +86,7 @@ jobs:
         run: |
           sudo install -d -m 1777 /private/tmp
           python3 -m unittest tests.test_pr_ci tests.test_check_changed tests.test_dev_builds tests.test_dev_run tests.test_native_ownership tests.test_mod_conformance tests.test_build_provenance \
-            tests.test_release tests.test_install_updates tests.test_package
+            tests.test_release tests.test_install_updates tests.test_package tests.test_mods_bundle
       - name: Workflow lint
         run: mise exec actionlint@1.7.12 -- actionlint
 
@@ -92,7 +95,7 @@ jobs:
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-15
     timeout-minutes: 120
-    env:
+    env: &macos-env
       CARGO_INCREMENTAL: '0'
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       CARGO_BUILD_JOBS: '3'
@@ -102,20 +105,25 @@ jobs:
       SCCACHE_DIR: /Users/runner/omd/sccache
       SCCACHE_CACHE_SIZE: 1G
       SCCACHE_IDLE_TIMEOUT: '0'
+      OMD_NIGHTLY_ROOT: /Users/runner/omd/omd-nightly
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+      - &macos-tools
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
         with:
           install_args: node python@3.14.6 aqua:mozilla/sccache
           cache_save: false
-      - name: Install pinned Rust toolchain
+      - &pinned-rust
+        name: Install pinned Rust toolchain
         run: |
           OMD_RUST_TOOLCHAIN=$(python3 -c 'import json; print(json.load(open("upstream.lock.json"))["rust_toolchain"])')
-          rustup toolchain install "$OMD_RUST_TOOLCHAIN" --profile minimal --component rustfmt,rust-src
+          rustup toolchain install "$OMD_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt,rust-src
           rustup default "$OMD_RUST_TOOLCHAIN"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - &cargo-downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry/index
@@ -123,12 +131,14 @@ jobs:
             ~/.cargo/git/db
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - &v8-download
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ env.OMD_WORK_ROOT }}/omd-cache/v8
           key: v8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-${{ hashFiles('runtime/patches/manifest.json') }}
           restore-keys: v8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-
-      - name: Restore compile cache
+      - &compile-cache
+        name: Restore compile cache
         id: sccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -159,13 +169,6 @@ jobs:
         with:
           path: ${{ env.SCCACHE_DIR }}
           key: ${{ steps.sccache.outputs.cache-primary-key }}
-      - name: Record successful native validation
-        run: mkdir -p .native-success && printf '%s\n' "$GITHUB_RUN_ID" > .native-success/run
-      - name: Save successful native validation
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .native-success
-          key: ${{ needs.changes.outputs.native-key }}
       - name: Preserve native logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -173,6 +176,78 @@ jobs:
           name: pr-native-logs
           path: ${{ env.OMD_WORK_ROOT }}/omd-bnightly/logs/
           retention-days: 7
+
+  clippy:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env: *macos-env
+    steps:
+      - *checkout
+      - *macos-tools
+      - *pinned-rust
+      - *cargo-downloads
+      - *v8-download
+      - *compile-cache
+      - name: Clippy on patched paths
+        run: python3 .github/scripts/ci.py validate --job clippy
+      - &validation-logs
+        name: Preserve validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pr-${{ github.job }}-logs
+          path: |
+            ${{ env.OMD_NIGHTLY_ROOT }}/report.md
+            ${{ env.OMD_NIGHTLY_ROOT }}/logs/
+            ${{ env.OMD_WORK_ROOT }}/omd-bnightly/logs/
+          retention-days: 7
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      OMD_WORK_ROOT: /home/runner/omd
+      OMD_NIGHTLY_ROOT: /home/runner/omd/omd-nightly
+    steps:
+      - *checkout
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config libcap-dev libssl-dev clang cmake python3
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: node python@3.14.6
+          cache_save: false
+      - *pinned-rust
+      - *cargo-downloads
+      - *v8-download
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test the OMD crates and the sandbox
+        env:
+          OMD_EXPECT_NAMESPACES: '1'
+        run: python3 .github/scripts/ci.py validate --job linux
+      - *validation-logs
+
+  mods:
+    needs: changes
+    if: needs.changes.outputs.mods == 'true'
+    uses: ./.github/workflows/mods-test.yml
+
+  validate:
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
+    uses: ./.github/workflows/validate.yml
+    with:
+      version: ${{ needs.changes.outputs.version }}
 
   windows-portable:
     name: Windows portable (not required)
@@ -215,14 +290,16 @@ jobs:
   windows:
     name: Windows (not required)
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: needs.changes.outputs.windows == 'true' || needs.changes.outputs.mods == 'true'
     uses: ./.github/workflows/windows.yml
     with:
+      native: ${{ needs.changes.outputs.windows == 'true' }}
+      mods: ${{ needs.changes.outputs.mods == 'true' }}
       success-key: ${{ needs.changes.outputs.windows-key }}
 
   gate:
     name: PR gate
-    needs: [changes, portable, native]
+    needs: [changes, portable, native, clippy, linux, mods, validate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -230,6 +307,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Record successful native validation
+        id: native-success
+        if: needs.changes.outputs.native == 'true' && needs.native.result == 'success' && needs.clippy.result == 'success' && needs.linux.result == 'success'
+        run: mkdir -p .native-success && printf '%s\n' "$GITHUB_RUN_ID" > .native-success/run
+      - name: Save successful native validation
+        if: steps.native-success.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .native-success
+          key: ${{ needs.changes.outputs.native-key }}
       - env:
           PR_NEEDS: ${{ toJSON(needs) }}
         run: python3 scripts/pr_ci.py gate

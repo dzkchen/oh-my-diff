@@ -7,12 +7,13 @@ workflow and job. For local test commands, see [tests/README.md](../../tests/REA
 
 | Workflow | Trigger | Does |
 | --- | --- | --- |
-| `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native compilation, the Windows jobs and one `PR gate` status |
-| `windows.yml` | Called by `pr.yml` and `nightly.yml` | The mod host on Windows |
-| `validate.yml` | Called by the two below | Tests, lints, builds and packages on `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` |
+| `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native checks and mod tests, full validation of a release branch, the Windows jobs, and one `PR gate` status |
+| `mods-test.yml` | Called by `pr.yml` and `mods.yml` | Runs `mise run mods:test` on Ubuntu with a mod host built from the same commit |
+| `windows.yml` | Called by `pr.yml` and `nightly.yml` | Clippy, the host tests and the mod tests on `windows-2025` |
+| `validate.yml` | Called by the two below, and by `pr.yml` for a release branch | Tests, lints, builds and packages on `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` |
 | `nightly.yml` | Daily at 07:17 UTC, or **Run workflow** | Validates; on `main` publishes a nightly prerelease |
 | `release.yml` | A `vX.Y.Z` or `vX.Y.Z-rc.N` tag; **Run workflow** is a dry run | Checks versions, validates or reuses a passing dry run for the same commit, then publishes |
-| `mods.yml` | Pushes to `main` that change first-party mods; **Run workflow** | Publishes changed first-party mods the current release can run as a mod bundle |
+| `mods.yml` | Pushes to `main` that change first-party mods; **Run workflow** | Tests the mods, then publishes the changed first-party mods the current release can run as a mod bundle |
 | `issue-triage.yml` | An issue is opened or edited | Adds the `area:` label for the form's Area field |
 
 ## Pull requests
@@ -23,16 +24,16 @@ A newer push cancels the older run. Pushes to `main` use the same native selecti
 cache when native inputs change. A documentation-only push does not rebuild Rust.
 
 There is no workflow-level path filter, so documentation pull requests also report `PR gate`. The gate requires
-successful selection and portable checks, and successful native checks when they're selected. Only an
-intentionally unselected or exactly reused native job may be skipped. `main` requires `PR gate` with an up-to-date branch.
+successful selection and portable checks, and success from every other job that was selected. Only an
+intentionally unselected or exactly reused job may be skipped. `main` requires `PR gate` with an up-to-date branch.
 
 ### When native checks run
 
-`scripts/pr_ci.py` selects the native job. A pull request skips it only when every change is in Markdown, `docs/`,
-mod examples, first-party packages, plugins, the Python and Node `tests/`, or the release metadata a release pull
-request writes (`release/changelog.json`, `extensions/index.json`, `runtime/release.lock.json`). Anything else selects it, including
+`scripts/pr_ci.py` selects the native jobs. A pull request skips them only when every change is in Markdown, `docs/`,
+mod examples, first-party packages, plugins, the Python and Node `tests/` (except `tests/test_linux_sandbox.py`), or the release metadata a release pull
+request writes (`release/changelog.json`, `extensions/index.json`, `runtime/release.lock.json`). Anything else selects them, including
 unknown paths, API definitions, dependency locks, shared scripts and workflow changes. Every change in the
-`runtime/omd/` and `runtime/native/` mirrors selects it, Markdown included, to detect patch drift.
+`runtime/omd/` and `runtime/native/` mirrors selects them, Markdown included, to detect patch drift.
 
 For a pull request, the selection compares the merge commit with its first parent. A main push compares against
 the commit before the push, including every pushed commit. The merge queue supplies its base commit. The
@@ -41,19 +42,43 @@ CI looks for a successful validation with exactly the same native inputs. A hit 
 checks and a fresh `PR gate` still run. Updating a branch with unrelated main changes can therefore reuse
 its previous native validation while keeping the up-to-date branch requirement.
 
-The native job runs on macOS. It replays the patch and fails on drift, runs Rustfmt, and compiles `codex-cli`,
-`codex-exec` and all crates tested by the nightly, including their test targets. Native tests run only in the nightly
-and release workflows, together with full validation.
+Three native jobs run side by side, and the reuse marker needs all three to pass:
 
-Two Windows jobs run on `windows-2025`. Neither is part of `PR gate`, so a failure there doesn't block a merge:
+- `native` (macOS) replays the patch and fails on drift, runs Rustfmt, and compiles `codex-cli`, `codex-exec` and all
+  crates tested by the nightly, including their test targets.
+- `clippy` (macOS) fails on any Clippy warning in a file the patch changes.
+- `linux` (Ubuntu x86_64) runs the same steps as the `linux-x86_64` validation job: the `codex-omd`,
+  `codex-omd-extension` and `codex-omd-sandbox` tests and the sandbox tests.
+
+The macOS native test suites run only in the nightly and release workflows.
+
+### When mod tests run
+
+A change under `mods/`, `plugins/` or `tests/`, or one that selects the native jobs, runs `mise run mods:test` on Ubuntu
+through `mods-test.yml`. It uses `omd-mod` and `omd-runner` built from the same commit, or a cached build of the same
+native inputs.
+
+### Release pull requests
+
+A pull request from a `release/vVERSION` branch of this repository runs all of `validate.yml` for VERSION, so a release that can't be
+published fails before the merge. `validate.yml` covers the three native jobs, so they are skipped.
+
+### Windows jobs
+
+The Windows jobs run on `windows-2025`. None is part of `PR gate`, so a failure there doesn't block a merge:
 
 - `Windows portable` runs the mod checks, native ownership, the lock checks and all Python tests, on every change.
-- `Windows` (`windows.yml`) runs for the same changes as the native job. It compiles `codex-omd`, `codex-omd-runner` and
-  `codex-omd-sandbox` and runs their tests. The nightly runs it too, and adds the `codex-omd-extension` tests, the mod
-  tests, the mod-host scenarios and a check that the patch replays without drift. A failure there doesn't stop a
-  nightly from publishing.
+- `Windows` (`windows.yml`) has up to three jobs. `test` and `clippy` run for the same changes as the native jobs, also
+  on a release branch, because `validate.yml` doesn't cover Windows. `mods` runs for the same changes as the Ubuntu mod tests.
+  - `test` compiles `codex-omd`, `codex-omd-runner` and `codex-omd-sandbox` and runs their tests.
+  - `clippy` fails on any Clippy warning in a file the patch changes, including the code only Windows compiles.
+  - `mods` runs the mod tests and the mod-host scenarios with `omd-mod`, `omd-runner` and `omd-sandbox` built from the
+    same commit, or a cached build of the same native inputs.
 
-The job prints whether its Windows build has the process sandbox (MXC). Without it, the tests that start programs in
+The nightly runs all three, and `test` adds the `codex-omd-extension` tests and a check that the patch replays without
+drift. A failure there doesn't stop a nightly from publishing. `mods.yml` doesn't test on Windows.
+
+`test` prints whether its Windows build has the process sandbox (MXC). Without it, the tests that start programs in
 that sandbox are left out; run them on a Windows 11 computer ([Develop on Windows](windows.md#test)).
 
 ## Validation
@@ -74,6 +99,9 @@ release or nightly version once, so every target's package carries the same one.
 | `linux-x86_64`, `linux-aarch64` | On `ubuntu-24.04` and `ubuntu-24.04-arm`: the `codex-omd`, `codex-omd-extension` and `codex-omd-sandbox` tests, then `tests/test_linux_sandbox.py` with `OMD_SANDBOX_BIN` set to the built helper |
 | `package-x86_64-unknown-linux-musl`, `package-aarch64-unknown-linux-musl` | Builds the static musl release binaries with upstream's Zig 0.14.0 recipe (`build.py musl-tools`), then packs and tests that target's archive like `package-macos` |
 | `package` | Merges the target packages (`ci.py assemble`) into one `package` artifact with `provenance.json`, `install.sh`, a source tarball, `mod-api.tgz` and one `SHA256SUMS` |
+
+When a step fails, the job's report lists up to 40 lines that name a failure (failed tests, panics, errors and
+commands that exited with an error), then the last six lines of the step's log.
 
 One upstream test, `filtered_host_additional_permissions`, is excluded as a known baseline failure. Tests run in
 parallel under `cargo nextest` with upstream's `.config/nextest.toml` and the overrides in `.github/nextest.toml`,

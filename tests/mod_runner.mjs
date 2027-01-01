@@ -53,7 +53,7 @@ export async function holdStoreLock(store) {
   await once(child.stdout, 'data');
   return () => { child.stdin.end(); return once(child, 'close'); };
 }
-const host = readFileSync(new URL('../runtime/omd/src/mods.rs', import.meta.url), 'utf8');
+const host = readFileSync(process.env.OMD_TEST_HOST_SOURCE ?? new URL('../runtime/omd/src/mods.rs', import.meta.url), 'utf8');
 const table = name => host.match(new RegExp(`pub const ${name}: &\\[[^\\]]*\\] = &\\[([\\s\\S]*?)\\];`))[1];
 const pairs = name => Object.fromEntries([...table(name).matchAll(/\("([a-z_]+)", "([a-z_.]+)"\)/g)].map(match => [match[1], match[2]]));
 const names = name => [...table(name).matchAll(/"([a-z_]+)"/g)].map(match => match[1]);

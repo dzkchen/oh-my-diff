@@ -20,7 +20,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import build
-from scripts import acceptance_environment, install_support as support, package as release_package, profile_acceptance, release_artifacts, release_lock
+from scripts import acceptance_environment, install_support as support, mods_bundle, package as release_package, profile_acceptance, release_artifacts, release_lock
 from scripts.release_signing import MODS_NAMESPACE, SIGNING_NAMESPACE, verified
 from scripts.release import REPOSITORY, rollback as withdraw
 
@@ -33,9 +33,13 @@ HELPER_BINS = ["omd-runner", "codex", "codex-code-mode-host", "codex-message-boa
                "test_stdio_server", "test_streamable_http_server", "test_mcp_2026_stdio_server",
                "test_mcp_2026_discovery_stdio_server"]
 SUITE_CRATES = {"native": CRATES, "core": ["codex-core"], "core-integration": ["codex-core"]}
+WINDOWS = sys.platform == "win32"
+PYTHON = sys.executable if WINDOWS else "python3"
+CLIPPY_CRATES = [*CRATES, "codex-omd-sandbox"] if WINDOWS else CRATES
 LINUX_CRATES = ["codex-omd", "codex-omd-extension", "codex-omd-sandbox"]
 DARWIN = release_artifacts.DARWIN
 SOURCE_PATH = re.compile(r"--> ([^:\s]+):\d")
+FAILURE = re.compile(r"\.\.\. FAILED|panicked at|^\s*(?:FAIL|TIMEOUT|SIG[A-Z]+) \[|\berror(?:\[E\d+\])?:|\bexit=[1-9]|^\s*✖ ")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -51,7 +55,7 @@ class Step:
 def cargo_step(log, *args):
     if args[0] in ("build", "test", "clippy"):
         args = (args[0], "--locked", *args[1:])
-    return ["python3", ".github/scripts/build.py", "cargo", TREE, str(WORK / "logs" / f"{log}.cargo.log"), *args]
+    return [PYTHON, ".github/scripts/build.py", "cargo", TREE, str(WORK / "logs" / f"{log}.cargo.log"), *args]
 
 
 def packages(names):
@@ -71,7 +75,7 @@ def own_paths_only(status, text):
     files = json.loads((build.ROOT / "runtime/patches/manifest.json").read_text())["files"]
     paths = {path.removeprefix("codex-rs/") for path in files if path.endswith(".rs")}
     warnings = [line for line in (cargo_log.read_text(errors="replace") if cargo_log.is_file() else text).splitlines()
-                if (match := SOURCE_PATH.search(line)) and match[1] in paths]
+                if (match := SOURCE_PATH.search(line)) and match[1].replace("\\", "/") in paths]
     return status or (1 if warnings else 0), text + "\n" + "\n".join(warnings)
 
 
@@ -87,9 +91,9 @@ def core_env():
 
 def tree_steps(target=DARWIN):
     cross = [] if target == DARWIN else ["--target", target]
-    return [Step("setup", ["python3", ".github/scripts/build.py", "setup", TREE], fatal=True),
+    return [Step("setup", [PYTHON, ".github/scripts/build.py", "setup", TREE], fatal=True),
             *([Step("musl tools", ["python3", ".github/scripts/build.py", "musl-tools", TREE, *cross], fatal=True)] if cross else []),
-            Step("verified V8", ["python3", ".github/scripts/build.py", "v8", TREE, *cross], fatal=True)]
+            Step("verified V8", [PYTHON, ".github/scripts/build.py", "v8", TREE, *cross], fatal=True)]
 
 
 def helpers(suite):
@@ -120,12 +124,15 @@ def job_steps(job, target=DARWIN):
         return [*tree_steps(), helpers("core"),
                 Step("cargo test core", [*tests, "core"], env=core_env()),
                 Step("cargo test core integration", [*tests, "core-integration"], env=core_env(), advisory=True)]
+    clippy = Step("clippy omd paths", cargo_step("clippy", "clippy", *packages(CLIPPY_CRATES), "--tests"), check=own_paths_only)
+    if job == "clippy":
+        return [*tree_steps(), clippy]
     if job == "lint":
         return [
             *tree_steps(),
             Step("patch sync", ["python3", ".github/scripts/build.py", "sync", TREE]),
             Step("patch matches checkout", drift("runtime", "upstream.lock.json")),
-            Step("clippy omd paths", cargo_step("clippy", "clippy", *packages(CRATES), "--tests"), check=own_paths_only),
+            clippy,
             Step("check pull request crates", ["python3", ".github/scripts/build.py", "check", TREE]),
             Step("rustfmt", cargo_step("fmt", "fmt", *packages([*CRATES, "codex-core"]), "--", "--check")),
             Step("native ownership", ["mise", "run", "native:ownership"]),
@@ -145,6 +152,8 @@ def job_steps(job, target=DARWIN):
 
 
 def raise_file_limit():
+    if WINDOWS:
+        return
     import resource
 
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -162,8 +171,9 @@ def run_step(step):
     text = log.read_text(errors="replace")
     if step.check:
         status, text = step.check(status, text)
-    tail = [line for line in text.splitlines() if line.strip()][-6:]
-    return {"status": status, "seconds": round(time.monotonic() - started), "log": str(log), "tail": tail}
+    lines = [line for line in text.splitlines() if line.strip()]
+    failures = list(dict.fromkeys(line for line in lines[:-6] if FAILURE.search(line)))[:40]
+    return {"status": status, "seconds": round(time.monotonic() - started), "log": str(log), "tail": [*failures, *lines[-6:]]}
 
 
 def validate(job, release, target=DARWIN):
@@ -498,6 +508,48 @@ def platform_list():
     return ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
+def released_host(version, target, directory):
+    download = f"https://github.com/{REPOSITORY}/releases/download/v{version}"
+    name = release_artifacts.manifest_name(target)
+
+    def fetch(asset):
+        support.output(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
+                        f"{download}/{asset}", "--output", directory / asset])
+        return directory / asset
+    body = fetch(name).read_bytes()
+    manifest = json.loads(body)
+    if not verified(body, fetch(name + ".sig").read_bytes()) or (manifest["version"], manifest["target"]) != (version, target):
+        raise ValueError(f"{name} is not the signed {target} manifest of {version}")
+    return release_package.checked_extract(fetch(release_artifacts.archive_name(version, target)), manifest["sha256"], directory) / "artifacts"
+
+
+def test_released_mods(target, exclude=()):
+    """Names the mods the next bundle would add or change whose own tests fail on the release it is for."""
+    version, new = mods_bundle.candidates(exclude)
+    failing = []
+    live = not new or published(f"https://github.com/{REPOSITORY}/releases/download/v{version}/{release_artifacts.manifest_name(target)}")
+    if not live:
+        print(f"::warning::OMD {version} is tagged but not published, so no mods ship; run the Mods workflow once it is live")
+        new = []
+    with tempfile.TemporaryDirectory(prefix="omd-released-host-", dir=support.scratch_root()) as temporary:
+        base = Path(temporary).resolve()
+        host = released_host(version, target, base) if new else None
+        source = base / "mods.rs"
+        source.write_text(mods_bundle.git("show", f"v{version}:runtime/omd/src/mods.rs") if new else "")
+        for identifier in new:
+            tests = mods_bundle.git("ls-files", f"mods/first-party/{identifier}/*.test.mjs").split()
+            optional = json.loads((build.ROOT / "tests/suites.json").read_text())["optional"]
+            if tests := [test for test in tests if test not in optional]:
+                print(f"{identifier} on OMD {version}", flush=True)
+                status = subprocess.run(["node", "scripts/mod_test_suite.mjs", "--only", *tests], cwd=build.ROOT, env=os.environ | {
+                    "OMD_MOD_BIN": str(host / "omd-mod"), "OMD_TEST_RUNNER": str(host / "omd-runner"), "OMD_TEST_HOST_SOURCE": str(source)})
+                failing += [identifier] * bool(status.returncode)
+    print(f"Need a newer host than OMD {version}: {', '.join(failing) or 'none'}")
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a") as written:
+            written.write(f"failing={' '.join(failing)}\npublished={str(live).lower()}\n")
+
+
 def publish_mods(directory, dry_run=False):
     manifest = json.loads((directory / "omd-mods.json").read_text())
     if manifest["commit"] != os.environ["GITHUB_SHA"] or Path(manifest["archive"]).name != manifest["archive"]:
@@ -576,10 +628,12 @@ def publish(directory, notes=None, dry_run=False, expected_version=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Hosted validation, packaging and publication for nightlies and tagged releases")
-    parser.add_argument("command", choices=("validate", "tests", "version", "package", "assemble", "publish", "publish-mods", "smoke"))
-    parser.add_argument("--job", choices=("build", "native", "core", "lint", "acceptance", "linux"), help="validate: the job's steps")
+    parser.add_argument("command", choices=("validate", "tests", "version", "package", "assemble", "publish", "test-released-mods",
+                                            "publish-mods", "smoke"))
+    parser.add_argument("--job", choices=("build", "native", "core", "lint", "clippy", "acceptance", "linux"), help="validate: the job's steps")
     parser.add_argument("--target", choices=release_artifacts.TARGETS, default=DARWIN,
-                        help="validate --job build, package and smoke: the release target")
+                        help="validate --job build, package, test-released-mods and smoke: the release target")
+    parser.add_argument("--exclude", nargs="+", default=[], metavar="ID", help="test-released-mods: mods the bundle leaves out")
     parser.add_argument("--directory", type=Path, default=Path("release"))
     parser.add_argument("--parts", type=Path, help="assemble: the per-target package directories")
     parser.add_argument("--suite", choices=("native", "core", "core-integration"))
@@ -598,6 +652,8 @@ def main():
         if not args.version:
             parser.error("smoke requires --version")
         smoke(args.version, args.target, args.dry_run)
+    elif args.command == "test-released-mods":
+        test_released_mods(args.target, args.exclude)
     elif args.command == "publish-mods":
         publish_mods(args.directory, args.dry_run)
     elif args.command == "version":

@@ -1,0 +1,82 @@
+name: Mod tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_BUILD_JOBS: '3'
+      OMD_WORK_ROOT: /home/runner/omd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: node python@3.14.6
+          cache_save: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: mods/package.json
+      - id: fingerprint
+        run: python3 scripts/pr_ci.py fingerprint
+      - name: Restore the mod host built from these native inputs
+        id: host
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.OMD_WORK_ROOT }}/mod-host
+          key: ${{ steps.fingerprint.outputs.host-key }}
+      - name: Install build packages
+        if: steps.host.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential pkg-config libcap-dev libssl-dev clang cmake python3
+      - name: Install pinned Rust toolchain
+        if: steps.host.outputs.cache-hit != 'true'
+        run: |
+          OMD_RUST_TOOLCHAIN=$(python3 -c 'import json; print(json.load(open("upstream.lock.json"))["rust_toolchain"])')
+          rustup toolchain install "$OMD_RUST_TOOLCHAIN" --profile minimal
+          rustup default "$OMD_RUST_TOOLCHAIN"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.host.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.host.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.OMD_WORK_ROOT }}/omd-cache/v8
+          key: v8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-${{ hashFiles('runtime/patches/manifest.json') }}
+          restore-keys: v8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}-
+      - name: Build the mod host
+        if: steps.host.outputs.cache-hit != 'true'
+        run: |
+          python3 .github/scripts/build.py dev-setup host
+          python3 .github/scripts/build.py dev-mods host
+          mkdir -p "$OMD_WORK_ROOT/mod-host"
+          strip -o "$OMD_WORK_ROOT/mod-host/omd-mod" "$OMD_WORK_ROOT/omd-bhost/target/debug/omd-mod"
+          strip -o "$OMD_WORK_ROOT/mod-host/omd-runner" "$OMD_WORK_ROOT/omd-bhost/target/debug/omd-runner"
+      - name: Save the mod host
+        if: steps.host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.OMD_WORK_ROOT }}/mod-host
+          key: ${{ steps.fingerprint.outputs.host-key }}
+      - run: pnpm --dir mods install --frozen-lockfile
+      - name: Test the mods
+        env:
+          OMD_MOD_BIN: ${{ env.OMD_WORK_ROOT }}/mod-host/omd-mod
+          OMD_TEST_RUNNER: ${{ env.OMD_WORK_ROOT }}/mod-host/omd-runner
+        run: mise run mods:test
