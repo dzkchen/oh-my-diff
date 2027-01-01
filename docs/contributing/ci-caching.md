@@ -5,8 +5,7 @@ which jobs save them and how restores work. For the checks, see [How CI checks a
 
 ## Successful native validation
 
-The PR workflow caches a small success marker only after patch replay, drift, Rustfmt and native compilation
-pass. The lookup requires an exact key; there are no prefix fallback keys. Portable checks run every time.
+The PR workflow caches a small success marker only after the `native`, `clippy` and `linux` jobs pass. The lookup requires an exact key; there are no prefix fallback keys. Portable checks run every time.
 
 The key hashes Git tree entries (paths, modes and content IDs) for all native-selected inputs, including the
 native patch and mirrors, upstream pin, API, dependency locks, build scripts, tool configuration and workflows.
@@ -21,6 +20,12 @@ a fresh run. Existing green runs from before this mechanism do not have markers 
 `macos-15` runner and workflow configuration are part of the key; hosted runner image updates are not pinned.
 This reuse does not qualify release artifacts or replace nightly tests.
 
+## Mod host for the mod tests
+
+`mods-test.yml` caches stripped debug builds of `omd-mod` and `omd-runner` for Ubuntu x86_64 under the same native
+fingerprint. A change to mods, plugins or tests alone reuses them; any native input builds them again. Pushes to
+`main` save the copy that new pull requests restore.
+
 ## Download caches
 
 PR, main-branch, nightly and release jobs share Cargo download and V8 cache keys.
@@ -30,7 +35,7 @@ PR, main-branch, nightly and release jobs share Cargo download and V8 cache keys
   A patch edit can therefore reuse the downloads for its upstream pin.
 - V8 keys also include the patch manifest, falling back to the same platform and upstream pin. `build.py v8`
   verifies cached files against the pinned checksum before reuse.
-- Only nightly and release jobs save these download caches; PR and main-branch checks restore them.
+- Only jobs in `validate.yml` save these download caches; the other PR and main-branch jobs restore them.
 - PR and main-branch jobs never save the mise cache (`cache_save: false`).
 
 ## Compile cache
@@ -42,7 +47,7 @@ including library checks under `cargo check`. Setting `OMD_SCCACHE=1` makes `bui
 It defaults `CARGO_INCREMENTAL` to `0` and refuses an explicit incremental setting of `1` or a conflicting compiler
 wrapper. Linked binaries and procedural macros still require compilation.
 
-Native checks on `main` save the shared lint cache when its key is absent, making it available to new PRs without
+The `clippy` job restores the lint cache and never saves it. Native checks on `main` save the shared lint cache when its key is absent, making it available to new PRs without
 waiting for a passing nightly. PRs can save their own baseline for later pushes. GitHub scopes those caches to the
 PR; other PRs and main-branch jobs cannot restore them. When there is no exact success marker, patch replay, drift, formatting and compile checks still
 run. Newer pushes cancel superseded checks.

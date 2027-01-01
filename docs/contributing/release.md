@@ -141,11 +141,16 @@ earlier bundle changed, plus mods added since the release, which arrive in the c
 carries the curated directory's entries for other publishers' mods. Installs of exactly that VERSION take the mods
 that differ from what they have.
 
+Nothing is built or signed until three jobs pass on the commit: `check` (`mise run mods:check`), `test` (all mod tests
+on a host built from the commit) and `released`. `released` downloads the signed VERSION release and runs the tests of
+each new or changed mod on its host. A mod whose tests fail there is held for the next release.
+
 Every push to `main` that changes `mods/first-party` or `runtime/mods.lock.json` runs the workflow with `--auto`. It
 leaves out each changed or added mod the release can't run and publishes the rest. A mod is left out when it needs
 host features the release lacks (`needs_host`), uses a `mod.json` field, list-item field or capability, state scope or
 app subscription value that no first-party manifest at the tag used (`needs_manifest`), calls a host operation whose
-schema changed since the tag, directly or through an SDK helper such as `api.session()` (`needs_api`), or changed in a
+schema changed since the tag, directly or through an SDK helper such as `api.session()` (`needs_api`), fails its own
+tests on the release (`needs_newer`), or changed in a
 commit or merged pull request that also changed `runtime/` or `mods/api.d.ts` (`needs_runtime`; any other merge, such
 as one from `git pull`, counts each change it brought in on its own). Those mods wait for the next release. The run
 publishes nothing, and still passes, when no mod is new, the release isn't tagged yet, `main` hosts a different mod
@@ -173,6 +178,8 @@ To publish by hand, for example to exclude a mod:
    ```sh
    gh workflow run mods.yml --ref main -f dry_run=true
    ```
+
+   Started from another branch with `--ref BRANCH`, a dry run stops after the three test jobs.
 
    With a changed API, add `-f exclude="ID ID" -f api_reviewed=true` to both workflow runs.
 

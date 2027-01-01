@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Build, check and sign the bundle without publishing it
+        description: Build, check and sign the bundle without publishing it; from another branch, only run the checks
         type: boolean
         default: false
       exclude:
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository == 'dzkchen/oh-my-diff' && github.ref == 'refs/heads/main'
+    if: &selected github.repository == 'dzkchen/oh-my-diff' && (github.ref == 'refs/heads/main' || inputs.dry_run)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -48,8 +48,40 @@ jobs:
       - run: pnpm --dir mods install --frozen-lockfile
       - run: mise run mods:check
 
+  test:
+    if: *selected
+    uses: ./.github/workflows/mods-test.yml
+
+  released:
+    if: *selected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      failing: ${{ steps.released.outputs.failing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: node python@3.14.6
+          cache_save: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: mods/package.json
+      - run: pnpm --dir mods install --frozen-lockfile
+      - name: Test the changed mods on the released host
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXCLUDE: ${{ inputs.exclude }}
+        run: python3 .github/scripts/ci.py test-released-mods --target x86_64-unknown-linux-musl ${EXCLUDE:+--exclude $EXCLUDE}
+
   publish:
-    needs: check
+    needs: [check, test, released]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -71,7 +103,8 @@ jobs:
           EXCLUDE: ${{ inputs.exclude }}
           API_REVIEWED: ${{ inputs.api_reviewed && 'yes' || '' }}
           AUTO: ${{ github.event_name == 'push' && 'yes' || '' }}
-        run: python3 -m scripts.mods_bundle build --output bundle --commit "$GITHUB_SHA" ${EXCLUDE:+--exclude $EXCLUDE} ${API_REVIEWED:+--api-reviewed} ${AUTO:+--auto}
+          FAILING: ${{ needs.released.outputs.failing }}
+        run: python3 -m scripts.mods_bundle build --output bundle --commit "$GITHUB_SHA" ${EXCLUDE:+--exclude $EXCLUDE} ${API_REVIEWED:+--api-reviewed} ${AUTO:+--auto} ${FAILING:+--failing $FAILING}
       - name: Sign and publish (dry run prints the command)
         if: hashFiles('bundle/omd-mods.json') != ''
         env:
