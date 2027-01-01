@@ -343,3 +343,19 @@ test('failed watched renders retry unchanged source, including the initial rende
 test('a numeric entity for half a character stays as written', () => {
   assert.equal(decode('&#55357; &#128512;'), '&#55357; 😀');
 });
+
+test('preview loads no remote image: its alt text links to the image instead, and local images stay', () => {
+  const repository = realpathSync(mkdtempSync(join(tmpdir(), 'omd-preview-image-')));
+  try {
+    const markdown = '![remote](http://localhost:1/pixel.png) ![local](pic.png)';
+    const run = spawnSync('node', ['--input-type=module', '-', '.omd/preview/test.html', 'Test'], { cwd: repository, input: `const markdown = ${JSON.stringify(markdown)};\n${read('render.mjs')}`, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const html = readFileSync(join(repository, '.omd/preview/test.html'), 'utf8');
+    assert.doesNotMatch(html, /img-src \*/);
+    assert.doesNotMatch(html, /<img src="http/);
+    assert.match(html, /<a href="http:\/\/localhost:1\/pixel\.png">remote<\/a>/);
+    assert.match(html, /<img src="\.\.\/\.\.\/pic\.png" alt="local">/);
+  } finally {
+    rmSync(repository, { recursive: true, force: true });
+  }
+});

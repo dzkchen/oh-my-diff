@@ -62,7 +62,9 @@ function inline(text, base) {
   const link = (label, url, title, image) => {
     const href = safeUrl(url, base);
     const titled = title ? ` title="${title}"` : '';
-    if (image) return href === null ? label : hold(`<img src="${href}" alt="${label}"${titled}>`);
+    // Remote images are not requested: a tracking pixel would learn the viewer's address and when the page was opened.
+    if (image && href !== null && !/^https?:/i.test(href)) return hold(`<img src="${href}" alt="${label}"${titled}>`);
+    if (image) return href === null ? label : `${hold(`<a href="${href}"${titled}>`)}${label}${hold('</a>')}`;
     return href === null ? label : `${hold(`<a href="${href}"${titled}>`)}${label}${hold('</a>')}`;
   };
   return escape(text
@@ -197,7 +199,7 @@ function page(title, body, watch) {
     .map(([kind, path, integrity, media]) => (kind === 'style'
       ? `<link rel="stylesheet" href="${CDN}${path}" integrity="${integrity}" crossorigin="anonymous"${media ? ` media="${media}"` : ''}>`
       : `<script src="${CDN}${path}" integrity="${integrity}" crossorigin="anonymous"></script>`)).join('\n');
-  const policy = `default-src 'none'; img-src * data: file:; style-src 'unsafe-inline' ${CDN}; font-src ${CDN}; script-src 'sha256-${createHash('sha256').update(INIT).digest('base64')}' ${CDN}`;
+  const policy = `default-src 'none'; img-src data: file:; style-src 'unsafe-inline' ${CDN}; font-src ${CDN}; script-src 'sha256-${createHash('sha256').update(INIT).digest('base64')}' ${CDN}`;
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
