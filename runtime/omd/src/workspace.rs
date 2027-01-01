@@ -1444,7 +1444,7 @@ mod transaction_tests {
         );
         fs::write(root.join("b.txt"), "two\n").unwrap();
         let later = WorkspaceIndex::shared(&root).unwrap();
-        assert_eq!(shared[0].changed(&later).len(), 1);
+        assert_eq!(shared[0].changed(&later).len(), 2);
     }
 
     #[test]

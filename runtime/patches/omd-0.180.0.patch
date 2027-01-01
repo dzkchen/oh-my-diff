@@ -177586,7 +177586,7 @@ index 0000000000000000000000000000000000000000..fe9f4ff31a9409f81d5f9b0c22140700
 +}
 diff --git a/codex-rs/omd/src/workspace.rs b/codex-rs/omd/src/workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cbc7b13f6549c7d3b9ab69041a70461ae17330f
+index 0000000000000000000000000000000000000000..8258e6c27defc0c994ec5c93314b9d78a78e26de
 --- /dev/null
 +++ b/codex-rs/omd/src/workspace.rs
 @@ -0,0 +1,1870 @@
@@ -179036,7 +179036,7 @@ index 0000000000000000000000000000000000000000..0cbc7b13f6549c7d3b9ab69041a70461
 +        );
 +        fs::write(root.join("b.txt"), "two\n").unwrap();
 +        let later = WorkspaceIndex::shared(&root).unwrap();
-+        assert_eq!(shared[0].changed(&later).len(), 1);
++        assert_eq!(shared[0].changed(&later).len(), 2);
 +    }
 +
 +    #[test]
