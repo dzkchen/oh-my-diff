@@ -57,7 +57,8 @@ jobs:
         with:
           install_args: node python@3.14.6 aqua:nextest-rs/nextest/cargo-nextest aqua:mozilla/sccache
           cache_save: false
-      - name: Report the process sandbox (MXC)
+      - &sandbox
+        name: Report the process sandbox (MXC)
         id: mxc
         run: mise exec -- python scripts/pr_ci.py mxc
       - &pinned-rust
@@ -173,6 +174,7 @@ jobs:
       - *long-paths
       - *checkout
       - *tools
+      - *sandbox
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         with:
           package_json_file: mods/package.json
@@ -201,6 +203,8 @@ jobs:
           key: windows-cargo-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}
       - name: Build the mod host
         if: steps.host.outputs.cache-hit != 'true'
+        env:
+          OMD_SCCACHE: ''
         run: |
           mise exec -- python .github/scripts/build.py dev-setup host
           mise exec -- python .github/scripts/build.py dev-mods host

@@ -33,7 +33,6 @@ jobs:
       - id: select
         run: python3 scripts/pr_ci.py select
       - id: fingerprint
-        if: steps.select.outputs.native == 'true'
         run: python3 scripts/pr_ci.py fingerprint
       - name: Look up successful native validation
         id: native-success
