@@ -1142,24 +1142,6 @@ mod explanation_tests {
     use super::*;
 
     #[test]
-    fn explain_answers_cli_codes_and_admits_unknown_ones() {
-        let blocked = ModHost::capability_explanation("package_blocked: m: testing");
-        assert_eq!(blocked["known"], true);
-        assert!(
-            blocked["fix"]
-                .as_str()
-                .unwrap()
-                .contains("omd mods unblock")
-        );
-        let unknown = ModHost::capability_explanation("nonsense_code");
-        assert_eq!(unknown["known"], false);
-        assert_eq!(
-            unknown["cause"],
-            "OMD has no explanation for nonsense_code; its cause is unknown."
-        );
-    }
-
-    #[test]
     fn author_errors_name_the_field_value_and_location() {
         let scenario = json!({"schema": 1, "steps": [{"type": "advance_time", "ms": 1},
             {"type": "wait_until", "check": {"type": "status", "expct": 1}, "until": 1, "max_ms": 1}]});

@@ -43,6 +43,11 @@ test('the third identical failure and the fourth identical success get one note;
   assert.equal(run(state, { cmd: 'make' }, 'error 2', false).note, null);
 });
 
+test('a long run of digits is counted without exhausting the callback budget', () => {
+  const { notes } = repeat(4, { cmd: 'cat digits' }, '7'.repeat(200_000), true);
+  assert.deepEqual(notes.map(Boolean), [false, false, false, true]);
+});
+
 test('a new turn restarts every count', () => {
   const { state: counted } = repeat(2, { cmd: 'make' }, 'error', false);
   const state = { ...counted, held: ['note'] };

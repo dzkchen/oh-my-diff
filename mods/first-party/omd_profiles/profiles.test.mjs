@@ -555,6 +555,7 @@ test('/profile window picks a size inside the catalog range and rewrites the rou
 test('a profile URL matches the origin its credential was enrolled for however it is written', () => {
   assert.equal(origin('HTTPS://ChatGPT.com:443/backend-api/codex/responses'), 'https://chatgpt.com');
   assert.equal(origin('http://chatgpt.com/'), null);
+  assert.equal(origin('https://user:pass@chatgpt.com/'), null);
   const credential = { id: 'p1', label: 'work', kind: 'chatgpt', origin: 'https://chatgpt.com' };
   assert.equal(profileEntry({ name: 'work', credential: 'work', protocol: 'responses', url: 'https://ChatGPT.com:443/backend-api/codex/responses', model: 'up' }, [credential]).credential, 'p1');
 });

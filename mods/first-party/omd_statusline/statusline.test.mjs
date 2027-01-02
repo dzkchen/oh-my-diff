@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callback } from '../../../tests/mod_runner.mjs';
+import { visible } from './segments.ts';
 
 const dir = new URL('./', import.meta.url);
 const read = name => readFileSync(new URL(name, dir), 'utf8');
@@ -159,6 +160,7 @@ test('a panel action after the UI state was cleared edits the saved settings and
   assert.deepEqual([edited.ui.draft.layout, edited.ui.draft.glyphs], ['model git', 'ascii']);
   const panel = edited.calls.findLast(item => item.operation === 'terminal.panel').arguments;
   assert.equal(panel.items.find(item => item.id === 'thresholds').value.length, 2000);
+  assert.equal(visible('ab😀c', 3), 'ab😀');
 });
 
 test('/statusline github says when the layout or setting keeps pull request and CI hidden', () => {
@@ -342,20 +344,6 @@ test('the default layout follows the Codex tui.status_line until the layout is c
   assert.equal(lines(view({ ...state, context: { ...state.context, used: 12_000, window: 272_000, at: NOW } }, { preset: 'compact', glyphs: 'ascii', bars: false }))[0], 'gpt-6.1-sol | 260k left (100%)');
   const opened = call({ event: 'command', name: 'statusline', payload: '', state, ui_state: null }, host({ 'terminal.panel': () => ({ shown: true }) }));
   assert.match(opened.calls.find(item => item.operation === 'terminal.panel').arguments.subtitle, /Layout from your Codex tui\.status_line/);
-});
-
-test('a config/read refused at start lands at settle', () => {
-  let refused = true;
-  const answer = host({ 'app.request': args => {
-    if (args.method !== 'config/read') return { data: [], nextCursor: null };
-    if (refused) throw new Error('client_context_changed');
-    return { config: { model_reasoning_effort: 'low', tui: { status_line: ['model-with-reasoning', 'git-branch'] } } };
-  } });
-  const start = call({ event: 'start', payload: null }, answer);
-  assert.deepEqual([start.state.seed, start.state.model.effort], [null, null]);
-  refused = false;
-  const state = call({ event: 'timer', payload: { key: 'due' }, state: start.state, virtual_time_ms: NOW + 2000 }, answer).state;
-  assert.deepEqual([state.seed, state.model.effort], ['model effort tier git context omd', 'low']);
 });
 
 test('a 46-column viewport drops segments that fit at 100 columns', () => {

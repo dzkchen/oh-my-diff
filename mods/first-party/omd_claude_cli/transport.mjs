@@ -2,7 +2,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { brotliDecompress, gunzip, inflate } from 'node:zlib';
 import { promisify } from 'node:util';
 import { request as httpsRequest } from 'node:https';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,10 @@ const BODY_LIMIT = 64 * 1024 * 1024;
 const CLI_DEADLINE_MS = 30 * 60_000;
 const DECODERS = { gzip: promisify(gunzip), deflate: promisify(inflate), br: promisify(brotliDecompress) };
 
+const stdoutOf = (program, argv, env) => new Promise(done => {
+  execFile(program, argv, { encoding: 'utf8', timeout: 10000, env }, (error, stdout) => done(error ? null : stdout)).stdin?.end();
+}).catch(() => null);
+
 class BodyError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -30,26 +34,24 @@ export function cliEnv(values = {}) {
 export const accountEnv = account => account?.config_dir ? { CLAUDE_CONFIG_DIR: account.config_dir } : {};
 const loginHint = (billing, account) => `\`${loginCommand(billing, account?.name)}\``;
 
-export function checkCli(claude, billing = 'subscription', home = process.env.HOME, username = process.env.USER, account = null) {
-  const cliVersion = checkVersion(claude);
-  return { ...checkAuth(claude, billing, home, username, account), cliVersion };
+export async function checkCli(claude, billing = 'subscription', home = process.env.HOME, username = process.env.USER, account = null) {
+  const cliVersion = await checkVersion(claude);
+  return { ...await checkAuth(claude, billing, home, username, account), cliVersion };
 }
 
-function checkVersion(claude) {
-  const version = spawnSync(claude, ['--version'], { encoding: 'utf8', timeout: 10000 });
-  if (version.status !== 0 || !cliSupported(version.stdout)) {
+async function checkVersion(claude) {
+  const version = await stdoutOf(claude, ['--version']);
+  if (version === null || !cliSupported(version)) {
     throw new Error(`claude_cli_unsupported: ${CLI_MINIMUM} or a newer 2.x is required; run claude update (or ${CLI_INSTALL})`);
   }
-  return version.stdout.trim();
+  return version.trim();
 }
 
-function checkAuth(claude, billing, home, username, account) {
-  const probe = spawnSync(claude, ['auth', 'status'], { encoding: 'utf8', timeout: 10000,
-    env: cliEnv({ HOME: home, USER: username, LOGNAME: username, ...accountEnv(account) }) });
+async function checkAuth(claude, billing, home, username, account) {
+  const probe = await stdoutOf(claude, ['auth', 'status'], cliEnv({ HOME: home, USER: username, LOGNAME: username, ...accountEnv(account) }));
   let status;
-  try { status = JSON.parse(probe.stdout); } catch { status = {}; }
-  const accepted = probe.status === 0 && signedIn(status, billing);
-  if (!accepted) throw new Error(`${billing === 'api' ? 'claude_console_api_key_login_required' : 'claude_ai_subscription_login_required'}: run ${loginHint(billing, account)}`);
+  try { status = JSON.parse(probe ?? '{}'); } catch { status = {}; }
+  if (!signedIn(status, billing)) throw new Error(`${billing === 'api' ? 'claude_console_api_key_login_required' : 'claude_ai_subscription_login_required'}: run ${loginHint(billing, account)}`);
   return status;
 }
 
@@ -581,20 +583,20 @@ export async function extraUsageAllowed(routePath, mod = dirname(file)) {
   } catch { return false; }
 }
 
-export function accountLogins(route, home, username) {
+export async function accountLogins(route, home, username) {
   if (!Array.isArray(route.accounts)) throw new Error('claude_account_required: run `/claude login`');
-  checkVersion(route.claude);
-  const logins = new Map(route.accounts.map(account => {
-    try { return [account.name, { plan: checkAuth(route.claude, account.billing, home, username, account).subscriptionType }]; }
+  await checkVersion(route.claude);
+  const logins = new Map(await Promise.all(route.accounts.map(async account => {
+    try { return [account.name, { plan: (await checkAuth(route.claude, account.billing, home, username, account)).subscriptionType }]; }
     catch (error) { return [account.name, { error: error.message }]; }
-  }));
+  })));
   if (![...logins.values()].some(login => !login.error)) throw new Error(logins.values().next().value?.error ?? 'claude_account_required: run `/claude login`');
   return logins;
 }
 
 async function serve(routePath, home, username) {
   const route = JSON.parse(await readFile(routePath, 'utf8'));
-  const logins = accountLogins(route, home, username);
+  const logins = await accountLogins(route, home, username);
   const models = route.accounts.flatMap(account => account.models.map(model => ({ ...model, account })));
   const token = process.env.OMD_CLAUDE_LOCAL_TOKEN ?? '';
   const ready = process.env.OMD_READY_TOKEN ?? '';

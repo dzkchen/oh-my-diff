@@ -2,6 +2,27 @@
 
 Generated from [`release/changelog.json`](release/changelog.json) by `mise run release`; the Oh My Diff site and GitHub Releases use the same entries. Entries before the first release are daily development notes, collapsed at the end.
 
+## [1.8.6](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.6) — 2027-01-01
+
+Oh My Diff 1.8.6 speeds up tool calls and sign-in checks, and fixes file-change events, secret redaction and resuming with another provider.
+
+### Changed
+
+- Speed: tool calls, Claude sign-in checks and turns that change nothing take less time. In a repository of 11,000 files, the workspace scan around a tool call took about half as long.
+- Mods: a mod that uses crypto no longer starts a new process for most of its callbacks.
+- Privacy: omd_privacy redacts more service tokens, such as Hugging Face, SendGrid and PyPI tokens, and secret names that end in suffixes such as _PROD.
+
+### Fixed
+
+- Resume: a compacted session resumed with another provider keeps its summary, and a used-up budget stops the turn before OMD starts a summary on the previous provider.
+- Mods: installing or updating a mod no longer stops other open sessions from saving mod state.
+- Mods: installs and updates no longer fail when the package lock is full. The oldest history is dropped, and rollback still works.
+- Mods: file-change events work in linked worktrees and submodules, and a batch that is too large is reported instead of cut short.
+- Mods: watches end with the thread that started them, so they no longer use up a mod's limit.
+- Mods: crypto.subtle.importKey refuses unsupported RSA keys and keys that don't allow the requested use.
+- Privacy: ordinary names that start with sk- are no longer redacted as API keys.
+- Status line: limits from another provider and contracts from another terminal no longer appear in your session.
+
 ## [1.8.5](https://github.com/dzkchen/oh-my-diff/releases/tag/v1.8.5) — 2026-12-23
 
 Oh My Diff now builds on Codex 0.180.0 and keeps tool search available when a model is missing from the catalog.

@@ -182,7 +182,7 @@ struct Mods {
     registration: Mutex<Option<clients::Registration>>,
     core: Arc<Core>,
     initialized_threads: Mutex<std::collections::BTreeSet<String>>,
-    workspace_before: Mutex<BTreeMap<String, Result<codex_omd::WorkspaceIndex, String>>>,
+    workspace_before: Mutex<BTreeMap<String, codex_omd::SharedIndex>>,
     worktrees: Mutex<BTreeMap<std::path::PathBuf, Arc<Host>>>,
     pending: Mutex<BTreeMap<String, PendingTool>>,
     answered: Mutex<BTreeMap<String, String>>,
@@ -2642,8 +2642,7 @@ impl ToolLifecycleContributor for Mods {
             })
             .await
             .ok()
-            .flatten()
-            .map(|snapshot| snapshot.map_err(|error| error.to_string()));
+            .flatten();
             let Some(snapshot) = snapshot else {
                 return;
             };
@@ -2740,8 +2739,8 @@ impl ToolLifecycleContributor for Mods {
             let thread = lead.thread.to_string();
             let intercepting = tokio::task::spawn_blocking(move || {
                 let _thread = codex_omd::StateThread::enter(Some(thread));
-                let mut runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
-                let _ = runtime.event("tool_call", observed, ModInvokeOptions::default());
+                codex_omd::observe_shared(&runtime, "tool_call", &observed);
+                let runtime = runtime.lock().map_err(|_| "mod_runtime_poisoned")?;
                 Ok::<_, String>((
                     runtime.intercepts(surface),
                     runtime.intercepts_with(surface, "code_mode_values_v1"),
@@ -3051,13 +3050,10 @@ impl ToolLifecycleContributor for Mods {
             if let Some(before) = before {
                 let repository = lead.host.repository.clone();
                 let changes = tokio::task::spawn_blocking(move || {
-                    let after = codex_omd::WorkspaceIndex::capture(
-                        &repository,
-                        codex_omd::INDEX_FILES,
-                        codex_omd::INDEX_BYTES,
-                    )
-                    .map_err(|error| error.to_string());
-                    before.and_then(|before| after.map(|after| before.changed(&after)))
+                    before.and_then(|before| {
+                        codex_omd::WorkspaceIndex::shared(&repository)
+                            .map(|after| before.changed(&after))
+                    })
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));

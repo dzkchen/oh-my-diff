@@ -119,7 +119,7 @@ def pinned():
     return json.loads((ROOT / "extensions/index.json").read_text())["release_pin"]["omd"]
 
 
-def plan(exclude=()):
+def plan(exclude=(), failing=()):
     version = pinned()
     lock = support.mods_lock()
     if lock != mods_lock.build():
@@ -168,6 +168,7 @@ def plan(exclude=()):
                 (ROOT / "mods/first-party" / identifier / "mod.json").read_text())) - accepted)},
             "needs_api": {identifier: used for identifier in bundle if (used := calls(identifier, changed_operations, wrapped))},
             "needs_runtime": {identifier: sorted(tied[identifier]) for identifier in bundle if identifier in tied},
+            "needs_newer": {identifier: [f"tested on OMD {version}"] for identifier in bundle if identifier in failing},
             "added": sorted((set(arrived) - shipped.keys()) & set(bundle)), "needs_release": waiting, "excluded": sorted(exclude),
             "api_changed": api_changed, "commits": history(version, bundle)}
 
@@ -189,11 +190,12 @@ def directory(version, features, listed, first_party):
 
 
 NEEDS = {"needs_host": "needs host features the release lacks", "needs_manifest": "uses manifest entries the release rejects",
-         "needs_api": "calls host operations that changed", "needs_runtime": "changed together with host code"}
+         "needs_api": "calls host operations that changed", "needs_runtime": "changed together with host code",
+         "needs_newer": "fails its own tests on the release"}
 
 
-def automatic(exclude=()):
-    planned = plan(exclude)
+def automatic(exclude=(), failing=()):
+    planned = plan(exclude, failing)
     held = {identifier: {need: planned[need][identifier] for need in NEEDS if identifier in planned[need]}
             for identifier in set().union(*(planned[need].keys() for need in NEEDS))}
     if not held:
@@ -207,11 +209,21 @@ def automatic(exclude=()):
         "excluded": sorted({*planned["excluded"], *held}), "commits": history(planned["omd"], bundle)}
 
 
-def build(output, commit, exclude=(), api_reviewed=False, auto=False):
+def candidates(exclude=()):
+    version = pinned()
+    if not git("tag", "-l", f"v{version}").strip():
+        return version, []
+    try:
+        return version, plan(exclude)["new"]
+    except Postponed:
+        return version, []
+
+
+def build(output, commit, exclude=(), api_reviewed=False, auto=False, failing=()):
     if auto and not git("tag", "-l", f"v{pinned()}").strip():
         return {"published": False, "omd": pinned(), "reason": "the release is not tagged yet"}
     try:
-        planned = automatic(exclude) if auto else plan(exclude)
+        planned = automatic(exclude, failing) if auto else plan(exclude, failing)
     except Postponed as reason:
         if not auto:
             raise
@@ -230,6 +242,9 @@ def build(output, commit, exclude=(), api_reviewed=False, auto=False):
         raise ValueError(f"these mods use manifest fields OMD {planned['omd']} rejects; they wait for a release: {planned['needs_manifest']}")
     if planned["needs_api"]:
         raise ValueError(f"these mods call operations that changed since OMD {planned['omd']}; they wait for a release: {planned['needs_api']}")
+    if planned["needs_newer"]:
+        raise ValueError(f"these mods fail their own tests on OMD {planned['omd']}; exclude them or cut a release: "
+                         f"{', '.join(planned['needs_newer'])}")
     if planned["needs_runtime"] and not api_reviewed:
         raise ValueError(f"these mods changed with the host since OMD {planned['omd']}; review them and pass --api-reviewed, "
                          f"exclude them or cut a release: {planned['needs_runtime']}")
@@ -293,9 +308,11 @@ def main():
                               help="build although the mod host API changed: no bundled mod depends on the change")
     build_parser.add_argument("--auto", action="store_true",
                               help="leave out every mod the release can't run and succeed without a bundle when nothing is new")
+    build_parser.add_argument("--failing", nargs="+", default=[], metavar="ID",
+                              help="mods whose own tests fail on the release (ci.py test-released-mods); they wait for the next one")
     args = parser.parse_args()
     result = plan(args.exclude) if args.command == "plan" else build(args.output.resolve(), args.commit, args.exclude,
-                                                                      args.api_reviewed, args.auto)
+                                                                      args.api_reviewed, args.auto, args.failing)
     print(json.dumps(result, indent=2))
     if args.command == "build" and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
         text, waiting = report(result)

@@ -1,5 +1,4 @@
 use super::*;
-use codex_omd::ModInvokeOptions;
 use codex_omd::peers::now_ms;
 use std::collections::BTreeSet;
 
@@ -386,9 +385,7 @@ pub(super) fn notify(
         std::thread::spawn(move || {
             for (runtime, thread, payload) in receiver {
                 let _thread = codex_omd::StateThread::enter(thread);
-                if let Ok(mut runtime) = runtime.lock() {
-                    let _ = runtime.event("agent", payload, ModInvokeOptions::default());
-                }
+                codex_omd::observe_shared(&runtime, "agent", &payload);
             }
         });
         sender

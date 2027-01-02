@@ -30,7 +30,8 @@ The suite:
      (default `/private/tmp` on macOS, the system temp directory elsewhere).
 
 `mods:test` passes the selected runner to every test file. If `OMD_MOD_BIN` is unset, it also passes the
-`omd-mod` beside that runner.
+`omd-mod` beside that runner. To test against a released host, also set `OMD_TEST_HOST_SOURCE` to that release's
+`runtime/omd/src/mods.rs`, so the tests offer the runner the events and limits it knows.
 
 The suite assigns these files to other runners without running them:
 

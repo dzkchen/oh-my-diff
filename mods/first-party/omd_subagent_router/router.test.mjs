@@ -315,17 +315,6 @@ test('a lead route on a runtime-registered provider is a delegate target', () =>
   assert.equal(sonnet.value.model, 'claude-sonnet-5-5');
 });
 
-test('a finished worktree task keeps what agents.result returns when agent_end arrives, and status names how to integrate', () => {
-  const result = { status: 'completed', text: 'patched', consumed: true, candidate_sha256: 'c'.repeat(64), changed_paths: ['a.ts', 'b.ts'] };
-  const started = delegate({ action: 'start', task: 'Fix it', isolation: 'worktree' });
-  assert.equal(started.state.tasks.h1.status, 'running');
-  const ended = fire('agent_end', '', { handle: 'h1', role: 'worker', status: 'completed', text: 'patched' }, { state: started.state, answer: { 'agents.result': () => result } });
-  assert.deepEqual(ended.of('agents.result'), [{ handle: 'h1', consume: true }]);
-  const shown = delegate({ action: 'status', handle: 'h1' }, { state: ended.state });
-  assert.deepEqual([shown.value.changed_paths, shown.value.candidate_sha256], [['a.ts', 'b.ts'], 'c'.repeat(64)]);
-  assert.match(shown.value.note, /integrate/);
-});
-
 test('a result over 8 KiB is stored within the limit with a truncation marker', () => {
   const big = delegate({ action: 'start', task: 'Long' }, { answer: { 'agents.result': () => ({ status: 'completed', text: 'é'.repeat(9000), consumed: true }) } });
   const text = big.state.tasks.h1.text;

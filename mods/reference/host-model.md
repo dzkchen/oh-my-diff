@@ -190,7 +190,8 @@ host-operation provenance.
 ## Composition order
 
 Dependencies run before consumers, and remaining mods use lexical id order. Project scope shadows user scope. A selection doesn't inherit state or grants from the selection it shadows. Observers compose in
-that order. Interceptors follow the [interceptor order](interceptors.md#interceptor-order).
+that order, except that `tool_call`, `agent` and `contract` observers run side by side when none of the mods observing
+the event has `requires`, imports a service or uses `session_activation_v1`. Interceptors follow the [interceptor order](interceptors.md#interceptor-order).
 
 Exclusive replacements, contract ids, service providers and namespaced tools fail closed when contested. Native
 permissions, credentials, accounting, cancellation, evidence, workflow enforcement and provider authorization stay

@@ -20,7 +20,7 @@ RELEASED = schema("0", {"0": {"type": "string"}})
 
 class Plan(unittest.TestCase):
     def plan(self, main, tags, features=("x_v1",), operations=RELEASED, exclude=(), manifests=None, sources=None, auto=False,
-             log="", released_api="1.0.0"):
+             log="", released_api="1.0.0", failing=()):
         refs = {("v1.0.0", "runtime/mods.lock.json"): lock(a="a0", b="b0") | {"mod_api": released_api},
                 ("v1.0.0", "mods/conformance/compatibility.json"): {"host": {"features": list(features)}},
                 ("v1.0.0", mods_bundle.OPERATIONS): RELEASED}
@@ -47,7 +47,7 @@ class Plan(unittest.TestCase):
                   patch.object(mods_bundle, "released_manifests", return_value=[{"compatibility": {"required_features": ["x_v1"]}}]),
                   patch.object(mods_bundle, "git", side_effect=lambda *args: {"tag": " ".join(["v1.0.0", *tags]),
                                                                              "log": (log(args) if callable(log) else log) if "--first-parent" in args else ""}.get(args[0], ""))):
-                return mods_bundle.automatic(exclude) if auto else mods_bundle.plan(exclude)
+                return mods_bundle.automatic(exclude, failing) if auto else mods_bundle.plan(exclude, failing)
 
     def test_a_revert_ships_as_the_next_bundle_and_nothing_new_is_refused(self):
         planned = self.plan(lock(a="a0", b="b0", c="c0"), {"mods-1.0.0-1": lock(a="a1", b="b0")})
@@ -132,6 +132,15 @@ class Plan(unittest.TestCase):
         self.assertTrue(waiting)
         self.assertIn("ships a.", text)
         self.assertIn("- `b`: changed together with host code (abc1234)", text)
+
+    def test_a_mod_that_fails_its_tests_on_the_release_is_held_and_reported(self):
+        manifests = {identifier: {"compatibility": {"required_features": []}} for identifier in "ab"}
+        planned = self.plan(lock(a="a1", b="b1"), {}, features=(), manifests=manifests, failing=["b"])
+        with patch.object(mods_bundle, "plan", return_value=planned), self.assertRaisesRegex(ValueError, "fail their own tests on OMD 1.0.0.*: b"):
+            mods_bundle.build(Path("/nonexistent"), "c" * 40, api_reviewed=True)
+        planned = self.plan(lock(a="a1", b="b1"), {}, features=(), manifests=manifests, failing=["b"], auto=True)
+        self.assertEqual((planned["bundle"], planned["excluded"]), (["a"], ["b"]))
+        self.assertIn("- `b`: fails its own tests on the release", mods_bundle.report(planned | {"serial": 1})[0])
 
     def test_a_pull_merge_counts_each_change_it_brought_in_on_its_own(self):
         def log(args):

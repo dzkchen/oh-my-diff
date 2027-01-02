@@ -129,6 +129,10 @@ test('the timer compacts an idle thread or one waiting on the user, never a runn
   assert.equal(elsewhere.state.requested, null);
   const refused = run('timer', { key: 'idle' }, armed, { now: NOW + 27 * MINUTE, answer: call => call.operation === 'app.request' ? new Error('app_request_refused') : {} });
   assert.deepEqual(refused.calls, [compact], 'a final refusal is not retried');
+  const declined = run('timer', { key: 'idle' }, armed, { now: NOW + 27 * MINUTE, answer: call => call.operation === 'app.request' ? { status: 'declined' } : {} });
+  assert.deepEqual(declined.calls, [compact]);
+  assert.equal(declined.state.requested, null, 'a declined request is not reported as an idle compaction later');
+  assert.equal(fire(armed).state.requested, 'idle');
 
   const running = run('turn_start', { turn_id: 't2' }, armed).state;
   assert.deepEqual(fire(running).calls, []);

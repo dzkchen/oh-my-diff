@@ -14,7 +14,7 @@ export type Profile = { name: string; protocol: string; url: string; model: stri
 export const NAME = /^[a-z0-9_-]{1,32}$/;
 export const loopback = (url: string) => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?\//i.test(url);
 export const origin = (url: string) => {
-  const authority = /^https:\/\/([^/?#]+)/i.exec(url)?.[1].toLowerCase();
+  const authority = /^https:\/\/([^/?#@]+)(?:[/?#]|$)/i.exec(url)?.[1].toLowerCase();
   return authority ? `https://${authority.replace(/:443$/, '')}` : null;
 };
 
