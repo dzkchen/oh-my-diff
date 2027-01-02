@@ -1,0 +1,21 @@
+name: Nightly Windows
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows (not required)
+    if: github.repository == 'dzkchen/oh-my-diff'
+    uses: ./.github/workflows/windows.yml
+    with:
+      nightly: true

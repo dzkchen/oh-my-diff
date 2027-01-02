@@ -19,6 +19,16 @@ const compose = (id, previous, progress, width, height, density, sample, t, ener
   composeScene(id, previous, progress, width, height, density, sample, t, energy, [], BUNDLED);
 
 function call(input, overrides = {}) {
+  const picked = deliver(input, overrides);
+  const due = picked.of('events.schedule').find(item => item.key === 'prefs');
+  if (input.event !== 'command' || !due) return picked;
+  const store = overrides.store ?? { value: picked.of('store.put').findLast(item => item.key === 'prefs').value };
+  const applied = deliver({ ...input, event: 'timer', name: undefined, payload: { key: 'prefs', data: due.data }, state: picked.state }, { ...overrides, store });
+  const calls = [...picked.calls, ...applied.calls].filter(item => item.arguments.key !== 'prefs' || item.operation !== 'events.schedule');
+  return { ...picked, state: applied.state, calls, of: name => calls.filter(item => item.operation === name).map(item => item.arguments) };
+}
+
+function deliver(input, overrides = {}) {
   const calls = [];
   const store = overrides.store ?? { value: input.state?.prefs ?? null };
   store.files ??= new Map();
@@ -72,7 +82,11 @@ const decode = packed => Buffer.from(packed, 'base64');
 const frameData = (run, drawn = -1, width = 0, height = 0, look = '0', misses = 0) => ({ run, drawn, width, height, look, misses });
 const bare = ({ rows, ...data }) => data;
 const schedules = frame => frame.of('events.schedule').map(item => ({ ...item, data: bare(item.data) }));
-const tick = (state, data, ms, overrides) => call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms }, overrides);
+const tick = (state, data, ms, overrides) => {
+  const frame = call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms }, overrides);
+  const scheduled = frame.of('events.schedule');
+  return { ...frame, of: name => name === 'events.schedule' ? scheduled.slice(-1) : frame.of(name) };
+};
 
 const KEY = `fxe5hx-0-0-0-120-44`;
 const BEHIND_KEY = `fxe5hx-1-0-0-120-44`;
@@ -244,7 +258,7 @@ test('a turn darkens and pauses the scene, a still scene draws once, and both on
   const poll = still.of('events.schedule')[0];
   assert.deepEqual(schedules(still)[0], { key: 'frame', data: frameData(NOW, 0, 120, 44, KEY), delay_ms: 1500 });
   const kept = tick(still.state, poll.data, NOW + 1600);
-  assert.deepEqual(kept.calls.map(item => item.operation), ['terminal.blit', 'events.schedule']);
+  assert.deepEqual(kept.calls.map(item => item.operation), ['events.schedule', 'terminal.blit', 'events.schedule']);
   const corner = decode(still.of('terminal.blit')[0].packed).subarray(0, 12);
   for (const probe of [kept, tick(kept.state, poll.data, NOW + 3200)]) assert.deepEqual(decode(probe.of('terminal.blit')[0].packed), corner);
 });
@@ -524,6 +538,87 @@ test('a turn recovers a newly enabled scene after its first timer was refused', 
   const [timer] = active.of('events.schedule');
   assert.ok(timer);
   assert.ok(tick(active.state, timer.data, NOW + 100).of('terminal.blit').length > 0);
+});
+
+test('a pick saves the scene without touching the state that running frames write, and is applied by a timer', () => {
+  const store = { value: null };
+  const state = ready();
+  const command = payload => deliver({ event: 'command', name: 'theme', payload, state }, { store });
+  for (const payload of ['lagoon', 'panel scene:koi', 'panel remove:koi', 'panel speed slow', 'font Iosevka', '']) {
+    const picked = command(payload);
+    assert.deepEqual(picked.state, state, `${payload}: a state write could conflict and fail the pick`);
+    assert.equal(picked.of('events.schedule').filter(item => item.key === 'prefs').length, 1, payload);
+  }
+  const apply = (state, data, overrides) => deliver({ event: 'timer', payload: { key: 'prefs', data }, state }, { store, ...overrides });
+  const applied = apply(state, { lost: 0 });
+  assert.deepEqual([applied.state.prefs.scene, applied.state.prefs.speed], ['off', 'slow']);
+  const again = applied.of('events.schedule').find(item => item.key === 'prefs');
+  assert.ok(again, 'a pick whose callback is lost must be applied later');
+  assert.deepEqual(apply(applied.state, again.data).of('events.schedule'), [], 'an applied pick needs no more timers');
+  let data = { lost: 0 }, tries = 0;
+  for (; data && tries < 9; tries++) data = apply(state, data).of('events.schedule').find(item => item.key === 'prefs')?.data;
+  assert.equal(tries, 4);
+});
+
+test('a pick shows the scene although the terminal was last reported as unfocused', () => {
+  const store = { value: null };
+  const away = call({ event: 'focus', state: ready(), payload: { focused: false } }).state;
+  assert.equal(away.inactive, true);
+  const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state: away }, { store });
+  const [due] = chosen.of('events.schedule');
+  assert.ok(tick(chosen.state, due.data, NOW + 1000).of('terminal.blit').length > 0);
+});
+
+test('a chosen scene still starts when the callback for its wake is lost', () => {
+  const store = { value: { scene: 'off' } };
+  const chosen = call({ event: 'command', name: 'theme', payload: 'lagoon', state: ready(store.value), virtual_time_ms: NOW + 100 }, { store });
+  assert.equal(chosen.of('events.publish').length, 1);
+  const [fallback] = chosen.of('events.schedule');
+  assert.ok(fallback, 'the scene must not depend on the wake alone');
+  assert.ok(tick(chosen.state, fallback.data, NOW + 100 + fallback.delay_ms).of('terminal.blit').length > 0);
+});
+
+test('a frame lost while it draws is followed by a full repaint', () => {
+  const state = ready();
+  const [next] = tick(state, frameData(NOW), NOW + 16).of('events.schedule');
+  const cut = call({ event: 'timer', payload: { key: 'frame', data: next.data }, state, virtual_time_ms: NOW + 200 });
+  const pending = cut.calls.slice(0, cut.calls.findIndex(item => item.operation === 'terminal.blit')).filter(item => item.operation === 'events.schedule');
+  assert.equal(pending.length, 1, 'a frame must be due before the first cell is drawn');
+  const repaint = tick(state, pending[0].arguments.data, NOW + 1200).of('terminal.blit');
+  assert.equal(repaint.reduce((cells, blit) => cells + blit.rect.width * blit.rect.height, 0), 120 * 44);
+});
+
+test('frames that keep running out of time pause ever longer and stop before the host turns the mod off', () => {
+  const state = ready();
+  let data = frameData(NOW), ms = NOW;
+  const delays = [];
+  for (let lost = 0; lost < 5 && data; lost++) {
+    const cut = call({ event: 'timer', payload: { key: 'frame', data }, state, virtual_time_ms: ms += 5000 });
+    const due = cut.calls.slice(0, cut.calls.findIndex(item => item.operation === 'terminal.blit')).filter(item => item.operation === 'events.schedule').at(-1);
+    if (due) delays.push(due.arguments.delay_ms);
+    data = due?.arguments.data;
+  }
+  assert.deepEqual(delays, [1000, 2000, 4000]);
+  assert.equal(schedules(call({ event: 'turn_start', payload: { turn_id: 'a' }, state, virtual_time_ms: ms })).length, 1);
+});
+
+test('returning to the terminal starts the scene even when the callback for its wake is lost', () => {
+  const hidden = call({ event: 'focus', state: ready(), payload: { focused: false } }).state;
+  const back = call({ event: 'focus', state: hidden, payload: { focused: true }, virtual_time_ms: NOW + 2000 });
+  assert.equal(back.of('events.publish').length, 1);
+  assert.ok(tick(back.state, back.of('events.schedule')[0].data, NOW + 3000).of('terminal.blit').length);
+});
+
+test('a turn restarts a frame chain whose last callback was lost, unless nothing should draw', () => {
+  const state = ready();
+  for (const [event, payload] of [['turn_start', null], ['turn_end', { turn_id: 'a', outcome: 'completed' }]]) {
+    const turned = call({ event, state, payload, virtual_time_ms: NOW + 60_000 });
+    const [frame] = turned.of('events.schedule');
+    assert.ok(frame, event);
+    assert.ok(tick(turned.state, frame.data, NOW + 60_016).of('terminal.blit').length > 0, event);
+    const hidden = call({ event: 'focus', state, payload: { focused: false } }).state;
+    for (const quiet of [hidden, ready({ scene: 'off' })]) assert.deepEqual(call({ event, state: quiet, payload }).of('events.schedule'), []);
+  }
 });
 
 test('an undelivered wake schedules the replacement frame directly', () => {

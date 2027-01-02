@@ -23,6 +23,8 @@ jobs:
       mods: ${{ steps.select.outputs.mods }}
       release: ${{ steps.select.outputs.release }}
       version: ${{ steps.select.outputs.version }}
+      windows: ${{ steps.select.outputs.windows == 'true' && steps.windows-success.outputs.cache-hit != 'true' }}
+      windows-key: ${{ steps.fingerprint.outputs.windows-key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -31,7 +33,6 @@ jobs:
       - id: select
         run: python3 scripts/pr_ci.py select
       - id: fingerprint
-        if: steps.select.outputs.native == 'true'
         run: python3 scripts/pr_ci.py fingerprint
       - name: Look up successful native validation
         id: native-success
@@ -44,6 +45,17 @@ jobs:
       - name: Report reused native validation
         if: steps.native-success.outputs.cache-hit == 'true'
         run: echo 'Native inputs match a successful validation; reusing it.'
+      - name: Look up successful Windows validation
+        id: windows-success
+        if: steps.select.outputs.windows == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .windows-success
+          key: ${{ steps.fingerprint.outputs.windows-key }}
+          lookup-only: true
+      - name: Report reused Windows validation
+        if: steps.windows-success.outputs.cache-hit == 'true'
+        run: echo 'Native inputs match a successful windows-2025 validation; reusing it.'
 
   portable:
     runs-on: ubuntu-latest
@@ -235,6 +247,54 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       version: ${{ needs.changes.outputs.version }}
+
+  windows-portable:
+    name: Windows portable (not required)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - name: Allow long paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: node python@3.14.6
+          cache_save: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: mods/package.json
+      - name: Provide python3 for the mise tasks
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '@python %%*\r\n' > "$RUNNER_TEMP/bin/python3.cmd"
+          cygpath -w "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: pnpm --dir mods install --frozen-lockfile
+      - run: mise run mods:check
+      - run: mise run native:ownership
+      - name: Generated locks match sources
+        run: |
+          mise exec -- python -m scripts.mods_lock
+          mise exec -- python -m scripts.plugin_lock
+      - name: Python tests
+        run: mise exec -- python -m unittest discover -s tests -p 'test_*.py'
+
+  windows:
+    name: Windows (not required)
+    needs: changes
+    if: needs.changes.outputs.windows == 'true' || needs.changes.outputs.mods == 'true'
+    uses: ./.github/workflows/windows.yml
+    with:
+      native: ${{ needs.changes.outputs.windows == 'true' }}
+      mods: ${{ needs.changes.outputs.mods == 'true' }}
+      success-key: ${{ needs.changes.outputs.windows-key }}
 
   gate:
     name: PR gate

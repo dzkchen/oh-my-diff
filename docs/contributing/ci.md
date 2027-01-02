@@ -7,10 +7,12 @@ workflow and job. For local test commands, see [tests/README.md](../../tests/REA
 
 | Workflow | Trigger | Does |
 | --- | --- | --- |
-| `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native checks and mod tests, full validation of a release branch, and one `PR gate` status |
+| `pr.yml` | Pull requests, the merge queue and pushes to `main` | Portable checks, selected native checks and mod tests, full validation of a release branch, the Windows jobs, and one `PR gate` status |
 | `mods-test.yml` | Called by `pr.yml` and `mods.yml` | Runs `mise run mods:test` on Ubuntu with a mod host built from the same commit |
+| `windows.yml` | Called by `pr.yml`, `nightly-windows.yml` and, on other branches than `main`, `nightly.yml` | Clippy, the host tests and the mod tests on `windows-2025` |
 | `validate.yml` | Called by the two below, and by `pr.yml` for a release branch | Tests, lints, builds and packages on `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` |
 | `nightly.yml` | Daily at 07:17 UTC, or **Run workflow** | Validates; on `main` publishes a nightly prerelease |
+| `nightly-windows.yml` | Daily at 07:17 UTC on `main`, or **Run workflow** | Runs everything in `windows.yml`; publishes nothing |
 | `release.yml` | A `vX.Y.Z` or `vX.Y.Z-rc.N` tag; **Run workflow** is a dry run | Checks versions, validates or reuses a passing dry run for the same commit, then publishes |
 | `mods.yml` | Pushes to `main` that change first-party mods; **Run workflow** | Tests the mods, then publishes the changed first-party mods the current release can run as a mod bundle |
 | `issue-triage.yml` | An issue is opened or edited | Adds the `area:` label for the form's Area field |
@@ -61,6 +63,25 @@ native inputs.
 
 A pull request from a `release/vVERSION` branch of this repository runs all of `validate.yml` for VERSION, so a release that can't be
 published fails before the merge. `validate.yml` covers the three native jobs, so they are skipped.
+
+### Windows jobs
+
+The Windows jobs run on `windows-2025`. None is part of `PR gate`, so a failure there doesn't block a merge:
+
+- `Windows portable` runs the mod checks, native ownership, the lock checks and all Python tests, on every change.
+- `Windows` (`windows.yml`) has up to three jobs. `test` and `clippy` run for the same changes as the native jobs, also
+  on a release branch, because `validate.yml` doesn't cover Windows. `mods` runs for the same changes as the Ubuntu mod tests.
+  - `test` compiles `codex-omd`, `codex-omd-runner` and `codex-omd-sandbox` and runs their tests.
+  - `clippy` fails on any Clippy warning in a file the patch changes, including the code only Windows compiles.
+  - `mods` runs the mod tests and the mod-host scenarios with `omd-mod`, `omd-runner` and `omd-sandbox` built from the
+    same commit, or a cached build of the same native inputs.
+
+The nightly runs all three, and `test` adds the `codex-omd-extension` tests and a check that the patch replays without
+drift. On `main` that is a workflow of its own, `nightly-windows.yml`, so a Windows failure neither stops a nightly from
+publishing nor marks it as failed. On another branch, **Run workflow** of `nightly.yml` includes Windows. `mods.yml` doesn't test on Windows.
+
+`test` and `mods` print whether their Windows build has the process sandbox (MXC). Without it, the tests that start programs in
+that sandbox are left out; run them on a Windows 11 computer ([Develop on Windows](windows.md#test)).
 
 ## Validation
 

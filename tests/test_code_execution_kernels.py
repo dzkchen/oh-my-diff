@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -33,7 +34,7 @@ class KernelInstallTests(unittest.TestCase):
 
     def test_the_copy_lives_at_a_stable_path_and_current_entries_are_recognised(self):
         first = self.run_script().stdout
-        self.assertIn(f'driver = "{self.copy("python.py")}"\ndriver_sha256 = "{DIGESTS["python.py"]}"', first)
+        self.assertIn(f'driver = {json.dumps(str(self.copy("python.py")))}\ndriver_sha256 = "{DIGESTS["python.py"]}"', first)
         self.assertFalse(self.config.exists())
         self.run_script("--write")
         again = self.run_script().stdout

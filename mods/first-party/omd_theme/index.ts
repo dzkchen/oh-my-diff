@@ -14,7 +14,7 @@ type Area = { x: number; y: number; columns: number; rows: number };
 type View = { columns: number; rows: number; reduced: boolean; color: boolean; colors: string; phase: string | null; surface: string | null; chat: Area | null; raster: string };
 type State = { thread?: string; needsFrame?: boolean; inactive?: boolean; idle?: boolean; prefs: Prefs | null; view: View | null; run: number; origin?: number; frame?: number; switched: { from: string; at: number } | null; busy: boolean; ended?: number; keep?: { id: string; cell: string } };
 type Remembered = { selected?: string; query?: string };
-type Tick = { run: number; drawn: number; rest?: number; rows?: number[]; width: number; height: number; look: string; misses: number };
+type Tick = { run: number; drawn: number; rest?: number; rows?: number[]; width: number; height: number; look: string; misses: number; lost?: number };
 
 const SPEEDS: Speed[] = ['normal', 'slow', 'off'];
 const DENSITIES: Density[] = ['normal', 'sparse', 'dense'];
@@ -35,6 +35,7 @@ const STARTUP_MS = 3000;
 const RETRY_MS = 50;
 const FLARE_MS = 1800;
 const HIDDEN_MS = 1000;
+const LOST_FRAMES = 3;
 const STILL_POLL_MS = 1500;
 const PAUSE_POLL_MS = 400;
 const UNKNOWN_RETRIES = 40;
@@ -131,7 +132,19 @@ export default function activate(api: ModAPI) {
     const value = { ...prefs, library: (prefs.library ?? []).map(file => sceneKeys.get(file.id)!) };
     const saved = api.host.call('store.put', { key: 'prefs', value: value, expected_revision: prefsRevision, scope: 'user' });
     prefsRevision = saved.revision;
-    applyPrefs(prefs, { switched: reveal(prefs), ...patch });
+    settle(prefs, patch.switched === null);
+  };
+  let settling = false;
+  const settle = (prefs: Prefs, cut = false) => {
+    if (settling) return;
+    settling = api.host.tryCall('events.schedule', { key: 'prefs', data: { cut, lost: 0 }, delay_ms: 16 }).ok;
+    if (!settling) applyPrefs(prefs, { switched: cut ? null : reveal(prefs) });
+  };
+  const applySaved = ({ cut, lost }: { cut: boolean; lost: number }) => {
+    const prefs = load(api.host.call('store.get', { key: 'prefs', scope: 'user' }));
+    if (JSON.stringify(read().prefs) === JSON.stringify(prefs)) return;
+    if (lost < LOST_FRAMES) api.host.tryCall('events.schedule', { key: 'prefs', data: { cut, lost: lost + 1 }, delay_ms: HIDDEN_MS << lost });
+    applyPrefs(prefs, { switched: cut ? null : reveal(prefs) });
   };
   const schedule = (tick: Tick, delay: number) => {
     const s = read();
@@ -148,14 +161,15 @@ export default function activate(api: ModAPI) {
     write({ run, origin: resize ? s.origin ?? s.run : run, frame: resize ? s.frame : -1 });
     return run;
   };
-  const restart = (resize = false) => {
+  const restart = (resize = false, fallback = false) => {
     const run = nextRun();
+    if (fallback) schedule(first(run), HIDDEN_MS);
     const wake = api.host.tryCall('events.publish', { channel: 'wake', data: run });
     if ((wake.ok && wake.value.delivered > 0) || schedule(first(run), 16)) bump(resize, run);
   };
   const active = () => {
     const s = read();
-    if (!s.inactive && s.needsFrame) schedule(first(s.run), 16);
+    if (!s.inactive && s.prefs) schedule(first(s.run), 16);
     if (!s.inactive || !s.idle) return;
     write({ inactive: false, idle: false });
     schedule(first(bump(true)), 16);
@@ -185,7 +199,7 @@ export default function activate(api: ModAPI) {
     const inactive = !focused || idle === true;
     const wasInactive = read().inactive;
     write({ inactive, idle: focused && idle === true });
-    if (wasInactive && !inactive) restart(true);
+    if (wasInactive && !inactive) restart(true, true);
   });
   api.on('turn_start', () => {
     active();
@@ -200,7 +214,9 @@ export default function activate(api: ModAPI) {
   });
 
   api.on('timer', ({ key, data }) => {
-    if (key !== 'frame' || !data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (key === 'prefs') applySaved({ cut: data.cut === true, lost: Number(data.lost) || 0 });
+    if (key !== 'frame') return;
     const tick = data as Tick;
     const s = read();
     if (tick.run < s.run || !s.prefs) return;
@@ -218,6 +234,8 @@ export default function activate(api: ModAPI) {
       again(now - s.run < STARTUP_MS ? RETRY_MS : s.view && blocked(s.view) ? WAIT_MS : HIDDEN_MS);
       return;
     }
+    const lost = tick.lost ?? 0;
+    if (lost < LOST_FRAMES) api.host.tryCall('events.schedule', { key: 'frame', data: { ...first(tick.run), lost: lost + 1 }, delay_ms: HIDDEN_MS << lost });
     try {
       draw(s, now, tick, again);
     } catch (error) {
@@ -372,13 +390,11 @@ export default function activate(api: ModAPI) {
   };
   const applyPrefs = (prefs: Prefs, patch: Partial<State> = {}) => {
     const changed = JSON.stringify(read().prefs) !== JSON.stringify(prefs);
-    write({ ...patch, prefs });
-    if (changed) restart();
+    write({ ...patch, prefs, inactive: false, idle: false });
+    if (changed) restart(false, true);
   };
   const showListing = (prefs: Prefs, notice: string | null) => {
-    if (JSON.stringify(read().prefs) !== JSON.stringify(prefs)) {
-      applyPrefs(prefs, { switched: reveal(prefs) });
-    }
+    if (JSON.stringify(read().prefs) !== JSON.stringify(prefs)) settle(prefs);
     return show(listing(prefs, notice));
   };
   const choose = (prefs: Prefs, id: string) => {

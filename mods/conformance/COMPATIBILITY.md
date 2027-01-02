@@ -115,6 +115,10 @@ plugins.
 OMD also runs on Linux (x86_64 and aarch64); [Linux environments tested](#linux-environments-tested) lists the
 distributions, kernels and containers that were tested. Intel macOS is unsupported, and the installer refuses it.
 
+A build from source also runs on Windows 11 (x86_64), 24H2 or later. It has no release, installer or install profile yet;
+[Develop on Windows](../../docs/contributing/windows.md) covers building it and
+[what doesn't work](../../docs/contributing/windows.md#what-doesnt-work-on-windows) there.
+
 Not tested:
 
 - Terminals not listed in [Support](../../docs/support.md).

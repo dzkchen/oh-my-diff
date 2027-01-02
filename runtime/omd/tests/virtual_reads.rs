@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 fn fixture() -> (tempfile::TempDir, ModStore, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let source =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/examples/virtual_reader");
@@ -37,7 +37,7 @@ fn enable(store: &ModStore, package: &std::path::Path) {
 fn independent_provider_revision_and_disabled_recovery() {
     let (temp, store, package) = fixture();
     enable(&store, &package);
-    let root = temp.path().canonicalize().unwrap().join("store");
+    let root = codex_omd::canonical(temp.path()).unwrap().join("store");
     let mut host = ModHost::open(root.clone(), ModOpenOptions::default()).unwrap();
     assert_eq!(host.virtual_readers().len(), 1, "{}", host.status());
     let result = host

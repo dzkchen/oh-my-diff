@@ -24,7 +24,8 @@ sessions.ports → {ports: [{port, pid, address}]}
   is `osc9`, `osc99`, `osc777`, `bel` or `none`, and `reason` says why nothing was delivered.
 - `sessions.ports` (`session_ports_v1`, `sessions` capability) returns the TCP listeners owned by the current
   thread's background terminals and their child processes, read by the host outside the mod sandbox (at most 32
-  ports, 3 s per probe).
+  ports, 3 s per probe). On Windows it fails with `session_ports_unavailable` once the thread has
+  a background terminal.
 
 `commands.list`, `commands.describe` and `commands.invoke` are in
 [Commands and configuration](commands-and-composer.md#commands-and-configuration-command_config_middleware_v1), and
@@ -87,7 +88,7 @@ terminal.open {url} | {path} | {path, line?, editor: true} → {opened: true} | 
 ```
 
 It opens an http(s) URL or an existing HTML, Markdown, text, PDF or image file after a
-native confirmation.
+native confirmation. On Windows only the editor form below works; the others fail with `terminal_open_unsupported`.
 
 `{path, line?, editor: true}` (`terminal_editor_v1`) opens a workspace file using the `editor` argument list in
 `host.json`, substituting `{path}` and `{line}`. That setting must contain 1 to 16 strings; otherwise the call fails
@@ -243,7 +244,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
 session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
-([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
+([The sandbox on Linux](running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS. On Windows the shell is
+`cmd`.
 
 `start` accepts:
 

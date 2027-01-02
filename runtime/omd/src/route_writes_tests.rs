@@ -24,7 +24,7 @@ fn route(name: &str, provider: &str, subscription: bool) -> Value {
 fn store() -> (tempfile::TempDir, std::path::PathBuf, String, String) {
     set_host_check(check);
     let temp = tempfile::tempdir().unwrap();
-    let store = temp.path().canonicalize().unwrap();
+    let store = crate::canonical(temp.path()).unwrap();
     let profiles = CredentialProfiles::open(&store).unwrap();
     let work = profiles.create("work", "chatgpt", None, None).unwrap().id;
     let home = profiles.create("home", "chatgpt", None, None).unwrap().id;

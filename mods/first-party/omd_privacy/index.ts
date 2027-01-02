@@ -196,7 +196,7 @@ function configure(settings: Readonly<Record<string, Json>>) {
     rules: [...known.secrets.map(name => [name, SECRETS[name]] as const), ...known.pii.map(name => [name, PII[name]] as const)],
     ...known,
     unknown: [...secrets.filter(name => !(name in SECRETS)), ...pii.filter(name => !(name in PII))],
-    scopes: strings(settings.scopes), paths: String(settings.paths), sensitive: strings(settings.sensitive_paths).map(pathPattern),
+    scopes: strings(settings.scopes), paths: String(settings.paths), sensitive: strings(settings.sensitive_paths).map(pattern => pathPattern(pattern)),
     unscanned: String(settings.unscanned), exempt,
   };
 }
@@ -249,9 +249,10 @@ const pathEntry = (pattern: string, source: string, parent?: PathPattern): PathP
     want: parts.map(part => new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i')) };
 };
 
-const pathPattern = (pattern: string) => {
-  const parts = pattern.split('/');
-  return pathEntry(pattern, pattern, !pattern.endsWith('/') && parts.length > 1 ? pathEntry(pattern, parts.slice(0, -1).join('/')) : undefined);
+const pathPattern = (pattern: string, windows = false) => {
+  const source = windows ? pattern.replace(/\\/g, '/') : pattern;
+  const parts = source.split('/');
+  return pathEntry(pattern, source, !source.endsWith('/') && parts.length > 1 ? pathEntry(pattern, parts.slice(0, -1).join('/')) : undefined);
 };
 
 type Atom = '*' | ((char: string) => boolean);
@@ -313,7 +314,7 @@ function globMatches(glob: Atom[], text: string) {
   return at === glob.length;
 }
 
-const globReaches = (token: string, part: string) => {
+const globReaches = (token: string, part: string, windows: boolean) => {
   const glob = token.toLowerCase().replace(/\*+/g, '*');
   const wildcards = glob.match(/[*?[{]/g)?.length ?? 0;
   const plain = (value: string) => part.includes('*') && !/[^*?]/.test(value);
@@ -322,7 +323,7 @@ const globReaches = (token: string, part: string) => {
   if (!choices) return true;
   const text = part.replace(/\*/g, '_').toLowerCase();
   return choices.map(choice => choice.replace(/\{[^{}]*\}/g, '*')).some(choice =>
-    !plain(choice) && (choice.startsWith('.') ? choice !== '.*' : !text.startsWith('.')) && globMatches(atoms(choice), text));
+    !plain(choice) && (choice.startsWith('.') ? choice !== '.*' : windows ? /[^*?.]/.test(choice) : !text.startsWith('.')) && globMatches(atoms(choice), text));
 };
 
 const INTERPRETER = /^(?:python[\d.]*|node|bun|deno|ruby|perl|php)$/;
@@ -364,21 +365,38 @@ function literalCode(command: string) {
   return out + command.slice(at);
 }
 
-function pathHit(command: string, patterns: PathPattern[], exempt: PathPattern[]) {
+const unixFolder = (value: Json | undefined) => typeof value === 'string' && /^(?:file:\/\/)?\/(?!\/|[a-z](?::|%3a)(?:\/|$)|%00\/)/i.test(value);
+const escaped = (word: string) => pathParts(word.replace(/['"`\\]/g, ''));
+const separated = (word: string) => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/'));
+const powershell = (command: string) => command.replace(/[\u2018-\u201e]/g, '').replace(/(\$?)\{([^{}\s]*)\}|[{}]/g, (all, dollar, inner) => inner === undefined || dollar ? ` ${inner ?? ''} ` : all)
+  .split(/[\s;|&<>()=:,]+/).map(word => pathParts(word.replace(/['"`^]/g, '').replace(/\\/g, '/').replace(/([^./*])\.+(?=\/|$)/g, '$1')));
+
+function pathParts(path: string) {
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts;
+}
+
+function readings(command: string, windows: boolean): string[][][] {
+  const words = command.split(/[\s;|&<>()=:]+/);
+  if (!windows) return words.map(word => [escaped(word)]);
+  return [...words.map(word => [escaped(word), separated(word)]), ...command.split(/[\s;|&<>()=:,]+/).map(word => [separated(word)]), ...powershell(command).map(parts => [parts])];
+}
+
+function pathHit(command: string, windows: boolean, patterns: PathPattern[], exempt: PathPattern[]) {
   const names = (tokens: string[], { parts, want, directory }: PathPattern, globs = false) => {
     for (let at = 0; at + want.length <= tokens.length; at++) {
       if ((directory || at + want.length === tokens.length)
-        && want.every((part, index) => part.test(tokens[at + index]) || globs && globReaches(tokens[at + index], parts[index]))) return true;
+        && want.every((part, index) => part.test(tokens[at + index]) || globs && globReaches(tokens[at + index], parts[index], windows))) return true;
     }
     return false;
   };
-  for (const word of command.split(/[\s;|&<>()=:]+/)) {
-    const parts: string[] = [];
-    for (const part of word.replace(/['"`\\]/g, '').split('/')) {
-      if (part === '..') parts.pop();
-      else if (part && part !== '.') parts.push(part);
-    }
-    if (exempt.some(pattern => names(parts, pattern))) continue;
+  for (const reading of readings(command, windows)) {
+    if (exempt.some(pattern => reading.some(parts => names(parts, pattern)))) continue;
+    const [parts] = reading;
     const hit = patterns.find(pattern => names(parts, pattern, true) || pattern.parent && names(parts, pattern.parent, true));
     if (hit) return hit.pattern;
   }
@@ -488,7 +506,9 @@ export default function activate(api: ModAPI) {
     const details = (event.details ?? {}) as Record<string, Json>;
     const text = [details.command, details.input].map(value => Array.isArray(value) ? value.map(String).join(' ') : typeof value === 'string' ? value : '').join(' ');
     const unchecked = event.kind === 'stdin' && typeof details.input !== 'string';
-    const hit = pathHit(literalCode(text), config.sensitive, config.exempt.paths);
+    const windows = !unixFolder(details.cwd);
+    const [sensitive, exempt] = [config.sensitive, config.exempt.paths].map(list => windows ? list.map(({ pattern }) => pathPattern(pattern, true)) : list);
+    const hit = pathHit(literalCode(text), windows, sensitive, exempt);
     if (!hit && !unchecked) return null;
     const reason = hit ? `omd_privacy: this command names a sensitive path (${hit}), so its output would reach the model`
       : 'omd_privacy: this session input is too large to check for sensitive paths';

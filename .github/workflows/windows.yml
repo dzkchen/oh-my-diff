@@ -1,0 +1,241 @@
+name: Windows
+
+on:
+  workflow_call:
+    inputs:
+      native:
+        description: Run Clippy and the host tests
+        type: boolean
+        default: true
+      mods:
+        description: Run the mod tests and the mod-host scenarios
+        type: boolean
+        default: true
+      nightly:
+        description: Also test the host extension and check that the patch replays without drift
+        type: boolean
+        default: false
+      success-key:
+        description: Cache key that marks these native inputs as passing; empty saves no marker
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: inputs.native
+    runs-on: windows-2025
+    timeout-minutes: ${{ inputs.nightly && 360 || 120 }}
+    defaults:
+      run:
+        shell: bash
+    env: &rust-env
+      CARGO_HOME: C:/cargo
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      MISE_EXEC_AUTO_INSTALL: 'false'
+      OMD_WORK_ROOT: C:/omd
+      OMD_NIGHTLY_ROOT: C:/omd/omd-nightly
+      OMD_SCCACHE: '1'
+      PYTHONUTF8: '1'
+      SCCACHE_DIR: C:/omd/sccache
+      SCCACHE_CACHE_SIZE: ${{ inputs.nightly && '2G' || '1G' }}
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - &long-paths
+        name: Allow long paths
+        run: git config --global core.longpaths true
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - &tools
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          install_args: node python@3.14.6 aqua:nextest-rs/nextest/cargo-nextest aqua:mozilla/sccache
+          cache_save: false
+      - &sandbox
+        name: Report the process sandbox (MXC)
+        id: mxc
+        run: mise exec -- python scripts/pr_ci.py mxc
+      - &pinned-rust
+        name: Install pinned Rust toolchain
+        run: |
+          OMD_RUST_TOOLCHAIN=$(mise exec -- python -c 'import json; print(json.load(open("upstream.lock.json"))["rust_toolchain"])')
+          rustup toolchain install "$OMD_RUST_TOOLCHAIN" --profile minimal --component clippy,rust-src
+          rustup default "$OMD_RUST_TOOLCHAIN"
+      - &cargo-downloads
+        name: Restore Cargo downloads
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            C:/cargo/registry/index
+            C:/cargo/registry/cache
+            C:/cargo/git/db
+          key: windows-cargo-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}
+      - &compile-cache
+        name: Restore compile cache
+        id: sccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: windows-sccache-${{ github.job != 'test' && github.job || inputs.nightly && 'nightly' || 'pr' }}-${{ runner.arch }}-${{ hashFiles('upstream.lock.json', 'mise.toml', '.github/scripts/build.py') }}
+          restore-keys: windows-sccache-${{ github.job != 'test' && github.job || inputs.nightly && 'nightly' || 'pr' }}-${{ runner.arch }}-
+      - name: Replay patch
+        run: mise exec -- python .github/scripts/build.py setup pr
+      - name: Compile and test the mod host
+        env:
+          TESTS: ${{ steps.mxc.outputs.present == 'true' && 'all()' || 'test(=windows_sandbox_refuses_what_it_cannot_enforce) | not test(/^windows_sandbox_|^unrestricted_exec_without_network_access_/)' }}
+        run: |
+          mise exec -- python .github/scripts/build.py v8 pr
+          mise exec -- python .github/scripts/build.py cargo pr "$OMD_WORK_ROOT/omd-bpr/logs/tests.log" nextest run --locked --no-fail-fast \
+            -p codex-omd -p codex-omd-runner -p codex-omd-sandbox -E "$TESTS"
+      - name: Test the host extension
+        if: inputs.nightly && !cancelled()
+        env:
+          TESTS: ${{ steps.mxc.outputs.present == 'true' && 'all()' || 'test(/^sandbox_windows_tests::windows_(refuses_unenforceable|sandbox_unavailable)_/) | not test(/sandbox_windows_tests|^managed_process::tests::|^execution::tests::(isolated_commands|protected_host_paths)_|^mods::expansion::tests::(scoped_environment|windows_mods_see)_/)' }}
+        run: |
+          mise exec -- python .github/scripts/build.py cargo pr "$OMD_WORK_ROOT/omd-bpr/logs/extension.log" nextest run --locked --no-fail-fast \
+            -p codex-omd-extension -E "$TESTS"
+      - name: Replay leaves no drift
+        if: inputs.nightly && !cancelled()
+        run: |
+          mise exec -- python .github/scripts/build.py sync pr
+          git diff --exit-code
+      - &compile-statistics
+        name: sccache statistics
+        if: always()
+        continue-on-error: true
+        run: mise exec -- sccache --show-stats && mise exec -- sccache --stop-server
+      - name: Save Cargo downloads
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            C:/cargo/registry/index
+            C:/cargo/registry/cache
+            C:/cargo/git/db
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+      - name: Save compile cache
+        if: success() && steps.sccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.sccache.outputs.cache-primary-key }}
+      - &logs
+        name: Preserve Windows logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-${{ github.job }}-logs
+          path: |
+            ${{ env.OMD_NIGHTLY_ROOT }}/report.md
+            ${{ env.OMD_NIGHTLY_ROOT }}/logs/
+            ${{ env.OMD_WORK_ROOT }}/omd-b*/logs/
+          retention-days: 7
+
+  clippy:
+    if: inputs.native
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults: &bash
+      run:
+        shell: bash
+    env: *rust-env
+    steps:
+      - *long-paths
+      - *checkout
+      - *tools
+      - *pinned-rust
+      - *cargo-downloads
+      - *compile-cache
+      - name: Clippy on patched paths
+        run: mise exec -- python .github/scripts/ci.py validate --job clippy
+      - *compile-statistics
+      - name: Save compile cache
+        if: github.ref == 'refs/heads/main' && steps.sccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.sccache.outputs.cache-primary-key }}
+      - *logs
+
+  mods:
+    if: inputs.mods
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults: *bash
+    env: *rust-env
+    steps:
+      - *long-paths
+      - *checkout
+      - *tools
+      - *sandbox
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: mods/package.json
+      - id: fingerprint
+        run: mise exec -- python scripts/pr_ci.py fingerprint
+      - name: Restore the mod host built from these native inputs
+        id: host
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.OMD_WORK_ROOT }}/mod-host
+          key: ${{ steps.fingerprint.outputs.windows-host-key }}
+      - name: Install pinned Rust toolchain
+        if: steps.host.outputs.cache-hit != 'true'
+        run: |
+          OMD_RUST_TOOLCHAIN=$(mise exec -- python -c 'import json; print(json.load(open("upstream.lock.json"))["rust_toolchain"])')
+          rustup toolchain install "$OMD_RUST_TOOLCHAIN" --profile minimal --component rust-src
+          rustup default "$OMD_RUST_TOOLCHAIN"
+      - name: Restore Cargo downloads
+        if: steps.host.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            C:/cargo/registry/index
+            C:/cargo/registry/cache
+            C:/cargo/git/db
+          key: windows-cargo-${{ runner.arch }}-${{ hashFiles('upstream.lock.json') }}
+      - name: Build the mod host
+        if: steps.host.outputs.cache-hit != 'true'
+        env:
+          OMD_SCCACHE: ''
+        run: |
+          mise exec -- python .github/scripts/build.py dev-setup host
+          mise exec -- python .github/scripts/build.py dev-mods host
+          mkdir -p "$OMD_WORK_ROOT/mod-host"
+          cp "$OMD_WORK_ROOT"/omd-bhost/target/debug/omd-{mod,runner,sandbox}.exe "$OMD_WORK_ROOT/mod-host/"
+      - name: Save the mod host
+        if: steps.host.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.OMD_WORK_ROOT }}/mod-host
+          key: ${{ steps.fingerprint.outputs.windows-host-key }}
+      - run: pnpm --dir mods install --frozen-lockfile
+      - name: Test the mods
+        env:
+          OMD_MOD_BIN: C:/omd/mod-host/omd-mod.exe
+          OMD_TEST_RUNNER: C:/omd/mod-host/omd-runner.exe
+        run: |
+          mise exec -- pnpm --dir mods test
+          mise exec -- python scripts/mod_host_check.py --omd-mod "$OMD_MOD_BIN" --scenarios
+      - *logs
+
+  success:
+    needs: [test, clippy]
+    if: inputs.success-key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record successful Windows validation
+        run: mkdir -p .windows-success && printf '%s\n' "$GITHUB_RUN_ID" > .windows-success/run
+      - name: Save successful Windows validation
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .windows-success
+          key: ${{ inputs.success-key }}

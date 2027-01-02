@@ -9,7 +9,6 @@ use serde_json::json;
 use sha2::Digest;
 use sha2::Sha256;
 use std::collections::BTreeSet;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -89,7 +88,7 @@ impl CodeCache {
         R: for<'a> std::ops::Index<&'a str, Output = Value>,
     {
         let runner = super::process::runner_path().ok()?;
-        let stamp = super::file_stamp(&std::fs::metadata(runner).ok()?);
+        let stamp = crate::platform::FileStatus::followed(&runner).ok()?.stamp;
         Some(Self {
             directory: cache.directory(&format!("{stamp:?}")),
             expected: cache.expected.get_or_init(|| keys(request)).clone(),
@@ -144,10 +143,7 @@ impl CodeCache {
     }
 
     fn write(&self, name: &str, entry: &Value) -> Result<()> {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.directory)?;
+        crate::platform::private_dir(&self.directory, true)?;
         let body = serde_json::to_vec(entry)?;
         let mut bytes = Sha256::digest(&body).to_vec();
         bytes.extend_from_slice(&body);

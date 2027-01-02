@@ -140,7 +140,7 @@ pub fn session_roots(repository: &Path) -> Vec<PathBuf> {
     {
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if let Some(path) = line.strip_prefix("worktree ")
-                && let Ok(path) = Path::new(path).canonicalize()
+                && let Ok(path) = crate::canonical(Path::new(path))
                 && !roots.contains(&path)
                 && roots.len() < 64
             {
@@ -335,9 +335,7 @@ fn check_root(value: &Value, roots: &[PathBuf]) -> io::Result<()> {
     } else {
         session.join(path)
     };
-    let resolved = candidate
-        .canonicalize()
-        .map_err(|_| denied("app_root_invalid", path))?;
+    let resolved = crate::canonical(&candidate).map_err(|_| denied("app_root_invalid", path))?;
     if roots.iter().any(|root| resolved.starts_with(root)) {
         Ok(())
     } else {

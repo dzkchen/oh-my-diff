@@ -5,7 +5,7 @@ use std::fs;
 #[test]
 fn user_data_selection_ignores_unrelated_packages_that_fail_inspection() {
     let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let base = crate::canonical(temp.path()).unwrap();
     let repo = base.join("repo");
     fs::create_dir(&repo).unwrap();
     let store = crate::ModStore::create(base.join("store")).unwrap();

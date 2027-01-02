@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import errno
+import getpass
 import hashlib
 import json
 import os
@@ -31,7 +32,7 @@ PLATFORM_PACKAGES = ("omd_logo", "omd_mods", "omd_update")
 HOST_TOOLS = ("omd", "omd-contract")
 LAUNCHERS = ("codex", "omd-mod-author", "omd-package", *HOST_TOOLS, "omd-mod")
 UNINSTALL_JOURNAL = ".uninstall.json"
-CURSOR_DATA = support.scratch_root() / f"omd-cursor-{os.getuid()}"
+CURSOR_DATA = support.scratch_root() / f"omd-cursor-{os.getuid() if hasattr(os, 'getuid') else getpass.getuser()}"
 MODS_MARKER = ".mods-applying.json"
 STORE_SYNC_PENDING = "This release's first-party mod changes apply the next time codex starts with no other OMD session open."
 DAMAGED_EXIT = 3

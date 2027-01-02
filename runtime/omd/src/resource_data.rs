@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const PAGE_BYTES: usize = 65_536;
@@ -17,6 +16,7 @@ fn word(value: &str, extra: &[u8]) -> bool {
         && value.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || b"-_".contains(&byte) || extra.contains(&byte)
         })
+        && crate::platform::component_ok(value)
 }
 
 pub fn token(value: &str) -> bool {
@@ -192,14 +192,7 @@ struct StoredResource {
 }
 
 pub(crate) fn lock(directory: &Path) -> io::Result<fs::File> {
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(directory.join(".resources.lock"))?;
+    let lock = crate::platform::open_lock(&directory.join(".resources.lock"))?;
     let Some(budget) = LOCK_BUDGET.get() else {
         lock.lock()?;
         return Ok(lock);
@@ -235,11 +228,7 @@ pub fn within_lock_budget<T>(budget: std::time::Duration, work: impl FnOnce() ->
 
 pub(crate) fn write_fresh(path: &Path, bytes: &[u8]) -> io::Result<()> {
     crate::fsio::write_if_changed(path, bytes)?;
-    fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)?
-        .set_modified(std::time::SystemTime::now())
+    crate::platform::touch(path)
 }
 
 fn record_usage(directory: &Path) -> io::Result<(usize, u64)> {
@@ -269,7 +258,7 @@ pub struct ResourceStore<'a> {
 impl ResourceStore<'_> {
     pub(crate) fn directory(&self) -> io::Result<PathBuf> {
         self.binding.validate()?;
-        if self.root.canonicalize()? != self.root || !fs::symlink_metadata(self.root)?.is_dir() {
+        if crate::canonical(self.root)? != self.root || !fs::symlink_metadata(self.root)?.is_dir() {
             return Err(io::Error::other("resource_root_invalid"));
         }
         let path = crate::workspace::private_path(
@@ -277,7 +266,7 @@ impl ResourceStore<'_> {
             &["resources", &self.binding.repository, &self.binding.owner],
             "resource_directory_invalid",
         )?;
-        if path.canonicalize()? != path {
+        if crate::canonical(&path)? != path {
             return Err(io::Error::other("resource_directory_invalid"));
         }
         Ok(path)

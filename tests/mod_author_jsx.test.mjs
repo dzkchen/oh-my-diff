@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const mods = resolve(dirname(fileURLToPath(import.meta.url)), '../mods');
 const cli = join(mods, 'author/cli.mjs');
@@ -13,11 +13,16 @@ const cli = join(mods, 'author/cli.mjs');
 function project(source, { typescript = true, typecheck = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'omd-jsx-'));
   mkdirSync(join(directory, 'node_modules/@oh-my-diff'), { recursive: true });
-  if (typescript) symlinkSync(join(mods, 'node_modules/typescript'), join(directory, 'node_modules/typescript'));
+  if (typescript) symlinkSync(join(mods, 'node_modules/typescript'), join(directory, 'node_modules/typescript'), 'junction');
   if (typecheck) {
     mkdirSync(join(directory, 'node_modules/.bin'));
-    symlinkSync(join(mods, 'node_modules/typescript/bin/tsc'), join(directory, 'node_modules/.bin/tsc'));
-    symlinkSync(mods, join(directory, 'node_modules/@oh-my-diff/mod-api'));
+    if (process.platform === 'win32') {
+      writeFileSync(join(directory, 'node_modules/.bin/tsc'), '');
+      writeFileSync(join(directory, 'node_modules/.bin/tsc.cmd'), '@node "%~dp0..\\typescript\\bin\\tsc" %*\r\n');
+    } else {
+      symlinkSync(join(mods, 'node_modules/typescript/bin/tsc'), join(directory, 'node_modules/.bin/tsc'));
+    }
+    symlinkSync(mods, join(directory, 'node_modules/@oh-my-diff/mod-api'), 'junction');
     writeFileSync(join(directory, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true, allowImportingTsExtensions: true, jsx: 'react-jsx', jsxImportSource: '@oh-my-diff/mod-api', types: [] },
       include: ['index.ts', 'index.tsx'],
@@ -37,7 +42,7 @@ function check(directory) {
 async function evaluate(directory) {
   const compiled = join(directory, 'compiled.mjs');
   writeFileSync(compiled, stripTypeScriptTypes(readFileSync(join(directory, 'index.ts'), 'utf8')));
-  return import(compiled);
+  return import(pathToFileURL(compiled));
 }
 
 async function withProject(source, options, body) {
@@ -96,7 +101,7 @@ test('type checking a JSX project leaves an author-owned tsconfig.omd-jsx.json a
   assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('tsconfig.omd-jsx')), ['tsconfig.omd-jsx.json']);
 }));
 
-test('text elements without id or label get valid derived ones, unique within the tree', () => import(join(mods, 'author/jsx-runtime.mjs')).then(({ jsx, Fragment }) => {
+test('text elements without id or label get valid derived ones, unique within the tree', () => import('../mods/author/jsx-runtime.mjs').then(({ jsx, Fragment }) => {
   const text = 'Hello, World!';
   const tree = jsx('box', { id: 'root', label: 'Root', children: [
     jsx('text', { children: text }),
@@ -127,7 +132,7 @@ test('the runtime accepts every component kind declared by the API', () => {
   const union = api.slice(api.indexOf('export type TerminalComponent ='), api.indexOf('export type TerminalRange'));
   const kinds = [...union.matchAll(/\{ type: '(\w+)'/g)].map(match => match[1]);
   assert.ok(kinds.length >= 16);
-  return import(join(mods, 'author/jsx-runtime.mjs')).then(({ jsx }) => {
+  return import('../mods/author/jsx-runtime.mjs').then(({ jsx }) => {
     for (const kind of kinds) assert.equal(jsx(kind, {}).type, kind);
   });
 });

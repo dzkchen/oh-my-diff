@@ -1661,12 +1661,12 @@ impl Agents {
             let active = || !cancelled.is_cancelled() && session.task.check_active().is_ok();
             if !active() { return Err("snapshot_execution_cancelled".to_owned()); }
             std::fs::create_dir_all(&session.scratch).map_err(|e| e.to_string())?;
-            if session.scratch.canonicalize().map_err(|e| e.to_string())? != session.scratch {
+            if codex_omd::canonical(&session.scratch).map_err(|e| e.to_string())? != session.scratch {
                 return Err("agent_scratch_not_canonical".into());
             }
             let directory = session.scratch.join(format!("mod-exec-{}", ThreadId::new()));
             let mut cleanup = IntegrationScratch { parent: session.scratch.clone(), directory: Some(directory.clone()) };
-            let root = codex_omd::create_worktree(&snapshot, &directory, host.config.snapshot_bytes).map_err(|e| e.to_string())?;
+            let root = codex_omd::create_worktree(&snapshot, &directory, &session.evidence, host.config.snapshot_bytes).map_err(|e| e.to_string())?;
             let config = execution::isolated(&parent, &root, &host.config.toolchain_reads, &host.protected_paths(), arguments["write"] == true)?;
             let mut profile = config.permissions.effective_permission_profile();
             if let Some(policy) = &policy {
@@ -2746,14 +2746,16 @@ impl Agents {
         let capacity = CapacityReservation(&core.inventory, id.clone());
         let workspace = if writable || frozen.is_some() {
             std::fs::create_dir_all(&session.scratch).map_err(|e| e.to_string())?;
-            if session.scratch.canonicalize().map_err(|e| e.to_string())? != session.scratch {
+            if codex_omd::canonical(&session.scratch).map_err(|e| e.to_string())? != session.scratch
+            {
                 return Err("agent_scratch_not_canonical".into());
             }
             let approved = host.config.approved_untracked.iter().cloned().collect();
             let directory = session.scratch.join(format!("mod-agent-{thread_id}"));
-            let (repository, scratch, target, limit) = (
+            let (repository, scratch, staging, target, limit) = (
                 host.repository.clone(),
                 session.scratch.clone(),
+                session.evidence.clone(),
                 directory.clone(),
                 host.config.snapshot_bytes,
             );
@@ -2764,7 +2766,7 @@ impl Agents {
                     None => codex_omd::capture_tracked(&repository, &approved, limit)
                         .map_err(|e| e.to_string())?,
                 };
-                match codex_omd::create_worktree(&base, &target, limit) {
+                match codex_omd::create_worktree(&base, &target, &staging, limit) {
                     Ok(root) => Ok((base, root)),
                     Err(error) => {
                         let _ = codex_omd::cleanup_owned_directory(&scratch, &target);

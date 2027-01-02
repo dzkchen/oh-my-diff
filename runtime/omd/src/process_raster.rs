@@ -1,8 +1,6 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -198,9 +196,7 @@ pub fn snapshot(
             return Err("terminal_blit_pixels_length".to_owned());
         }
         let mut bytes = vec![0; length];
-        buffer
-            .file
-            .read_exact_at(&mut bytes, 0)
+        crate::platform::read_exact_at(&buffer.file, &mut bytes, 0)
             .map_err(|_| "terminal_blit_pixels_io".to_owned())?;
         let image = if source.format == "rgb" {
             image::DynamicImage::ImageRgb8(
@@ -333,12 +329,7 @@ impl Binding {
             .map(|(key, _)| key.clone())
             .ok_or("terminal_blit_source_unavailable")?;
         let serial = self.serial;
-        let file = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
+        let file = crate::platform::create_private(path)
             .map_err(|_| "terminal_blit_pixels_io".to_owned())?;
         let source = format!("pixels-{}-{serial}", std::process::id());
         PIXELS
@@ -547,7 +538,7 @@ mod tests {
         source.sequence = 2;
         let renamed = directory.path().join("original");
         std::fs::rename(&path, &renamed).unwrap();
-        std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+        crate::test_files::link_folder(directory.path(), &path);
         assert_eq!(
             snapshot(
                 Some("pixels-thread"),

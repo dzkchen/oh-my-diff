@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn failed_replacement_preserves_the_previous_consent_document() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::test_files::set_writable;
     let root = tempfile::tempdir().unwrap();
     grant(root.path(), "thread", "owner", "digest", "id").unwrap();
     let directory = root.path().join("consents");
@@ -10,9 +10,10 @@ fn failed_replacement_preserves_the_previous_consent_document() {
     let original = fs::read(&path).unwrap();
     let result = with(root.path(), "thread", |consents| {
         consents.clear();
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o500))
+        set_writable(&directory, false);
+        Ok(())
     });
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    set_writable(&directory, true);
     assert!(result.is_err());
     assert_eq!(fs::read(path).unwrap(), original);
     assert!(

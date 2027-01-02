@@ -15,16 +15,19 @@ arg "<name>" help="Scratch tree name"
 arg "<packages>" var=#true help="Cargo package names"
 '''
 run = "python3 .github/scripts/build.py dev-check {{ usage.name | quote }}{% for package in usage.packages %} {{ package | quote }}{% endfor %}"
+run_windows = 'python3 .github/scripts/build.py dev-check "{{ usage.name }}"{% for package in usage.packages %} "{{ package }}"{% endfor %}'
 
 [tasks."dev:setup"]
 description = "Prepare a scratch tree and its verified V8 prebuilt: dev:setup NAME"
 usage = 'arg "<name>" help="Scratch tree name"'
 run = "python3 .github/scripts/build.py dev-setup {{ usage.name | quote }}"
+run_windows = 'python3 .github/scripts/build.py dev-setup "{{ usage.name }}"'
 
 [tasks."dev:build"]
 description = "Build the runnable debug app and mod engine: dev:build NAME"
 usage = 'arg "<name>" help="Scratch tree name"'
 run = "python3 .github/scripts/build.py dev-build {{ usage.name | quote }}"
+run_windows = 'python3 .github/scripts/build.py dev-build "{{ usage.name }}"'
 
 [tasks."dev:run"]
 description = "Build the tree and run it on this checkout's mods, reloading them as they change: dev:run NAME [--enable ID] [-- CODEX_ARGS]"
@@ -34,16 +37,19 @@ flag "--enable <id>" var=#true help="Also turn this first-party mod on"
 arg "[codex]" var=#true help="Arguments for codex"
 '''
 run = "python3 .github/scripts/build.py dev-run {{ usage.name | quote }}{% for id in usage.enable | default(value=[]) %} --enable {{ id | quote }}{% endfor %} --{% for argument in usage.codex | default(value=[]) %} {{ argument | quote }}{% endfor %}"
+run_windows = '''python3 .github/scripts/build.py dev-run "{{ usage.name }}"{% for id in usage.enable | default(value=[]) %} --enable "{{ id }}"{% endfor %} --{% for argument in usage.codex | default(value=[]) %} "{{ argument }}"{% endfor %}'''
 
 [tasks."dev:refresh"]
 description = "Replace an unedited tree's patch with this checkout's, in place: dev:refresh NAME"
 usage = 'arg "<name>" help="Scratch tree name"'
 run = "python3 .github/scripts/build.py dev-refresh {{ usage.name | quote }}"
+run_windows = 'python3 .github/scripts/build.py dev-refresh "{{ usage.name }}"'
 
 [tasks."dev:mods"]
 description = "Build only the debug mod engine and runner: dev:mods NAME"
 usage = 'arg "<name>" help="Scratch tree name"'
 run = "python3 .github/scripts/build.py dev-mods {{ usage.name | quote }}"
+run_windows = 'python3 .github/scripts/build.py dev-mods "{{ usage.name }}"'
 
 [tasks."dev:storage"]
 description = "Show scratch-tree target sizes"
@@ -53,6 +59,7 @@ run = "python3 .github/scripts/build.py storage"
 description = "Delete selected targets: dev:clean NAME [NAME...]; stop their builds first"
 usage = 'arg "<names>" var=#true help="Scratch tree names; deletes only their targets"'
 run = "python3 .github/scripts/build.py clean{% for name in usage.names %} {{ name | quote }}{% endfor %}"
+run_windows = 'python3 .github/scripts/build.py clean{% for name in usage.names %} "{{ name }}"{% endfor %}'
 
 [tasks."mods:check"]
 run = ["pnpm --dir mods check", "python3 scripts/mod_host_check.py --static", "python3 -m scripts.mods_lock --published"]

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -90,7 +91,7 @@ test('payload timers require correctly typed arguments', () => fixture(directory
     return ts.getPreEmitDiagnostics(ts.createProgram([file], {
       strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext,
       moduleResolution: ts.ModuleResolutionKind.NodeNext, types: [],
-      paths: { '@oh-my-diff/mod-api': [new URL('../mods/api.d.ts', import.meta.url).pathname] },
+      paths: { '@oh-my-diff/mod-api': [fileURLToPath(new URL('../mods/api.d.ts', import.meta.url))] },
     }));
   };
   assert.deepEqual(check(''), []);

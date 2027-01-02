@@ -20,11 +20,15 @@ a fresh run. Existing green runs from before this mechanism do not have markers 
 `macos-15` runner and workflow configuration are part of the key; hosted runner image updates are not pinned.
 This reuse does not qualify release artifacts or replace nightly tests.
 
+The Windows `test` and `clippy` jobs share the same kind of marker under their own `windows-success` key, saved by
+`windows.yml` after both pass, so a pass on one system never stands in for the other.
+
 ## Mod host for the mod tests
 
 `mods-test.yml` caches stripped debug builds of `omd-mod` and `omd-runner` for Ubuntu x86_64 under the same native
 fingerprint. A change to mods, plugins or tests alone reuses them; any native input builds them again. Pushes to
 `main` save the copy that new pull requests restore.
+The Windows `mods` job caches its own build, which also holds `omd-sandbox`, under a separate key.
 
 ## Download caches
 
@@ -37,6 +41,8 @@ PR, main-branch, nightly and release jobs share Cargo download and V8 cache keys
   verifies cached files against the pinned checksum before reuse.
 - Only jobs in `validate.yml` save these download caches; the other PR and main-branch jobs restore them.
 - PR and main-branch jobs never save the mise cache (`cache_save: false`).
+- The Windows jobs have their own `windows-cargo` and `windows-sccache` keys, the second one apart for the pull request
+  tests, the nightly tests and `clippy`. Only `main` saves the downloads and the compile cache of `clippy`.
 
 ## Compile cache
 

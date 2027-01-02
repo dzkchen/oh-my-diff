@@ -11,7 +11,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 pub fn documents(store: &Path) -> io::Result<Vec<(ContractDocument, PolicyOwner)>> {
-    let root = store.canonicalize()?;
+    let root = crate::canonical(store)?;
     Ok(ModHost::open(root, ModOpenOptions::default())?.contract_documents())
 }
 

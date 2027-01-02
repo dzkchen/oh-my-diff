@@ -49,7 +49,7 @@ def check(binaries, remote):
         session = Session(binary, repo, env, columns=107, rows=55, args=args)
         screen = pyte.Screen(107, 55)
         stream = pyte.ByteStream(screen)
-        screen.write_process_input = lambda value: os.write(session.master, value.encode())
+        screen.write_process_input = lambda value: session.terminal.write(value.encode())
         consumed = 0
 
         def pump(on_frame=None):

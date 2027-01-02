@@ -27,7 +27,7 @@ fn omd_exits_quietly_when_its_reader_is_gone() {
 #[test]
 fn standalone_service_uses_provider_scoped_host_access() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let repository = root.join("repo");
     fs::create_dir(&repository).unwrap();
     let store_path = root.join("store");

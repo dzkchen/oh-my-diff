@@ -50,6 +50,53 @@ def uninstalling(record):
             patch.object(profiles.support, "binary_identity"))
 
 
+class SourceReconciliationTests(unittest.TestCase):
+    def test_source_reconciliation_finishes_trust_and_selection_after_an_interruption(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            origin, store = base / "origin", base / "store"
+            (origin / "example").mkdir(parents=True)
+            (origin / "example/index.ts").write_text("new")
+            (store / "sources/example").mkdir(parents=True)
+            (store / "sources/example/index.ts").write_text("old")
+            target = store / "sources/example"
+            package = {"files": {"index.ts": profiles.support.digest(origin / "example/index.ts")},
+                       "sha256": "new-package", "capabilities": []}
+            selection = {"path": str(target), "sha256": "old-package", "selected": True}
+            commands, failing = [], ["trust-all"]
+
+            def invoke(_manager, command, _store, *arguments):
+                commands.append(command)
+                if command in failing:
+                    failing.remove(command)
+                    raise ValueError("interrupted")
+                if command == "selection-status":
+                    return {"selections": [dict(selection)]}
+                if command == "trust-all":
+                    selection.update(sha256=json.loads(arguments[0])[0]["sha256"], selected=False)
+                elif command == "enable":
+                    selection["selected"] = True
+                return {}
+
+            with patch.object(profiles, "invoke", side_effect=invoke):
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    profiles.sync_sources("manager", store, origin, {"example": package})
+                self.assertEqual((target / "index.ts").read_text(), "new")
+                failing.append("enable")
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    profiles.sync_sources("manager", store, origin, {"example": package})
+                self.assertEqual(selection, {"path": str(target), "sha256": "new-package", "selected": False})
+                commands.clear()
+                self.assertEqual(profiles.sync_sources("manager", store, origin, {"example": package}), ["example"])
+                self.assertEqual(commands, ["selection-status", "trust-all", "enable", "reload"])
+                self.assertEqual(selection, {"path": str(target), "sha256": "new-package", "selected": True})
+                commands.clear()
+                self.assertEqual(profiles.sync_sources("manager", store, origin, {"example": package}), [])
+                self.assertEqual(commands, ["selection-status"])
+            self.assertEqual(sorted(path.name for path in (store / "sources").iterdir()), ["example"])
+
+
+@unittest.skipIf(os.name == "nt", "the installer doesn't support Windows yet")
 class ProfileModeTests(unittest.TestCase):
     def test_account_purge_logs_out_only_isolated_named_claude_accounts_and_cleans_cursor_data(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1131,50 +1178,6 @@ enabled = true
                         profiles.install(args)
                     self.assertEqual(sorted(path.name for path in base.iterdir()), ["bin"])
                     self.assertEqual([path.name for path in bin_dir.iterdir()], [name])
-
-    def test_source_reconciliation_finishes_trust_and_selection_after_an_interruption(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)
-            origin, store = base / "origin", base / "store"
-            (origin / "example").mkdir(parents=True)
-            (origin / "example/index.ts").write_text("new")
-            (store / "sources/example").mkdir(parents=True)
-            (store / "sources/example/index.ts").write_text("old")
-            target = store / "sources/example"
-            package = {"files": {"index.ts": profiles.support.digest(origin / "example/index.ts")},
-                       "sha256": "new-package", "capabilities": []}
-            selection = {"path": str(target), "sha256": "old-package", "selected": True}
-            commands, failing = [], ["trust-all"]
-
-            def invoke(_manager, command, _store, *arguments):
-                commands.append(command)
-                if command in failing:
-                    failing.remove(command)
-                    raise ValueError("interrupted")
-                if command == "selection-status":
-                    return {"selections": [dict(selection)]}
-                if command == "trust-all":
-                    selection.update(sha256=json.loads(arguments[0])[0]["sha256"], selected=False)
-                elif command == "enable":
-                    selection["selected"] = True
-                return {}
-
-            with patch.object(profiles, "invoke", side_effect=invoke):
-                with self.assertRaisesRegex(ValueError, "interrupted"):
-                    profiles.sync_sources("manager", store, origin, {"example": package})
-                self.assertEqual((target / "index.ts").read_text(), "new")
-                failing.append("enable")
-                with self.assertRaisesRegex(ValueError, "interrupted"):
-                    profiles.sync_sources("manager", store, origin, {"example": package})
-                self.assertEqual(selection, {"path": str(target), "sha256": "new-package", "selected": False})
-                commands.clear()
-                self.assertEqual(profiles.sync_sources("manager", store, origin, {"example": package}), ["example"])
-                self.assertEqual(commands, ["selection-status", "trust-all", "enable", "reload"])
-                self.assertEqual(selection, {"path": str(target), "sha256": "new-package", "selected": True})
-                commands.clear()
-                self.assertEqual(profiles.sync_sources("manager", store, origin, {"example": package}), [])
-                self.assertEqual(commands, ["selection-status"])
-            self.assertEqual(sorted(path.name for path in (store / "sources").iterdir()), ["example"])
 
     def test_a_mod_bundle_updates_changed_first_party_mods_in_place_and_rolls_back(self):
         with tempfile.TemporaryDirectory() as temporary:

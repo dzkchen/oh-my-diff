@@ -31,7 +31,7 @@ fn database(
     } else {
         let custom = |value: &toml::Value| -> bool { value.to_string().contains("sqlite_home") };
         if custom(&configuration(&repository.join(".codex/config.toml"))?)
-            || custom(&configuration(Path::new("/etc/codex/config.toml"))?)
+            || custom(&configuration(&codex_omd::system_configuration()?)?)
         {
             return Err(io::Error::other(
                 "explicit_sqlite_home_required_for_layered_configuration",
@@ -70,21 +70,11 @@ fn set_once(slot: &mut Option<PathBuf>, value: Option<&String>, name: &str) -> i
 }
 
 fn store_root(flag: Option<PathBuf>) -> io::Result<PathBuf> {
-    flag.or_else(|| std::env::var_os(codex_omd::MOD_STORE_ENV).map(PathBuf::from))
-        .ok_or_else(|| io::Error::other("explicit_mod_store_required"))?
-        .canonicalize()
-}
-
-fn shell_quote(text: &str) -> String {
-    if !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-+=:@".contains(&byte))
-    {
-        text.to_owned()
-    } else {
-        format!("'{}'", text.replace('\'', "'\\''"))
-    }
+    codex_omd::canonical(
+        &flag
+            .or_else(|| std::env::var_os(codex_omd::MOD_STORE_ENV).map(PathBuf::from))
+            .ok_or_else(|| io::Error::other("explicit_mod_store_required"))?,
+    )
 }
 
 fn store(args: &[String]) -> io::Result<Value> {
@@ -106,7 +96,7 @@ fn store(args: &[String]) -> io::Result<Value> {
         let value = remaining.next().ok_or_else(usage)?;
         match argument.as_str() {
             "--mod" => id = Some(value.clone()),
-            "--repo" => repository = Some(PathBuf::from(value).canonicalize()?),
+            "--repo" => repository = Some(codex_omd::canonical(&PathBuf::from(value))?),
             "--store" => set_once(&mut root, Some(value), "store")?,
             "--scope" => scope = value.clone(),
             _ => return Err(usage()),
@@ -191,7 +181,10 @@ fn mods(action: &str, args: &[String]) -> io::Result<Value> {
     let root = store_root(root)?;
     let flags = |scope: &str| {
         let store = if explicit_store {
-            format!(" --store {}", shell_quote(&root.display().to_string()))
+            format!(
+                " --store {}",
+                codex_omd::shell_quote(&root.display().to_string())
+            )
         } else {
             String::new()
         };
@@ -457,15 +450,23 @@ fn mods(action: &str, args: &[String]) -> io::Result<Value> {
 }
 
 fn folder_reference(reference: &str) -> io::Result<String> {
-    let path = if let Some(rest) = reference.strip_prefix("~/") {
-        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| io::Error::other("home_unavailable"))?)
+    let home = reference
+        .strip_prefix("~/")
+        .or_else(|| reference.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    let path = if let Some(rest) = home {
+        codex_omd::home()
+            .ok_or_else(|| io::Error::other("home_unavailable"))?
             .join(rest)
-    } else if reference == "." || reference.starts_with("./") || reference.starts_with("../") {
+    } else if reference == "."
+        || reference.starts_with("./")
+        || reference.starts_with("../")
+        || cfg!(windows) && (reference.starts_with(".\\") || reference.starts_with("..\\"))
+    {
         PathBuf::from(reference)
     } else {
         return Ok(reference.to_owned());
     };
-    let resolved = path.canonicalize().map_err(|error| {
+    let resolved = codex_omd::canonical(&path).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("package_folder_unavailable: {reference}: {error}"),
@@ -628,11 +629,8 @@ fn describe(preview: &Value, details: bool) -> String {
 
 fn confirm(summary: &str, details: &str) -> io::Result<bool> {
     use std::io::{BufRead, Write};
-    let mut terminal = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")?;
-    let mut reader = io::BufReader::new(terminal.try_clone()?);
+    let (input, mut terminal) = codex_omd::terminal()?;
+    let mut reader = io::BufReader::new(input);
     writeln!(terminal, "{summary}")?;
     loop {
         write!(terminal, "Proceed? [y/N] (d shows source and integrity) ")?;
@@ -700,7 +698,9 @@ fn run(args: Vec<String>) -> io::Result<Value> {
         match argument.as_str() {
             "--repo" => {
                 set_once(&mut repository, remaining.next(), "repository")?;
-                repository = repository.map(|path| path.canonicalize()).transpose()?;
+                repository = repository
+                    .map(|path| codex_omd::canonical(&path))
+                    .transpose()?;
             }
             "--store" => set_once(&mut store, remaining.next(), "store")?,
             "--home" => set_once(&mut home, remaining.next(), "home")?,
@@ -717,7 +717,7 @@ fn run(args: Vec<String>) -> io::Result<Value> {
     let root = store_root(store)?;
     let home = home
         .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".codex")));
+        .or_else(|| codex_omd::home().map(|path| path.join(".codex")));
     let sessions = home.as_ref().map(|path| path.join("sessions"));
     let mut runtime = ModHost::open(root.clone(), ModOpenOptions::default())?;
     let exports: Vec<_> = runtime
@@ -868,17 +868,9 @@ mod tests {
     }
 
     #[test]
-    fn shell_quote_leaves_plain_paths_and_quotes_the_rest() {
-        assert_eq!(shell_quote("/Users/me/.omd/store"), "/Users/me/.omd/store");
-        assert_eq!(shell_quote("/Users/me/My Store"), "'/Users/me/My Store'");
-        assert_eq!(shell_quote("/tmp/it's"), "'/tmp/it'\\''s'");
-        assert_eq!(shell_quote(""), "''");
-    }
-
-    #[test]
     fn store_recovery_exports_and_resets_one_mod_without_running_it() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = codex_omd::canonical(temp.path()).unwrap();
         let repository = root.join("repo");
         std::fs::create_dir(&repository).unwrap();
         let key = codex_omd::host::repository_key(&repository);

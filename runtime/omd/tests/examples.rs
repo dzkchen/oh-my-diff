@@ -42,7 +42,7 @@ const HOST_FEATURES: &[&str] = &[
 fn host_feature_examples_load_and_register_together() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/examples");
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let mut covered = std::collections::BTreeSet::new();
     for entry in std::fs::read_dir(&examples).unwrap() {
@@ -68,7 +68,7 @@ fn host_feature_examples_load_and_register_together() {
         for file in ["mod.json", "index.ts"] {
             std::fs::copy(path.join(file), copy.join(file)).unwrap();
         }
-        let copy = copy.canonicalize().unwrap();
+        let copy = codex_omd::canonical(&copy).unwrap();
         let inspected = ModStore::inspect_package(&copy).unwrap();
         let capabilities = inspected["manifest"]["capabilities"]
             .as_array()
@@ -88,7 +88,7 @@ fn host_feature_examples_load_and_register_together() {
     }
     assert_eq!(covered.len(), HOST_FEATURES.len(), "{covered:?}");
     let status = ModHost::open(
-        root.join("store").canonicalize().unwrap(),
+        codex_omd::canonical(&root.join("store")).unwrap(),
         ModOpenOptions::default(),
     )
     .unwrap()

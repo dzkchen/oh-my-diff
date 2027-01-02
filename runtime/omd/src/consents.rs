@@ -5,8 +5,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const OWNER_LIMIT: usize = 64;
@@ -33,17 +31,8 @@ fn with<T>(
         return Err(io::Error::other("consent_thread_invalid"));
     }
     let directory = root.join("consents");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&directory)?;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(directory.join(format!("{thread}.lock")))?;
+    crate::platform::private_dir(&directory, true)?;
+    let file = crate::platform::open_lock(&directory.join(format!("{thread}.lock")))?;
     file.lock()?;
     let path = directory.join(format!("{thread}.json"));
     let mut consents = read(&path)?;

@@ -57,8 +57,10 @@ Mod code runs outside the `codex` process, in `omd-runner`, OMD's mod runner, wh
 engine:
 
 - Each mod package gets its own runner processes, never shared with another package.
-- Each runner runs under a sandbox that denies by default: a macOS sandbox profile, or on Linux Landlock and seccomp. The
-  runner may start only itself, can't write files and has no network.
+- Each runner runs under a sandbox that denies by default: a macOS sandbox profile, on Linux Landlock and seccomp, or on
+  Windows an app container with a restricted token. The runner may start only itself (on Windows nothing), can't write
+  files and has no network. Without the sandbox OMD refuses to run mods, except on Linux
+  in a [container you declared as the boundary](../mods/reference/running-commands.md).
 - V8 limits its old-generation heap to 64 MiB, with string evaluation (`eval`) and WebAssembly code generation off.
   The host separately kills a runner whose physical memory footprint exceeds 512 MiB.
 - A callback is one call from the host into a mod's code. By default, callbacks other than render hooks get fresh
@@ -72,7 +74,9 @@ to 512 host calls, with 1 MiB of arguments and results in total. A mod whose cal
 turned off ([fault limit](../mods/reference/host-model.md#fault-limit)). If a runner crashes, Codex keeps running.
 The [limits reference](../mods/reference/limits.md) has every limit.
 
-Programs a mod runs with `exec` use the session's sandbox, so they're limited the way the agent's commands are.
+Programs a mod runs with `exec` use the session's sandbox, so they're limited the way the agent's commands are. On
+Windows that sandbox is weaker in a few ways:
+[The sandbox on Windows](../mods/reference/running-commands.md#the-sandbox-on-windows) lists them.
 
 ## Authority grants
 

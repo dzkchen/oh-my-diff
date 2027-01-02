@@ -1,7 +1,7 @@
 import type { Json, ModAPI, TerminalComponent, TerminalPanel, TerminalPanelItem, TerminalPatch, TerminalRenderSite } from '../../api.d.ts';
 import { DEFAULTS, EMPTY, LABELS, SEGMENTS, charge, fromCodex, githubKey, layout, preview, render, scripts, settings, visible } from './segments.ts';
-import type { Data, Settings } from './segments.ts';
-import { GITHUB_ORIGIN, GITHUB_QUERY, GIT_SEGMENTS, ansi, gitScript, parseGit, parseGithub, payload, record } from './sources.ts';
+import type { Data, Git, Settings } from './segments.ts';
+import { GITHUB_ORIGIN, GITHUB_QUERY, GIT_SEGMENTS, NO_GIT, ansi, parseGit, parseGithub, payload, readGit, record } from './sources.ts';
 
 type Editor = { draft: Settings; base: string; notice: string | null };
 type Seen = Data['seen'][string];
@@ -38,12 +38,17 @@ export default function activate(api: ModAPI) {
     const needs = gitNeeds(data);
     if (!needs.length) return;
     const key = data.cwd ?? '';
-    const run = api.host.tryCall('exec.run', { program: 'sh', argv: ['-c', gitScript(needs), key], timeout_ms: 3000, max_output_bytes: 65_536 });
-    update(data => {
-      data.git = !run.ok ? { ...parseGit(key, ''), error: visible(run.error, 80) }
-        : run.value.exit_code !== 0 || run.value.timed_out ? { ...parseGit(key, ''), error: run.value.timed_out ? 'timed out' : 'not a repository' }
-        : parseGit(key, run.value.stdout, run.value.stdout_truncated || run.value.stdout_preview_truncated);
-    });
+    let left = 3000;
+    const run = (argv: string[], stdin?: string) => {
+      const ran = left > 0 ? api.host.tryCall('exec.run', { program: 'git', argv: ['--no-optional-locks', ...argv], ...stdin === undefined ? {} : { stdin }, timeout_ms: left, max_output_bytes: 65_536 }) : null;
+      if (ran && !ran.ok) throw new Error(ran.error);
+      if (!ran || ran.value.timed_out) throw new Error('timed out');
+      left -= ran.value.duration_ms;
+      return ran.value;
+    };
+    let git: Git;
+    try { git = parseGit(key, readGit(needs, run)); } catch (error) { git = { ...parseGit(key, NO_GIT), error: visible(error instanceof Error ? error.message : String(error), 80) }; }
+    update(data => { data.git = git; });
   };
 
   const pollGithub = (force = false) => {

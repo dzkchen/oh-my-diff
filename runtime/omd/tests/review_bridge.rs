@@ -10,7 +10,7 @@ use std::path::PathBuf;
 #[test]
 fn independent_reviewer_owns_prompt_wait_interpretation_and_denial_handling() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/examples/review_probe");
     let package = root.join("probe");

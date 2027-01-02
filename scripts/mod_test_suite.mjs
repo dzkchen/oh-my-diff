@@ -11,7 +11,8 @@ export function discover(root) {
     cwd: root, encoding: 'utf8',
   }).split('\0').filter(path => path && !deleted.has(path)))].sort();
   const config = resolve(root, 'tests/suites.json');
-  const optional = existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')).optional : {};
+  const suites = existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : { optional: {} };
+  const optional = suites.optional && process.platform === 'win32' ? { ...suites.optional, ...suites.windows } : suites.optional;
   if (!optional || typeof optional !== 'object' || Array.isArray(optional)) throw new Error('Invalid optional test classifications');
   const candidates = files.filter(path => /(?:\.test|\.spec)\.[^/]+$|(?:^|\/)test_[^/]+\.py$|(?:[_/]tests\.rs$|\/tests\/[^/]+\.rs$)/.test(path));
   for (const [path, reason] of Object.entries(optional)) {
@@ -20,16 +21,16 @@ export function discover(root) {
     }
   }
   const tests = candidates.filter(path => !(path in optional) && /^(mods|tests|plugins)\/.*\.(test|spec)\.(mjs|cjs|js)$/.test(path));
-  const suites = {
+  const discovered = {
     python: candidates.filter(path => !(path in optional) && /^tests\/test_[^/]+\.py$/.test(path)),
     cargo: candidates.filter(path => !(path in optional) && /^runtime\/(omd|native)\/(?:[^/]+\/)?(src\/(?:.*_tests|(?:.*\/)?tests)\.rs|tests\/[^/]+\.rs)$/.test(path)),
     scenarios: candidates.filter(path => !(path in optional) && /^mods\/(examples|first-party|ports)\/[^/]+\/mod\.test\.json$/.test(path)),
   };
-  const classified = new Set([...tests, ...Object.values(suites).flat(), ...Object.keys(optional)]);
+  const classified = new Set([...tests, ...Object.values(discovered).flat(), ...Object.keys(optional)]);
   const unclassified = candidates.filter(path => !classified.has(path));
   if (unclassified.length) throw new Error(`Unclassified tests: ${unclassified.join(', ')}`);
   if (!tests.length) throw new Error('No Node tests discovered');
-  return { tests, suites, optional };
+  return { tests, suites: discovered, optional };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -49,7 +50,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         }
       }
       const { runner } = await import('../tests/mod_runner.mjs').catch(error => { if (!only) throw error; return {}; });
-      const engine = runner && join(dirname(runner), 'omd-mod');
+      const engine = runner && join(dirname(runner), process.platform === 'win32' ? 'omd-mod.exe' : 'omd-mod');
       const env = { ...process.env, ...(runner && { OMD_TEST_RUNNER: runner }), ...(!process.env.OMD_MOD_BIN && engine && existsSync(engine) ? { OMD_MOD_BIN: engine } : {}) };
       const result = spawnSync(process.execPath, ['--test', ...only ?? [...process.argv.slice(2), ...inventory.tests]], { cwd: root, stdio: 'inherit', env });
       if (result.error) throw result.error;

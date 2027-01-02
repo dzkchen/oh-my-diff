@@ -10,7 +10,7 @@ struct Fixture {
 
 fn fixture(capabilities: &[&str]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::canonical(dir.path()).unwrap();
     std::fs::create_dir_all(root.join("sub")).unwrap();
     Fixture {
         capabilities: capabilities.iter().map(ToString::to_string).collect(),

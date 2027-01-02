@@ -4,24 +4,41 @@ import type { Checks, Data, Git, Pull, Settings } from './segments.ts';
 
 export const GIT_SEGMENTS = ['git', 'changes', 'pr', 'ci'];
 
-export const gitScript = (shown: string[]) => [
-  'export LC_ALL=C GIT_OPTIONAL_LOCKS=0',
-  shown.includes('changes') ? 'base=$(git rev-parse --verify -q HEAD || git hash-object -t tree /dev/null) || exit 3' : '',
-  shown.includes('git') ? 'git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel || exit 3' : '',
-  'printf "@@\\n"', shown.includes('pr') || shown.includes('ci') ? 'git remote get-url origin 2>/dev/null' : '',
-  'printf "@@\\n"', shown.includes('changes') ? 'git diff --shortstat "$base" -- || exit 3' : '',
-  'printf "@@\\n"', shown.includes('git') || shown.includes('changes') ? `git status --porcelain=v2 --branch -z${shown.includes('changes') ? ' --untracked-files=all' : ''} || exit 3`
-    : 'head=$(git symbolic-ref --short -q HEAD); [ $? -le 1 ] || exit 3; printf "# branch.head %s\\0" "${head:-(detached)}"',
-].filter(Boolean).join('\n');
+type Ran = { exit_code: number | null; stdout: string; stdout_truncated?: boolean; stdout_preview_truncated?: boolean };
+type GitOutput = { paths: string; origin: string; shortstat: string; status: string; partial: boolean };
+export const NO_GIT: GitOutput = { paths: '', origin: '', shortstat: '', status: '', partial: false };
+
+export function readGit(shown: string[], git: (argv: string[], stdin?: string) => Ran): GitOutput {
+  const read = (argv: string[], stdin?: string) => {
+    const run = git(argv, stdin);
+    if (run.exit_code !== 0) throw new Error('not a repository');
+    return run;
+  };
+  const [state, changes] = [shown.includes('git'), shown.includes('changes')];
+  const out = { ...NO_GIT };
+  if (state || changes) {
+    const status = read(['status', '--porcelain=v2', '--branch', '-z', ...changes ? ['--untracked-files=all'] : []]);
+    Object.assign(out, { status: status.stdout, partial: status.stdout_truncated || status.stdout_preview_truncated || false });
+  } else {
+    const head = git(['symbolic-ref', '--short', '-q', 'HEAD']);
+    if (head.exit_code !== 0 && head.exit_code !== 1) throw new Error('not a repository');
+    out.status = `# branch.head ${head.stdout.trim() || '(detached)'}\0`;
+  }
+  if (state) out.paths = read(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel']).stdout;
+  if (changes) {
+    const base = out.status.startsWith('# branch.oid (initial)') ? read(['hash-object', '-t', 'tree', '--stdin'], '').stdout.trim() : 'HEAD';
+    out.shortstat = read(['diff', '--shortstat', base, '--']).stdout;
+  }
+  if (shown.includes('pr') || shown.includes('ci')) out.origin = git(['remote', 'get-url', 'origin']).stdout;
+  return out;
+}
 
 export function remote(url: string): Git['remote'] {
   const match = url.trim().match(/^(?:https:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
   return match ? { owner: match[1], repo: match[2] } : null;
 }
 
-export function parseGit(key: string, stdout: string, partial = false): Git {
-  const [paths = '', origin = '', shortstat = '', ...rest] = stdout.split(/\n?@@\n/);
-  const status = rest.join('\n@@\n');
+export function parseGit(key: string, { paths, origin, shortstat, status, partial }: GitOutput): Git {
   const git: Git = { key, branch: null, oid: null, ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicts: 0, partiallyStaged: 0, added: 0, removed: 0, worktree: null, remote: remote(origin), partial, error: null };
   const records = status.split('\0');
   if (partial) records.pop();

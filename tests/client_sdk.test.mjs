@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -143,9 +143,12 @@ test('ws client initializes with the experimental API, tracks views, serializes 
   }
 });
 
+/** Node listens on a named pipe where it has no Unix sockets. */
+const socketPath = () => process.platform === 'win32' ? `//./pipe/omd-client-${randomUUID()}` : join(mkdtempSync(join(tmpdir(), 'omd-client-')), 'host.sock');
+
 test('unix client answers pings, reads large views and reconnects with attach, update and resumed threads', async () => {
   const host = fakeHost({ padding: 'x'.repeat(70_000) });
-  const path = join(mkdtempSync(join(tmpdir(), 'omd-client-')), 'host.sock');
+  const path = socketPath();
   await new Promise(resolve => host.server.listen(path, resolve));
   const views = [];
   let reconnected;
@@ -248,7 +251,7 @@ test('a reattach resets the viewport and focus that reconnect replays', async ()
 
 test('a resume refused as overloaded after a reconnect is retried, not dropped', async () => {
   const host = fakeHost({ overloadedResumes: 1 });
-  const path = join(mkdtempSync(join(tmpdir(), 'omd-client-')), 'host.sock');
+  const path = socketPath();
   await new Promise(resolve => host.server.listen(path, resolve));
   let reconnected;
   const session = await connect({ url: `unix://${path}`, name: 'sdk-test', renderer, onView() {}, onRoster() {}, onMirrored() {}, onReconnect: change => { reconnected = change; } });
@@ -303,7 +306,7 @@ test('server replies stay with the connection that requested them', async t => {
 
 test('reconnect drops an expired owner token only after the host refuses it', async () => {
   const host = fakeHost({ restartOwners: true });
-  const path = join(mkdtempSync(join(tmpdir(), 'omd-owner-reconnect-')), 'host.sock');
+  const path = socketPath();
   await new Promise(resolve => host.server.listen(path, resolve));
   let reconnected;
   const session = await connect({ url: `unix://${path}`, name: 'sdk-owner', renderer, onView() {}, onRoster() {}, onMirrored() {}, onReconnect: change => { reconnected = change; } });

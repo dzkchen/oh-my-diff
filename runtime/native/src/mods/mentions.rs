@@ -212,37 +212,42 @@ mod tests {
     #[test]
     fn quoted_mentions_preserve_filenames_and_reject_unsafe_paths() {
         let directory = tempfile::tempdir().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         for name in [
             "report!",
             "notes \"quoted\".txt",
             "notes\\file.txt",
             "report",
         ] {
-            std::fs::write(directory.path().join(name), name).unwrap();
+            if !cfg!(windows) || !name.contains(['"', '\\']) {
+                std::fs::write(repository.join(name), name).unwrap();
+            }
         }
         let input = [UserInput::Text {
             text: r#"@"report!" @"notes \"quoted\".txt" @"notes\\file.txt""#.into(),
             text_elements: Vec::new(),
         }];
+        let expected = ["report!", "notes \"quoted\".txt"];
         assert_eq!(
-            mentioned(&input, directory.path()),
-            ["report!", "notes \"quoted\".txt"]
+            mentioned(&input, &repository),
+            expected[..if cfg!(windows) { 1 } else { 2 }]
         );
         let input = [UserInput::Text {
             text: r#"compare @"draft notes and @report"#.into(),
             text_elements: Vec::new(),
         }];
-        assert_eq!(mentioned(&input, directory.path()), ["report"]);
+        assert_eq!(mentioned(&input, &repository), ["report"]);
     }
 
     #[test]
     fn mention_budget_checks_contents_when_files_grow_after_metadata() {
         let directory = tempfile::tempdir().unwrap();
+        let repository = codex_omd::canonical(directory.path()).unwrap();
         for name in ["first.txt", "growing.txt", "last.txt"] {
-            std::fs::write(directory.path().join(name), "small").unwrap();
+            std::fs::write(repository.join(name), "small").unwrap();
         }
         let fragments = read_mentions(
-            directory.path(),
+            &repository,
             ["first.txt", "growing.txt", "last.txt"]
                 .map(str::to_owned)
                 .to_vec(),
@@ -252,9 +257,9 @@ mod tests {
                     "growing.txt" => "é".repeat(40_000),
                     _ => "last".into(),
                 };
-                std::fs::write(directory.path().join(path), content).unwrap();
+                std::fs::write(repository.join(path), content).unwrap();
                 Some(
-                    json!({"files": {path: {"text": std::fs::read_to_string(directory.path().join(path)).unwrap()}}}),
+                    json!({"files": {path: {"text": std::fs::read_to_string(repository.join(path)).unwrap()}}}),
                 )
             },
         );

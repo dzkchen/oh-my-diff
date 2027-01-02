@@ -18,9 +18,7 @@ pub const PROTECTED_MODES: &[&str] = &["default"];
 pub const SURFACES: &[&str] = &["status_line", "context_indicator"];
 
 pub fn builtins_snapshot(repository: &Path) -> String {
-    let repository = repository
-        .canonicalize()
-        .unwrap_or_else(|_| repository.to_path_buf());
+    let repository = crate::canonical(repository).unwrap_or_else(|_| repository.to_path_buf());
     let digest = crate::sha256_hex(repository.to_string_lossy().as_bytes());
     format!("builtins-{}.json", &digest[..16])
 }

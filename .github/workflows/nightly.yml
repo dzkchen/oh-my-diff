@@ -16,6 +16,14 @@ jobs:
   validate:
     uses: ./.github/workflows/validate.yml
 
+  windows:
+    name: Windows (not required)
+    # On main this runs from nightly-windows.yml, so a Windows failure can't turn the nightly red or delay the next one.
+    if: github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/windows.yml
+    with:
+      nightly: true
+
   publish:
     needs: validate
     if: github.ref == 'refs/heads/main' && github.repository == 'dzkchen/oh-my-diff'

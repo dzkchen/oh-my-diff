@@ -186,6 +186,7 @@ impl ToolExecutor for Tool {
                         active: &active,
                         host: codex_omd::ModHostCallback::Scoped(&mut host),
                         progress: Some(&mut progress),
+                        retries: None,
                     },
                 )
             });

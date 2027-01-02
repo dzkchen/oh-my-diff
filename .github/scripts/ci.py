@@ -7,7 +7,6 @@ import http.server
 import json
 import os
 import re
-import resource
 from pathlib import Path
 import shutil
 import ssl
@@ -34,6 +33,9 @@ HELPER_BINS = ["omd-runner", "codex", "codex-code-mode-host", "codex-message-boa
                "test_stdio_server", "test_streamable_http_server", "test_mcp_2026_stdio_server",
                "test_mcp_2026_discovery_stdio_server"]
 SUITE_CRATES = {"native": CRATES, "core": ["codex-core"], "core-integration": ["codex-core"]}
+WINDOWS = sys.platform == "win32"
+PYTHON = sys.executable if WINDOWS else "python3"
+CLIPPY_CRATES = [*CRATES, "codex-omd-sandbox"] if WINDOWS else CRATES
 LINUX_CRATES = ["codex-omd", "codex-omd-extension", "codex-omd-sandbox"]
 DARWIN = release_artifacts.DARWIN
 SOURCE_PATH = re.compile(r"--> ([^:\s]+):\d")
@@ -53,7 +55,7 @@ class Step:
 def cargo_step(log, *args):
     if args[0] in ("build", "test", "clippy"):
         args = (args[0], "--locked", *args[1:])
-    return ["python3", ".github/scripts/build.py", "cargo", TREE, str(WORK / "logs" / f"{log}.cargo.log"), *args]
+    return [PYTHON, ".github/scripts/build.py", "cargo", TREE, str(WORK / "logs" / f"{log}.cargo.log"), *args]
 
 
 def packages(names):
@@ -73,7 +75,7 @@ def own_paths_only(status, text):
     files = json.loads((build.ROOT / "runtime/patches/manifest.json").read_text())["files"]
     paths = {path.removeprefix("codex-rs/") for path in files if path.endswith(".rs")}
     warnings = [line for line in (cargo_log.read_text(errors="replace") if cargo_log.is_file() else text).splitlines()
-                if (match := SOURCE_PATH.search(line)) and match[1] in paths]
+                if (match := SOURCE_PATH.search(line)) and match[1].replace("\\", "/") in paths]
     return status or (1 if warnings else 0), text + "\n" + "\n".join(warnings)
 
 
@@ -89,9 +91,9 @@ def core_env():
 
 def tree_steps(target=DARWIN):
     cross = [] if target == DARWIN else ["--target", target]
-    return [Step("setup", ["python3", ".github/scripts/build.py", "setup", TREE], fatal=True),
+    return [Step("setup", [PYTHON, ".github/scripts/build.py", "setup", TREE], fatal=True),
             *([Step("musl tools", ["python3", ".github/scripts/build.py", "musl-tools", TREE, *cross], fatal=True)] if cross else []),
-            Step("verified V8", ["python3", ".github/scripts/build.py", "v8", TREE, *cross], fatal=True)]
+            Step("verified V8", [PYTHON, ".github/scripts/build.py", "v8", TREE, *cross], fatal=True)]
 
 
 def helpers(suite):
@@ -122,7 +124,7 @@ def job_steps(job, target=DARWIN):
         return [*tree_steps(), helpers("core"),
                 Step("cargo test core", [*tests, "core"], env=core_env()),
                 Step("cargo test core integration", [*tests, "core-integration"], env=core_env(), advisory=True)]
-    clippy = Step("clippy omd paths", cargo_step("clippy", "clippy", *packages(CRATES), "--tests"), check=own_paths_only)
+    clippy = Step("clippy omd paths", cargo_step("clippy", "clippy", *packages(CLIPPY_CRATES), "--tests"), check=own_paths_only)
     if job == "clippy":
         return [*tree_steps(), clippy]
     if job == "lint":
@@ -150,6 +152,10 @@ def job_steps(job, target=DARWIN):
 
 
 def raise_file_limit():
+    if WINDOWS:
+        return
+    import resource
+
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     target = 8192 if hard == resource.RLIM_INFINITY else min(8192, hard)
     if soft != resource.RLIM_INFINITY and soft < target:

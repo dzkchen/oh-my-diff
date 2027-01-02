@@ -744,7 +744,7 @@ impl ModHost {
 fn owner_package_listing_avoids_duplicate_inspection_and_validates_warm_store() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     let runtime = ModHost::open(store.root().to_owned(), ModOpenOptions::default()).unwrap();
     let reads = || super::store::SELECTION_STATUS_READS.with(std::cell::Cell::get);

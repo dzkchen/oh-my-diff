@@ -247,12 +247,10 @@ impl ModStore {
             }
             paths.sort();
             for path in paths {
-                if !path.is_dir() {
+                if crate::platform::stays_local(&path).is_err() || !path.is_dir() {
                     continue;
                 }
-                let result = path
-                    .canonicalize()
-                    .and_then(|path| Self::inspect_package(&path));
+                let result = crate::canonical(&path).and_then(|path| Self::inspect_package(&path));
                 match result {
                     Ok(mut value) => {
                         let id = value["manifest"]["id"]
@@ -345,7 +343,7 @@ impl ModStore {
                 "rollback_requires_disabled_trusted_store_capability",
             ));
         }
-        let backup = backup.canonicalize()?;
+        let backup = crate::canonical(backup)?;
         if backup.parent() != Some(self.root.as_path()) {
             return Err(failure("rollback_backup_must_be_in_store"));
         }

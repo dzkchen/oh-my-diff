@@ -19,12 +19,12 @@ fn fixture_package(
     )
     .unwrap();
     std::fs::write(path.join("main.ts"), "export default () => {}\n").unwrap();
-    path.canonicalize().unwrap()
+    crate::canonical(&path).unwrap()
 }
 
 fn setup() -> (tempfile::TempDir, ModStore, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     (temp, store, root)
 }
@@ -363,7 +363,7 @@ fn trusted_selections_toggle_retrust_and_report_session_state() {
     }
     let install = preview(
         &store,
-        json!({"action": "install", "source": {"kind": "local", "path": copy.canonicalize().unwrap()}, "scope": "project"}),
+        json!({"action": "install", "source": {"kind": "local", "path": crate::canonical(&copy).unwrap()}, "scope": "project"}),
     )
     .unwrap();
     apply(&store, &install.control).unwrap();

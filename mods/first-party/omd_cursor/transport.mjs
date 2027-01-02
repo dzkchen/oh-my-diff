@@ -220,6 +220,7 @@ export class Router {
     this.sdk = null;
     this.store = null;
     this.state = { agents: {} };
+    this.saved = Promise.resolve();
     this.statePath = join(route.data, `omd-agents-${account.name}.json`);
     this.agents = new Map();
     this.turns = new Map();
@@ -398,9 +399,12 @@ export class Router {
     this.state.agents = Object.fromEntries(Object.entries(this.state.agents).sort((a, b) => b[1].at - a[1].at).slice(0, 200));
     if (turn.run?.id) this.settle(turn.agentId, turn.model, { thread: turn.thread, request_id: turn.requestId ?? null, run_id: turn.run.id, usages: turn.usages });
     this.releaseInactive();
-    const temporary = `${this.statePath}.${key}`;
-    await writeFile(temporary, JSON.stringify(this.state));
-    await rename(temporary, this.statePath);
+    this.saved = this.saved.catch(() => {}).then(async () => {
+      const temporary = `${this.statePath}.${key}`;
+      await writeFile(temporary, JSON.stringify(this.state));
+      await rename(temporary, this.statePath);
+    });
+    await this.saved;
   }
   // Best effort over an undocumented dashboard RPC bundled in the SDK: plan pools and spend limits as Cursor's editor shows them, at most once a minute, never failing a request.
   async refreshPlan() {

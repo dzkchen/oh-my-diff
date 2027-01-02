@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-import fcntl
 import http.server
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import select
 import shutil
-import signal
-import struct
 import subprocess
+import sys
 import tempfile
-import termios
 import threading
 import time
 
 from scripts import acceptance_environment, install_support
+
+if sys.platform == "win32":
+    from scripts.conpty import Terminal
+else:
+    from scripts.unix_pty import Terminal
 
 ROOT = Path(__file__).resolve().parents[1]
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -108,42 +108,38 @@ def environment(base, binaries, repo, store, url, name="main", profile="full"):
     node = Path(call(["mise", "which", "node"], ROOT).stdout.strip())
     env = {key: value for key, value in acceptance_environment.clean_environment().items()
            if not key.startswith(("TERM_PROGRAM", "LC_TERMINAL", "TMUX", "COLORTERM"))}
-    env.update(HOME=str(base / f"home-{name}"), CODEX_HOME=str(home), CODEX_SQLITE_HOME=str(base / f"sqlite-{name}"),
+    windows = sys.platform == "win32"
+    env.pop("HOME", None)
+    env.update(CODEX_HOME=str(home), CODEX_SQLITE_HOME=str(base / f"sqlite-{name}"),
                OMD_MODE="omd", OMD_INSTALL_PROFILE=profile, OMD_MOD_STORE=str(store), TERM="xterm-256color",
-               LANG="en_CA.UTF-8", PATH=f"{binaries}:{node.parent}:/usr/bin:/bin:/usr/sbin:/sbin")
+               LANG="en_CA.UTF-8",
+               PATH=os.pathsep.join(map(str, (binaries, node.parent, *(
+                   (env.get("PATH", ""),) if windows else ("/usr/bin", "/bin", "/usr/sbin", "/sbin"))))))
+    env["USERPROFILE" if windows else "HOME"] = str(base / f"home-{name}")
     return env
 
 
 class Session:
     def __init__(self, binary, repo, env, columns=150, rows=46, cwd=None, args=(), before_spawn=None):
-        self.master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+        self.terminal = Terminal(columns, rows)
         try:
             if before_spawn is not None:
-                before_spawn(self.master)
+                before_spawn(self.terminal)
             self.started_unix_ns = time.time_ns()
             self.started = time.perf_counter()
-            self.process = subprocess.Popen([str(binary), *map(str, args), "-C", str(repo)], cwd=cwd or repo, env=env, stdin=slave,
-                                            stdout=slave, stderr=slave, start_new_session=True)
+            self.process = self.terminal.spawn([str(binary), *map(str, args), "-C", str(repo)], cwd or repo, env)
         except BaseException:
-            os.close(self.master)
+            self.terminal.close()
             raise
-        finally:
-            os.close(slave)
         self.raw = bytearray()
 
     def pump(self, seconds=0.2):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            ready, _, _ = select.select([self.master], [], [], 0.05)
-            if ready:
-                try:
-                    chunk = os.read(self.master, 65_536)
-                except OSError:
-                    return
-                if not chunk:
-                    return
-                self.raw.extend(chunk)
+            chunk = self.terminal.read(0.05)
+            if chunk == b"":
+                return
+            self.raw.extend(chunk or b"")
 
     def text(self, offset=0):
         text = CSI.sub(lambda match: b"" if match[0].endswith(b"m") else b" ", OSC.sub(b"", bytes(self.raw[offset:])))
@@ -166,26 +162,25 @@ class Session:
 
     def type(self, text, delay=0.03):
         for char in text:
-            os.write(self.master, char.encode())
+            self.terminal.write(char.encode())
             self.pump(delay)
 
     def keys(self, data, settle=0.6):
         mark = len(self.raw)
-        os.write(self.master, data)
+        self.terminal.write(data)
         self.pump(settle)
         return mark
 
     def command(self, value, expected, seconds=30):
         mark = len(self.raw)
-        os.write(self.master, b"\x15")
+        self.terminal.write(b"\x15")
         self.type(value)
         self.pump(1.0)
-        os.write(self.master, b"\r")
+        self.terminal.write(b"\r")
         return self.wait(expected, seconds, mark)
 
     def resize(self, columns, rows):
-        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-        os.killpg(self.process.pid, signal.SIGWINCH)
+        self.terminal.resize(columns, rows)
         self.pump(1.0)
 
     def close(self, trace):
@@ -193,23 +188,19 @@ class Session:
             if self.process.poll() is not None:
                 break
             try:
-                os.write(self.master, b"\x1b")
+                self.terminal.write(b"\x1b")
                 self.pump(0.3)
-                os.write(self.master, b"\x15/exit")
+                self.terminal.write(b"\x15/exit")
                 self.pump(0.8)
-                os.write(self.master, b"\r")
+                self.terminal.write(b"\r")
             except OSError:
                 break
             deadline = time.monotonic() + 5
             while self.process.poll() is None and time.monotonic() < deadline:
                 self.pump(0.2)
         if self.process.poll() is None:
-            os.killpg(self.process.pid, signal.SIGTERM)
-            try:
-                self.process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
+            self.terminal.stop()
         self.process.wait(timeout=5)
-        os.close(self.master)
+        self.terminal.close()
         trace.write_bytes(self.raw)
         return self.process.returncode

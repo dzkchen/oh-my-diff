@@ -1,10 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { text } from '../mods/author/testing.mjs';
+
+const CLI = fileURLToPath(new URL('../mods/author/cli.mjs', import.meta.url));
+
+/** Puts a `pnpm` that only exits with `code` into `folder`. */
+function fakePnpm(folder, code) {
+  if (process.platform === 'win32') writeFileSync(join(folder, 'pnpm.cmd'), `@exit /b ${code}\r\n`);
+  else writeFileSync(join(folder, 'pnpm'), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+}
 
 test('importing the SDK testing helpers preserves the process warning handler', () => {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
@@ -22,7 +31,7 @@ test('author check enforces the host entrypoint and aggregate package limits wit
   const root = mkdtempSync(join(tmpdir(), 'omd-author-limits-'));
   const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).omd.api;
   const manifest = { schema: 1, id: 'limits', version: '1.0.0', api, state_version: 1, capabilities: ['commands'], assets: ['a.json', 'b.json', 'c.json'] };
-  const author = () => spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'check', root], { encoding: 'utf8' });
+  const author = () => spawnSync(process.execPath, [CLI, 'check', root], { encoding: 'utf8' });
   try {
     writeFileSync(join(root, 'mod.json'), JSON.stringify(manifest));
     writeFileSync(join(root, 'index.ts'), "export default api => api.command('hello', () => 'hi');\n");
@@ -44,7 +53,7 @@ test('author check enforces the host entrypoint and aggregate package limits wit
   }
 });
 
-test('author packaging preserves custom entrypoints, assets and lifecycle scripts and inspects the output', () => {
+test('author packaging preserves custom entrypoints, assets and lifecycle scripts and inspects the output', { skip: process.platform === 'win32' && !process.env.OMD_MOD_BIN && 'needs OMD_MOD_BIN on Windows, which runs no #! scripts' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-package-'));
   try {
     const api = JSON.parse(readFileSync(new URL('../mods/package.json', import.meta.url))).omd.api;
@@ -55,9 +64,8 @@ test('author packaging preserves custom entrypoints, assets and lifecycle script
     writeFileSync(join(root, 'assets/data.json'), '{"value":1}');
     writeFileSync(join(root, 'scripts/install.ts'), 'export default () => {};');
     const engine = join(root, 'inspect.mjs');
-    writeFileSync(engine, `#!${process.execPath}\nimport { readFileSync, appendFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { createHash } from 'node:crypto';\nconst directory = process.argv[3];\nconst manifest = JSON.parse(readFileSync(join(directory, 'mod.json')));\nconst hash = createHash('sha256');\nfor (const path of ['mod.json', manifest.entrypoint, ...manifest.assets, ...Object.values(manifest.lifecycle)]) hash.update(readFileSync(join(directory, path)));\nappendFileSync(${JSON.stringify(join(root, 'inspections'))}, directory + '\\n');\nconsole.log(JSON.stringify({ manifest, sha256: hash.digest('hex') }));\n`);
-    chmodSync(engine, 0o700);
-    const pack = () => spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'package', root], { encoding: 'utf8', env: { ...process.env, OMD_MOD_BIN: process.env.OMD_MOD_BIN ?? engine } });
+    writeFileSync(engine, `#!${process.execPath}\nimport { readFileSync, appendFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { createHash } from 'node:crypto';\nconst directory = process.argv[3];\nconst manifest = JSON.parse(readFileSync(join(directory, 'mod.json')));\nconst hash = createHash('sha256');\nfor (const path of ['mod.json', manifest.entrypoint, ...manifest.assets, ...Object.values(manifest.lifecycle)]) hash.update(readFileSync(join(directory, path)));\nappendFileSync(${JSON.stringify(join(root, 'inspections'))}, directory + '\\n');\nconsole.log(JSON.stringify({ manifest, sha256: hash.digest('hex') }));\n`, { mode: 0o700 });
+    const pack = () => spawnSync(process.execPath, [CLI, 'package', root], { encoding: 'utf8', env: { ...process.env, OMD_MOD_BIN: process.env.OMD_MOD_BIN ?? engine } });
     const conflict = { ...manifest, assets: [...manifest.assets, 'package-report.json'] };
     writeFileSync(join(root, 'mod.json'), JSON.stringify(conflict));
     writeFileSync(join(root, 'package-report.json'), 'author-owned');
@@ -83,9 +91,9 @@ test('author packaging preserves custom entrypoints, assets and lifecycle script
 test('scaffold points authors to dependency installation when pnpm fails', () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-create-'));
   try {
-    writeFileSync(join(root, 'pnpm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    fakePnpm(root, 1);
     const project = join(root, 'my project');
-    const created = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'create', project, 'fixture'], {
+    const created = spawnSync(process.execPath, [CLI, 'create', project, 'fixture'], {
       encoding: 'utf8', env: { ...process.env, PATH: root + delimiter + process.env.PATH },
     });
     assert.equal(created.status, 0, created.stderr);
@@ -98,11 +106,10 @@ test('scaffold points authors to dependency installation when pnpm fails', () =>
 test('author example and diagnostic commands preserve their public arguments', () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-commands-'));
   try {
-    const engine = join(root, 'engine.mjs');
-    writeFileSync(engine, `#!${process.execPath}\nconsole.log(JSON.stringify({ args: process.argv.slice(2) }));\n`);
-    chmodSync(engine, 0o700);
+    const engine = "import { basename } from 'node:path';\nconst name = basename(process.argv[1] ?? '');\nif (['report', 'events', 'diagnostics', 'explain'].includes(name)) {\n  console.log(JSON.stringify({ args: [name, ...process.argv.slice(2)] }));\n  process.exit();\n}\n";
+    const env = { ...process.env, OMD_MOD_BIN: process.execPath, NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(engine)}` };
     const author = (...args) => {
-      const result = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8', env: { ...process.env, OMD_MOD_BIN: engine } });
+      const result = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env });
       assert.equal(result.status, 0, result.stderr);
       return result.stdout;
     };
@@ -113,7 +120,7 @@ test('author example and diagnostic commands preserve their public arguments', (
     assert.deepEqual(JSON.parse(author('explain', 'capability_denied')).args, ['explain', 'capability_denied']);
     const single = join(root, 'single');
     for (const args of [[], ['absent']]) {
-      const result = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'example', single, ...args], { encoding: 'utf8' });
+      const result = spawnSync(process.execPath, [CLI, 'example', single, ...args], { encoding: 'utf8' });
       assert.equal(result.status, 1);
       assert.match(result.stderr, /Available examples: .*terminal/);
       assert.equal(existsSync(single), false);
@@ -128,7 +135,7 @@ test('author example and diagnostic commands preserve their public arguments', (
 
 test('scaffold commands and mapped failures work for custom and example-named IDs', { skip: !process.env.OMD_MOD_BIN && 'needs the omd-mod engine in OMD_MOD_BIN' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-scaffold-'));
-  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8' });
+  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8' });
   try {
     for (const id of ['my_mod', 'routing']) {
       const project = join(root, id);
@@ -163,7 +170,7 @@ test('test refuses scenario files it would not run, and watch --once fails when 
   const root = mkdtempSync(join(tmpdir(), 'omd-author-honest-'));
   const project = join(root, 'project');
   const store = join(root, 'store');
-  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8', cwd: root });
+  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', cwd: root });
   try {
     assert.equal(author('create', project, 'fixture').status, 0);
     writeFileSync(join(project, 'extra.test.json'), JSON.stringify({ schema: 1, steps: [] }));
@@ -183,7 +190,7 @@ test('test refuses scenario files it would not run, and watch --once fails when 
 test('check warns about every missing capability, --strict fails on them and --fix declares them; test warns on unknown scenario keys and reports failing test files', { skip: !process.env.OMD_MOD_BIN && 'needs the omd-mod engine in OMD_MOD_BIN' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'omd-author-capabilities-'));
   const project = join(root, 'project');
-  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8' });
+  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8' });
   try {
     assert.equal(author('create', project, 'fixture').status, 0);
     writeFileSync(join(project, 'index.ts'), `export default function activate(api: any) {
@@ -227,7 +234,7 @@ test('watch updates an installed local package without changing its grants, scop
   const root = mkdtempSync(join(tmpdir(), 'omd-author-watch-'));
   const project = join(root, 'project');
   const store = join(root, 'store');
-  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8', cwd: args[0] === 'create' ? root : project });
+  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', cwd: args[0] === 'create' ? root : project });
   const engine = (...args) => {
     const result = spawnSync(process.env.OMD_MOD_BIN, args, { encoding: 'utf8', cwd: project });
     assert.equal(result.status, 0, result.stderr);
@@ -308,7 +315,7 @@ test('watch refuses to move a shared dependency from project to user scope', { s
   const root = mkdtempSync(join(tmpdir(), 'omd-author-watch-scope-'));
   const project = join(root, 'project');
   const store = join(root, 'store');
-  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', new URL('../mods/author/cli.mjs', import.meta.url).pathname, ...args], { encoding: 'utf8', cwd: root });
+  const author = (...args) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], { encoding: 'utf8', cwd: root });
   const engine = (...args) => {
     const result = spawnSync(process.env.OMD_MOD_BIN, args, { encoding: 'utf8', cwd: project });
     assert.equal(result.status, 0, result.stderr);
@@ -375,7 +382,7 @@ writeFileSync(project + '/extra.json', '{}');
 await event('extra.json');
 process.exit(0);`;
   try {
-    assert.equal(spawnSync(process.execPath, ['--no-warnings', cli.pathname, 'create', project, 'fixture'], { cwd: root }).status, 0);
+    assert.equal(spawnSync(process.execPath, ['--no-warnings', CLI, 'create', project, 'fixture'], { cwd: root }).status, 0);
     assert.equal(spawnSync(process.env.OMD_MOD_BIN, ['init', store]).status, 0);
     const watched = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', driver, project, store], { cwd: root, encoding: 'utf8' });
     assert.equal(watched.status, 0, watched.stderr);
@@ -391,7 +398,7 @@ test('cost measures a package alone in a scratch store', { skip: !process.env.OM
     writeFileSync(join(root, 'mod.json'), JSON.stringify({ schema: 1, id: 'fixture', version: '1.0.0', api, state_version: 1, license: 'UNLICENSED',
       provenance: { maintainer: 'test', source: 'test' }, capabilities: ['commands'] }));
     writeFileSync(join(root, 'index.ts'), "export default api => api.command('go', () => 1);");
-    const result = spawnSync(process.execPath, [new URL('../mods/author/cli.mjs', import.meta.url).pathname, 'cost', root, 'go', '--runs', '2'], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [CLI, 'cost', root, 'go', '--runs', '2'], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.mod, 'fixture');
@@ -402,14 +409,13 @@ test('cost measures a package alone in a scratch store', { skip: !process.env.OM
 });
 
 test('author help and errors print without a stack', () => {
-  const cli = new URL('../mods/author/cli.mjs', import.meta.url).pathname;
-  const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
+  const help = spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0);
-  const unknown = spawnSync(process.execPath, [cli, 'nonsense'], { encoding: 'utf8' });
+  const unknown = spawnSync(process.execPath, [CLI, 'nonsense'], { encoding: 'utf8' });
   assert.equal(unknown.status, 1);
   const root = mkdtempSync(join(tmpdir(), 'omd-author-fail-'));
   try {
-    const failed = spawnSync(process.execPath, [cli, 'create', join(root, 'bad'), 'BAD-ID!'], { encoding: 'utf8' });
+    const failed = spawnSync(process.execPath, [CLI, 'create', join(root, 'bad'), 'BAD-ID!'], { encoding: 'utf8' });
     assert.equal(failed.status, 1);
     assert.equal(failed.stderr, 'invalid_mod_id: BAD-ID!\n');
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -427,17 +433,16 @@ test('a managed release install scaffolds the SDK from its release asset and a d
   try {
     const bin = join(root, 'bin');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\n');
-    chmodSync(join(bin, 'pnpm'), 0o700);
+    fakePnpm(bin, 0);
     const scaffold = (prefix, record) => {
       const sdk = join(prefix, 'author/package');
       mkdirSync(sdk, { recursive: true });
-      cpSync(new URL('../mods/author', import.meta.url).pathname, join(sdk, 'author'), { recursive: true });
-      cpSync(new URL('../mods/package.json', import.meta.url).pathname, join(sdk, 'package.json'));
+      cpSync(fileURLToPath(new URL('../mods/author', import.meta.url)), join(sdk, 'author'), { recursive: true });
+      cpSync(fileURLToPath(new URL('../mods/package.json', import.meta.url)), join(sdk, 'package.json'));
       if (record) writeFileSync(join(prefix, 'install.json'), JSON.stringify(record));
       const project = join(prefix, 'project');
       const { OMD_MOD_SDK_SPEC, ...env } = process.env;
-      const result = spawnSync(process.execPath, [join(sdk, 'author/cli.mjs'), 'create', project, 'demo'], { encoding: 'utf8', env: { ...env, PATH: `${bin}:${process.env.PATH}` } });
+      const result = spawnSync(process.execPath, [join(sdk, 'author/cli.mjs'), 'create', project, 'demo'], { encoding: 'utf8', env: { ...env, PATH: bin + delimiter + process.env.PATH } });
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(readFileSync(join(project, 'package.json'))).devDependencies;
     };

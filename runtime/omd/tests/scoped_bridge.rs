@@ -12,6 +12,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/files.rs"]
+mod files;
+
 fn dispatch(
     data: &mut ScopedDataHost,
     stored: &DataStore<'_>,
@@ -36,7 +39,7 @@ fn dispatch(
 #[test]
 fn independent_component_uses_scoped_data_context_and_cli_dispatch() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let repo = root.join("repo");
     let home = root.join("home");
     let plugin = root.join("plugin");
@@ -247,6 +250,10 @@ fn independent_component_uses_scoped_data_context_and_cli_dispatch() {
         )
         .unwrap();
     assert!(context["text"].as_str().unwrap().contains("fixture-fact"));
+    if cfg!(windows) {
+        // The rest lists sessions, which Windows refuses.
+        return;
+    }
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_omd"))
             .args([
@@ -325,14 +332,14 @@ fn independent_component_uses_scoped_data_context_and_cli_dispatch() {
     fs::write(component.join("index.ts"), "changed").unwrap();
     assert!(codex_omd::plugin_component::inspect(&plugin).is_err());
     fs::remove_dir_all(&component).unwrap();
-    std::os::unix::fs::symlink(&repo, &component).unwrap();
+    files::link_folder(&repo, &component);
     assert!(codex_omd::plugin_component::inspect(&plugin).is_err());
 }
 
 #[test]
 fn installed_plugin_components_list_and_install_enabled_in_one_apply() {
     let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().canonicalize().unwrap().join("codex");
+    let home = codex_omd::canonical(temp.path()).unwrap().join("codex");
     let plugin = home.join("plugins/cache/market/demo/1.2.0");
     fs::create_dir_all(plugin.join(".codex-plugin")).unwrap();
     fs::create_dir_all(plugin.join("mod")).unwrap();

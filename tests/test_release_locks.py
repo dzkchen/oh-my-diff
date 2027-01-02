@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -94,7 +95,8 @@ class PublishedCatalogTests(unittest.TestCase):
             def drift(**changes):
                 entry = {"id": "counter", "version": version, "source": "mods/counter", "published": published | changes}
                 (root / "extensions/index.json").write_text(json.dumps({"packages": [entry]}))
-                with mock.patch.object(mods_lock, "ROOT", root):
+                converts = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "true"}
+                with mock.patch.object(mods_lock, "ROOT", root), mock.patch.dict(os.environ, converts):
                     return mods_lock.published_drift()
             self.assertEqual(drift(), [])
             self.assertRegex(drift(sha256="0" * 64)[0], "^counter: published.sha256 is 0{64}")

@@ -80,10 +80,16 @@ mod process;
 pub use bridge::ModHostCall;
 #[cfg(test)]
 pub(crate) use process::exclusive_pools;
+#[cfg(all(test, windows))]
+pub(crate) use process::runner_path;
 mod resources;
 mod store;
 pub use resources::ModVirtualReader;
 
+use crate::platform;
+use crate::platform::FileStamp;
+use crate::platform::FileStatus;
+use crate::platform::file_stamp;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -171,6 +177,7 @@ struct InvocationScope {
     execution: Cell<Duration>,
     receipt_bytes: Cell<usize>,
     stack: RefCell<Vec<String>>,
+    retries: Cell<bool>,
 }
 
 struct InvocationFrame<'a>(&'a InvocationScope);
@@ -989,6 +996,23 @@ fn timed_out(error: &str) -> bool {
     error.starts_with("callback_timeout")
 }
 
+/// Whether a callback may succeed later: it never started, its time ran out, its store was busy or the mods reloaded.
+fn passes(error: &std::io::Error) -> bool {
+    let text = error.to_string();
+    let text = text.trim_start_matches("Error: ");
+    process::never_started(error)
+        || timed_out(text)
+        || text.contains("Script execution timed out after ")
+        || [
+            "callback_execution_budget",
+            "state_conflict",
+            "store_busy",
+            "stale_mod_generation",
+        ]
+        .iter()
+        .any(|reason| text.starts_with(reason))
+}
+
 /// The most runner calls `concurrently` runs at once.
 const MAX_WORKERS: usize = 8;
 /// How often a waiting `concurrently` checks `active`.
@@ -1202,6 +1226,7 @@ const HOST_CALLERS: [&str; 4] = ["model", "engine", "code_mode", "user"];
 fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 32
+        && platform::component_ok(value)
         && value
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
@@ -1255,6 +1280,7 @@ fn relative_path(value: &str, limit: usize) -> bool {
             !part.is_empty()
                 && part != "."
                 && part != ".."
+                && platform::component_ok(part)
                 && part
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
@@ -1876,8 +1902,8 @@ impl ModOsAccess {
     pub fn allows(&self, program: &str, resolved: &Path) -> bool {
         self.programs.iter().any(|allowed| {
             allowed == "*"
-                || allowed == program && !program.contains('/')
-                || Path::new(allowed) == resolved
+                || allowed == program && platform::bare_name(program)
+                || platform::same_path(Path::new(allowed), resolved)
         })
     }
 }
@@ -2310,21 +2336,14 @@ impl ModPackage {
                     .iter()
                     .all(|value| !value.is_empty() && value.len() <= 256 && valid(value))
         };
-        let absolute = |value: &str| {
-            let path = Path::new(value);
-            path.is_absolute()
-                && path
-                    .components()
-                    .all(|part| !matches!(part, std::path::Component::ParentDir))
-        };
         if declared("os") != self.os_access.is_some()
             || declared("os") && !declared("exec")
             || self.os_access.as_ref().is_some_and(|access| {
                 access.programs.is_empty()
                     || !entries(&access.programs, &|program| {
                         program == "*"
-                            || absolute(program)
-                            || !program.contains('/') && !program.contains('\0')
+                            || platform::listed_absolute(program)
+                            || platform::bare_name(program)
                     })
             })
         {
@@ -2341,7 +2360,9 @@ impl ModPackage {
                         DELEGABLE_APPROVAL_KINDS.contains(&kind)
                     })
                     || !entries(&scope.tools, &|_| true)
-                    || !entries(&scope.roots, &|root| root == "*" || absolute(root))
+                    || !entries(&scope.roots, &|root| {
+                        root == "*" || platform::listed_absolute(root)
+                    })
                     || !entries(&scope.hosts, &|host| !host.contains('/'))
             })
         {
@@ -2371,7 +2392,7 @@ impl ModPackage {
                     || access.roots.len() > 16
                     || access.roots.iter().any(|root| {
                         root.path.len() > 256
-                            || !absolute(&root.path)
+                            || !platform::listed_absolute(&root.path)
                             || root.path == "/"
                             || root.write && !declared("fs.write")
                     })
@@ -3323,26 +3344,11 @@ struct TelemetryLog {
 const MOD_FAULT_LIMIT: u32 = 5;
 const VERDICT_REFRESH: Duration = Duration::from_secs(2);
 
-pub type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
-
-pub fn file_stamp(metadata: &std::fs::Metadata) -> FileStamp {
-    use std::os::unix::fs::MetadataExt;
-    (
-        metadata.dev(),
-        metadata.ino(),
-        metadata.len(),
-        metadata.mtime(),
-        metadata.mtime_nsec(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    )
-}
-
 fn configuration_stamp(path: &Path) -> Option<FileStamp> {
-    std::fs::symlink_metadata(path)
+    FileStatus::at(path)
         .ok()
-        .filter(std::fs::Metadata::is_file)
-        .map(|metadata| file_stamp(&metadata))
+        .filter(FileStatus::is_file)
+        .map(|status| status.stamp)
 }
 
 pub type ConfigurationStamp = (FileStamp, Vec<(std::ffi::OsString, FileStamp)>);
@@ -3358,7 +3364,7 @@ pub fn configuration_stamps(root: &Path) -> Option<ConfigurationStamp> {
                 .and_then(|extension| extension.to_str())
                 .is_some_and(|extension| SETTINGS_FILE_EXTENSIONS.contains(&extension))
         })
-        .filter_map(|entry| Some((entry.file_name(), file_stamp(&entry.metadata().ok()?))))
+        .filter_map(|entry| Some((entry.file_name(), file_stamp(&entry.path()).ok()?)))
         .collect();
     settings.sort();
     Some((configuration_stamp(&root.join("mods.json"))?, settings))
@@ -3846,6 +3852,7 @@ struct Invocation {
     started: Instant,
     migrate: bool,
     rethrown: bool,
+    retried: bool,
 }
 
 fn registered_call(loaded: &Loaded, dynamic: &[String], event: &str, name: &str) -> Result<()> {
@@ -4071,6 +4078,9 @@ fn invoke(
                 if matches!(event, "terminal" | "component") {
                     return host(id, call);
                 }
+                if !read_only(&call.operation, &call.arguments) {
+                    scope.retries.set(false);
+                }
                 let mut call = call;
                 if call.operation == "turns.queue"
                     && let Some(arguments) = call.arguments.as_object_mut()
@@ -4140,6 +4150,7 @@ fn invoke(
         // A handler that only rethrows what `next` rejected with is not at fault.
         invocation.rethrown = matches!((&reply, &downstream), (Err(error), Some(downstream))
             if rethrown(&error.to_string(), downstream));
+        invocation.retried = event == "timer" && scope.retries.get();
         // A retry replays recorded host results; a divergent replay of read-only calls runs fresh.
         if replaying && reply.is_err() {
             if replay.iter().all(read_only_receipt) && started.elapsed() < budget {
@@ -4244,7 +4255,10 @@ fn invoke_with_options(
         active,
         mut host,
         progress,
+        retries,
     } = options;
+    let scope = InvocationScope::default();
+    scope.retries.set(retries.is_some_and(Cell::get));
     let mut dispatch = |caller: &str, call: ModHostCall| match &mut host {
         ModHostCallback::Scoped(host) => host(caller, call),
         _ if caller != id => Err(failure("service_provider_host_dispatch_unavailable")),
@@ -4253,7 +4267,7 @@ fn invoke_with_options(
             "host_operation_unavailable: requires a native task",
         )),
     };
-    invoke(
+    let result = invoke(
         access,
         id,
         generation,
@@ -4263,9 +4277,13 @@ fn invoke_with_options(
         active,
         &mut dispatch,
         progress.unwrap_or(&mut |_| {}),
-        &InvocationScope::default(),
+        &scope,
         None,
-    )
+    );
+    if let Some(retries) = retries {
+        retries.set(scope.retries.get() && result.as_ref().is_err_and(passes));
+    }
+    result
 }
 
 pub fn invoke_shared(
@@ -4378,6 +4396,8 @@ pub struct ModInvokeOptions<'a> {
     pub active: &'a dyn Fn() -> bool,
     pub host: ModHostCallback<'a>,
     pub progress: Option<&'a mut dyn FnMut(String)>,
+    /// Whether the caller would run a timer callback again; afterwards, whether it should: the failure can pass and the callback made no host call but reads.
+    pub retries: Option<&'a Cell<bool>>,
 }
 
 impl Default for ModInvokeOptions<'_> {
@@ -4386,6 +4406,7 @@ impl Default for ModInvokeOptions<'_> {
             active: &always_active,
             host: ModHostCallback::Unavailable,
             progress: None,
+            retries: None,
         }
     }
 }
@@ -4400,6 +4421,7 @@ impl ModInvokeOptions<'_> {
                 ModHostCallback::Scoped(host) => ModHostCallback::Scoped(&mut **host),
             },
             progress: self.progress.as_deref_mut().map(|progress| progress as _),
+            retries: self.retries,
         }
     }
 }
@@ -4576,12 +4598,12 @@ impl ModHost {
     pub fn set_checkout(&mut self, repository: &Path) {
         self.configuration_stamp = None;
         self.callback_verdicts.clear();
-        if self.project.as_deref() != repository.canonicalize().ok().as_deref() {
+        if self.project.as_deref() != crate::canonical(repository).ok().as_deref() {
             for loaded in self.loaded.values_mut() {
                 loaded.clear_ui();
             }
         }
-        self.project = repository.canonicalize().ok();
+        self.project = crate::canonical(repository).ok();
         if let Some(project) = &self.project {
             AGENT_ROOTS
                 .lock()
@@ -4601,7 +4623,7 @@ impl ModHost {
                 } else {
                     return None;
                 };
-                git.canonicalize().ok()
+                crate::canonical(&git).ok()
             })
             .map(|git| git.join("omd").join("state"));
     }
@@ -5278,7 +5300,7 @@ impl ModHost {
                 }
                 let file = |asset: &String| {
                     verified.assets.get(asset).map(|source| {
-                        json!({"source": source, "filename": selection.path.join(asset)})
+                        json!({"source": source, "filename": crate::platform::module_name(&selection.path.join(asset))})
                     })
                 };
                 let entry = file(&module.entry)?;
@@ -6110,6 +6132,7 @@ impl ModHost {
             started: Instant::now(),
             migrate,
             rethrown: false,
+            retried: false,
         })
     }
 
@@ -6328,10 +6351,11 @@ impl ModHost {
                 active,
             )
         });
-        let (started, previous_state, rethrown) = (
+        let (started, previous_state, rethrown, retried) = (
             invocation.started,
             invocation.loaded.state,
             invocation.rethrown,
+            invocation.retried,
         );
         let current = self
             .loaded
@@ -6369,6 +6393,7 @@ impl ModHost {
                 .any(|transient| message.trim_start_matches("Error: ").starts_with(transient))
                     && !matches!(event, "service" | "component")
                     && !rethrown
+                    && !(retried && passes(&error))
                 {
                     current.fault(message);
                 }
@@ -7181,7 +7206,7 @@ impl ModHost {
         if !loaded.selection.authority_current() {
             return Err(failure("service_authority_changed"));
         }
-        let root = loaded.selection.path.canonicalize()?;
+        let root = crate::canonical(&loaded.selection.path)?;
         if root != loaded.selection.path {
             return Err(failure("service_source_path_changed"));
         }

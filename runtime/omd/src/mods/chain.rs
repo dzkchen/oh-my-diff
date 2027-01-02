@@ -1957,7 +1957,7 @@ mod render_matcher_tests {
     fn render_matchers_retain_required_failures_and_unknown_unserved_links() {
         let _pools = crate::mods::exclusive_pools();
         let temp = tempfile::TempDir::new().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = crate::canonical(temp.path()).unwrap();
         let package = root.join("required_render");
         std::fs::create_dir(&package).unwrap();
         std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema":1,"id":"required_render","version":"1.0.0","api":MOD_API_VERSION,"state_version":1,"capabilities":["terminal"]})).unwrap()).unwrap();

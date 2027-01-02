@@ -346,7 +346,8 @@ These failures don't count:
 - errors starting `state_conflict`, `store_busy`, `state_thread_unavailable`, `state_checkout_unavailable`,
   `callback_cancelled`, `host_receipt_limit`, `host_result_limit`, `host_call_limit` or `callback_execution_budget`;
 - failures of `service` and `component` events;
-- an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back.
+- an interceptor that throws the error its `next` rejected with, such as a tool result the host could not hand back;
+- a timer callback whose tick the host [delivers again](#timers-timers_v1).
 
 The count is kept in process memory and is not persisted, so each `omd-mod command` starts at 0 and `omd-mod status`
 shows `faults: 0` afterwards.
@@ -3717,7 +3718,8 @@ processes use [Managed processes](reference/managed-processes.md) instead.
 
 Mod API `1.0.0`: `exec.run` is frozen; `exec.output_page`, `environment.read` and the `unix_sockets` capability are
 experimental. Platform: Apple Silicon macOS and Linux (x86_64 and aarch64), with the sandbox described in
-[The sandbox on Linux](#the-sandbox-on-linux); `exclusive_workspace` needs a Unix filesystem that reports creation
+[The sandbox on Linux](#the-sandbox-on-linux), and Windows 11 in a build from source, with
+[The sandbox on Windows](#the-sandbox-on-windows). `exclusive_workspace` needs a Unix filesystem that reports creation
 identity.
 
 ### `exec.run`
@@ -3782,7 +3784,9 @@ snapshot ([`exec.run` against a snapshot](#execrun-against-a-snapshot)).
 | `exec_concurrency_limit` | The mod already runs 4 commands |
 | `exec_output_artifact_limit` | Stdout exceeds the capture limit with `output_artifact: true` |
 | `exec_cancelled` | The call was cancelled; the host killed the process group |
-| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)) |
+| `sandbox_unavailable: <reason>` | Linux: the kernel lacks Landlock or seccomp user notification ([The sandbox on Linux](#the-sandbox-on-linux)). Windows: this version has no process containers; install the latest updates ([The sandbox on Windows](#the-sandbox-on-windows)) |
+| `sandbox_memory_low: <reason>` | Windows: memory ran out while the command started. Nothing ran, so the call can be repeated |
+| `exec_program_batch_unsupported: <name>` | Windows: `.cmd` and `.bat` files can't start; name the program they run |
 | `capability_denied: <capability>` | `write`, `network`, `unix_sockets` or `sandbox: "none"` without its capability |
 
 #### `exec.run` example
@@ -3839,6 +3843,34 @@ may connect to. It needs the `unix_sockets` capability (experimental).
   call fails with `exec_socket_unavailable`.
 - The mod never supplies the path and no IP network is added.
 
+#### Credential paths
+
+A sandboxed command can't read or write the files where common tools keep the user's sign-ins. A mod that needs a
+sign-in uses a [credential profile](reference/credentials.md) or runs the program with
+[`sandbox: "none"`](#execrun-with-sandbox-none). These paths below the home folder are denied on every system:
+
+- SSH, GnuPG and Git: `.ssh`, `.gnupg`, `.netrc`, `.git-credentials`, `.config/git/credentials`
+- Code hosts: `.config/gh`, `.config/hub`, `.config/glab-cli`
+- Clouds and containers: `.aws`, `.azure`, `.config/gcloud`, `.config/rclone`, `.docker`, `.kube`,
+  `.config/containers/auth.json`, `.terraform.d/credentials.tfrc.json`, `.vault-token`
+- Package registries: `.npmrc`, `.pypirc`, `.cargo/credentials.toml`, `.cargo/credentials`, `.gem/credentials`,
+  `.local/share/gem/credentials`, `.composer/auth.json`, `.config/composer/auth.json`
+- Databases: `.pgpass`, `.my.cnf`, `.mylogin.cnf`
+- Coding agents: `$CODEX_HOME`, `.claude/.credentials.json`, `.config/github-copilot`, `.gemini/oauth_creds.json`,
+  `.local/share/opencode`
+
+macOS adds `Library/Keychains` and `Library/Application Support/glab-cli`; browser profiles stay readable there. Linux
+and Windows add the paths in their sections below. Keep in mind:
+
+- Only these default places are denied, not one moved with a variable such as `CARGO_HOME` or `AZURE_CONFIG_DIR`. On
+  Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are followed.
+- Settings files that can also hold passwords stay readable, because builds need them: `.m2/settings.xml`,
+  `.gradle/gradle.properties` and `.bundle/config`. Maven, for example, fails when it can't read its settings.
+- A command's `HOME` is private, so most tools don't look in these places by themselves. Composer fails when it is
+  pointed at a home with an `auth.json`, for example with a declared `COMPOSER_HOME`, because it can't open that file.
+- An [`fs_access`](reference/authority-grants.md#fs_access-manifest-field) root can't contain one of these paths, so `~/.cargo`
+  and `~/.config/git` are refused with `fs_root_protected`. A folder beside the file, such as `~/.cargo/registry`, works.
+
 #### The sandbox on Linux
 
 On Linux the host runs each sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`: `exec.run`,
@@ -3892,6 +3924,53 @@ as `landlock-6 seccomp mounts`.
   signals sent to the helper, and dies with it; background processes it leaves behind end when it exits. Where the
   environment refuses `process_vm_readv` or `pidfd_getfd` (Docker's default seccomp profile, Yama `ptrace_scope` 2
   or 3, or an enclosing sandbox), a command with a socket grant fails with `sandbox_unavailable`.
+
+#### The sandbox on Windows
+
+OMD has no Windows release yet; this describes the sandbox of a build from source. The host runs each
+sandboxed mod command as `omd-sandbox --policy JSON -- PROGRAM ARGS`, as on Linux. `omd-sandbox` starts the program in a
+Windows process container, on a desktop of its own. That needs no administrator and no setup, but Windows 11 24H2 or
+later with current updates. Without it the call fails with `sandbox_unavailable: <reason>`. Ending the command ends
+everything it started.
+
+- Files: the command can read everything except protected and credential paths, and writes only to its write roots and
+  its private `HOME` and temporary folder. The [credential paths](#credential-paths) add Windows' own stores:
+  Credential Manager, DPAPI keys, browser profiles, `_netrc`, `.codex` in the home folder even when `CODEX_HOME` points
+  elsewhere, and below `AppData` the folders of the GitHub and GitLab tools, Google Cloud, GnuPG, rclone, PostgreSQL,
+  MySQL, GitHub Copilot, FileZilla, Slack and Discord, the extension data of VS Code, Cursor, VSCodium and Windsurf, and
+  the sign-in files of Composer and Terraform. It can't see the screen, the clipboard or other windows, or use
+  Credential Manager, DPAPI or the user's Windows sign-in. It can talk to COM services, but Task Scheduler, WMI,
+  background downloads and opening links refuse it, so it can't start programs outside the sandbox. While it runs,
+  folders above a path it can't write can't be renamed. In a repository that is a whole drive, such as `D:\`, it writes
+  only in the folders that exist when it starts, not in the top folder itself. It can't read a drive without access
+  lists, such as a USB stick with FAT32 or exFAT.
+- Programs: a program must be an `.exe` or `.com` file; `.cmd` and `.bat` files are refused. `cmd`, `git`, `node`,
+  Python and Windows PowerShell work. PowerShell cmdlets that ask WMI, such as `Get-CimInstance`, fail.
+  `sh`, `bash` and other programs of Git Bash, MSYS2 and Cygwin don't start inside, so Git hooks and shell aliases don't
+  run. Where the repository is read-only, OMD turns hooks, the Git LFS filters and the file system monitor off in the
+  command's Git, so `git status` works in repositories that use Git LFS. It can fail in one that requires another
+  filter, such as git-crypt.
+- Network: without a network grant a program can open sockets and talk to itself, which Python's `asyncio` and local
+  test servers need. It reaches no other program, the local network or the internet, and no other program reaches it.
+  `network: "loopback"` adds the programs on this computer, in both directions, over TCP and UDP.
+- Output: a program that writes an older Windows code page is decoded line by line, so `stdout` and `stderr` are text.
+  `stdout_sha256` and `stdout_bytes` describe the bytes it wrote.
+- Working folder: its path can have at most 258 characters, a limit Windows sets. A longer one fails with
+  `exec_spawn_failed`. Files inside may have longer paths where the program supports them.
+- Refused: `unix_sockets` (`exec_socket_unavailable`), `exclusive_workspace` and
+  [services](reference/routes.md#service-launch-snapshots) (`service_sandbox_unavailable`).
+
+It's weaker than on macOS and Linux in these ways:
+
+- A command without a network grant can still look up host names, because Windows' own resolver does that for it. A
+  hostile command could send out what it read, piece by piece, as names to look up.
+- A command without a network grant can connect to a server that another command runs with `network: "loopback"`.
+- A command can reach a Unix socket in a folder it can write.
+- A command can read part of the registry: the user environment variables saved with `setx` or in System Properties, a
+  few of the user's Windows settings, the names of other programs' keys, and the settings for all users in
+  `HKLM\SOFTWARE`. Don't keep secrets in user environment variables.
+- A protected file stays readable under another name if a hard link to it already existed.
+- `NuGet.Config` and PowerShell's command history stay readable.
 
 #### Container boundary mode (Linux)
 
@@ -4910,6 +4989,13 @@ rows; a mod can show its latest asynchronous result through an `above_composer` 
   a component module's frame clock instead.
 - Pending ticks with the same key coalesce. While one mod's timer waits for its callback budget, other mods' timers
   still fire.
+- If the callback fails for a reason that can pass, the host delivers the same tick again after 1 s, then after
+  doubling pauses of up to 60 s, at most 8 times. Those reasons are that the mod's process couldn't start, the
+  callback ran out of time, the mod's store was busy or its state changed meanwhile, or the mods reloaded.
+  - Scheduling the key again replaces that tick and `events.cancel` stops it.
+  - A callback that already made a host call other than a read isn't repeated.
+  - Only the last try counts toward the [fault limit](#fault-limit).
+  - Repeats run apart from other deliveries, so they don't hold up other mods.
 - A timer never starts a turn by itself; only [`turns.queue`](reference/sessions-and-turns.md#turnsqueue) under an `autonomous`
   grant can.
 
@@ -7445,7 +7531,8 @@ rows left after the region's other components and gaps. In a row layout each get
 
 - Releasing a mouse drag on a split border sends `component_event {kind: 'resize', component, ratio}`, where
   `component` is the split's path (`r` for the root, then `.N` per child index) and `ratio` its new percentages, so
-  a mod can keep the ratio in its layout.
+  a mod can keep the ratio in its layout. The border between the transcript and the composer can't be dragged,
+  because the chat draws as one area.
 - Clicking a tab title switches the tab and sends `component_event {kind: 'select', component, index}` with the
   `tabs` node's path (`terminal_tabs_v1`), so the owner can keep `active` in its layout.
 - Releasing a drag that started on a `site:` leaf's top frame row (not a tab bar or split border) over another site
@@ -8209,7 +8296,8 @@ sessions.ports → {ports: [{port, pid, address}]}
   is `osc9`, `osc99`, `osc777`, `bel` or `none`, and `reason` says why nothing was delivered.
 - `sessions.ports` (`session_ports_v1`, `sessions` capability) returns the TCP listeners owned by the current
   thread's background terminals and their child processes, read by the host outside the mod sandbox (at most 32
-  ports, 3 s per probe).
+  ports, 3 s per probe). On Windows it fails with `session_ports_unavailable` once the thread has
+  a background terminal.
 
 `commands.list`, `commands.describe` and `commands.invoke` are in
 [Commands and configuration](reference/commands-and-composer.md#commands-and-configuration-command_config_middleware_v1), and
@@ -8272,7 +8360,7 @@ terminal.open {url} | {path} | {path, line?, editor: true} → {opened: true} | 
 ```
 
 It opens an http(s) URL or an existing HTML, Markdown, text, PDF or image file after a
-native confirmation.
+native confirmation. On Windows only the editor form below works; the others fail with `terminal_open_unsupported`.
 
 `{path, line?, editor: true}` (`terminal_editor_v1`) opens a workspace file using the `editor` argument list in
 `host.json`, substituting `{path}` and `{line}`. That setting must contain 1 to 16 strings; otherwise the call fails
@@ -8428,7 +8516,8 @@ terminal.pty {action: 'stop', session} → {stopped: true}
 
 `start` starts an interactive shell after the user confirms. Call it from a user command. The shell runs in the
 session sandbox, without network, with a scratch `HOME`. On Linux it runs under `omd-sandbox`
-([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS.
+([The sandbox on Linux](reference/running-commands.md#the-sandbox-on-linux)), and job control in the pane works as on macOS. On Windows the shell is
+`cmd`.
 
 `start` accepts:
 

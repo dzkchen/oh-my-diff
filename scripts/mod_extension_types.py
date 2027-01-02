@@ -14,7 +14,7 @@ PACKAGE_ROOTS = (ROOT / "mods/examples", ROOT / "mods/first-party")
 
 def package_paths():
     return {
-        str(path.parent.relative_to(ROOT))
+        path.parent.relative_to(ROOT).as_posix()
         for base in PACKAGE_ROOTS
         for path in base.rglob("mod.json")
     }

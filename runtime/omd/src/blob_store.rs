@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Seek};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
@@ -308,11 +307,8 @@ impl ResourceStore<'_> {
 
     fn open_blob(&self, digest: &str) -> io::Result<(PathBuf, fs::File, crate::FileStamp)> {
         let path = self.blob_path(digest)?;
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(&path)?;
-        let stamp = crate::file_stamp(&file.metadata()?);
+        let file = crate::platform::open_no_follow(&path)?;
+        let stamp = crate::FileStatus::of(&file)?.stamp;
         Ok((path, file, stamp))
     }
 

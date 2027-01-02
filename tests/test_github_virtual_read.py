@@ -39,9 +39,10 @@ class Fixture:
 
 class GithubVirtualReadTests(unittest.TestCase):
     def test_authentication_uses_only_the_explicitly_passed_secret(self):
-        with patch.dict(github.os.environ, {"GH_TOKEN": "ambient-fixture", "GITHUB_TOKEN": "ambient-fixture"}, clear=True):
+        system = {name: value for name, value in github.os.environ.items() if name == "SYSTEMROOT"}
+        with patch.dict(github.os.environ, {**system, "GH_TOKEN": "ambient-fixture", "GITHUB_TOKEN": "ambient-fixture"}, clear=True):
             self.assertNotIn("Authorization", github.Client().headers)
-        with patch.dict(github.os.environ, {"OMD_GITHUB_TOKEN": "explicit-fixture"}, clear=True):
+        with patch.dict(github.os.environ, {**system, "OMD_GITHUB_TOKEN": "explicit-fixture"}, clear=True):
             self.assertEqual(github.Client().headers["Authorization"], "Bearer explicit-fixture")
 
     def test_rejects_ambiguous_and_noncanonical_paths_before_network(self):

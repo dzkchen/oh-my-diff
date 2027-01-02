@@ -52,7 +52,7 @@ pub(super) fn worktree(state: &State, phase: &str, path: &std::path::Path, owner
     broadcast(
         state,
         "worktree",
-        json!({"phase": phase, "path": path.display().to_string(), "owner": owner}),
+        json!({"phase": phase, "path": codex_omd::slashed(path).display().to_string(), "owner": owner}),
     );
 }
 
@@ -110,11 +110,15 @@ pub(super) struct State {
     bus_cursor: Mutex<String>,
     subscriptions: Mutex<Vec<(String, codex_omd::ModSubscriptions)>>,
     wake: Arc<tokio::sync::Notify>,
+    /// Wakes the task that repeats timers, so a slow repeat holds up no other mod.
+    repeat: Arc<tokio::sync::Notify>,
     delivery: Mutex<Option<Delivery>>,
     pending: Mutex<std::collections::VecDeque<delivery::Pending>>,
     dropped: AtomicU64,
     timers: Mutex<Timers>,
     timer_sequence: AtomicU64,
+    /// Timers in delivery that can still be delivered again: their callback only read, and wasn't cancelled.
+    timer_claims: Mutex<BTreeSet<(String, String, String)>>,
     timer_deliveries: Mutex<std::collections::HashMap<(ThreadId, String), std::time::Instant>>,
     core: std::sync::OnceLock<std::sync::Weak<Core>>,
     pub(super) invokers: Mutex<BTreeMap<String, Arc<codex_extension_api::ToolInvokerSlot>>>,
@@ -151,6 +155,7 @@ impl Drop for BusScope {
 
 struct Delivery {
     task: tokio::task::JoinHandle<()>,
+    repeats: tokio::task::JoinHandle<()>,
     _wake: codex_omd::client_surface::Registration,
     _activity: codex_omd::turn_activity::ReaderRegistration,
 }
@@ -158,6 +163,7 @@ struct Delivery {
 impl Drop for Delivery {
     fn drop(&mut self) {
         self.task.abort();
+        self.repeats.abort();
     }
 }
 
@@ -475,7 +481,7 @@ async fn invoke_one_guarded(
     id: String,
     event: &'static str,
     payload: Value,
-    timer: Option<(String, String, u64)>,
+    timer: Option<(String, String, u64, bool)>,
 ) -> Option<Result<Value, String>> {
     let (views, owner, ledger) = (core.views.clone(), core.host.clone(), lead.ledger());
     let terminal_owner = core.terminal_owner.clone();
@@ -496,12 +502,13 @@ async fn invoke_one_guarded(
                         .ok_or("grant_expired: peers")?;
                     if event == "peer_message"
                         && access.projects != "any"
-                        && payload["from"]["repository"].as_str() != owner.repository.to_str()
+                        && payload["from"]["repository"].as_str()
+                            != codex_omd::slashed(&owner.repository).to_str()
                     {
                         return Err("peer_scope_denied".to_owned());
                     }
                 }
-                if let Some((key, source, incarnation)) = &timer {
+                if let Some((key, source, incarnation, _)) = &timer {
                     // Validate source and schedule identity at the generation capture boundary.
                     let mut timers = timer_core
                         .expansion
@@ -523,12 +530,19 @@ async fn invoke_one_guarded(
                     {
                         return Ok(Value::Null);
                     }
+                    timer_core
+                        .expansion
+                        .timer_claims
+                        .lock()
+                        .map_err(|_| "timer_state_poisoned")?
+                        .insert(slot);
                 }
                 if !runtime.registered(&id, event) {
                     return Ok(Value::Null);
                 }
                 (runtime.generation(), runtime.state(&id).cloned())
             };
+            let retries = std::cell::Cell::new(matches!(&timer, Some((.., true))));
             let result = codex_omd::invoke_shared(
                 runtime,
                 &id,
@@ -539,10 +553,17 @@ async fn invoke_one_guarded(
                 codex_omd::ModInvokeOptions {
                     active,
                     host: codex_omd::ModHostCallback::Scoped(host),
+                    retries: Some(&retries),
                     ..codex_omd::ModInvokeOptions::default()
                 },
             )
             .map_err(|error| error.to_string());
+            if !retries.get()
+                && let Some((key, ..)) = timer
+                && let Ok(mut claims) = timer_core.expansion.timer_claims.lock()
+            {
+                claims.remove(&(timer_thread, id.clone(), key));
+            }
             // The tool_result event that follows every tool_output republishes the view.
             if event != "tool_output"
                 && let Ok(mut runtime) = runtime.lock()

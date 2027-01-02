@@ -1,31 +1,15 @@
 use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::time::Instant;
 
 static TRACE: LazyLock<Option<Mutex<File>>> = LazyLock::new(|| {
     let path = std::env::var_os("OMD_FRAME_TRACE")?;
-    File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
+    crate::platform::create_private(std::path::Path::new(&path))
         .ok()
         .map(Mutex::new)
 });
-
-fn cpu() -> u64 {
-    let mut time = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    unsafe {
-        libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time);
-    }
-    time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
-}
 
 pub struct Stage {
     stage: &'static str,
@@ -35,7 +19,9 @@ pub struct Stage {
 pub fn stage(name: &'static str) -> Stage {
     Stage {
         stage: name,
-        start: TRACE.as_ref().map(|_| (Instant::now(), cpu())),
+        start: TRACE
+            .as_ref()
+            .map(|_| (Instant::now(), crate::platform::thread_cpu_nanos())),
     }
 }
 
@@ -45,7 +31,7 @@ impl Drop for Stage {
             record(
                 self.stage,
                 start.elapsed().as_nanos(),
-                cpu().saturating_sub(before),
+                crate::platform::thread_cpu_nanos().saturating_sub(before),
             );
         }
     }

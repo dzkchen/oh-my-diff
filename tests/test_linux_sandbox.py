@@ -1,6 +1,5 @@
 import json
 import os
-import pty
 import re
 import select
 import sys
@@ -15,6 +14,8 @@ HELPER = os.environ.get("OMD_SANDBOX_BIN")
 @unittest.skipUnless(sys.platform == "linux" and HELPER, "needs Linux and OMD_SANDBOX_BIN (the omd-sandbox helper)")
 class SandboxedTerminalTests(unittest.TestCase):
     def test_job_control_works_inside_the_sandbox(self):
+        import pty
+
         with tempfile.TemporaryDirectory() as scratch:
             policy = {"confine_files": True, "full_read": True, "write": [scratch], "network": "none"}
             pid, terminal = pty.fork()

@@ -10,6 +10,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/files.rs"]
+mod files;
+
 struct Repository(PathBuf);
 
 impl Authority for Repository {
@@ -46,7 +49,7 @@ fn caller<'a>(capabilities: &'a [String], thread: Option<&'a str>) -> Caller<'a>
 #[test]
 fn thread_scope_is_per_thread_forks_by_copy_and_is_removed_with_the_thread() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = codex_omd::canonical(temp.path()).unwrap();
     let (repository, data) = (root.join("repo"), root.join("data"));
     std::fs::create_dir_all(&repository).unwrap();
     std::fs::create_dir(&data).unwrap();
@@ -131,7 +134,7 @@ fn thread_scope_is_per_thread_forks_by_copy_and_is_removed_with_the_thread() {
 #[test]
 fn removing_a_thread_also_removes_its_consent_files() {
     let temp = tempfile::tempdir().unwrap();
-    let data = temp.path().canonicalize().unwrap();
+    let data = codex_omd::canonical(temp.path()).unwrap();
     codex_omd::consents::grant(&data, "thread-1", "owner", "digest", "id").unwrap();
     let (json, lock) = (
         data.join("consents/thread-1.json"),
@@ -144,18 +147,17 @@ fn removing_a_thread_also_removes_its_consent_files() {
 
 #[test]
 fn a_failed_fork_publishes_nothing_and_never_merges_into_an_existing_thread() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
-    let data = temp.path().canonicalize().unwrap();
+    let data = codex_omd::canonical(temp.path()).unwrap();
     let threads = data.join("data/threads");
     for owner in ["a", "b"] {
         std::fs::create_dir_all(threads.join("parent").join(owner)).unwrap();
         std::fs::write(threads.join("parent").join(owner).join("store.json"), owner).unwrap();
     }
     let unreadable = threads.join("parent/b/store.json");
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    files::set_readable(&unreadable, false);
     let failed = fork_thread_data(&data, "parent", "child");
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).unwrap();
+    files::set_readable(&unreadable, true);
     assert_eq!(
         failed.unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied
@@ -176,10 +178,10 @@ fn a_failed_fork_publishes_nothing_and_never_merges_into_an_existing_thread() {
     );
     std::fs::create_dir_all(threads.join("empty")).unwrap();
     std::fs::create_dir_all(threads.join("full/a")).unwrap();
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    files::set_readable(&unreadable, false);
     let repeated =
         ["child", "empty", "full"].map(|existing| fork_thread_data(&data, "parent", existing));
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).unwrap();
+    files::set_readable(&unreadable, true);
     for result in repeated {
         assert_eq!(
             result.unwrap_err().kind(),

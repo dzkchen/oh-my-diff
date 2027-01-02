@@ -13,7 +13,7 @@ fn binding() -> ResourceBinding {
 
 fn with_store(test: impl FnOnce(&ResourceStore)) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = crate::canonical(dir.path()).unwrap();
     let binding = binding();
     test(&ResourceStore {
         root: &root,

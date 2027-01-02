@@ -4,6 +4,7 @@ import io
 import itertools
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -49,7 +50,7 @@ class PullRequestChecks(unittest.TestCase):
                         result = subprocess.run([sys.executable, script, "select"], cwd=root, env=env, capture_output=True)
                         if revision == base:
                             self.assertEqual(result.returncode, 0, result.stderr)
-                            self.assertEqual(output.read_text(), "native=true\nmods=true\nrelease=false\nversion=\n")
+                            self.assertEqual(output.read_text(), "native=true\nwindows=true\nmods=true\nrelease=false\nversion=\n")
                         else:
                             self.assertNotEqual(result.returncode, 0)
                             self.assertEqual(output.read_text(), "")
@@ -78,9 +79,9 @@ class PullRequestChecks(unittest.TestCase):
             event, output = root / "event.json", root / "output"
             event.write_text(ci.json.dumps({"action": "synchronize", "before": before,
                                             "after": git(origin, "rev-parse", "feature"), "pull_request": {"head": {"repo": {"full_name": "o/r"}}}}))
-            ordinary = "native=true\nmods=true\nrelease=false\nversion=\n"
+            ordinary = "native=true\nwindows=true\nmods=true\nrelease=false\nversion=\n"
             for repository, branch, selected in (("o/r", "feature", ordinary), ("upstream/r", "release/v1.2.3", ordinary),
-                                                 ("o/r", "release/v1.2.3", "native=false\nmods=true\nrelease=true\nversion=1.2.3\n")):
+                                                 ("o/r", "release/v1.2.3", "native=false\nwindows=true\nmods=true\nrelease=true\nversion=1.2.3\n")):
                 output.write_text("")
                 env = os.environ | {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
                                     "GITHUB_OUTPUT": str(output), "GITHUB_HEAD_REF": branch, "GITHUB_REPOSITORY": repository}
@@ -130,6 +131,9 @@ class PullRequestChecks(unittest.TestCase):
                 return output.read_text()
 
             initial = fingerprint()
+            keys = dict(line.split("=", 1) for line in initial.splitlines())
+            self.assertEqual(set(keys), {"key", "host-key", "windows-key", "windows-host-key"})
+            self.assertEqual(len(set(keys.values())), len(keys))
             for name in ("README.md", "mods/first-party/example/index.ts", "tests/test_example.py",
                          "runtime/mods.lock.json", "runtime/plugins.lock.json", "runtime/release.lock.json"):
                 path = root / name
@@ -166,6 +170,7 @@ class PullRequestChecks(unittest.TestCase):
                 with self.subTest(outputs=outputs, output=output, value=value):
                     self.assertFalse(gate(results | {"changes": {"result": "success", "outputs": outputs | {output: value}}}))
 
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
     def test_drift_reports_untracked_files(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -207,6 +212,14 @@ class HostedJobs(unittest.TestCase):
             (Path(directory) / "logs").mkdir()
             result = ci.run_step(ci.Step("native", [sys.executable, "-c", f"print({chr(10).join(log)!r}); raise SystemExit(1)"]))
         self.assertEqual(result["tail"], [*log[:4], *log[-6:]])
+
+    def test_clippy_fails_on_a_patched_file_however_the_system_writes_its_path(self):
+        manifest = ci.json.loads((ci.build.ROOT / "runtime/patches/manifest.json").read_text(encoding="utf-8"))
+        patched = next(path for path in manifest["files"] if path.endswith(".rs")).removeprefix("codex-rs/")
+        with TemporaryDirectory() as directory, mock.patch.object(ci, "WORK", Path(directory)):
+            for path, status in ((patched, 1), (patched.replace("/", "\\"), 1), ("not/patched.rs", 0)):
+                with self.subTest(path=path):
+                    self.assertEqual(ci.own_paths_only(0, f"warning: unused\n   --> {path}:3:5\n")[0], status)
 
     def test_mods_whose_tests_fail_on_the_released_host_are_named_and_an_unpublished_release_ships_nothing(self):
         for live, expected in ((True, "failing=omd_logo\npublished=true\n"), (False, "failing=\npublished=false\n")):
@@ -437,7 +450,7 @@ class DeveloperBuilds(unittest.TestCase):
             for name in ("../outside", "a/b", ".", ""):
                 with self.subTest(name=name), self.assertRaises(SystemExit):
                     build.clean(argparse.Namespace(names=[name]))
-            (build.work_dir("first") / "target").symlink_to(build.work_dir("second") / "target")
+            build.link_directory(build.work_dir("first") / "target", build.work_dir("second") / "target")
             with self.assertRaises(SystemExit):
                 build.clean(argparse.Namespace(names=["second", "first"]))
             self.assertTrue((build.work_dir("second") / "target/keep").is_file())

@@ -38,7 +38,7 @@ fn only_an_exact_rethrow_of_next_is_excused() {
 fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("store");
+    let root = crate::canonical(temp.path()).unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
     let mut host = ModHost::open(root.clone(), ModOpenOptions::default()).unwrap();
     let reads = store::READS.get();
@@ -55,7 +55,7 @@ fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
     assert!(!host.refresh(&|| true).unwrap());
     let moved = root.join("moved.json");
     std::fs::rename(&path, &moved).unwrap();
-    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    crate::test_files::link_folder(&moved, &path);
     assert!(host.refresh(&|| true).is_err());
 }
 
@@ -63,7 +63,7 @@ fn raw_frame_authority_poll_skips_reads_but_detects_rewrites() {
 fn callback_authority_rechecks_competing_user_packages() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = crate::canonical(temp.path()).unwrap();
     let store = ModStore::create(root.join("store")).unwrap();
     for id in ["owner", "other"] {
         let path = root.join(id);
@@ -110,7 +110,7 @@ fn callback_authority_rechecks_competing_user_packages() {
 fn callback_authority_checks_reuse_the_cached_authority() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let base = crate::canonical(temp.path()).unwrap();
     let package = base.join("hello");
     std::fs::create_dir(&package).unwrap();
     std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
@@ -156,7 +156,7 @@ fn callback_authority_checks_reuse_the_cached_authority() {
 fn user_source_edits_keep_authority_and_reload_the_current_digest() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
+    let base = crate::canonical(temp.path()).unwrap();
     let package = base.join("hello");
     std::fs::create_dir(&package).unwrap();
     std::fs::write(package.join("mod.json"), serde_json::to_vec(&json!({"schema": 1, "id": "hello",
@@ -225,7 +225,7 @@ fn user_source_edits_keep_authority_and_reload_the_current_digest() {
 fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("store");
+    let root = crate::canonical(temp.path()).unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
     let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
     let view = json!({"sites": {"sidebar": {"components": [{"type": "text", "id": "tree", "label": "Tree", "text": "src"}]}}});
@@ -247,7 +247,7 @@ fn renders_rejected_by_a_pending_reload_keep_the_last_view_without_a_diagnostic(
 fn a_mod_ui_allowlist_keeps_only_dialogs_from_unlisted_mods() {
     let _pools = crate::mods::exclusive_pools();
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("store");
+    let root = crate::canonical(temp.path()).unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
     let mut host = ModHost::open(root, ModOpenOptions::default()).unwrap();
     host.ui_mods = Some(vec!["b".into()]);
@@ -278,10 +278,11 @@ fn every_capability_has_a_consent_phrase() {
 }
 
 #[test]
+#[cfg(unix)]
 fn store_root_and_session_records_are_private_to_the_user() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("store");
+    let root = crate::canonical(temp.path()).unwrap().join("store");
     ModStore::create(root.clone()).unwrap();
     let peers = crate::peers::Peers::open(&root, "alpha", Path::new("/repo")).unwrap();
     peers.publish(&[]).unwrap();

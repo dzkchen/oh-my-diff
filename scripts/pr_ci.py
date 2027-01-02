@@ -34,6 +34,19 @@ def native_fingerprint():
     return digest.hexdigest()
 
 
+def process_sandbox():
+    """The name of this Windows build, and whether it has the process sandbox API that `mxc-sdk` needs."""
+    import ctypes
+    import winreg
+
+    implemented = ctypes.WinDLL("api-ms-win-core-apiquery-l2-1-0.dll").IsApiSetImplemented
+    implemented.argtypes = [ctypes.c_char_p]
+    present = bool(implemented(b"api-win-appmodel-processmodel~securityenvironment"))
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") as key:
+        build, update = (winreg.QueryValueEx(key, name)[0] for name in ("CurrentBuild", "UBR"))
+    return f"{build}.{update}", present
+
+
 def gate(needs):
     selection = needs["changes"]
     native, mods, release = (selection.get("outputs", {}).get(name) for name in ("native", "mods", "release"))
@@ -44,13 +57,23 @@ def gate(needs):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("select", "gate", "fingerprint"))
+    parser.add_argument("command", choices=("select", "gate", "fingerprint", "mxc"))
     args = parser.parse_args()
+    if args.command == "mxc":
+        build, present = process_sandbox()
+        print(f"MXC process sandbox: {'available' if present else 'missing'} on Windows build {build}")
+        if not present:
+            print("::warning::This runner has no process sandbox, so the windows_sandbox tests don't run here")
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write(f"present={str(present).lower()}\n")
+        return
     if args.command == "fingerprint":
         fingerprint = native_fingerprint()
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write(f"key=native-success-v1-macos-15-{fingerprint}\n")
+            output.write(f"windows-key=windows-success-v1-windows-2025-{fingerprint}\n")
             output.write(f"host-key=mod-host-v1-ubuntu-24.04-{fingerprint}\n")
+            output.write(f"windows-host-key=mod-host-v1-windows-2025-{fingerprint}\n")
         return
     if args.command == "gate":
         results = json.loads(os.environ["PR_NEEDS"])
@@ -70,8 +93,9 @@ def main():
     branch = os.environ.get("GITHUB_HEAD_REF", "")
     head = (event.get("pull_request") or {}).get("head", {}).get("repo") or {}
     release = branch.startswith("release/v") and head.get("full_name") == os.environ["GITHUB_REPOSITORY"]
-    # On a release branch validate.yml covers the native jobs.
-    selected = {"native": needs_native(paths) and not release, "mods": needs_mods(paths), "release": release}
+    native = needs_native(paths)
+    # On a release branch validate.yml covers the native jobs, except on Windows.
+    selected = {"native": native and not release, "windows": native, "mods": needs_mods(paths), "release": release}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.writelines(f"{name}={str(value).lower()}\n" for name, value in selected.items())
         output.write(f"version={branch.removeprefix('release/v') if release else ''}\n")

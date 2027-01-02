@@ -11,7 +11,6 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::io;
-use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -170,7 +169,7 @@ fn register_at(
     profiles: BTreeSet<String>,
 ) -> io::Result<(String, Registration)> {
     let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    codex_omd::random(&mut bytes)?;
     let key = bytes
         .iter()
         .map(|byte| format!("{byte:02x}"))

@@ -239,6 +239,13 @@ rows; a mod can show its latest asynchronous result through an `above_composer` 
   a component module's frame clock instead.
 - Pending ticks with the same key coalesce. While one mod's timer waits for its callback budget, other mods' timers
   still fire.
+- If the callback fails for a reason that can pass, the host delivers the same tick again after 1 s, then after
+  doubling pauses of up to 60 s, at most 8 times. Those reasons are that the mod's process couldn't start, the
+  callback ran out of time, the mod's store was busy or its state changed meanwhile, or the mods reloaded.
+  - Scheduling the key again replaces that tick and `events.cancel` stops it.
+  - A callback that already made a host call other than a read isn't repeated.
+  - Only the last try counts toward the [fault limit](host-model.md#fault-limit).
+  - Repeats run apart from other deliveries, so they don't hold up other mods.
 - A timer never starts a turn by itself; only [`turns.queue`](sessions-and-turns.md#turnsqueue) under an `autonomous`
   grant can.
 
