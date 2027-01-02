@@ -626,14 +626,14 @@
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "1744d65a53718fab574e1cf042fa415e2e9f44827296cf5278faf165efc4bab5",
+        "index.ts": "1443e6daf51e92904b58e6af5566ca25a01b891cbb4bed411cc511fef95510f6",
         "mermaid.ts": "9bb9c854b9f442bf653aaf4c611921180627b69e14623661bcd2f03d35563436",
         "mod.json": "d3416cb87e6690ade686f09f921cb93918ca6cf39126d6dc87aa5e1e6b6265c9",
         "render.mjs": "9dd37da4aebb6299f4a684f92b4ca20e4d0f1619e044123245e9ef4727bc5810",
         "text.ts": "9bff94bf3a10daa2edf074263be11756562a594078c09ed42b36a0921e2fce10"
       },
       "id": "omd_preview",
-      "package_sha256": "e46a9c6724cc8d839dfa3af007b145a66ece39befa08744e4a3083ececf3a862",
+      "package_sha256": "89bcb0072fd5fbb5ec248f9a5dd7b98dc0b6679634f53913b9ff4dd66c45ebad",
       "source": "mods/first-party/omd_preview",
       "version": "1.2.0"
     },

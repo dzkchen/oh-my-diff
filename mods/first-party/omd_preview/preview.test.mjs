@@ -76,7 +76,7 @@ function invoke(repository, state, event, payload, name, settings = {}, modSourc
     if (operation === 'app.request') {
       if (unborn === 'turns') throw new Error('thread/turns/list failed: thread thread-1 is not materialized yet; thread/turns/list is unavailable before first user message');
       assert.deepEqual(args, { method: 'thread/turns/list', params: { threadId: 'thread-1', limit: args.params.limit, itemsView: 'summary' } });
-      return { data: responses.slice(0, args.params.limit).map(text => ({ items: [{ type: 'userMessage' }, { type: 'agentMessage', text }] })) };
+      return { data: responses.slice(0, args.params.limit).map(text => ({ items: text === null ? [{ type: 'userMessage' }] : [{ type: 'userMessage' }, { type: 'agentMessage', text }] })) };
     }
     if (operation === 'workspace.stat') {
       if (statFails) throw new Error('workspace_busy');
@@ -187,6 +187,26 @@ test('preview renders sanitized HTML for responses and files, keeps watched file
       assert.equal(invoke(repository, saved, 'terminal', { event: 'redraw', ledger: null }).value, null, `1.1 inline ${kind} state is dropped`);
     }
   } finally {
+    rmSync(repository, { recursive: true, force: true });
+  }
+});
+
+test('preview N counts the same replies as list when a newer turn has no reply', () => {
+  const repository = realpathSync(mkdtempSync(join(tmpdir(), 'omd-preview-gap-')));
+  const saved = responses;
+  try {
+    responses = [null, 'Reply B', 'Reply A'];
+    const command = text => invoke(repository, null, 'command', text, 'preview');
+    assert.match(command('list').value.display, /^1\. Reply B\n2\. Reply A$/);
+    const html = text => {
+      const result = command(text);
+      assert.ok(result.calls.some(call => call.operation === 'terminal.open'), result.value.display);
+      return readFileSync(result.calls.find(call => call.operation === 'terminal.open').arguments.path, 'utf8');
+    };
+    assert.match(html('1'), /<p>Reply B<\/p>/);
+    assert.match(html('2'), /<p>Reply A<\/p>/);
+  } finally {
+    responses = saved;
     rmSync(repository, { recursive: true, force: true });
   }
 });
