@@ -41,6 +41,27 @@ uses syntax newer than the checker's version (macOS's `python3` is 3.9). A file 
 softer note instead, again after each edit while it fails, since the file may use syntax the checker rejects (JSONC, JSX
 in a `.js` file, a newer Python than the sandbox's `python3`). Nothing is added when every check passes.
 
+## Read its results from another mod
+
+After each tool call that it checks, it publishes the results on the `omd_edit_guard/syntax` channel. To receive
+them, list that channel in your mod's `subscriptions.channels` and handle the `channel` event
+([`events.publish`](../../reference/events-and-lifecycle.md#eventspublish)). The data is:
+
+```json
+{"call_id": "call_1", "tool": "apply_patch", "files": [{"path": "a.py", "status": "introduced", "error": "a.py:2:5: SyntaxError: invalid syntax"}]}
+```
+
+| `status` | Meaning |
+| --- | --- |
+| `ok` | The file parses |
+| `introduced` | The edit broke a file that parsed before; the model was told |
+| `new_file` | A file with no `HEAD` version fails its check; the model got the softer note |
+| `preexisting` | The file already failed at `HEAD` and wasn't seen parsing; the model wasn't told |
+
+`error` is the checker's message, cut to 800 bytes, or `null` for `ok`. A skipped file (missing checker, over 1 MB)
+isn't listed, and a tool call with no checked files publishes nothing. In code mode the results are published when
+the edit inside the cell is checked, before the model sees them.
+
 ## Needs and limits
 
 - Checkers come from the sandbox's `PATH`, which may not include tools installed only through mise, nvm or pyenv; a

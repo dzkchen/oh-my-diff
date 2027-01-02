@@ -195,17 +195,18 @@
         "interception",
         "exec",
         "store",
-        "inventory"
+        "inventory",
+        "events"
       ],
       "extension_type": "mod",
       "files": {
-        "index.ts": "c8c1174938d13e164f6d22d70ad23c85f5ad0a9b36847c7f9fa9e976be85acd0",
-        "mod.json": "5ffee2b282e325186f0bf8df81d561d31234f8aaf0c4dd71e4f27d51efa77063"
+        "index.ts": "e3a8e757d9156d051280148ab6217a6f264101c4aa1e0801fc281b99a4141bd1",
+        "mod.json": "85f45abcc344cebae729ff5313864973be497f3e9c758f361e20669c88299207"
       },
       "id": "omd_edit_guard",
-      "package_sha256": "3716e7db361d481e6cd67ed8d0662c6616ccbb652f23d06a3f47e1376dcb67fd",
+      "package_sha256": "8e0e41cd952aa5ba2392925cad79a94def17b7b15a27a1921e486126bcf2bc2a",
       "source": "mods/first-party/omd_edit_guard",
-      "version": "1.0.2"
+      "version": "1.1.0"
     },
     "omd_env_bootstrap": {
       "api": "1.0.0",
