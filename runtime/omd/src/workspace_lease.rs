@@ -4,7 +4,16 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub struct Lease {
-    _files: Vec<File>,
+    files: Vec<File>,
+}
+
+impl Drop for Lease {
+    /// Closing isn't enough: a process another thread is starting shares the open files until it executes its program.
+    fn drop(&mut self) {
+        for file in &self.files {
+            let _ = file.unlock();
+        }
+    }
 }
 
 fn unavailable() -> io::Error {
@@ -144,15 +153,17 @@ fn lock(root: &Path, key: &str, exclusive: bool) -> io::Result<File> {
 fn acquire(roots: &[PathBuf], path: &Path, exclusive: bool) -> io::Result<Lease> {
     let (_, key) = identity(path, exclusive)?;
     let (root, others) = roots.split_first().ok_or_else(unavailable)?;
-    let mut files = vec![lock(root, &key, exclusive)?];
+    let mut lease = Lease {
+        files: vec![lock(root, &key, exclusive)?],
+    };
     for other in others {
         match lock(other, &key, exclusive) {
-            Ok(file) => files.push(file),
+            Ok(file) => lease.files.push(file),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Err(error),
             Err(_) => (),
         }
     }
-    Ok(Lease { _files: files })
+    Ok(lease)
 }
 
 /// Fails with `WouldBlock` while another process holds the workspace exclusively; any other error means leases are unavailable.
@@ -246,6 +257,17 @@ mod tests {
         let earlier = acquire(&roots[1..], workspace.path(), false).unwrap();
         assert!(acquire(&roots, workspace.path(), true).is_err());
         drop(earlier);
+        assert!(acquire(&roots, workspace.path(), true).is_ok());
+    }
+
+    #[test]
+    fn a_dropped_lease_is_released_while_a_starting_process_still_holds_its_files() {
+        let (root, workspace) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let roots = [root.path().to_path_buf()];
+        let lease = acquire(&roots, workspace.path(), false).unwrap();
+        // A forked child shares the open file until it executes its program.
+        let _inherited = lease.files[0].try_clone().unwrap();
+        drop(lease);
         assert!(acquire(&roots, workspace.path(), true).is_ok());
     }
 
