@@ -106,7 +106,7 @@ export default function activate(api: ModAPI) {
     }
     if (!target || /^\d+$/.test(target)) {
       const index = Math.max(1, Number(target || 1));
-      const text = responses(Math.min(index, 20))[index - 1];
+      const text = responses(20)[index - 1];
       if (text === undefined) return { display: `No response ${index} in this session` };
       return inline ? show(`Response ${index}`, text) : open(render(`${DIR}/response.html`, `Response ${index}`, undefined, text), `response ${index}`);
     }
